@@ -7,6 +7,8 @@ import { confirmDialog, contentDialog } from '../ui-kit.js';
 const STATUS_TEXT = Object.freeze({
   added: 'now notifies this app', already: 'already notified (left as it was)', 'not-kept': 'the recorder did not keep the change; put back',
   failed: 'could not be changed', restored: 'put back', differs: 'put back, but reads differently now',
+  unchanged: 'already as it was', 'center-removed': 'changed on the recorder since; only the notification to this app was taken out',
+  'changed-since': 'changed on the recorder since; left as it is',
 });
 
 /** One line per trigger of an answer. @param {{ trigger: string, status: string, message?: string }[]} results */

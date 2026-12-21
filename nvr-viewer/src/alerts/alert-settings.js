@@ -15,23 +15,33 @@ export async function createAlertSettings(file) {
   } catch (err) {
     if (err?.code !== 'ENOENT') throw err;
   }
+  // One write at a time, each working on the latest entries: memory changes only once the file
+  // is written, and a failed write fails only its own save (the next one starts afresh).
   let writing = Promise.resolve();
-  const persist = () => {
-    const snapshot = JSON.stringify(all);
-    writing = writing.then(async () => {
-      await fs.mkdir(path.dirname(file), { recursive: true });
+  const persist = (update) => {
+    const job = async () => {
+      const next = update(all);
+      await fs.mkdir(path.dirname(file), { recursive: true, mode: 0o700 });
       const tmp = `${file}.${randomBytes(3).toString('hex')}.tmp`;
-      await fs.writeFile(tmp, snapshot, { mode: 0o600 });
-      await fs.rename(tmp, file);
-    });
-    return writing;
+      try {
+        await fs.writeFile(tmp, JSON.stringify(next), { mode: 0o600 });
+        await fs.rename(tmp, file);
+      } catch (err) {
+        await fs.rm(tmp, { force: true }).catch(() => undefined);
+        throw err;
+      }
+      all = next;
+    };
+    const run = writing.then(job, job);
+    writing = run.catch(() => undefined);
+    return run;
   };
   return Object.freeze({
     /** @param {string} nvrId */
     get: (nvrId) => ({ ...OFF, ...(all[nvrId] ?? {}) }),
     /** Replaces one recorder's entry. */
-    set: async (nvrId, value) => { all = { ...all, [nvrId]: value }; await persist(); },
-    remove: async (nvrId) => { const { [nvrId]: _gone, ...rest } = all; all = rest; await persist(); },
+    set: (nvrId, value) => persist((current) => ({ ...current, [nvrId]: value })),
+    remove: (nvrId) => persist(({ [nvrId]: _gone, ...rest }) => rest),
     /** Recorders with alerts on: id -> chosen kinds. */
     enabled: () => new Map(Object.entries(all).filter(([, v]) => v?.enabled).map(([id, v]) => [id, new Set(v.types)])),
   });

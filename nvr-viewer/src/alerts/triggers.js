@@ -58,3 +58,28 @@ export function withCenter(xml) {
   if (end < 0) throw new Error('Not an EventTrigger document');
   return `${doc.slice(0, end)}<EventTriggerNotificationList>${CENTER_NOTIFICATION}</EventTriggerNotificationList>${doc.slice(end)}`;
 }
+
+const NOTIFICATION_RE = /<EventTriggerNotification(?:\s[^>]*)?>[\s\S]*?<\/EventTriggerNotification>/g;
+const CENTER_METHOD_RE = /<notificationMethod>\s*center\s*<\/notificationMethod>/i;
+
+/**
+ * The trigger document with every centre notification taken out (everything else as it is).
+ * Used when a trigger was changed on the recorder after Live alerts changed it: only what Live
+ * alerts added is removed. @param {string} xml @returns {string}
+ */
+export function withoutCenter(xml) {
+  return String(xml).replace(NOTIFICATION_RE, (entry) => (CENTER_METHOD_RE.test(entry) ? '' : entry));
+}
+
+/** Whether two trigger documents say the same (the XML prolog and layout whitespace ignored). */
+export function sameDoc(a, b) {
+  const canonical = (xml) => {
+    try {
+      const { '?xml': _prolog, ...doc } = parseXml(xml) ?? {};
+      return JSON.stringify(doc);
+    } catch {
+      return `raw:${String(xml)}`;
+    }
+  };
+  return canonical(a) === canonical(b);
+}

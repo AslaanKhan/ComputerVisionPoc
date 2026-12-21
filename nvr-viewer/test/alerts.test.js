@@ -16,37 +16,7 @@ import { createAlertHub } from '../src/alerts/alert-hub.js';
 import { createAlerts } from '../src/alerts/index.js';
 import { validateAlertTypes } from '../src/alerts/alert-types.js';
 import { readWsUrl } from '../src/config.js';
-
-const NS = 'xmlns="http://www.hikvision.com/ver20/XMLSchema"';
-const trigger = (id, type, ch, notes) => `<EventTrigger ${NS}><id>${id}</id><eventType>${type}</eventType><videoInputChannelID>${ch}</videoInputChannelID>${notes}</EventTrigger>`;
-const EMAIL = '<EventTriggerNotificationList><EventTriggerNotification><id>email</id><notificationMethod>email</notificationMethod></EventTriggerNotification></EventTriggerNotificationList>';
-const CENTER = `<EventTriggerNotificationList>${CENTER_NOTIFICATION}</EventTriggerNotificationList>`;
-
-/** A recorder's trigger documents in memory, as reached through the gateway's ISAPI tunnel. */
-function fakeTriggers({ ignore = new Set() } = {}) {
-  const docs = new Map([
-    ['VMD-1', trigger('VMD-1', 'VMD', 1, EMAIL)],
-    ['VMD-2', trigger('VMD-2', 'VMD', 2, '<EventTriggerNotificationList/>')],
-    ['videoloss-1', trigger('videoloss-1', 'videoloss', 1, CENTER)],
-    ['diskfull', trigger('diskfull', 'diskfull', '', '')],
-  ]);
-  const calls = [];
-  const list = () => `<?xml version="1.0" encoding="UTF-8"?><EventTriggerList ${NS}>${[...docs.values()].map((d) => d.replace(` ${NS}`, '')).join('')}</EventTriggerList>`;
-  const client = {
-    get: async (p) => {
-      calls.push(['GET', p]);
-      if (p === '/ISAPI/Event/triggers') return { status: 200, body: list() };
-      return { status: 200, body: docs.get(p.split('/').pop()) };
-    },
-    put: async (p, xml) => {
-      calls.push(['PUT', p, xml]);
-      const id = p.split('/').pop();
-      if (!ignore.has(id)) docs.set(id, xml);
-      return { status: 200, body: '<ResponseStatus><statusCode>1</statusCode></ResponseStatus>' };
-    },
-  };
-  return { client, docs, calls };
-}
+import { CENTER, fakeTriggers, NS } from './helpers/alert-fakes.js';
 
 const tempFile = async (name) => path.join(await mkdtemp(path.join(tmpdir(), 'nvr-alerts-')), name);
 
@@ -62,10 +32,15 @@ test('the gateway\'s event stream is split into messages; comments and keep-aliv
   assert.equal(readWsUrl('http://x'), '');
 });
 
-test('the event feed sends the token, keeps the last number and picks up from it after a break', async () => {
+test('the event feed asks for new events only at first, keeps the last number and picks up from it after a break', async () => {
   const seen = [];
   let connections = 0;
   const gateway = http.createServer((req, res) => {
+    if (new URL(req.url, 'http://x').pathname === '/events') {
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ events: [], latest: 7, next: 7, missed: false }));
+      return;
+    }
     connections += 1;
     seen.push([req.headers.authorization, new URL(req.url, 'http://x').searchParams.get('since')]);
     res.writeHead(200, { 'Content-Type': 'text/event-stream' });
@@ -80,7 +55,7 @@ test('the event feed sends the token, keeps the last number and picks up from it
     const end = Date.now() + 5000;
     while (connections < 2 && Date.now() < end) await new Promise((r) => setTimeout(r, 20));
     assert.deepEqual(events.map((e) => e.seq), [7]);
-    assert.deepEqual(seen, [['Bearer gw-token', '0'], ['Bearer gw-token', '7']]);
+    assert.deepEqual(seen, [['Bearer gw-token', null], ['Bearer gw-token', '7']], 'no since at first: old events are not replayed');
     assert.equal(feed.lastSeq(), 7);
   } finally {
     feed.stop();

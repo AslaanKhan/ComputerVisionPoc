@@ -38,7 +38,9 @@ function createSession(nvrId, channel, say) {
   const sendFrame = framer((frame) => { if (socket.readyState === WebSocket.OPEN) socket.send(frame); });
   socket.addEventListener('message', (e) => {
     if (typeof e.data === 'string') {
-      const msg = JSON.parse(e.data);
+      let msg;
+      try { msg = JSON.parse(e.data); } catch { return; }
+      if (!msg || typeof msg !== 'object') return;
       if (msg.type === 'ready') say('Connected. Hold the button to speak.');
       if (msg.type === 'error' || msg.type === 'closed') say(msg.reason || msg.message || 'Talk ended.');
       return;

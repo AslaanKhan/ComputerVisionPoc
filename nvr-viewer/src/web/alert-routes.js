@@ -11,7 +11,7 @@ import { ALERT_TYPES, validateAlertTypes } from '../alerts/alert-types.js';
 
 const ID = '(?<id>[a-f0-9]{8})';
 const KEEPALIVE_MS = 15_000;
-const STATUS = Object.freeze({ BUSY: 409, CONFLICT: 409, NOT_FOUND: 404, UNREACHABLE: 503, TIMEOUT: 504, FORBIDDEN: 502 });
+const STATUS = Object.freeze({ BUSY: 409, CONFLICT: 409, DEVICE_CHANGED: 409, NOT_FOUND: 404, UNREACHABLE: 503, TIMEOUT: 504, FORBIDDEN: 502 });
 export const CONFIRM_TEXT = 'Turning Live alerts on changes the recorder: each chosen kind of event is set to '
   + '"Notify surveillance center". Its settings are read and kept first, and are put back when alerts are turned off.';
 

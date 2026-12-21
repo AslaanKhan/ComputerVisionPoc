@@ -18,13 +18,14 @@ export async function createAlerts({ store, isup, isIsup, settingsFile, eventsOn
   const hub = createAlertHub({ recorders: () => store.list(), enabled: () => settings.enabled(), isIsup });
   const access = eventsOn ? isup.eventsAccess?.() : null;
   const feed = access ? feedFactory({ url: access.url, token: access.token, onEvent: hub.push, logger }) : null;
+  const liveAlerts = createLiveAlerts({ settings });
   const talkOn = Boolean(wsUrl && isup.enabled);
   const talk = talkOn ? createTalkProxy({ wsUrl, token, findRecorder: (id) => store.get(id), canTalk: isIsup, logger }) : null;
 
   return Object.freeze({
     hub,
     settings,
-    liveAlerts: createLiveAlerts({ settings }),
+    liveAlerts,
     talk,
     isIsup,
     clientFor: (nvr) => isup.clientFor(nvr.registrationId),
@@ -36,6 +37,9 @@ export async function createAlerts({ store, isup, isIsup, settingsFile, eventsOn
     },
     start: () => feed?.start(),
     stop: () => feed?.stop(),
-    forget: async (nvrId) => { hub.forget(nvrId); },
+    /** Whether this recorder's triggers are still changed by Live alerts (to be put back first). */
+    hasChanges: (nvrId) => liveAlerts.hasChanges(nvrId),
+    /** Drops everything kept for a removed recorder, or one that is now another device. */
+    forget: async (nvrId) => { hub.forget(nvrId); await settings.remove(nvrId); },
   });
 }
