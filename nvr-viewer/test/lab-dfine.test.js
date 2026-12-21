@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { decode, INPUT_SIZE, kindNames, toInput } from '../public/js/lab/dfine.js';
+import { decode, decodeBest, INPUT_SIZE, kindNames, toInput } from '../public/js/lab/dfine.js';
 import { onlyExpected } from '../public/js/lab/objects.js';
 
 const logit = (p) => Math.log(p / (1 - p));
@@ -43,4 +43,23 @@ test('the indoor filter hides unlikely kinds from either detector and keeps offi
   const kinds = ['person', 'picture/frame', 'fan', 'flower', 'monitor/tv', 'chair', 'train', 'cat', 'donut', 'toothbrush', 'wild bird'];
   const kept = onlyExpected(kinds.map((label) => ({ label, score: 0.5, x: 0, y: 0, w: 0.1, h: 0.1 })));
   assert.deepEqual(kept.map((d) => d.label), ['person', 'picture/frame', 'fan', 'flower', 'monitor/tv', 'chair']);
+});
+
+test('decodeBest (the TensorRT service’s compact answer) finds exactly what decode finds', () => {
+  const names = ['none', 'person', 'fan', 'chair'];
+  const guesses = 50;
+  let seed = 7;
+  const rand = () => { seed = (seed * 1103515245 + 12345) % 2 ** 31; return seed / 2 ** 31; };
+  const logits = Float32Array.from({ length: guesses * names.length }, () => (rand() - 0.7) * 8);
+  const boxes = Float32Array.from({ length: guesses * 4 }, () => rand());
+  const best = new Float32Array(guesses);
+  const kinds = new Float32Array(guesses);
+  for (let q = 0; q < guesses; q += 1) {
+    const row = logits.subarray(q * names.length, (q + 1) * names.length);
+    best[q] = Math.max(...row);
+    kinds[q] = row.indexOf(best[q]);
+  }
+  const want = decode(logits, boxes, guesses, names.length, names, 0.2);
+  assert.ok(want.length > 3);
+  assert.deepEqual(decodeBest(best, kinds, boxes, guesses, names, 0.2), want);
 });

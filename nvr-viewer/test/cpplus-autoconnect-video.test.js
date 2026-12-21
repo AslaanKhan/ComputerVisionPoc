@@ -137,7 +137,7 @@ test('through the app (plaintext sub-links): Auto Connect recorders play with th
   const env = await setup(t);
   await registered(env);
   const store = { get: (id) => (id === REMOTE.id ? REMOTE : null) };
-  const cpplusVideo = createCpplusVideo({ store, cpplus: env.sessions, subLinks: env.subLinks, subLinkTls: false, logger: quiet, startGapMs: 0, idleMs: 30 });
+  const cpplusVideo = createCpplusVideo({ store, cpplus: env.sessions, subLinks: env.subLinks, subLinkTls: false, logger: quiet, startGapMs: 0, idleMs: 30, maxStreams: 2 });
   assert.equal(await cpplusVideo.start(), true);
   t.after(() => cpplusVideo.stop());
   assert.ok(cpplusVideo.servesRecorder(REMOTE));

@@ -17,6 +17,7 @@ services:
       NVR_APP_ALLOWED_HOSTS: ${DOMAIN:-}
       NVR_APP_CPPLUS_VIDEO: "1"
       NVR_APP_CPPLUS_SUBLINK_TLS: "1"
+      NVR_APP_CPPLUS_MAX_STREAMS: "16"   # no practical limit (user's choice, 2026-12-21)
       NVR_APP_CLIPS_MAX_GB: "10"
       NVR_APP_RPC_CONSOLE: "0"
     ports:

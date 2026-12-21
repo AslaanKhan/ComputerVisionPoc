@@ -51,6 +51,7 @@ class Request:
     batch: int
     input: str
     payload: memoryview
+    compact: bool = False  # dfine: best logit and kind per guess instead of all 366 logits (60x fewer bytes)
 
 
 def _align(n: int) -> int:
@@ -64,7 +65,7 @@ def pack(header: dict, chunks: list[bytes | memoryview | np.ndarray] = ()) -> by
     for n in sizes:
         offsets.append(_align(at))
         at = offsets[-1] + n  # no padding after the last one: a request's payload length must be exact
-    if 'outputs' in header:
+    if isinstance(header.get('outputs'), list):  # a result: say where each tensor is
         header = {**header, 'outputs': [{**o, 'offset': off, 'bytes': n}
                                         for o, off, n in zip(header['outputs'], offsets, sizes)]}
     text = json.dumps(header, separators=(',', ':')).encode()
@@ -129,7 +130,18 @@ def parse_request(data: bytes | bytearray | memoryview, allowed_sizes: dict[str,
     if payload.nbytes != want:
         raise ProtocolError(f'payload is {payload.nbytes} bytes; {op} {encoding} {batch}x{size} needs {want}',
                             request_id=request_id)
-    return Request(request_id, op, size, batch, encoding, payload)
+    shape = header.get('outputs', 'full')
+    if shape not in ('full', 'compact') or (shape == 'compact' and op != 'dfine'):
+        raise ProtocolError('outputs must be "full" (or "compact" for dfine)', request_id=request_id)
+    return Request(request_id, op, size, batch, encoding, payload, shape == 'compact')
+
+
+COMPACT_DFINE = ('best_logit', 'best_kind', 'pred_boxes')
+
+
+def compact_dfine(logits: np.ndarray, boxes: np.ndarray) -> list[np.ndarray]:
+    """What dfine.js decode() reads from the logits: each guess's highest logit and its kind (as float32)."""
+    return [logits.max(-1), logits.argmax(-1).astype(np.float32), boxes]
 
 
 def result_frame(request_id: int, op: str, names: tuple[str, ...], arrays: list[np.ndarray], timing: dict) -> bytes:

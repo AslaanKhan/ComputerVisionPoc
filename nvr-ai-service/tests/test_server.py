@@ -115,6 +115,18 @@ def test_each_op_answers_with_the_model_outputs(fake_service, client_for, op, si
     assert {'queue', 'infer', 'service'} <= set(header['ms'])
 
 
+def test_compact_dfine_outputs_hold_what_decode_reads(fake_service, client_for):
+    c = client_for(fake_service)
+    c.ws.send(pack({'id': 4, 'op': 'dfine', 'size': 320, 'batch': 2, 'input': 'rgba8', 'outputs': 'compact'},
+                   [rgba(320, 2)]))
+    header, out = read_outputs(c.ws.recv(timeout=5))
+    assert [o['name'] for o in header['outputs']] == ['best_logit', 'best_kind', 'pred_boxes']
+    assert out['best_logit'].shape == (2, 300) and out['best_kind'].shape == (2, 300)
+    assert out['pred_boxes'].shape == (2, 300, 4)
+    c.ws.send(pack({'id': 5, 'op': 'sface', 'size': 112, 'input': 'rgba8', 'outputs': 'compact'}, [rgba(112)]))
+    assert json.loads(c.ws.recv(timeout=5))['code'] == 'bad_request'
+
+
 def test_malformed_binary_gets_an_error_and_the_connection_stays_usable(fake_service, client_for):
     c = client_for(fake_service)
     for bad in (b'junk', MAGIC + b'\xff\xff\xff\xff', pack({'id': 5, 'op': 'dfine', 'size': 320, 'input': 'rgba8'}, [b'x'])):

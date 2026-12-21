@@ -167,3 +167,8 @@ Then outside the server: point the recorders elsewhere (or off), and remove the 
 3. **test8 still runs the old platform** (read-only for us). Both recorders currently dial test8/the dev PC; the user re-points them after the DNS name is set.
 4. The data in V1 is test8's as of 2026-12-21 10:35 UTC. Changes made on test8 after that are not here.
 
+
+### 2026-12-21 11:48 UTC: CP Plus stream limit removed (the user's choice)
+- Added `NVR_APP_CPPLUS_MAX_STREAMS: "16"` (the code's ceiling, so no practical limit) to /opt/nvr-platform/compose.yaml. The previous file is kept as `compose.yaml.bak-<UTC>`. Then ran `docker compose up -d nvr-viewer`.
+- NVR001 re-registered 10 s after the restart.
+- To undo: remove the line, or set it to 2, then run `docker compose up -d nvr-viewer`.

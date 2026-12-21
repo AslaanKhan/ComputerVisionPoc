@@ -30,7 +30,11 @@ bytes 8..    header, UTF-8 JSON (H bytes, at most 4096)
 
 ### Request
 
-Header: `{"id": 17, "op": "dfine", "size": 640, "batch": 2, "input": "rgba8"}`
+Header: `{"id": 17, "op": "dfine", "size": 640, "batch": 2, "input": "rgba8", "outputs": "compact"}`
+
+`outputs` (D-FINE only, optional): `"full"` (default) returns the model's `logits` and `pred_boxes`;
+`"compact"` returns `best_logit` [b,300], `best_kind` [b,300] (whole numbers as float32) and `pred_boxes` —
+exactly what `dfine.js decode()` reads (`decodeBest()` takes them), 60× fewer bytes. The lab uses compact.
 
 | op      | size     | batch | model input (what the browser builds today)                      |
 |---------|----------|-------|------------------------------------------------------------------|

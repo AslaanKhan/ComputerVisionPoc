@@ -90,3 +90,12 @@ def test_header_must_not_be_huge():
     big = json.dumps({'id': 1, 'pad': 'x' * 5000}).encode()
     with pytest.raises(ProtocolError, match='bad header length'):
         unpack(MAGIC + struct.pack('<I', len(big)) + big)
+
+
+def test_compact_dfine_matches_full_decoding():
+    from nvr_ai.protocol import compact_dfine
+    logits = np.random.default_rng(0).normal(size=(2, 300, 366)).astype(np.float32)
+    boxes = np.random.default_rng(1).random((2, 300, 4), dtype=np.float32)
+    best, kind, b = compact_dfine(logits, boxes)
+    assert np.array_equal(best, logits.max(-1)) and np.array_equal(kind, logits.argmax(-1))
+    assert b is boxes

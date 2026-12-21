@@ -35,6 +35,8 @@ def ort(provider: str = 'trt'):
     if _ort is None:
         if provider in ('trt', 'cuda'):
             _add_nvidia_dll_dirs()
+            # True fp32: TF32 (TensorRT's and cuDNN's default on this card) moves D-FINE's weaker guesses.
+            os.environ['NVIDIA_TF32_OVERRIDE'] = '0'
         import onnxruntime
         onnxruntime.set_default_logger_severity(3)  # errors only; its notes about where nodes run are not problems
         if provider in ('trt', 'cuda') and hasattr(onnxruntime, 'preload_dlls'):
@@ -43,9 +45,19 @@ def ort(provider: str = 'trt'):
     return _ort
 
 
-def providers(kind: str, engine_dir: Path | None, timing_dir: Path | None, profile: str | None, input_name: str):
-    """Execution providers for one shape. fp32 only: fp16 makes D-FINE's boxes useless (IoU about 0)."""
-    cuda = ('CUDAExecutionProvider', {'arena_extend_strategy': 'kSameAsRequested'})
+# Measured 2026-12-21 against ONNX Runtime on the processor (tests/test_parity.py): TensorRT's GridSample
+# moves D-FINE's boxes (matched IoU 0.45-0.87, with or without TF32), so those 9 nodes run on CUDA instead;
+# with that and TF32 off, TensorRT matches the processor to 4 decimals and is still faster (one 320 picture
+# 5.0 ms against 5.4 ms all in TensorRT). ORT's own default exclusions are kept.
+EXCLUDE_OPS = {'dfine': 'NonMaxSuppression,NonZero,RoiAlign,GridSample'}
+# Change this when the engine recipe changes: engines built another way are then never loaded.
+RECIPE = 'fp32-notf32-v2'
+
+
+def providers(kind: str, engine_dir: Path | None, timing_dir: Path | None, model: str):
+    """Execution providers for one shape (one session sees one input shape, so TensorRT builds for exactly it).
+    fp32 only: fp16 makes D-FINE's boxes useless."""
+    cuda = ('CUDAExecutionProvider', {'arena_extend_strategy': 'kSameAsRequested', 'use_tf32': 0})
     if kind == 'cpu':
         return ['CPUExecutionProvider']
     if kind == 'cuda':
@@ -57,9 +69,8 @@ def providers(kind: str, engine_dir: Path | None, timing_dir: Path | None, profi
         'trt_timing_cache_enable': True,
         'trt_timing_cache_path': str(timing_dir),
     }
-    if profile:
-        shape = f'{input_name}:{profile}'
-        trt.update(trt_profile_min_shapes=shape, trt_profile_opt_shapes=shape, trt_profile_max_shapes=shape)
+    if model in EXCLUDE_OPS:
+        trt['trt_op_types_to_exclude'] = EXCLUDE_OPS[model]
     return [('TensorrtExecutionProvider', trt), cuda, 'CPUExecutionProvider']
 
 

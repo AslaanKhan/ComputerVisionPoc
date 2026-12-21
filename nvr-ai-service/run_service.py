@@ -17,7 +17,9 @@ def main() -> None:
         print(f'nvr-ai-service: {err}', file=sys.stderr)
         sys.exit(2)
     setup_logging(cfg.log_dir, console='--quiet' not in sys.argv)
-    code = asyncio.run(run(cfg))
+    # NVR_AI_LOOP=selector tries asyncio's selector loop instead of Windows' default (proactor).
+    factory = asyncio.SelectorEventLoop if os.environ.get('NVR_AI_LOOP') == 'selector' else None
+    code = asyncio.run(run(cfg), loop_factory=factory)
     logging.shutdown()
     # Leave without waiting for an engine build still running in native code (nothing is half-written:
     # ONNX Runtime writes an engine file only once its build has finished).

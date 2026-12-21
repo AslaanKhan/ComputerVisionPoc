@@ -17,7 +17,8 @@ def to_model_input(op: str, encoding: str, payload: memoryview, batch: int, size
     """A C-contiguous float32 array (batch, 3, size, size) for the model `op`. Payload length is already checked."""
     dtype, per_pixel = INPUTS[encoding]
     if encoding == 'f32':
-        return np.frombuffer(payload, dtype=dtype).reshape(batch, 3, size, size)
+        # A copy: a view into the message is read-only and only 8-byte aligned, which made runs ~7 ms slower.
+        return np.frombuffer(payload, dtype=dtype).reshape(batch, 3, size, size).copy()
     spec = MODELS[op]
     pixels = np.frombuffer(payload, dtype=np.uint8).reshape(batch, size, size, per_pixel)
     out = np.empty((batch, 3, size, size), dtype=np.float32)

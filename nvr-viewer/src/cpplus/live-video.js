@@ -23,10 +23,11 @@ const SNAPSHOT_WAIT_MS = 12_000;
  * At most this many videos at once from one recorder, by default (NVR_APP_CPPLUS_MAX_STREAMS).
  * Load test on a real CP Plus recorder, 2026-12-21: 1 and 2 plaintext main streams (1080p HEVC
  * at about 1 Mbit/s, 15 fps) ran 3 minutes each with no gap over 1 s, no lost frame and the
- * recorder healthy. 3 and 4 streams were not tested (the recorder rebooted earlier that day
- * with 4 TLS streams running next to unrelated experiments), so the default stays at 2.
+ * recorder healthy. 3 and 4 streams were not tested. On 2026-12-21 the user chose to drop the
+ * limit, as with Hikvision, so the default is the ceiling (16): one stream per camera and
+ * quality, shared by every viewer. Set NVR_APP_CPPLUS_MAX_STREAMS to bring a limit back.
  */
-export const DEFAULT_MAX_STREAMS = 2;
+export const DEFAULT_MAX_STREAMS = 16;
 /** Streams of one recorder start one after another, this long after the previous first picture. */
 export const START_GAP_MS = 1_000;
 /** How long a refused live stream's reason is kept for the tile to ask about. */

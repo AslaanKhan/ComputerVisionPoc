@@ -61,13 +61,36 @@ export function decode(logits, boxes, guesses, kinds, names, minScore) {
     }
     const label = names[kind];
     if (best < minLogit || !label || label === NO_KIND) continue;
-    const [cx, cy, w, h] = [boxes[q * 4], boxes[q * 4 + 1], boxes[q * 4 + 2], boxes[q * 4 + 3]];
-    const x = clamp01(cx - w / 2);
-    const y = clamp01(cy - h / 2);
-    found.push({
-      label, score: 1 / (1 + Math.exp(-best)),
-      x, y, w: clamp01(cx + w / 2) - x, h: clamp01(cy + h / 2) - y,
-    });
+    found.push(detection(label, best, boxes, q));
+  }
+  return found;
+}
+
+/** One guess as a detection: its kind, score and box (centre and size → corner and size, in 0..1). */
+function detection(label, logit, boxes, q) {
+  const [cx, cy, w, h] = [boxes[q * 4], boxes[q * 4 + 1], boxes[q * 4 + 2], boxes[q * 4 + 3]];
+  const x = clamp01(cx - w / 2);
+  const y = clamp01(cy - h / 2);
+  return {
+    label, score: 1 / (1 + Math.exp(-logit)),
+    x, y, w: clamp01(cx + w / 2) - x, h: clamp01(cy + h / 2) - y,
+  };
+}
+
+/**
+ * The same as decode() from the TensorRT service's compact answer, which already holds each guess's
+ * best logit and its kind (the service's "outputs: compact": 60 times fewer bytes than all logits).
+ * @param {Float32Array} bestLogits guesses
+ * @param {Float32Array} bestKinds guesses (whole numbers, as float32)
+ * @param {Float32Array} boxes guesses × 4
+ */
+export function decodeBest(bestLogits, bestKinds, boxes, guesses, names, minScore) {
+  const found = [];
+  const minLogit = Math.log(minScore / (1 - minScore));
+  for (let q = 0; q < guesses; q += 1) {
+    const label = names[bestKinds[q]];
+    if (bestLogits[q] < minLogit || !label || label === NO_KIND) continue;
+    found.push(detection(label, bestLogits[q], boxes, q));
   }
   return found;
 }

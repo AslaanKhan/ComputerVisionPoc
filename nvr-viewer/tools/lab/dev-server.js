@@ -6,12 +6,14 @@
 //                      the every-frame test (frames-store.js, frames-routes.js),
 //                      and recorded video (video-routes.js);
 // - /lab-watch/…      recording cameras and running the lab on them unattended (watch-station.js);
+// - /lab-ai/session   where the TensorRT service (../nvr-ai-service) listens and its token (ai-session.js);
 // - everything else   passed to a running NVR Viewer (LAB_UPSTREAM), e.g. test8 through an SSH tunnel.
 // Usage: node tools/lab/dev-server.js   (LAB_PORT=8795 LAB_UPSTREAM=http://127.0.0.1:8794
 //        LAB_DATA_DIR=../nvr-lab-testset LAB_FINDINGS_DIR=../nvr-lab-findings LAB_FINDINGS_DAYS=0 (0: findings kept with no time limit)
 //        LAB_APP_BASE=<LAB_UPSTREAM>/nvr LAB_VIDEO_HOURS=48 LAB_VIDEO_GB=60 by default; LAB_BROWSER=<exe>
 //        and LAB_WATCH_WINDOW=1 to pick or show the watcher browser; LAB_WATCH=0 runs without the watch station,
-//        LAB_VIDEO_DIR serves recorded video from another folder, e.g. for a test server). Listens on 127.0.0.1 only.
+//        LAB_VIDEO_DIR serves recorded video from another folder, e.g. for a test server; LAB_AI=0 keeps the lab
+//        off the TensorRT service, LAB_AI_SESSION=<its run/session.json> if it lives elsewhere). Listens on 127.0.0.1 only.
 import http from 'node:http';
 import net from 'node:net';
 import { existsSync, readFileSync } from 'node:fs';
@@ -24,6 +26,7 @@ import { createFramesHandler, isFrameRoute } from './frames-routes.js';
 import { createVideoHandler, isVideoRoute } from './video-routes.js';
 import { createWatchHandler, WATCH_PREFIX } from './watch-routes.js';
 import { createWatchStation } from './watch-station.js';
+import { AI_SESSION_PATH, createAiSessionHandler } from './ai-session.js';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(HERE, '..', '..');
@@ -41,6 +44,10 @@ const VIDEO_DIR = process.env.LAB_VIDEO_DIR ? path.resolve(ROOT, process.env.LAB
 const serveVideo = createVideoHandler({
   recordings: findings?.recordings ?? null, videoDir: VIDEO_DIR ?? station?.videoDir ?? path.join(findings?.dir ?? HERE, 'video'),
 });
+
+const AI_SESSION_FILE = process.env.LAB_AI === '0' ? null
+  : path.resolve(ROOT, process.env.LAB_AI_SESSION || '../nvr-ai-service/run/session.json');
+const serveAiSession = createAiSessionHandler({ file: AI_SESSION_FILE, port: PORT });
 
 const TYPES = Object.freeze({
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.mjs': 'text/javascript; charset=utf-8',
@@ -173,6 +180,7 @@ http.createServer((req, res) => {
     if (isFrameRoute(rest)) return serveFrames(req, res, rest);
     return isVideoRoute(rest) ? serveVideo(req, res, rest, url) : serveFindings(req, res, rest, url);
   }
+  if (pathname === AI_SESSION_PATH) return serveAiSession(req, res);
   if (pathname.startsWith(WATCH_PREFIX)) return serveWatch(req, res, pathname.slice(WATCH_PREFIX.length), url);
   if (pathname.startsWith('/lab-data/')) return serveData(req, res, decodeURIComponent(pathname.slice('/lab-data/'.length)));
   if (req.method === 'GET' && pathname.startsWith('/nvr/lab-tools/')) {

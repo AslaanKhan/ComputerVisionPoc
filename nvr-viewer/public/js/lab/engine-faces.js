@@ -1,6 +1,8 @@
 // Faces, inside the detection worker: YuNet finds faces in the frame, and SFace turns each one into
 // 128 numbers for comparing (faces.js holds the arithmetic). Loaded only when face finding is turned on.
 // Graphics card where it can; otherwise the processor (slower, but these models are small).
+// When the lab dev server offers the TensorRT service (`native`, tools/lab/ai-native.js), both models
+// run there first, on the same pixels, decoded the same way; whenever it cannot, ONNX Runtime Web here.
 import {
   ALIGN_TEMPLATE, decodeYunet, faceToFrame, looksLikeFace, normalise, SFACE_SIZE, sharpness, similarityTransform, suppress,
   toSfaceInput, toYunetInput, YUNET_SIZE,
@@ -41,14 +43,26 @@ async function hasGraphicsCard() {
   }
 }
 
+/** The model's outputs by name from the TensorRT service, or null when it cannot run them now. */
+async function runNative(native, op, size, pixels, names) {
+  if (!native?.has(op, size, 1)) return null;
+  try {
+    const { out } = await native.run(op, size, 1, [pixels]);
+    return Object.fromEntries(names.map((name) => [name, out[name].data]));
+  } catch {
+    return null; // warming up, busy, stopped or gone: the next look asks again
+  }
+}
+
 /**
  * @typedef {{ bitmap: ImageBitmap, crop: { x: number, y: number, w: number, h: number } }} CloseUp
  *   a part of the frame (crop, 0..1) cut at full size
  * @returns {Promise<{ engine: string,
  *   find: (closeUps: CloseUp[], options: { minFaceSide: number, frameWidth: number, frameHeight: number }) => Promise<object[]>,
  *   close: () => void }>}
+ * @param {{ native?: object | null }} [options] the TensorRT service client, when there is one
  */
-export async function loadFaces() {
+export async function loadFaces({ native = null } = {}) {
   const ort = await import(new URL('ort/ort.webgpu.min.mjs', VENDOR).href);
   ort.env.wasm.wasmPaths = new URL('ort/', VENDOR).href;
   ort.env.wasm.numThreads = 1;
@@ -67,8 +81,14 @@ export async function loadFaces() {
   const sfaceInput = new Float32Array(3 * SFACE_SIZE * SFACE_SIZE);
 
   /** YuNet on the sheet as drawn; its faces in sheet pixels. */
+  let lastNative = false; // whether the last run went to the TensorRT service (for the engine's name)
+
   async function runFinder() {
-    toYunetInput(sheetCtx.getImageData(0, 0, YUNET_SIZE, YUNET_SIZE).data, YUNET_SIZE, yunetInput);
+    const pixels = sheetCtx.getImageData(0, 0, YUNET_SIZE, YUNET_SIZE).data;
+    const fast = await runNative(native, 'yunet', YUNET_SIZE, pixels, YUNET_OUTPUTS);
+    lastNative = Boolean(fast);
+    if (fast) return decodeYunet(fast);
+    toYunetInput(pixels, YUNET_SIZE, yunetInput);
     const out = await finder.run({ [finder.inputNames[0]]: new ort.Tensor('float32', yunetInput, [1, 3, YUNET_SIZE, YUNET_SIZE]) });
     return decodeYunet(Object.fromEntries(YUNET_OUTPUTS.map((name) => [name, out[name].data])));
   }
@@ -120,9 +140,14 @@ export async function loadFaces() {
     faceCtx.drawImage(frame, 0, 0);
     faceCtx.setTransform(1, 0, 0, 1, 0, 0);
     const pixels = faceCtx.getImageData(0, 0, SFACE_SIZE, SFACE_SIZE).data;
-    toSfaceInput(pixels, sfaceInput);
-    const out = await reader.run({ [reader.inputNames[0]]: new ort.Tensor('float32', sfaceInput, [1, 3, SFACE_SIZE, SFACE_SIZE]) });
-    const embedding = normalise(out[reader.outputNames[0]].data);
+    const fast = await runNative(native, 'sface', SFACE_SIZE, pixels, ['fc1']);
+    let numbers = fast?.fc1;
+    if (!numbers) {
+      toSfaceInput(pixels, sfaceInput);
+      const out = await reader.run({ [reader.inputNames[0]]: new ort.Tensor('float32', sfaceInput, [1, 3, SFACE_SIZE, SFACE_SIZE]) });
+      numbers = out[reader.outputNames[0]].data;
+    }
+    const embedding = normalise(numbers);
     return { embedding, sharpness: sharpness(pixels, SFACE_SIZE, SFACE_SIZE), thumb: face.transferToImageBitmap() };
   }
 
@@ -144,7 +169,7 @@ export async function loadFaces() {
   }
 
   return {
-    engine: gpu ? 'graphics card' : 'processor',
+    get engine() { return lastNative ? 'graphics card (TensorRT service)' : gpu ? 'graphics card' : 'processor'; },
     /**
      * Faces in the close-ups. Faces smaller than `minFaceSide` pixels (of the frame), or turned away,
      * are reported but not read.

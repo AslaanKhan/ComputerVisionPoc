@@ -1,7 +1,7 @@
 """One ONNX Runtime session (one TensorRT engine) per model input shape, built or loaded in the background.
 
-Engines are cached on disk (cache/engines/<model>_<size>x<batch>/) with a shared TensorRT timing cache
-(cache/timing/), so only the first start on a PC pays the build (about 30 s to 3 min per engine).
+Engines are cached on disk (cache/engines/<recipe>/<model>_<size>x<batch>/) with a shared TensorRT timing
+cache (cache/timing/). TensorRT builds each engine on the session's first run (the warm-up run here), so only the first start on a PC pays the build (about 30 s to 3 min per engine).
 Until a shape's engine is ready, requests for it are refused at once with "warming_up".
 """
 from __future__ import annotations
@@ -61,17 +61,15 @@ def planned_keys(cfg: Config) -> list[ShapeKey]:
 
 def ort_session_factory(cfg: Config) -> SessionFactory:
     """Real sessions: TensorRT (fp32) with CUDA and CPU behind it for anything TensorRT does not take."""
-    timing_dir = cfg.cache_dir / 'timing'
+    timing_dir = cfg.cache_dir / 'timing' / runtime.RECIPE
 
     def make(spec: ModelSpec, key: ShapeKey, engine_dir: Path):
         ort = runtime.ort(cfg.provider)
-        _model, size, batch = key
-        profile = f'{batch}x3x{size}x{size}' if spec.name == 'dfine' else None
         engine_dir.mkdir(parents=True, exist_ok=True)
         timing_dir.mkdir(parents=True, exist_ok=True)
         options = ort.SessionOptions()
         options.log_severity_level = 3
-        provs = runtime.providers(cfg.provider, engine_dir, timing_dir, profile, spec.input_name)
+        provs = runtime.providers(cfg.provider, engine_dir, timing_dir, spec.name)
         return ort.InferenceSession(str(cfg.models_dir / spec.file), options, providers=provs)
 
     return make
@@ -164,7 +162,7 @@ class Engines:
             self._build(key)
 
     def engine_dir(self, key: ShapeKey) -> Path:
-        return self.cfg.cache_dir / 'engines' / key_name(key)
+        return self.cfg.cache_dir / 'engines' / runtime.RECIPE / key_name(key)
 
     def _build(self, key: ShapeKey) -> None:
         slot = self.slots[key]

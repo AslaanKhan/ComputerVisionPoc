@@ -25,7 +25,7 @@ export function readTimeoutMs(raw) {
 }
 
 /** CP Plus: at most this many videos at once from one recorder (see live-video.js). */
-export const DEFAULT_CPPLUS_MAX_STREAMS = 2;
+export const DEFAULT_CPPLUS_MAX_STREAMS = 16;
 const MAX_CPPLUS_MAX_STREAMS = 16;
 
 /**

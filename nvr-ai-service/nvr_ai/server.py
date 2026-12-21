@@ -16,7 +16,7 @@ from .config import Config
 from .engines import Engines
 from .models import MODELS, key_name
 from .preprocess import to_model_input
-from .protocol import INPUTS, MAX_HEADER, VERSION, ProtocolError, error_message, parse_request, result_frame
+from .protocol import COMPACT_DFINE, INPUTS, compact_dfine, MAX_HEADER, VERSION, ProtocolError, error_message, parse_request, result_frame
 from .scheduler import Refused, Scheduler
 
 log = logging.getLogger('nvr_ai.server')
@@ -209,7 +209,10 @@ class Service:
                 x = to_model_input(req.op, req.input, req.payload, req.batch, req.size)
             outputs, timing = await self.scheduler.submit(req.op, req.size, req.batch, x)
             timing['service'] = round((time.perf_counter() - received) * 1000, 3)
-            frame = result_frame(req.id, req.op, MODELS[req.op].outputs, outputs, timing)
+            names = MODELS[req.op].outputs
+            if req.compact:
+                names, outputs = COMPACT_DFINE, compact_dfine(*outputs)
+            frame = result_frame(req.id, req.op, names, outputs, timing)
             await self._send(ws, frame)
         except ProtocolError as err:
             state['bad'] += 1

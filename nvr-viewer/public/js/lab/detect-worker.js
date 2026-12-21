@@ -12,7 +12,9 @@
 //               { type: 'faces', id, minFaceSide, frameWidth, frameHeight, jobs: [{ bitmap, crop: Rect }] }
 //                 (engine-faces.js, loaded on first use)
 // Messages out: { type: 'ready', engine, model, note } | { type: 'failed', message }
-//               { type: 'result', id, detections, ms, lightMs } | { type: 'error', id, message }
+//               { type: 'result', id, detections, ms, lightMs, backend? } | { type: 'error', id, message }
+// On the lab dev server, D-FINE and the face models run on this PC's TensorRT service when it is up
+// (tools/lab/ai-native.js, served only there); WebGPU here whenever it is not. `backend` says which.
 import { dropLookalikes, mapCropDetections, mergeDetections } from './objects.js';
 import { loadDfine, MAX_BATCH } from './engine-dfine.js';
 import { loadMediaPipe } from './engine-mediapipe.js';
@@ -29,11 +31,27 @@ let colorSheet = null;
 
 let detector = null;
 let faces = null; // a promise, so two quick requests load the face models once
+let native = null; // the TensorRT service client, or null where there is none (the deployed app)
+const NATIVE_CLIENT = new URL('../../lab-tools/ai-native.js', import.meta.url).href;
+const NATIVE_WAIT_MS = 1500; // how long loading waits for the service before WebGPU alone is reported
+
+/** The TensorRT service client when this server offers it (it keeps reconnecting by itself), else null. */
+async function startNative() {
+  try {
+    const { createNativeClient } = await import(NATIVE_CLIENT);
+    const client = createNativeClient();
+    await Promise.race([client.connect(), new Promise((r) => { setTimeout(r, NATIVE_WAIT_MS); })]);
+    return client;
+  } catch {
+    return null; // not the lab dev server
+  }
+}
 
 /** D-FINE first; if it cannot run here, the fallback, with a note saying why. */
 async function load() {
+  native ??= await startNative();
   try {
-    detector = await loadDfine();
+    detector = await loadDfine({ native });
     return { note: '' };
   } catch (err) {
     detector = await loadMediaPipe();
@@ -68,24 +86,26 @@ async function boxesOf(jobs, evenLight, size) {
   }
   const boxes = [];
   let lightMs = 0;
+  let backend;
   for (let i = 0; i < jobs.length; i += MAX_BATCH) {
     const look = await detector.lookMany(jobs.slice(i, i + MAX_BATCH).map((j) => j.bitmap), evenLight, size);
     boxes.push(...look.boxes);
     lightMs += look.lightMs;
+    backend = backend && backend !== look.backend ? 'mixed' : look.backend;
   }
-  return { boxes, lightMs };
+  return { boxes, lightMs, backend };
 }
 
 async function detect({ id, jobs, evenLight, keepCutPeople = false, size }) {
   const start = performance.now();
   try {
     const found = [];
-    const { boxes: all, lightMs } = await boxesOf(jobs, evenLight, size);
+    const { boxes: all, lightMs, backend } = await boxesOf(jobs, evenLight, size);
     jobs.forEach(({ bitmap, crop }, i) => {
       const boxes = withColors(all[i], bitmap);
       found.push(...(crop ? mapCropDetections(boxes, crop, { keepCutPeople }) : boxes));
     });
-    self.postMessage({ type: 'result', id, detections: dropLookalikes(mergeDetections(found)), ms: performance.now() - start, lightMs });
+    self.postMessage({ type: 'result', id, detections: dropLookalikes(mergeDetections(found)), ms: performance.now() - start, lightMs, backend });
   } catch (err) {
     self.postMessage({ type: 'error', id, message: err?.message || String(err) });
   } finally {
@@ -110,7 +130,7 @@ async function scan({ id, bitmap, evenLight, grid }) {
 async function findFaces({ id, jobs, minFaceSide, frameWidth, frameHeight }) {
   const start = performance.now();
   try {
-    faces ??= loadFaces();
+    faces ??= loadFaces({ native });
     const engine = await faces;
     const found = await engine.find(jobs, { minFaceSide, frameWidth, frameHeight });
     const thumbs = found.map((f) => f.thumb).filter(Boolean);
