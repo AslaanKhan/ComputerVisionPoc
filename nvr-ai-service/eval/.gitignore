@@ -1,0 +1,12 @@
+.venv/
+weights/
+exports/
+runs/
+__pycache__/
+*.onnx
+*.pt
+*.pth
+ortextra/
+cache/
+results-fetch2.log
+.ultralytics/
