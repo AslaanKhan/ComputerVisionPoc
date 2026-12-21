@@ -74,7 +74,7 @@ Settings (environment variables, all optional):
 | `NVR_AI_ORIGINS` | `http://127.0.0.1:8795,http://localhost:8795` | pages allowed to connect (only `http://127.0.0.1:`, `localhost:`, `[::1]:` origins are accepted) |
 | `NVR_AI_DETECTORS` | `rfdetr,dfine` | detectors to load; the first is the default and is built first |
 | `NVR_AI_RFDETR_SIZES` / `NVR_AI_RFDETR_BATCHES` | `640,960` / `1,2,4,8` | RF-DETR shapes (960 always batch 1 only: bigger 960 batches do not fit a 6 GB card) |
-| `NVR_AI_RFDETR_PRECISION` | `auto` | `auto`: fp16 only for a shape whose fp16 engine passed the parity gate (below), else fp32. `fp32` / `fp16` force it |
+| `NVR_AI_RFDETR_PRECISION` | `auto` | `auto`: RF-DETR in fp16 for every shape whose fp16 engine passed the gate (below; today all five), fp32 for the rest. **`fp32` puts every RF-DETR shape back on fp32** (the one setting to undo fp16). `fp16` forces fp16 unchecked (testing only) |
 | `NVR_AI_DFINE_SIZES` / `NVR_AI_DFINE_BATCHES` | `320,640` / `1` | D-FINE shapes to keep engines for (each costs ~43 MB disk, ~150 MB GPU memory) |
 | `NVR_AI_MAX_CONNECTIONS` / `NVR_AI_MAX_INFLIGHT` / `NVR_AI_MAX_QUEUE` | 4 / 8 / 32 | limits |
 | `NVR_AI_BUILD_ON_START` | 1 | 0: do not build or load engines (testing) |
@@ -112,28 +112,40 @@ Checked against ONNX Runtime on the processor (fp32) on fixed synthetic pictures
   Note: the earlier benchmark's TensorRT numbers (D-FINE 640 = 8.5 ms) were for the inaccurate all-TensorRT
   engine; the accurate one is about as fast (9.7 ms at 640, 6.5 ms at 320 inside the service).
 
-**RF-DETR Nano** (deformable attention, 2 GridSample nodes) is built exactly like D-FINE: GridSample on CUDA,
-TF32 off, one engine per shape, fp32.
+**RF-DETR Nano** (deformable attention, 2 GridSample nodes) is built like D-FINE: GridSample on CUDA, TF32 off,
+one engine per shape. It runs in **fp16 wherever that engine passed the fp16 gate** (all five shapes today), else fp32.
 
-- fp32 through the service against the processor (`tests/test_parity.py`, 640 at batch 1/2/3/4/8 and 960×1):
-  mean IoU 0.9988–1.0000 per picture, lowest single box 0.995, top-30 score difference ≤ 0.0004. All pass.
-- **fp16 is not used: it failed the gate.** Rule (same as the eval): mean IoU ≥ 0.99 of the processor's boxes
-  with score ≥ 0.3 on the 30 parity frames, and AP50 on the 440 eval frames no more than 0.5 point below the
-  processor's. Results (`eval/results/gate-fp16.json`):
+- **fp16 gate** (`nvr_ai/gate.py RULE`, measured by `eval/gate_fp16.py`; **approved by the user on 2026-12-21**,
+  replacing "mean IoU ≥ 0.99", which every fp16 build missed at about 0.987 with AP50 unchanged). Against
+  ONNX Runtime on the processor (fp32, same model file), all must hold:
+  - person AP50 on the 440 eval frames no more than 0.5 point lower;
+  - at the scores the lab acts on for people — 0.45 (shown, `inventory.js SHOW_SCORE`) and 0.5 (starts a tracked
+    person, `people.js minScore`) — recall (people found, IoU 0.5, pseudo ground truth) no more than 0.5 point
+    lower, and the share of false positives among kept boxes (1 − precision) no more than 0.5 point higher;
+  - mean IoU of the processor's confident boxes (score ≥ 0.3) on the 30 parity frames ≥ 0.98.
 
-  | engine | mean IoU | lowest IoU | boxes moved (IoU < 0.9) | AP50 CPU → fp16 | fp16 run (p50) | verdict |
-  |---|---|---|---|---|---|---|
-  | RF-DETR N 640×1 (2 builds) | 0.9872 / 0.9872 | 0.80 / 0.82 | 2 of 194 | 0.831 → 0.832 | 5.7 ms | fail (IoU) |
-  | RF-DETR N 640×8 | 0.9873 | 0.80 | 2 of 194 | 0.831 → 0.832 | 41.8 ms (5.2 a picture) | fail (IoU) |
-  | RF-DETR N 960×1 | 0.9869 | 0.90 | 1 of 167 | 0.860 → 0.860 | 18 ms | fail (IoU) |
+  The verdict (`gate.json`, next to the engine) is bound to the engine files' sha256 and re-judged against the
+  current rule when the service starts: a rebuilt engine or a verdict made under another rule means fp32 for
+  that shape until the gate runs again. Results (`eval/results/gate-fp16.json`):
 
-  AP50 is unchanged; a few boxes move. The eval's own fp16 engine had the same mean IoU (0.9887; its ✓ was for
-  AP50). Keeping layer norms, attention, the exp or the box head in fp32 (`eval/fp16_variants.py`) reached
-  0.9866–0.9897 — still under 0.99 — and the closer variants were as slow as fp32.
-- To try fp16 again (new TensorRT, new export): `.\stop.ps1`, then in `eval\`:
-  `..\.venv\Scripts\python.exe gate_fp16.py --shapes rfdetr_640x1,rfdetr_640x8` (builds the fp16 engines
-  into the service cache and writes `gate.json`), then `.\start.ps1`. With `NVR_AI_RFDETR_PRECISION=auto`
-  the service uses fp16 only for shapes whose verdict passed and whose engine files still match it.
+  | engine | mean IoU | AP50 CPU → fp16 | recall @0.45 | false pos. @0.45 | recall @0.5 | false pos. @0.5 | verdict |
+  |---|---|---|---|---|---|---|---|
+  | 640×1 | 0.9872 | 0.831 → 0.832 | 57.6 → 58.1 % | 4.6 → 4.4 % | 53.8 → 54.1 % | 3.0 → 3.1 % | pass |
+  | 640×2 | 0.9874 | 0.831 → 0.832 | 57.6 → 57.6 % | 4.6 → 4.9 % | 53.8 → 53.8 % | 3.0 → 3.4 % | pass |
+  | 640×4 | 0.9866 | 0.831 → 0.834 | 57.6 → 58.0 % | 4.6 → 4.2 % | 53.8 → 54.0 % | 3.0 → 3.2 % | pass |
+  | 640×8 | 0.9873 | 0.831 → 0.832 | 57.6 → 57.9 % | 4.6 → 4.3 % | 53.8 → 54.1 % | 3.0 → 3.0 % | pass |
+  | 960×1 | 0.9869 | 0.860 → 0.860 | 58.4 → 58.1 % | 3.1 → 3.3 % | 53.4 → 53.7 % | 2.2 → 2.2 % | pass |
+
+  Under the earlier rule (mean IoU ≥ 0.99) all failed; keeping layer norms, attention, the exp or the box head
+  in fp32 (`eval/fp16_variants.py`) reached at most 0.9897.
+- **Tests:** `tests/test_parity.py` checks each shape in the precision the service chose: fp32 strictly (matched
+  boxes IoU > 0.99, score difference < 0.01); fp16 must hold a passing verdict and keep the confident boxes'
+  mean IoU ≥ 0.98 on the synthetic pictures. `tests/test_parity_fp32.py` keeps checking the fp32 RF-DETR engines
+  strictly (640×1, 640×4, 960×1; all pass).
+- **Run the gate again** after a driver, TensorRT or model change (the service falls back to fp32 by itself until
+  then): `.\stop.ps1`, then in `eval\`: `..\.venv\Scripts\python.exe gate_fp16.py` (every RF-DETR shape; about 10 min
+  with the processor reference cached, which takes 3 min at 640 and 16 min at 960 the first time), then `.\start.ps1`.
+- **Back to fp32:** set `NVR_AI_RFDETR_PRECISION=fp32` and restart. The fp32 engines stay in the cache.
 
 ## Measured on this PC (2026-12-21)
 
@@ -175,41 +187,45 @@ Python's WebSocket server reads about 150–300 MB/s.
 | D-FINE 320 × 2 | 30 ms | 62 ms |
 | D-FINE 320 × 4 | 48 ms | 84 ms |
 
-**RF-DETR N and many cameras** (fp32, GridSample on CUDA; `bench/bench_cameras.py`, Python client,
-2 requests in flight; faces on = 1 YuNet + 2 SFace per 4 detector pictures on a second connection):
+**RF-DETR N and many cameras, fp16** (`bench/bench_cameras.py`, Python client, 2 requests in flight; faces on =
+1 YuNet + 2 SFace per 4 detector pictures on a second connection):
 
 | | batch 1 | batch 4 | batch 8 |
 |---|---|---|---|
-| RF-DETR 640, faces off: pictures/s (card busy) | 41.9 (89 %) | 40.3 (96 %) | 41.5 (96 %) |
-| RF-DETR 640, faces on | 41.1 | 40.7 | 40.7 |
-| model run per picture | 22.5 ms | 24.3 ms | 23.7 ms |
-| service time per request (p50) | 39 ms | 158 ms | 320 ms |
-| RF-DETR 960 (batch 1 only) | 13.3 pictures/s, 74 ms a picture | | |
-| D-FINE 640 (reference) | 67 pictures/s, 12 ms a picture | | |
+| RF-DETR 640 fp16, faces off: pictures/s (card busy) | 75 (54 %) | 89 (62 %) | 92 (73 %) |
+| RF-DETR 640 fp16, faces on | 72 | 74 | 90 |
+| model run per picture (in the service, under load) | 9.4 ms | 7.8 ms | 7.8 ms |
+| service time per request (p50) | 14 ms | 46 ms | 88 ms |
+| RF-DETR 960 fp16 (batch 1 only) | 41 pictures/s, 19 ms a picture | | |
+| for comparison, fp32: RF-DETR 640 / 960 | 42 / 13 pictures/s, 23 / 74 ms a picture | | |
+| D-FINE 640 fp32 (reference) | 67 pictures/s, 12 ms a picture | | |
 
-Batching does not raise RF-DETR's throughput on this card: at batch 1 the card is already full (the
-GridSample nodes on CUDA cost the same per picture at any batch). Batching saves request overhead and
-lets many cameras share one run when they ask at the same time.
+In fp16 the card is no longer the limit: about 80–90 pictures/s is the most one client gets through,
+because each 640 picture is 1.6 MB to move (Python's WebSocket server reads about 150–300 MB/s).
 
 **Cameras through the lab's own client** (`bench/bench_cameras_node.mjs`: N cameras, each asking on its own
-timer through `ai-native.js look()`, pipeline 2; card busy from `nvidia-smi`):
+timer through `ai-native.js look()`, pipeline 2; card busy from `nvidia-smi`, 0.5 s samples, noisy):
 
-| cameras × looks/s | answered/s | ask → answer p50 / p95 | card busy |
-|---|---|---|---|
-| 14 × 2 | 28 | 34 / 152 ms | 59 % |
-| 16 × 2 | 32 | 35 / 159 ms | 68 % |
-| 18 × 2 | 36 | 36 / 57 ms | 77 % |
-| 20 × 2 | 39.9 | 160 / 337 ms (batches of 2–4 form) | 94 % |
-| 24 × 2 (over capacity) | 40.7 | 586 / 601 ms (mostly batches of 8) | 98 % |
-| 7 × 4 | 28 | 34 / 39 ms | 58 % |
-| 8 × 4 | 32 | 35 / 44 ms | 67 % |
+| cameras × looks/s | fp16: answered/s | ask → answer p50 / p95 | card busy | fp32, same load |
+|---|---|---|---|---|
+| 24 × 2 | 48 | 21 / 42 ms | 36 % | over capacity (fp32 tops out at 41/s) |
+| 30 × 2 | 60 | 21 / 45 ms | 41 % | |
+| 36 × 2 | 71.8 | 35 / 78 ms | 51 % | |
+| 42 × 2 (over) | 81.7 | 322 / 525 ms (batches of 8) | — | |
+| 12 × 4 | 48 | 21 / 30 ms | 37 % | |
+| 15 × 4 | 60 | 24 / 61 ms | 47 % | |
+| 18 × 4 | 72 | 29 / 108 ms | — | |
+| 21 × 4 (over) | 82.2 | 243 / 321 ms | 61 % | |
+| fp32 for comparison: 16 × 2 / 8 × 4 | 32 / 32 | 35 / 159, 35 / 44 ms | 68 % / 67 % | |
 
-**Capacity at about 70 % card busy, RF-DETR N 640 fp32: 16 cameras at 2 looks/s, 8 cameras at 4 looks/s**
-(faces on costs about 2 %). RF-DETR 960: about 4 cameras at 2 looks/s, 2 at 4. D-FINE 640 would allow
-about twice as many, at AP50 0.69 instead of 0.83. If an fp16 RF-DETR engine ever passes the gate, about
-4× more (5.3–5.7 ms a picture).
+**Capacity, RF-DETR N 640 fp16: about 36 cameras at 2 looks/s, about 18 cameras at 4 looks/s** (answers in
+about 30 ms, p95 under 110 ms). That is before the card reaches 70 % (it ran at about 50 %): moving the pictures
+is the limit, not the GPU. (fp32: 16 and 8, at 70 % card busy.) A repeat of these loads later on 2026-12-22 could
+not be measured: the PC ran out of memory (other programs), and the service process died during that run.
 
-**RF-DETR engines:** first build (fp32, timing cache warm from D-FINE): 640×1 35 s, 640×2 20 s, 640×4 21 s,
+**RF-DETR engines:** fp16 builds 64–97 s each (640×2 64 s, 640×4 79 s, 640×1 97 s); with all 9 default engines
+in fp16 where they passed, the service starts warm in 11 s and uses about 1.8 GB of GPU memory (2.5 GB used on
+the card). First fp32 builds (timing cache warm from D-FINE): 640×1 35 s, 640×2 20 s, 640×4 21 s,
 640×8 28 s, 960×1 18 s. Warm start with all 9 default engines (RF-DETR 640×1/2/4/8 and 960×1, D-FINE 320×1
 and 640×1, YuNet, SFace): 14 s. GPU memory with the service running: about 3.8 GB (5.06 GB used on the card
 against 1.3 GB without it). 960 at batch 2 ran out of memory and 960×4 fell back to CUDA silently; the

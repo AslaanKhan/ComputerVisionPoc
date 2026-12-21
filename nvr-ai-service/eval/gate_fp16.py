@@ -2,10 +2,12 @@
 
 For each RF-DETR shape the service plans (size x batch), this builds the fp16 TensorRT engine in the service's
 own cache, with the service's own session options, and checks it against ONNX Runtime on the processor (fp32,
-the same model file) on the evaluation frames, exactly as the evaluation's parity check did:
+the same model file) on the evaluation frames, under nvr_ai/gate.py RULE (approved by the user on 2026-12-21):
+  - person AP50 against the pseudo ground truth on all 440 frames: at most 0.5 point below the processor's;
+  - at the lab's people scores (0.45 shown, 0.5 tracked): recall at most 0.5 point lower, false-positive share
+    (1 - precision) at most 0.5 point higher than the processor's;
   - mean IoU of every confident processor box (score >= 0.3) to its best TensorRT box, on the 30 parity frames
-    (results/parity-frames.json): at least 0.99;
-  - person AP50 against the pseudo ground truth on all 440 frames: at most 0.5 point below the processor's.
+    (results/parity-frames.json): at least 0.98.
 The verdict is written next to the engine (gate.json, bound to the engine files' sha256), and the service uses
 that fp16 engine only when it passed. A failed shape is built again (fresh tactics) up to --attempts times.
 
@@ -33,7 +35,7 @@ import numpy as np  # noqa: E402
 from PIL import Image  # noqa: E402
 
 from common import FRAMES, PREDS, RESULTS, TESTSET_EVAL, frame_index, load_json, save_json  # noqa: E402
-from metrics import average_precision  # noqa: E402
+from metrics import average_precision, operating_stats  # noqa: E402
 from parity import compare  # noqa: E402
 from nvr_ai import config, gate, runtime  # noqa: E402
 from nvr_ai.engines import Engines, ort_session_factory, sha256_of  # noqa: E402
@@ -110,6 +112,15 @@ def bench(session, size: int, batch: int, runs: int = 200) -> dict:
             'per_frame_ms': round(float(np.median(t)) / batch, 2)}
 
 
+def at_scores(ref: dict, preds: dict, truth: dict, names: list[str]) -> dict:
+    """Recall and false-positive share (1 - precision) of the processor and of fp16 at each lab score."""
+    def one(p, score):
+        st = operating_stats(p, truth, names, score)
+        return {'recall': st['recall'], 'fp_share': round(1 - st['precision'], 4), 'tp': st['counts']['tp'],
+                'fp': st['counts']['fp']}
+    return {str(s): {'ref': one(ref, s), 'fp16': one(preds, s)} for s in gate.OPERATING_SCORES}
+
+
 def check(cfg, engines, key, names, parity_names, truth, ref, attempts: int) -> dict:
     _m, size, batch = key
     edir = engines.engine_dir(key, 'fp16')
@@ -128,13 +139,16 @@ def check(cfg, engines, key, names, parity_names, truth, ref, attempts: int) -> 
         facts = {'shape': key_name(key), 'attempt': attempt, 'engine_cached': cached, 'build_s': build_s,
                  'mean_iou': par['mean_iou'], 'min_iou': par['min_iou'], 'boxes': par['boxes'],
                  'boxes_moved': par['boxes_moved'], 'max_score_change': par['max_score_change'],
-                 'ap50_ref': round(ap_ref, 4), 'ap50_fp16': round(ap16, 4), 'reference': 'ONNX Runtime CPU fp32',
+                 'ap50_ref': round(ap_ref, 4), 'ap50_fp16': round(ap16, 4),
+                 'operating': at_scores(ref, preds, truth, names), 'reference': 'ONNX Runtime CPU fp32',
                  'frames': len(names), 'parity_frames': len(parity_names), 'run_ms_median': round(run_ms, 2),
                  'model_sha256': SPEC.file_for(size)[1], 'bench': bench(session, size, batch)}
         verdict = gate.write_verdict(edir, facts)
-        print(f"  {key_name(key)}: {'PASSED' if verdict['passed'] else 'failed'}: mean IoU {par['mean_iou']} "
-              f"(min {par['min_iou']}, {par['boxes_moved']} of {par['boxes']} moved), AP50 {ap_ref:.4f} -> {ap16:.4f}, "
-              f"{facts['bench']['p50_ms']} ms a run", flush=True)
+        ops = ', '.join(f"@{s} recall {v['ref']['recall']}->{v['fp16']['recall']} fp {v['ref']['fp_share']}->"
+                        f"{v['fp16']['fp_share']}" for s, v in facts['operating'].items())
+        print(f"  {key_name(key)}: {'PASSED' if verdict['passed'] else 'failed ' + str(verdict['why'])}: mean IoU "
+              f"{par['mean_iou']} (min {par['min_iou']}, {par['boxes_moved']} of {par['boxes']} moved), AP50 "
+              f"{ap_ref:.4f} -> {ap16:.4f}, {ops}, {facts['bench']['p50_ms']} ms a run", flush=True)
         del session
         if verdict['passed'] or attempt == attempts:
             return {k: v for k, v in verdict.items() if k != 'engines'}
@@ -161,6 +175,7 @@ def main() -> None:
     names = [f['name'] for f in frame_index() if f['name'] in truth]
     parity_names = load_json(RESULTS / 'parity-frames.json')
     results = load_json(RESULTS / 'gate-fp16.json') if (RESULTS / 'gate-fp16.json').exists() else {}
+    results = {k: v for k, v in results.items() if (v.get('rule') or {}).get('name') == gate.RULE['name']}
     refs = {}
     for key in keys:
         size = key[1]

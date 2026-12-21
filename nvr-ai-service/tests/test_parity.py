@@ -1,8 +1,10 @@
 """TensorRT through the service against plain ONNX Runtime on the processor (fp32), on fixed synthetic pictures.
 
 Needs the NVIDIA card and the engines in cache/ (the first run builds them: 20-40 minutes).
-RF-DETR is checked here in the precision the service chose for each shape (fp32 unless that fp16 engine passed
-the gate, eval/gate_fp16.py, which checks fp16 on real frames).
+RF-DETR is checked here in the precision the service chose for each shape. An fp32 engine must match strictly
+(below). An fp16 engine is used only when its verdict passes the fp16 rule (nvr_ai/gate.py RULE, approved by the
+user on 2026-12-21, measured by eval/gate_fp16.py on real frames); here it must still hold that verdict and stay
+close on the synthetic pictures. tests/test_parity_fp32.py checks the fp32 RF-DETR engines strictly as well.
 Run only these with:  pytest -m gpu      Skip them with:  pytest -m "not gpu"
 Tolerances as in the benchmark: matched boxes IoU > 0.99, score difference < 0.01.
 """
@@ -14,7 +16,7 @@ import numpy as np
 import pytest
 
 from conftest import ROOT, Running, make_config
-from nvr_ai import runtime
+from nvr_ai import gate, runtime
 from nvr_ai.models import MODELS
 from nvr_ai.preprocess import to_model_input
 
@@ -22,6 +24,11 @@ pytestmark = pytest.mark.gpu
 TOP = 30            # strongest guesses of the reference compared per picture
 MIN_IOU = 0.99
 MAX_SCORE_DIFF = 0.01
+# fp16: only the reference's confident guesses (score >= 0.3, as the gate) count on these synthetic pictures; most
+# of their top-30 guesses score near 0 and wander in fp16 (IoU down to 0.12 on the gradient), which says nothing.
+# The real-frame gate (eval/gate_fp16.py) decides; this floor only catches a broken engine.
+FP16_CONFIDENT = 0.3
+FP16_MIN_IOU = gate.MIN_MEAN_IOU
 
 
 def pictures(size: int, count: int = 4) -> np.ndarray:
@@ -160,3 +167,14 @@ def test_rfdetr_matches_cpu(gpu_service, client_for, cpu, size, batch):
         if precision == 'fp32':
             assert ious.mean() > MIN_IOU
             assert diffs.mean() < MAX_SCORE_DIFF
+        else:
+            assert precision == 'fp16'
+            top = np.sort(sigmoid(ref_logits[i]).max(1))[::-1][:TOP]
+            confident = ious[top >= FP16_CONFIDENT]
+            print(f'  fp16: {len(confident)} confident guesses, mean IoU '
+                  f'{confident.mean() if len(confident) else float("nan"):.5f}')
+            if len(confident):
+                assert confident.mean() >= FP16_MIN_IOU
+    if precision == 'fp16':
+        ok, why = gate.passed(gpu_service.engines.engine_dir(('rfdetr', size, header['ms']['batch']), 'fp16'))
+        assert ok, why

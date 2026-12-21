@@ -1,14 +1,23 @@
 {
  "rfdetr_640x1": {
-  "passed": false,
+  "passed": true,
+  "why": [],
   "rule": {
-   "min_mean_iou": 0.99,
-   "max_ap50_drop": 0.005
+   "name": "fp16-v2",
+   "approved": "user, 2026-12-21",
+   "min_mean_iou": 0.98,
+   "max_ap50_drop": 0.005,
+   "max_recall_drop": 0.005,
+   "max_fp_share_rise": 0.005,
+   "operating_scores": [
+    0.45,
+    0.5
+   ]
   },
   "shape": "rfdetr_640x1",
-  "attempt": 2,
-  "engine_cached": false,
-  "build_s": 20.1,
+  "attempt": 1,
+  "engine_cached": true,
+  "build_s": 4.7,
   "mean_iou": 0.9872,
   "min_iou": 0.81997,
   "boxes": 194,
@@ -16,28 +25,67 @@
   "max_score_change": 0.13,
   "ap50_ref": 0.831,
   "ap50_fp16": 0.8323,
+  "operating": {
+   "0.45": {
+    "ref": {
+     "recall": 0.5762,
+     "fp_share": 0.0455,
+     "tp": 923,
+     "fp": 44
+    },
+    "fp16": {
+     "recall": 0.5805,
+     "fp_share": 0.0442,
+     "tp": 930,
+     "fp": 43
+    }
+   },
+   "0.5": {
+    "ref": {
+     "recall": 0.5381,
+     "fp_share": 0.0304,
+     "tp": 862,
+     "fp": 27
+    },
+    "fp16": {
+     "recall": 0.5412,
+     "fp_share": 0.0313,
+     "tp": 867,
+     "fp": 28
+    }
+   }
+  },
   "reference": "ONNX Runtime CPU fp32",
   "frames": 440,
   "parity_frames": 30,
-  "run_ms_median": 22.77,
+  "run_ms_median": 16.39,
   "model_sha256": "da6d5d15071f2114a292caccf1a2a5616547ca8e6402ae6259372bb2af003cad",
   "bench": {
-   "p50_ms": 5.73,
-   "mean_ms": 6.05,
-   "per_frame_ms": 5.73
+   "p50_ms": 8.58,
+   "mean_ms": 8.88,
+   "per_frame_ms": 8.58
   },
-  "checkedAt": "2026-12-21T22:10:52+0530"
+  "checkedAt": "2026-12-21T23:44:11+0530"
  },
  "rfdetr_640x8": {
-  "passed": false,
+  "passed": true,
+  "why": [],
   "rule": {
-   "min_mean_iou": 0.99,
-   "max_ap50_drop": 0.005
+   "name": "fp16-v2",
+   "approved": "user, 2026-12-21",
+   "min_mean_iou": 0.98,
+   "max_ap50_drop": 0.005,
+   "max_recall_drop": 0.005,
+   "max_fp_share_rise": 0.005,
+   "operating_scores": [
+    0.45,
+    0.5
+   ]
   },
   "shape": "rfdetr_640x8",
   "attempt": 1,
-  "engine_cached": false,
-  "build_s": 83.6,
+  "engine_cached": true,
+  "build_s": 1.6,
   "mean_iou": 0.98728,
   "min_iou": 0.8024,
   "boxes": 194,
@@ -45,28 +93,203 @@
   "max_score_change": 0.12,
   "ap50_ref": 0.831,
   "ap50_fp16": 0.8321,
+  "operating": {
+   "0.45": {
+    "ref": {
+     "recall": 0.5762,
+     "fp_share": 0.0455,
+     "tp": 923,
+     "fp": 44
+    },
+    "fp16": {
+     "recall": 0.5787,
+     "fp_share": 0.0433,
+     "tp": 927,
+     "fp": 42
+    }
+   },
+   "0.5": {
+    "ref": {
+     "recall": 0.5381,
+     "fp_share": 0.0304,
+     "tp": 862,
+     "fp": 27
+    },
+    "fp16": {
+     "recall": 0.5406,
+     "fp_share": 0.0302,
+     "tp": 866,
+     "fp": 27
+    }
+   }
+  },
   "reference": "ONNX Runtime CPU fp32",
   "frames": 440,
   "parity_frames": 30,
-  "run_ms_median": 78.84,
+  "run_ms_median": 74.41,
   "model_sha256": "da6d5d15071f2114a292caccf1a2a5616547ca8e6402ae6259372bb2af003cad",
   "bench": {
-   "p50_ms": 41.78,
-   "mean_ms": 41.75,
-   "per_frame_ms": 5.22
+   "p50_ms": 60.82,
+   "mean_ms": 61.06,
+   "per_frame_ms": 7.6
   },
-  "checkedAt": "2026-12-21T22:24:31+0530"
+  "checkedAt": "2026-12-21T23:44:35+0530"
+ },
+ "rfdetr_640x4": {
+  "passed": true,
+  "why": [],
+  "rule": {
+   "name": "fp16-v2",
+   "approved": "user, 2026-12-21",
+   "min_mean_iou": 0.98,
+   "max_ap50_drop": 0.005,
+   "max_recall_drop": 0.005,
+   "max_fp_share_rise": 0.005,
+   "operating_scores": [
+    0.45,
+    0.5
+   ]
+  },
+  "shape": "rfdetr_640x4",
+  "attempt": 1,
+  "engine_cached": false,
+  "build_s": 79.0,
+  "mean_iou": 0.9866,
+  "min_iou": 0.76584,
+  "boxes": 194,
+  "boxes_moved": 2,
+  "max_score_change": 0.32,
+  "ap50_ref": 0.831,
+  "ap50_fp16": 0.8338,
+  "operating": {
+   "0.45": {
+    "ref": {
+     "recall": 0.5762,
+     "fp_share": 0.0455,
+     "tp": 923,
+     "fp": 44
+    },
+    "fp16": {
+     "recall": 0.5799,
+     "fp_share": 0.0423,
+     "tp": 929,
+     "fp": 41
+    }
+   },
+   "0.5": {
+    "ref": {
+     "recall": 0.5381,
+     "fp_share": 0.0304,
+     "tp": 862,
+     "fp": 27
+    },
+    "fp16": {
+     "recall": 0.54,
+     "fp_share": 0.0324,
+     "tp": 865,
+     "fp": 29
+    }
+   }
+  },
+  "reference": "ONNX Runtime CPU fp32",
+  "frames": 440,
+  "parity_frames": 30,
+  "run_ms_median": 38.86,
+  "model_sha256": "da6d5d15071f2114a292caccf1a2a5616547ca8e6402ae6259372bb2af003cad",
+  "bench": {
+   "p50_ms": 30.49,
+   "mean_ms": 30.88,
+   "per_frame_ms": 7.62
+  },
+  "checkedAt": "2026-12-21T23:46:12+0530"
+ },
+ "rfdetr_640x2": {
+  "passed": true,
+  "why": [],
+  "rule": {
+   "name": "fp16-v2",
+   "approved": "user, 2026-12-21",
+   "min_mean_iou": 0.98,
+   "max_ap50_drop": 0.005,
+   "max_recall_drop": 0.005,
+   "max_fp_share_rise": 0.005,
+   "operating_scores": [
+    0.45,
+    0.5
+   ]
+  },
+  "shape": "rfdetr_640x2",
+  "attempt": 1,
+  "engine_cached": false,
+  "build_s": 64.1,
+  "mean_iou": 0.98738,
+  "min_iou": 0.85208,
+  "boxes": 194,
+  "boxes_moved": 3,
+  "max_score_change": 0.25,
+  "ap50_ref": 0.831,
+  "ap50_fp16": 0.8321,
+  "operating": {
+   "0.45": {
+    "ref": {
+     "recall": 0.5762,
+     "fp_share": 0.0455,
+     "tp": 923,
+     "fp": 44
+    },
+    "fp16": {
+     "recall": 0.5762,
+     "fp_share": 0.0485,
+     "tp": 923,
+     "fp": 47
+    }
+   },
+   "0.5": {
+    "ref": {
+     "recall": 0.5381,
+     "fp_share": 0.0304,
+     "tp": 862,
+     "fp": 27
+    },
+    "fp16": {
+     "recall": 0.5381,
+     "fp_share": 0.0336,
+     "tp": 862,
+     "fp": 30
+    }
+   }
+  },
+  "reference": "ONNX Runtime CPU fp32",
+  "frames": 440,
+  "parity_frames": 30,
+  "run_ms_median": 28.16,
+  "model_sha256": "da6d5d15071f2114a292caccf1a2a5616547ca8e6402ae6259372bb2af003cad",
+  "bench": {
+   "p50_ms": 15.0,
+   "mean_ms": 15.15,
+   "per_frame_ms": 7.5
+  },
+  "checkedAt": "2026-12-21T23:47:43+0530"
  },
  "rfdetr_960x1": {
-  "passed": false,
+  "passed": true,
+  "why": [],
   "rule": {
-   "min_mean_iou": 0.99,
-   "max_ap50_drop": 0.005
+   "name": "fp16-v2",
+   "approved": "user, 2026-12-21",
+   "min_mean_iou": 0.98,
+   "max_ap50_drop": 0.005,
+   "max_recall_drop": 0.005,
+   "max_fp_share_rise": 0.005,
+   "operating_scores": [
+    0.45,
+    0.5
+   ]
   },
   "shape": "rfdetr_960x1",
   "attempt": 1,
-  "engine_cached": false,
-  "build_s": 2137.7,
+  "engine_cached": true,
+  "build_s": 3.1,
   "mean_iou": 0.98686,
   "min_iou": 0.89976,
   "boxes": 167,
@@ -74,16 +297,46 @@
   "max_score_change": 0.32,
   "ap50_ref": 0.8596,
   "ap50_fp16": 0.8596,
+  "operating": {
+   "0.45": {
+    "ref": {
+     "recall": 0.5836,
+     "fp_share": 0.0311,
+     "tp": 935,
+     "fp": 30
+    },
+    "fp16": {
+     "recall": 0.5805,
+     "fp_share": 0.0333,
+     "tp": 930,
+     "fp": 32
+    }
+   },
+   "0.5": {
+    "ref": {
+     "recall": 0.5337,
+     "fp_share": 0.0217,
+     "tp": 855,
+     "fp": 19
+    },
+    "fp16": {
+     "recall": 0.5368,
+     "fp_share": 0.0216,
+     "tp": 860,
+     "fp": 19
+    }
+   }
+  },
   "reference": "ONNX Runtime CPU fp32",
   "frames": 440,
   "parity_frames": 30,
-  "run_ms_median": 33.67,
+  "run_ms_median": 32.38,
   "model_sha256": "9106cc78072e26b033f234ad978e0b6a24111e19344bb22ccc055597f76c7e65",
   "bench": {
-   "p50_ms": 17.96,
-   "mean_ms": 18.2,
-   "per_frame_ms": 17.96
+   "p50_ms": 18.5,
+   "mean_ms": 18.58,
+   "per_frame_ms": 18.5
   },
-  "checkedAt": "2026-12-21T23:17:15+0530"
+  "checkedAt": "2026-12-21T23:48:32+0530"
  }
 }

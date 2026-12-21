@@ -424,6 +424,42 @@ settings and full tables: `nvr-ai-service\README.md`).
 - **Engines:** first builds 18–35 s each (fp32); warm start of all 9 default engines 14 s; the service uses
   about 3.8 GB of GPU memory.
 
+### 9a. Switched to fp16 under the approved gate (21–22 Dec 2026)
+
+The user approved fp16 for RF-DETR N under a new gate (2026-12-21), replacing "mean IoU ≥ 0.99". Against
+ONNX Runtime CPU fp32, all of these must hold:
+- AP50 drop ≤ 0.5 point on the 440 frames;
+- at the lab's people scores (0.45 shown, 0.5 tracked), recall no more than 0.5 point lower;
+- at those scores, the false-positive share no more than 0.5 point higher;
+- mean box IoU ≥ 0.98 on the 30 parity frames.
+
+**All five shapes pass**, and the service now runs them in fp16 (`NVR_AI_RFDETR_PRECISION=fp32` switches them all back):
+
+| engine | mean IoU | AP50 | recall @0.45 | FP share @0.45 | recall @0.5 | FP share @0.5 |
+|---|---|---|---|---|---|---|
+| 640×1 | 0.9872 | 0.831 → 0.832 | 57.6 → 58.1 % | 4.6 → 4.4 % | 53.8 → 54.1 % | 3.0 → 3.1 % |
+| 640×2 | 0.9874 | 0.831 → 0.832 | 57.6 → 57.6 % | 4.6 → 4.9 % | 53.8 → 53.8 % | 3.0 → 3.4 % |
+| 640×4 | 0.9866 | 0.831 → 0.834 | 57.6 → 58.0 % | 4.6 → 4.2 % | 53.8 → 54.0 % | 3.0 → 3.2 % |
+| 640×8 | 0.9873 | 0.831 → 0.832 | 57.6 → 57.9 % | 4.6 → 4.3 % | 53.8 → 54.1 % | 3.0 → 3.0 % |
+| 960×1 | 0.9869 | 0.860 → 0.860 | 58.4 → 58.1 % | 3.1 → 3.3 % | 53.4 → 53.7 % | 2.2 → 2.2 % |
+
+The closest margins:
+- 640×2's false-positive share rises 0.3 and 0.32 point;
+- 960×1's recall at 0.45 drops 0.31 point.
+
+The recall figures are at the lab's own score thresholds, so they read lower than §1's recall, which is measured at another operating point.
+
+**Speed (service, fp16):**
+- RF-DETR 640 runs at 7.8–9.4 ms a picture under load; one client gets 75–92 pictures/s through (fp32: 42).
+- RF-DETR 960 runs at 19 ms a picture, 41 pictures/s (fp32: 13).
+- The service needs about 1.8 GB of GPU memory, down from 3.8 GB.
+
+**Cameras through the lab's client:**
+- RF-DETR 640 fp16 handles about **36 cameras at 2 looks/s** (p50 35 ms, p95 78 ms) and about **18 cameras at 4 looks/s** (p50 29 ms, p95 108 ms).
+- At those loads the card is only about 50 % busy. The limit is moving 1.6 MB pictures to the service (about 80–90 pictures/s at most), not the GPU, so the "70 % GPU" point is not reached.
+- fp32 was 16 and 8.
+- A repeat later that night failed: the PC ran out of RAM (other programs), and the service process died during that run.
+
 ## Files
 
 - **Scripts** (`nvr-ai-service\eval\`):

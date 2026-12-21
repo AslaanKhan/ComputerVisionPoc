@@ -31,13 +31,20 @@ def fake_engine(engines, key, content=b'engine bytes'):
     return d
 
 
+def facts(mean_iou=0.987, ap50=(0.831, 0.832), recall=(0.75, 0.75), fp=(0.10, 0.10)):
+    """Measured numbers as eval/gate_fp16.py records them (the same at every lab score)."""
+    at = {'ref': {'recall': recall[0], 'fp_share': fp[0]}, 'fp16': {'recall': recall[1], 'fp_share': fp[1]}}
+    return {'mean_iou': mean_iou, 'ap50_ref': ap50[0], 'ap50_fp16': ap50[1],
+            'operating': {str(s): at for s in gate.OPERATING_SCORES}}
+
+
 def test_fp16_only_after_that_very_engine_passed_the_gate(tmp_path):
     engines = Engines(make_config(tmp_path), factory=lambda *a: None, verify_models=False)
     key = ('rfdetr', 640, 1)
     assert engines.choose_precision(key)[0] == 'fp32'                       # nothing checked yet
     d = fake_engine(engines, key)
     assert engines.choose_precision(key) == ('fp32', 'fp16 not checked (run eval/gate_fp16.py)')
-    v = gate.write_verdict(d, {'mean_iou': 0.995, 'ap50_ref': 0.831, 'ap50_fp16': 0.829})
+    v = gate.write_verdict(d, facts())
     assert v['passed'] and engines.choose_precision(key)[0] == 'fp16'
     (d / 'TensorrtExecutionProvider_TRTKernel_graph_x_sm89.engine').write_bytes(b'rebuilt')
     assert engines.choose_precision(key)[0] == 'fp32'                       # rebuilt after its check
@@ -48,11 +55,31 @@ def test_a_failed_check_keeps_fp32(tmp_path):
     engines = Engines(make_config(tmp_path), factory=lambda *a: None, verify_models=False)
     key = ('rfdetr', 960, 1)
     d = fake_engine(engines, key)
-    assert not gate.write_verdict(d, {'mean_iou': 0.9877, 'ap50_ref': 0.860, 'ap50_fp16': 0.859})['passed']
+    assert not gate.write_verdict(d, facts(recall=(0.75, 0.74)))['passed']
     precision, note = engines.choose_precision(key)
-    assert precision == 'fp32' and 'failed the parity check' in note
-    assert not gate.judge(0.995, 0.831, 0.825)                              # AP50 down 0.6 point
-    assert gate.judge(0.99, 0.831, 0.826)
+    assert precision == 'fp32' and 'failed the parity check' in note and 'recall' in note
+
+
+def test_the_rule_approved_on_2026_12_21():
+    assert gate.RULE['approved'] == 'user, 2026-12-21' and gate.OPERATING_SCORES == (0.45, 0.5)
+    assert gate.judge(facts())[0]                                           # the measured RF-DETR fp16 case
+    assert gate.judge(facts(mean_iou=0.98, ap50=(0.831, 0.826), recall=(0.75, 0.745), fp=(0.1, 0.105)))[0]
+    assert gate.judge(facts(mean_iou=0.979))[1] == ['mean IoU 0.979 < 0.98']
+    assert 'AP50' in gate.judge(facts(ap50=(0.831, 0.825)))[1][0]          # AP50 down 0.6 point
+    assert not gate.judge(facts(recall=(0.75, 0.744)))[0]                   # fewer people found
+    assert not gate.judge(facts(fp=(0.10, 0.106)))[0]                       # more false alarms
+    missing = facts()
+    del missing['operating']
+    assert gate.judge(missing)[1] == ['not measured at score 0.45', 'not measured at score 0.5']
+
+
+def test_a_verdict_under_an_older_rule_no_longer_counts(tmp_path):
+    engines = Engines(make_config(tmp_path), factory=lambda *a: None, verify_models=False)
+    key = ('rfdetr', 640, 2)
+    d = fake_engine(engines, key)
+    v = gate.write_verdict(d, facts())
+    (d / gate.VERDICT).write_text(json.dumps({**v, 'rule': {'min_mean_iou': 0.99}}), encoding='utf-8')
+    assert engines.choose_precision(key) == ('fp32', 'fp16 checked under an older rule (run eval/gate_fp16.py again)')
 
 
 def test_precision_can_be_forced(tmp_path):
