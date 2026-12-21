@@ -119,6 +119,16 @@ export function readBasePath(raw) {
 
 const dataDir = process.env.NVR_APP_DATA || path.join(ROOT_DIR, 'data');
 
+/** A ws:// or wss:// address, or '' (off) for anything else. @param {string|undefined} value */
+export function readWsUrl(value) {
+  const text = String(value ?? '').trim();
+  try {
+    return ['ws:', 'wss:'].includes(new URL(text).protocol) ? text : '';
+  } catch {
+    return '';
+  }
+}
+
 export const CONFIG = Object.freeze({
   host: process.env.NVR_APP_HOST || '127.0.0.1',
   port: Number(process.env.NVR_APP_PORT || DEFAULT_APP_PORT),
@@ -144,6 +154,12 @@ export const CONFIG = Object.freeze({
   isupGatewayUrl: (process.env.NVR_APP_ISUP_GATEWAY_URL || '').trim(),
   isupGatewayToken: (process.env.NVR_APP_ISUP_GATEWAY_TOKEN || '').trim(),
   isupPort: readAutoConnectPort(process.env.NVR_APP_ISUP_PORT || '7660'),
+  /** Live alerts from the ISUP gateway (NVR_APP_ISUP_EVENTS=1); each recorder still opts in. */
+  isupEvents: process.env.NVR_APP_ISUP_EVENTS === '1',
+  /** The gateway's talk socket, e.g. ws://isup-gateway:8082; talk is off without it. */
+  isupGatewayWsUrl: readWsUrl(process.env.NVR_APP_ISUP_GATEWAY_WS_URL),
+  /** Per-recorder Live alerts settings and the trigger backups. */
+  alertsFile: path.join(dataDir, 'live-alerts.json'),
   /** Extra host names (besides IPs and localhost) the app may be opened by. */
   allowedHosts: Object.freeze((process.env.NVR_APP_ALLOWED_HOSTS || '')
     .split(',').map((h) => h.trim().toLowerCase()).filter(Boolean)),

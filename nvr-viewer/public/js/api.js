@@ -78,5 +78,11 @@ export const api = Object.freeze({
   settingsBackups: (id) => call('GET', `api/nvrs/${encodeURIComponent(id)}/settings-backups`),
   backUpSettings: (id) => call('POST', `api/nvrs/${encodeURIComponent(id)}/settings-backups`, {}),
   restoreSettings: (id, backupId, confirm) => call('POST', `api/nvrs/${encodeURIComponent(id)}/settings-backups/${encodeURIComponent(backupId)}/restore`, { confirm: Boolean(confirm) }),
+  /** Live alerts and talk on this server: { events, talk, kinds, recorders, recent }. */
+  alerts: () => call('GET', 'api/alerts'),
+  liveAlerts: (id) => call('GET', `api/nvrs/${encodeURIComponent(id)}/live-alerts`),
+  /** { enabled: true, types, confirm: true } turns alerts on (changes the recorder); { enabled: false } puts it back. */
+  setLiveAlerts: (id, body) => call('PUT', `api/nvrs/${encodeURIComponent(id)}/live-alerts`, body),
+  talk: (id) => call('GET', `api/nvrs/${encodeURIComponent(id)}/talk`),
   snapshotUrl: (id, streamId) => `api/nvrs/${encodeURIComponent(id)}/snapshot/${encodeURIComponent(streamId)}`,
 });

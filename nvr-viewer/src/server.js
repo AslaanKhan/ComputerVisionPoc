@@ -19,6 +19,7 @@ import { existsSync } from 'node:fs';
 import { phoneLinks } from './web/phone-links.js';
 import { createPreviews } from './previews/index.js';
 import { createSettingsChangeService } from './settings-change/index.js';
+import { createAlerts } from './alerts/index.js';
 
 /** Docker or Podman: the network addresses seen inside are the container's own. */
 const IN_CONTAINER = existsSync('/.dockerenv') || existsSync('/run/.containerenv');
@@ -61,6 +62,13 @@ async function main() {
   // Settings changes with a backup, a read-back and undo; CP Plus only with NVR_APP_CPPLUS_WRITES=1.
   const settingsChanges = createSettingsChangeService({ service, dir: CONFIG.settingsBackupsDir, cpplusWrites: CONFIG.cpplusWrites, logger });
   if (CONFIG.cpplusWrites) logger.info('CP Plus settings can be changed (NVR_APP_CPPLUS_WRITES=1).');
+  // Live alerts and two-way talk for ISUP recorders: off unless NVR_APP_ISUP_EVENTS / NVR_APP_ISUP_GATEWAY_WS_URL.
+  const alerts = isup.enabled && (CONFIG.isupEvents || CONFIG.isupGatewayWsUrl) ? await createAlerts({
+    store, isup, isIsup: service.isIsup, settingsFile: CONFIG.alertsFile, eventsOn: CONFIG.isupEvents,
+    wsUrl: CONFIG.isupGatewayWsUrl, token: CONFIG.isupGatewayToken, logger,
+  }) : null;
+  alerts?.start();
+  if (alerts) logger.info(`ISUP gateway: live alerts ${CONFIG.isupEvents ? 'on' : 'off'}, talk ${CONFIG.isupGatewayWsUrl ? 'on' : 'off'} (each recorder opts in).`);
   const media = createMediaServer({
     binPath: CONFIG.go2rtcBin,
     apiUrl: CONFIG.go2rtcApi,
@@ -86,7 +94,7 @@ async function main() {
     store, service, media, views, autoConnectPort: CONFIG.autoConnectPort, publicDir: CONFIG.publicDir,
     isupPort: isup.enabled ? CONFIG.isupPort : 0,
     allowedHosts: CONFIG.allowedHosts, basePath: CONFIG.basePath,
-    clips, clipMaxSecs: CONFIG.clipMaxSecs, rpcConsole: CONFIG.rpcConsole, warmSecs: CONFIG.warmSecs, previews, settingsChanges,
+    clips, clipMaxSecs: CONFIG.clipMaxSecs, rpcConsole: CONFIG.rpcConsole, warmSecs: CONFIG.warmSecs, previews, settingsChanges, alerts,
     // For "Show QR" on a page opened at localhost: addresses a phone on this network could open,
     // worked out per request (adapters come and go). Off unless NVR_APP_PHONE_LINKS=1.
     phoneLinks: () => phoneLinks({
@@ -109,6 +117,7 @@ async function main() {
   const shutdown = async () => {
     setTimeout(() => process.exit(0), HARD_EXIT_MS).unref();
     keySync.stop();
+    alerts?.stop();
     previews?.scheduler.stop();
     soundRelay?.stop();
     // Videos being saved are finished first (they read from go2rtc), so their files are kept.

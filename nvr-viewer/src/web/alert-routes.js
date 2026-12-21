@@ -1,0 +1,109 @@
+// Live alerts and talk (src/alerts):
+//   GET /api/alerts                       { events, talk, kinds, recorders, recent }
+//   GET /api/alerts/stream                Server-Sent Events, "event: alert" per new alert
+//   GET /api/nvrs/<id>/live-alerts        this recorder's setting (no recorder contact)
+//   GET /api/nvrs/<id>/live-alerts/triggers  what its triggers report today (read only)
+//   PUT /api/nvrs/<id>/live-alerts        { enabled: true, types, confirm: true } | { enabled: false }
+//   GET /api/nvrs/<id>/talk               { available, reason, channels }
+import { IsapiError } from '../isapi/client.js';
+import { fail, ok, readJson } from './http-utils.js';
+import { ALERT_TYPES, validateAlertTypes } from '../alerts/alert-types.js';
+
+const ID = '(?<id>[a-f0-9]{8})';
+const KEEPALIVE_MS = 15_000;
+const STATUS = Object.freeze({ BUSY: 409, CONFLICT: 409, NOT_FOUND: 404, UNREACHABLE: 503, TIMEOUT: 504, FORBIDDEN: 502 });
+export const CONFIRM_TEXT = 'Turning Live alerts on changes the recorder: each chosen kind of event is set to '
+  + '"Notify surveillance center". Its settings are read and kept first, and are put back when alerts are turned off.';
+
+const sendError = (res, err) => {
+  if (!(err instanceof IsapiError)) throw err;
+  return fail(res, STATUS[err.code] ?? 502, err.message, { code: err.code });
+};
+
+/** @param {{ store: object, alerts: Awaited<ReturnType<typeof import('../alerts/index.js').createAlerts>>|null }} deps */
+export function alertRoutes({ store, alerts }) {
+  const isupRecorder = (res, id) => {
+    const nvr = store.get(id);
+    if (!nvr) { fail(res, 404, 'Recorder not found.', { code: 'NOT_FOUND' }); return null; }
+    if (!alerts || !alerts.isIsup(nvr)) { fail(res, 409, 'Live alerts and talk are only for Hikvision recorders connected through the remote-site service.', { code: 'NOT_SUPPORTED' }); return null; }
+    return nvr;
+  };
+
+  async function overview({ res }) {
+    if (!alerts) return ok(res, { events: false, talk: false, kinds: [], recorders: [], recent: [] });
+    const status = await alerts.status();
+    const recorders = store.list().filter((n) => alerts.isIsup(n)).map((n) => n.id);
+    return ok(res, { ...status, kinds: ALERT_TYPES.map(({ key, label }) => ({ key, label })), recorders, recent: status.events ? alerts.hub.recent() : [] });
+  }
+
+  async function stream({ req, res }) {
+    if (!alerts || !(await alerts.status()).events) return fail(res, 409, 'Live alerts are not set up on this server.', { code: 'NOT_SUPPORTED' });
+    const send = (alert) => res.write(`event: alert\nid: ${alert.id}\ndata: ${JSON.stringify(alert)}\n\n`);
+    const unsubscribe = alerts.hub.subscribe(send);
+    if (!unsubscribe) return fail(res, 429, 'Too many pages are listening for alerts.', { code: 'BUSY' });
+    res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache', Connection: 'keep-alive', 'X-Accel-Buffering': 'no' });
+    res.write('retry: 5000\n\n');
+    const keepalive = setInterval(() => res.write(': keepalive\n\n'), KEEPALIVE_MS);
+    req.on('close', () => { clearInterval(keepalive); unsubscribe(); });
+    return undefined;
+  }
+
+  async function setting({ res, params }) {
+    const nvr = isupRecorder(res, params.id);
+    if (!nvr) return undefined;
+    const s = alerts.settings.get(nvr.id);
+    const { events } = await alerts.status();
+    return ok(res, {
+      available: events, reason: events ? '' : 'Live alerts are not set up on this server or the remote-site service.',
+      enabled: s.enabled, types: s.types, changed: s.changed, backupAt: s.backup?.at ?? null, confirmText: CONFIRM_TEXT,
+    });
+  }
+
+  async function triggers({ res, params }) {
+    const nvr = isupRecorder(res, params.id);
+    if (!nvr) return undefined;
+    try {
+      return ok(res, { triggers: await alerts.liveAlerts.triggers(alerts.clientFor(nvr)) });
+    } catch (err) {
+      return sendError(res, err);
+    }
+  }
+
+  async function change({ req, res, params }) {
+    const nvr = isupRecorder(res, params.id);
+    if (!nvr) return undefined;
+    const body = await readJson(req);
+    if (typeof body?.enabled !== 'boolean') return fail(res, 400, 'Say whether alerts are on.', { code: 'VALIDATION' });
+    try {
+      if (!body.enabled) return ok(res, await alerts.liveAlerts.disable(nvr, alerts.clientFor(nvr)));
+      if (!(await alerts.status()).events) return fail(res, 409, 'Live alerts are not set up on this server or the remote-site service.', { code: 'NOT_SUPPORTED' });
+      const types = validateAlertTypes(body.types);
+      if (types.error) return fail(res, 400, types.error, { code: 'VALIDATION' });
+      if (body.confirm !== true) return fail(res, 409, CONFIRM_TEXT, { code: 'CONFIRM_REQUIRED', warning: CONFIRM_TEXT });
+      return ok(res, await alerts.liveAlerts.enable(nvr, alerts.clientFor(nvr), types.value));
+    } catch (err) {
+      return sendError(res, err);
+    }
+  }
+
+  async function talk({ res, params }) {
+    const nvr = isupRecorder(res, params.id);
+    if (!nvr) return undefined;
+    if (!(await alerts.status()).talk) return ok(res, { available: false, reason: 'Talk is not set up on this server or the remote-site service.', channels: [] });
+    try {
+      const channels = (await alerts.talkChannels(nvr)).filter((c) => c.g711);
+      return ok(res, { available: channels.length > 0, reason: channels.length ? '' : 'This recorder has no talk channel this app can use (G.711).', channels });
+    } catch (err) {
+      return sendError(res, err);
+    }
+  }
+
+  return [
+    { method: 'GET', pattern: /^\/api\/alerts$/, handler: overview },
+    { method: 'GET', pattern: /^\/api\/alerts\/stream$/, handler: stream },
+    { method: 'GET', pattern: new RegExp(`^/api/nvrs/${ID}/live-alerts$`), handler: setting },
+    { method: 'GET', pattern: new RegExp(`^/api/nvrs/${ID}/live-alerts/triggers$`), handler: triggers },
+    { method: 'PUT', pattern: new RegExp(`^/api/nvrs/${ID}/live-alerts$`), handler: change },
+    { method: 'GET', pattern: new RegExp(`^/api/nvrs/${ID}/talk$`), handler: talk },
+  ];
+}

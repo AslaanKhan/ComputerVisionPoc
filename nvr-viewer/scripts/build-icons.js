@@ -19,6 +19,8 @@ const ICONS = [
   'record', 'stop', 'download-simple',
   // QR codes: scan to add a recorder, open on a phone
   'qr-code', 'device-mobile', 'upload-simple',
+  // Live alerts and two-way talk
+  'bell', 'microphone',
 ];
 
 const assets = path.join(ROOT_DIR, 'node_modules', '@phosphor-icons', 'core', 'assets', 'regular');

@@ -453,6 +453,8 @@ export function createNvrService({
       if (route === 'isup' || nvr.vendor === 'hikvision') return 'hikvision';
       return detected.get(nvr.id)?.driver?.id === hikvisionDriver.id ? 'hikvision' : null;
     },
+    /** Whether a recorder is reached through the ISUP gateway (live alerts and talk). */
+    isIsup: (nvr) => routeOf(nvr) === 'isup',
     /** The recorder's connection for a settings change: { brand, client } (session or ISAPI client). */
     settingsClient: (nvr) => withDriver(nvr, (driver, client) => ({ brand: driver.id, client })),
   });

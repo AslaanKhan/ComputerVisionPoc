@@ -133,6 +133,8 @@ with the same settings.
 | `NVR_APP_BASE_PATH` | (none) | Serve the app under a sub-path behind a reverse proxy, e.g. `/nvr` |
 | `NVR_APP_ISUP_GATEWAY_URL` | (none) | ISUP gateway API, e.g. `http://isup-gateway:8081`. Off unless URL and token are set. |
 | `NVR_APP_ISUP_GATEWAY_TOKEN` | (none) | The gateway's `GATEWAY_TOKEN` |
+| `NVR_APP_ISUP_EVENTS` | off | `1` reads live events from the ISUP gateway (its `ISUP_ALARM_ENABLE=1`). Each recorder still has Live alerts off until an admin turns them on |
+| `NVR_APP_ISUP_GATEWAY_WS_URL` | (none) | The gateway's talk socket, e.g. `ws://isup-gateway:8082`; two-way talk is off without it (and needs the gateway's `ISUP_TALK_ENABLE=1`) |
 | `NVR_APP_ISUP_PORT` | `7660` | Only shown in the "add recorder" instructions |
 | `NVR_APP_WARM_SECS` | `30` | Seconds an unwatched sub stream keeps running so a tile that comes back starts at once (0 to 300; `0` turns it off) |
 | `NVR_APP_FAST_PROBE` | off | `1` gives ffmpeg a shorter first look (64 KB, 0.2–0.3 s) at ISUP and CP Plus live video. Saves part of a second per start; not yet tried on a real recorder |
@@ -331,6 +333,37 @@ made only under its "Change settings" part, see "Changing settings"):
 - `GET /api/nvrs/<id>/recorder-health`: `{ vendor, sections: { <part>: { available, data } or
   { available: false, reason } } }`.
 - `GET /api/nvrs/<id>/camera-settings/<camera>`: `{ vendor, cameraNo, sections, message? }`.
+
+## Live alerts and talk (Hikvision at other sites)
+
+Both go through the [ISUP gateway](../isup-gateway/README.md) and are off unless set up
+(`NVR_APP_ISUP_EVENTS=1`, `NVR_APP_ISUP_GATEWAY_WS_URL`) and offered by the gateway's `/health`.
+The gateway token stays on this server; the browser only talks to this app.
+
+- **Live alerts** are off for every recorder until an admin opens **⋯ › Live alerts…**, chooses
+  kinds (motion, video loss, camera covered, line crossing, intrusion, disk full or error) and
+  turns them on. A recorder reports an event only when its trigger notifies the "surveillance
+  centre", so turning alerts on changes the recorder, after a confirmation: the app reads
+  `GET /ISAPI/Event/triggers` and keeps it, then for each trigger of a chosen kind reads it, keeps
+  it, `PUT`s it back with only
+  `<EventTriggerNotification><id>center</id><notificationMethod>center</notificationMethod><notificationRecurrence>beginning</notificationRecurrence></EventTriggerNotification>`
+  added, and reads it back. Triggers that already notified are left alone. **Turn off** puts every
+  changed trigger back from what was kept (`<data>/live-alerts.json`) and reads it back.
+  **This write has not been tried on a real recorder yet.**
+- One server-side reader keeps `GET /events/stream` open (reconnecting with `?since=`). Alerts
+  of recorders that opted in, of the chosen kinds, appear under the bell in the top bar and as a
+  short message in the corner. Desktop notifications are each person's choice on their own
+  computer (a tick under the bell, with the browser's permission).
+- **Talk** (**⋯ › Talk…**) is offered when the gateway says talk is on; only channels the
+  recorder reports as G.711 are offered. Hold the button to speak: the microphone is sent as
+  G.711 µ-law, 8 kHz, in 20 ms frames, over `ws(s)://<this app>/api/nvrs/<id>/talk/<channel>`,
+  which this server relays to the gateway with its token. The recorder's audio is played back.
+  The recorder needs a speaker on its audio-out port and must be listed in the gateway's
+  `ISUP_TALK_DEVICES`.
+- `GET /api/alerts`, `GET /api/alerts/stream` (Server-Sent Events), `GET|PUT /api/nvrs/<id>/live-alerts`
+  (`{ enabled: true, types, confirm: true }` or `{ enabled: false }`; 409 `CONFIRM_REQUIRED`
+  without the confirmation), `GET /api/nvrs/<id>/live-alerts/triggers` (read only),
+  `GET /api/nvrs/<id>/talk`.
 
 ## Changing settings
 

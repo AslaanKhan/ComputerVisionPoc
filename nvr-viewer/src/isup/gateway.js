@@ -110,29 +110,51 @@ export function createIsupGateway({ url = '', token = '', request = httpRequest,
     checkStatus(res);
   }
 
-  let health = { at: -Infinity, playback: false };
+  const NONE = Object.freeze({ playback: false, events: false, talk: false });
+  let health = { at: -Infinity, features: NONE };
   /**
-   * Whether this gateway can play recordings back (older gateways cannot). Never throws: a
-   * gateway that is down simply cannot.
-   * @returns {Promise<boolean>}
+   * What this gateway offers from its /health: recordings (`playback`), live events
+   * (`events`) and two-way talk (`talk`). Never throws: a gateway that is down offers nothing.
+   * @returns {Promise<{ playback: boolean, events: boolean, talk: boolean }>}
    */
-  async function playbackReady() {
-    if (!enabled) return false;
-    if (now() - health.at < HEALTH_CACHE_MS) return health.playback;
-    let playback = false;
+  async function features() {
+    if (!enabled) return NONE;
+    if (now() - health.at < HEALTH_CACHE_MS) return health.features;
+    let found = NONE;
     try {
       const res = await request({ url: `${base}/health`, timeoutMs: DEVICE_LIST_TIMEOUT_MS });
-      playback = res.status === 200 && JSON.parse(String(res.body))?.playback === true;
+      const body = res.status === 200 ? JSON.parse(String(res.body)) : {};
+      found = Object.freeze({ playback: body?.playback === true, events: body?.events === true, talk: body?.talk === true });
     } catch {
-      playback = false;
+      found = NONE;
     }
-    health = { at: now(), playback };
-    return playback;
+    health = { at: now(), features: found };
+    return found;
+  }
+  /** Whether this gateway can play recordings back (older gateways cannot). */
+  const playbackReady = async () => (await features()).playback;
+
+  /**
+   * A recorder's talk channels (the gateway's read-only GET /ISAPI/System/TwoWayAudio/channels).
+   * @param {string} deviceId @returns {Promise<{ id: number, enabled: boolean, codec: string, g711: boolean }[]>}
+   */
+  async function talkChannels(deviceId) {
+    const res = await request({ url: `${base}/talk/${encodeURIComponent(deviceId)}/channels`, headers: authHeaders, timeoutMs: MIN_TIMEOUT_MS })
+      .catch(mapRequestError);
+    checkStatus(res);
+    let list;
+    try { list = JSON.parse(String(res.body))?.channels; } catch { throw new IsapiError('BAD_RESPONSE'); }
+    return (Array.isArray(list) ? list : []).filter((c) => Number.isInteger(c?.id))
+      .map((c) => Object.freeze({ id: c.id, enabled: c.enabled === true, codec: String(c.codec ?? ''), g711: c.g711 === true }));
   }
 
   return Object.freeze({
     enabled,
     playbackReady,
+    features,
+    talkChannels,
+    /** Base URL and token for the server-side event feed (never sent to a browser). */
+    eventsAccess: () => (enabled ? Object.freeze({ url: `${base}/events/stream`, token }) : null),
     /**
      * go2rtc source for a recording played back from `start` to `end` ("YYYYMMDDTHHMMSS",
      * recorder clock). ffmpeg reads it at the video's own pace (ISUP_PLAYBACK_INPUT), because

@@ -13,6 +13,7 @@ import { clipRoutes } from './web/clip-routes.js';
 import { liveRoutes } from './web/live-routes.js';
 import { previewRoutes } from './web/preview-routes.js';
 import { settingsChangeRoutes } from './web/settings-change-routes.js';
+import { alertRoutes } from './web/alert-routes.js';
 import { createLiveStats } from './media/live-stats.js';
 import { createWarmKeeper } from './media/warm-keeper.js';
 
@@ -61,12 +62,13 @@ function stripBase(url, basePath) {
  *   keeps unwatched sub streams running that long. `previews` (src/previews, NVR_APP_PREVIEWS) serves
  *   the timeline pictures; without it those routes say they are off. `settingsChanges`
  *   (src/settings-change) changes recorder settings with backup and undo; without it those routes say so.
+ *   `alerts` (src/alerts): live alerts and two-way talk for ISUP recorders; off without it.
  * @returns {import('node:http').Server}
  */
 export function createApp({
   store, service, media, views, autoConnectPort = 0, isupPort = 0, publicDir, allowedHosts = [], basePath = '', logger = defaultLogger,
   clips = null, clipMaxSecs, rpcConsole = false, phoneLinks = () => [], liveStats = null, warmSecs = 0, previews = null,
-  settingsChanges = null,
+  settingsChanges = null, alerts = null,
 }) {
   const findNvr = (res, id) => {
     const nvr = store.get(id);
@@ -84,6 +86,7 @@ export function createApp({
     ...clipRoutes({ store, service, clips, ensureStream, playback, clipMaxSecs }),
     ...liveRoutes({ store, stats: live.stats, keeper: live.keeper, warmSecs: live.keeper ? warmSecs : 0 }),
     ...previewRoutes({ findNvr, previews }),
+    ...alertRoutes({ store, alerts }),
     ...settingsChangeRoutes({
       store, changes: settingsChanges,
       cameraNos: async (nvr) => (await service.listCameras(nvr)).map((c) => c.cameraNo).filter(Number.isInteger),
@@ -134,6 +137,7 @@ export function createApp({
       proxy.refuseUpgrade(socket, '403 Forbidden');
       return;
     }
+    if (alerts?.talk?.handleUpgrade(req, socket, head, url)) return;
     proxy.handleUpgrade(req, socket, head, url);
   });
 

@@ -10,6 +10,9 @@ import { endDrag } from './drag.js';
 import { createDiagnostics } from './diagnostics.js';
 import { createSettingsDialog } from './settings.js';
 import { openRecorderHealth } from './recorder-health.js';
+import { startAlertCenter } from './alerts/alert-center.js';
+import { openLiveAlerts } from './alerts/live-alerts-dialog.js';
+import { openTalk } from './talk/talk-dialog.js';
 import { createCamerasDialog } from './cameras.js';
 import { isAdmin, onAdminChange } from './admin.js';
 import { createFleet } from './fleet.js';
@@ -209,6 +212,18 @@ async function removeNvr(nvr) {
   }
 }
 
+/** Live alerts and talk on this server: { events, talk, kinds, recorders }, once known. */
+let alertsInfo = null;
+
+/** Live alerts and talk entries for a recorder reached through the remote-site service. */
+function remoteSiteItems(nvr) {
+  if (!alertsInfo?.recorders?.includes(nvr.id)) return [];
+  return [
+    alertsInfo.events ? { label: 'Live alerts…', icon: 'bell', onSelect: () => openLiveAlerts(nvr, api, alertsInfo.kinds) } : null,
+    alertsInfo.talk ? { label: 'Talk…', icon: 'microphone', onSelect: () => openTalk(nvr, api) } : null,
+  ];
+}
+
 /** The "⋯" menu of a recorder row. */
 function recorderMenu(nvr, anchor) {
   const configurable = canConfigure(nvr);
@@ -223,6 +238,7 @@ function recorderMenu(nvr, anchor) {
     },
     { label: 'Details', icon: 'info', onSelect: () => openRecorderDetails(nvr) },
     isCamera ? null : { label: 'Health and settings', icon: 'pulse', onSelect: () => openRecorderHealth(nvr, api) },
+    ...remoteSiteItems(nvr),
     isCamera ? null : { label: 'Cameras', icon: 'video-camera', disabled: !configurable, reason, onSelect: () => camerasDialog.open(nvr, namesOf(nvr.id), { editReason: cameraEditReason(nvr) }) },
     isCamera && !configurable ? null : { label: 'Settings', icon: 'gear-six', disabled: !configurable, reason, onSelect: () => settingsDialog.open(nvr) },
     { label: isCamera ? 'Edit camera…' : 'Edit recorder…', icon: 'plugs', onSelect: () => nvrDialog.open(nvr) },
@@ -469,3 +485,6 @@ sections.start();
 render();
 viewStore.load();
 refreshStatus().then(() => fleet.refresh());
+startAlertCenter({ api, tools: document.querySelector('.topbar-tools'), before: $('theme-btn') })
+  .then((info) => { alertsInfo = info; })
+  .catch(() => undefined);
