@@ -6,6 +6,10 @@ import { el } from './dom.js';
 import { confirmDialog } from './ui-kit.js';
 
 const POLL_MS = 3000;
+/** The server waits 2 minutes for a recorder to come back; the page gives up a little later. */
+const FOLLOW_LIMIT_MS = 180_000;
+const RUNNING = new Set(['reconnecting', 'writing']);
+const GAVE_UP = 'Still no final answer from the server. Close and reopen this window later to see how the change ended.';
 const DONE = new Set(['applied', 'unchanged', 'undone']);
 
 /** How a value reads in the list. @param {object} field @param {unknown} value */
@@ -45,12 +49,18 @@ async function withConfirm(send, title) {
 }
 
 /**
- * Follows a change while the recorder reconnects, calling `show` with each new state.
- * @returns {Promise<object>} the final state
+ * Follows a change while the recorder reconnects, calling `show` with each new state, until it
+ * ends or FOLLOW_LIMIT_MS have passed.
+ * @returns {Promise<object>} the last state
  */
-async function follow(api, nvrId, change, show, sleep = (ms) => new Promise((r) => setTimeout(r, ms))) {
+async function follow(api, nvrId, change, show, sleep = (ms) => new Promise((r) => setTimeout(r, ms)), clock = Date.now) {
+  const deadline = clock() + FOLLOW_LIMIT_MS;
   let state = change;
-  while (state.status === 'reconnecting') {
+  while (RUNNING.has(state.status)) {
+    if (clock() >= deadline) {
+      state = { ...state, message: GAVE_UP, undoable: false };
+      break;
+    }
     show(state);
     await sleep(POLL_MS);
     state = await api.settingChange(nvrId, state.id).catch(() => state);
@@ -72,7 +82,8 @@ function fieldRow(field, value, { api, nvrId, cameraNo, onChanged }) {
     note.textContent = state.message;
     note.className = `settings-note ${DONE.has(state.status) ? 'muted' : 'warn'}`;
     undo.hidden = !state.undoable;
-    if (DONE.has(state.status)) current.textContent = valueText(field, state.status === 'undone' ? state.from : state.to);
+    // An undo is a change of its own (to = the value put back); the original's "from" is the old value.
+    if (DONE.has(state.status)) current.textContent = valueText(field, state.status === 'undone' && !state.undoOf ? state.from : state.to);
   };
   let last = null;
   apply.addEventListener('click', async () => {
@@ -125,7 +136,7 @@ function backupPart(api, nvrId) {
       if (!done) { status.textContent = 'Not restored.'; return; }
       const bad = done.results.filter((r) => r.status !== 'restored');
       status.textContent = done.results.length
-        ? `${done.results.length - bad.length} part(s) restored${bad.length ? `; ${bad.map((r) => `${r.part}: ${r.status === 'reconnecting' ? 'the recorder is reconnecting' : r.status}`).join(', ')}` : ''}.`
+        ? `${done.results.length - bad.length} part(s) restored${bad.length ? `; ${bad.map((r) => `${r.part}: ${r.status === 'reconnecting' ? 'the recorder is reconnecting' : r.message || r.status}`).join(', ')}` : ''}.`
         : 'Nothing differed from the backup.';
       load();
     } catch (err) {

@@ -38,7 +38,8 @@ export const api = Object.freeze({
   listNvrs: () => call('GET', 'api/nvrs'),
   testNvr: (input) => call('POST', 'api/nvrs/test', input),
   addNvr: (input) => call('POST', 'api/nvrs', input),
-  removeNvr: (id) => call('DELETE', `api/nvrs/${encodeURIComponent(id)}`),
+  /** @param {string} id @param {boolean} [force] remove even while Live alerts still have its settings changed */
+  removeNvr: (id, force = false) => call('DELETE', `api/nvrs/${encodeURIComponent(id)}${force ? '?force=1' : ''}`),
   cameras: (id) => call('GET', `api/nvrs/${encodeURIComponent(id)}/cameras`),
   health: (id) => call('GET', `api/nvrs/${encodeURIComponent(id)}/health`),
   overview: (id) => call('GET', `api/nvrs/${encodeURIComponent(id)}/overview`),

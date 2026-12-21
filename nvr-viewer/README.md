@@ -371,10 +371,18 @@ The gateway token stays on this server; the browser only talks to this app.
   `GET /ISAPI/Event/triggers` and keeps it, then for each trigger of a chosen kind reads it, keeps
   it, `PUT`s it back with only
   `<EventTriggerNotification><id>center</id><notificationMethod>center</notificationMethod><notificationRecurrence>beginning</notificationRecurrence></EventTriggerNotification>`
-  added, and reads it back. Triggers that already notified are left alone. **Turn off** puts every
-  changed trigger back from what was kept (`<data>/live-alerts.json`) and reads it back.
+  added, and reads it back. Each trigger is marked as changed before its `PUT`, so one whose
+  answer is lost is still put back later. Triggers that already notified are left alone.
+  **Turn off** reads each kept trigger (`<data>/live-alerts.json`): if it is still what alerts
+  wrote, the kept document is put back; if it was changed on the recorder since, only the centre
+  notification is taken out (or nothing, when that is gone already); then the whole document is
+  read back and compared. The recorder's serial number is kept with the backup, and nothing is
+  written to a recorder with another one. While triggers are still changed, the recorder's brand,
+  address or Registration ID can't be edited and removing it asks first.
   **This write has not been tried on a real recorder yet.**
-- One server-side reader keeps `GET /events/stream` open (reconnecting with `?since=`). Alerts
+- One server-side reader keeps `GET /events/stream` open: new events only when it starts, then
+  `?since=` after a break (from the start of the gateway's new numbers when the gateway has
+  restarted); events seen already are skipped. Alerts
   of recorders that opted in, of the chosen kinds, appear under the bell in the top bar and as a
   short message in the corner. Desktop notifications are each person's choice on their own
   computer (a tick under the bell, with the browser's permission).
@@ -383,7 +391,8 @@ The gateway token stays on this server; the browser only talks to this app.
   G.711 µ-law, 8 kHz, in 20 ms frames, over `ws(s)://<this app>/api/nvrs/<id>/talk/<channel>`,
   which this server relays to the gateway with its token. The recorder's audio is played back.
   The recorder needs a speaker on its audio-out port and must be listed in the gateway's
-  `ISUP_TALK_DEVICES`.
+  `ISUP_TALK_DEVICES`. One talk per recorder and four at once on this server; a gateway that
+  doesn't open the link within 10 s is given up on.
 - `GET /api/alerts`, `GET /api/alerts/stream` (Server-Sent Events), `GET|PUT /api/nvrs/<id>/live-alerts`
   (`{ enabled: true, types, confirm: true }` or `{ enabled: false }`; 409 `CONFIRM_REQUIRED`
   without the confirmation), `GET /api/nvrs/<id>/live-alerts/triggers` (read only),
@@ -402,8 +411,11 @@ changes one setting at a time, the same way for both brands:
    `configManager.setChannelConfig { name, table: [entry], channels: [n], options: [] }` for motion
    detection); for Hikvision the page's ISAPI document with one element changed (PUT).
 3. The setting is read back. If the recorder did not keep the new value, the previous document
-   is written again and the page says so. **Undo** puts the old value back the same way, unless
-   the setting was changed again since.
+   is written again and the page says so. If the link breaks after the write was sent, the
+   setting is read again a few times: the new value counts as changed, anything else is put
+   back, and if the recorder can't be read the page says the outcome is unknown. **Undo** puts
+   the old value back the same way (as a change of its own), unless the setting was changed
+   again since; a failed Undo can be tried again.
 4. Settings that change how the recorder is reached (IP address, gateway, DHCP, ports, Auto
    Connect) show a warning and need a confirmation. A recorder usually drops off and comes back
    within a minute after such a change (a CP Plus re-registered twice within a minute after its
@@ -411,7 +423,11 @@ changes one setting at a time, the same way for both brands:
    it, says plainly that it has not come back.
 5. **Back up all settings** keeps every document the change list uses (recorder-wide and per
    camera); **Restore** writes back what differs, network parts last and only after a
-   confirmation, and backs up the current settings first.
+   confirmation, and backs up the current settings first. Parts that can't be read now are not
+   written; if the link breaks part way, the parts not reached are listed.
+6. Every backup and change keeps the recorder's serial number: Undo and Restore refuse a recorder
+   with another one. Removing a recorder, or changing its brand, address or Registration ID,
+   deletes its backups (they may hold its e-mail or DDNS passwords).
 
 What can be changed: recorder name; CP Plus also overwrite when full, disk sleep, e-mail alerts,
 Auto Connect on/off, server and port, the recorder's TCP port, IP address, gateway and DHCP; per

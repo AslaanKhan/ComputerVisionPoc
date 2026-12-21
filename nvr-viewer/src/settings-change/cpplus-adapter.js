@@ -95,6 +95,21 @@ export const CPPLUS_BACKUP_TABLES = Object.freeze({
 });
 
 /**
+ * Motion detection is written back one channel at a time, as the web page does. A failure part
+ * way says how many cameras were written (the error keeps its code, so a broken link stays one).
+ */
+async function writeEachChannel(adapter, field, cameraNos, table) {
+  for (const [i, n] of cameraNos.entries()) {
+    try {
+      await adapter.write(field, n, table);
+    } catch (err) {
+      if (i === 0) throw err;
+      throw new IsapiError(err?.code ?? 'UNREACHABLE', `Written for ${i} of ${cameraNos.length} cameras, then: ${err.message}`);
+    }
+  }
+}
+
+/**
  * The items of a whole-settings backup: read and write of one table each. Motion detection is
  * written back one channel at a time, as the web page does.
  * @param {{ rpc: Function }} session @param {number[]} cameraNos
@@ -105,9 +120,7 @@ export function cpplusBackupItems(session, cameraNos) {
   const items = CPPLUS_BACKUP_TABLES.recorder.flatMap((loc) => {
     const field = asField(loc);
     if (loc.write === 'setChannelConfig') {
-      return [{ key: loc.table, network: false, read: () => adapter.read(field, 1), write: async (table) => {
-        for (const n of cameraNos) await adapter.write(field, n, table);
-      } }];
+      return [{ key: loc.table, network: false, read: () => adapter.read(field, 1), write: (table) => writeEachChannel(adapter, field, cameraNos, table) }];
     }
     return [{ key: loc.table, network: Boolean(loc.network), read: () => adapter.read(field, 1), write: (table) => adapter.write(field, 1, table) }];
   });

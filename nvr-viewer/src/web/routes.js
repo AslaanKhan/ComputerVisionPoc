@@ -16,6 +16,7 @@ import { healthRoutes } from './health-routes.js';
 import { rpcRoute } from './rpc-route.js';
 import { createPlaybackStreams, PLAYBACK_NAME_RE } from '../recordings/playback-streams.js';
 import { isLocalDirectRequest } from './phone-links.js';
+import { createRecorderLifecycle, identityChanged } from '../recorder-lifecycle.js';
 
 const LOG_LIMIT_MAX = 500;
 
@@ -259,6 +260,7 @@ export function buildRoutes({
   store, service, media, views, autoConnectPort = 0, isupPort = 0,
   reachability = createReachabilityLog(), cameraTally = createCameraTally(), ptz = createPtzControl({ service }),
   playback = createPlaybackStreams({ media }), rpcConsole = false, phoneLinks = () => [],
+  lifecycle = createRecorderLifecycle(),
 }) {
   // Recorders at another site are logged by the Auto Connect listener (connect/disconnect) instead.
   const noteReachable = (nvr, answering) => { if (!nvr.registrationId) reachability.record(nvr, answering); };
@@ -335,8 +337,12 @@ export function buildRoutes({
         if (!existing) return;
         const input = await readValidNvr(req, res, existing);
         if (!input || registrationIdTaken(res, input, store.list(), params.id)) return;
+        const moved = identityChanged(existing, input);
+        const blocked = moved ? lifecycle.blockReason(params.id) : '';
+        if (blocked) return fail(res, 409, blocked, { code: 'ALERTS_CHANGED' });
         const updated = await store.update(params.id, input);
         if (!updated) return fail(res, 404, 'Recorder not found.', { code: 'NOT_FOUND' });
+        if (moved) await lifecycle.forget(params.id); // its backups may belong to another device now
         service.forget(params.id);
         reachability.forget(params.id);
         cameraTally.forget(params.id);
@@ -347,8 +353,11 @@ export function buildRoutes({
     },
     {
       method: 'DELETE', pattern: /^\/api\/nvrs\/(?<id>[a-f0-9]{8})$/,
-      handler: async ({ res, params }) => {
+      handler: async ({ res, params, url }) => {
+        const blocked = store.get(params.id) && url?.searchParams.get('force') !== '1' ? lifecycle.blockReason(params.id) : '';
+        if (blocked) return fail(res, 409, blocked, { code: 'ALERTS_CHANGED' });
         if (!(await store.remove(params.id))) return fail(res, 404, 'Recorder not found.', { code: 'NOT_FOUND' });
+        await lifecycle.forget(params.id);
         service.forget(params.id);
         reachability.forget(params.id);
         cameraTally.forget(params.id);

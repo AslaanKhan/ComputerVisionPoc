@@ -1,19 +1,29 @@
 // Settings changes with a way back, for CP Plus and Hikvision recorders:
-//  1. read the setting's document and keep it (backup-store.js) before anything is written;
+//  1. read the setting's document and keep it (backup-store.js), with the recorder's serial
+//     number, before anything is written;
 //  2. change one field and write the whole document back (adapters);
-//  3. read it back: if the recorder did not take the value, put the old document back;
-//  4. Undo changes the field back the same way.
+//  3. read it back: if the recorder did not take the value, put the old document back. When the
+//     link breaks after the write was sent, the outcome is unknown: the value is read again a few
+//     times and the old document put back on a mismatch; every change ends in a final status;
+//  4. Undo is a change of its own (`undoOf`); the original is marked undone only once the
+//     recorder read back the old value. Backups and undo are only written to the same recorder.
 // Network fields need `confirm: true`. A recorder that drops off after such a write is waited
 // for (it usually re-registers within a minute) and the change says "reconnecting" meanwhile,
-// then whether it came back. One change per recorder at a time.
+// then whether it came back. One change per recorder at a time. Whole-settings backups and
+// restore: whole-backup.js.
 import { IsapiError } from '../isapi/client.js';
-import { fieldOf, fieldsFor, NETWORK_WARNING, publicField, validateValue } from './fields.js';
+import { fieldOf, fieldsFor, NETWORK_WARNING, publicField, SUBNET_MASK, subnetWarning, validateValue } from './fields.js';
 import { newId } from './backup-store.js';
+import { checkSameDevice } from './device-identity.js';
+import { createWholeBackups } from './whole-backup.js';
 
 const RECONNECT_WAIT_MS = 120_000;
 const POLL_MS = 5_000;
+const READ_TRIES = 3;
+const READ_RETRY_MS = 2_000;
 /** The recorder's own refusals: anything else while writing means the link went. */
 const REFUSALS = new Set(['REJECTED', 'BAD_RESPONSE', 'NOT_FOUND', 'FORBIDDEN', 'AUTH_FAILED', 'HTTP_ERROR', 'NOT_SUPPORTED', 'NOT_APPLIED']);
+const RUNNING = new Set(['writing', 'reconnecting']);
 
 export const STATUS_TEXT = Object.freeze({
   applied: 'Changed. The recorder read back the new value.',
@@ -25,22 +35,27 @@ export const STATUS_TEXT = Object.freeze({
   'not-back': 'The recorder has not come back after the change. It may now use a new address or port; check it on site.',
   'not-applied': 'The recorder came back without the change.',
   undone: 'Undone. The recorder read back the previous value.',
+  unknown: 'The link to the recorder broke after the change was sent, so it is not known whether the recorder kept it. Check this setting on the recorder.',
 });
+const STALE_TEXT = 'The app stopped while this change was running, so how it ended is not known. Check this setting on the recorder.';
+const LINK_KEPT_OLD = 'The link broke during the change; the recorder still has the previous value.';
 
-const isLinkError = (err) => !REFUSALS.has(err?.code);
+export const isLinkError = (err) => !REFUSALS.has(err?.code);
 const summary = (r) => Object.freeze({
   id: r.id, field: r.fieldId, label: r.label, cameraNo: r.cameraNo || null, from: r.fromValue, to: r.toValue,
-  network: r.network, status: r.status, message: r.message ?? STATUS_TEXT[r.status] ?? '', at: r.at, undoable: r.status === 'applied',
+  network: r.network, status: r.status, message: r.message ?? STATUS_TEXT[r.status] ?? '', at: r.at,
+  undoable: r.status === 'applied' && !r.undoOf, undoOf: r.undoOf ?? null,
 });
 
 /**
- * @param {{ connect: (nvr: object) => Promise<{ adapter: object, backupItems: (cameraNos: number[]) => object }>,
+ * @param {{ connect: (nvr: object) => Promise<{ adapter: object, backupItems: (cameraNos: number[]) => object, serial: () => Promise<string> }>,
  *   brandOf: (nvr: object) => 'cpplus'|'hikvision'|null, backups: ReturnType<typeof import('./backup-store.js').createBackupStore>,
- *   now?: () => number, sleep?: (ms: number) => Promise<void>, reconnectWaitMs?: number, pollMs?: number, logger?: object }} deps
+ *   now?: () => number, sleep?: (ms: number) => Promise<void>, reconnectWaitMs?: number, pollMs?: number,
+ *   readRetryMs?: number, logger?: object }} deps
  */
 export function createSettingsChanges({
   connect, brandOf, backups, now = Date.now, sleep = (ms) => new Promise((r) => setTimeout(r, ms)),
-  reconnectWaitMs = RECONNECT_WAIT_MS, pollMs = POLL_MS, logger = null,
+  reconnectWaitMs = RECONNECT_WAIT_MS, pollMs = POLL_MS, readRetryMs = READ_RETRY_MS, logger = null,
 }) {
   const busy = new Set();
   const settling = new Set();
@@ -61,95 +76,152 @@ export function createSettingsChanges({
 
   const save = async (nvr, record) => { await backups.saveChange(nvr.id, record); return record; };
 
-  /** Reads back and compares; on a mismatch writes `before` again. @returns {Promise<string>} status */
-  async function verify(adapter, field, cameraNo, target, before) {
-    const after = await adapter.read(field, cameraNo);
-    if (adapter.valueOf(field, cameraNo, after) === target) return 'applied';
-    try {
-      await adapter.write(field, cameraNo, before);
-      const again = await adapter.read(field, cameraNo);
-      return adapter.same(again, before) ? 'reverted' : 'revert-failed';
-    } catch {
-      return 'revert-failed';
+  /**
+   * Saves the final status. A verified undo marks the change it undid as undone.
+   * @param {{ nvr: object, record: object, doneStatus: string }} job @param {{ status: string, message?: string }} outcome
+   */
+  async function finish(job, { status, message }) {
+    const { nvr, record, doneStatus } = job;
+    const final = status === 'applied' ? doneStatus : status;
+    const saved = await save(nvr, { ...record, status: final, ...(message ? { message } : {}) });
+    if (record.undoOf && final === 'undone') {
+      const original = await backups.change(nvr.id, record.undoOf);
+      if (original) await save(nvr, { ...original, status: 'undone', undoneBy: record.id });
     }
+    return saved;
+  }
+
+  /** Writes the document from before the change again and reads it back. */
+  async function revert({ adapter, field, cameraNo, current }) {
+    try {
+      await adapter.write(field, cameraNo, current);
+      const again = await adapter.read(field, cameraNo);
+      return { status: adapter.same(again, current) ? 'reverted' : 'revert-failed' };
+    } catch (err) {
+      return { status: 'revert-failed', message: `${STATUS_TEXT['revert-failed']} (${err.message})` };
+    }
+  }
+
+  /** Reads back and compares; on a mismatch writes the old document again. */
+  async function verify(job) {
+    const after = await job.adapter.read(job.field, job.cameraNo);
+    if (job.adapter.valueOf(job.field, job.cameraNo, after) === job.target) return { status: 'applied' };
+    return revert(job);
+  }
+
+  /**
+   * The link broke after the write was sent: reads the value again (a fresh connection each
+   * try). The target value counts as applied (still undoable); anything else is put back.
+   */
+  async function checkAfterBreak(job) {
+    for (let i = 0; i < READ_TRIES; i += 1) {
+      if (i) await sleep(readRetryMs);
+      let adapter;
+      let doc;
+      try {
+        ({ adapter } = await connect(job.nvr));
+        doc = await adapter.read(job.field, job.cameraNo);
+      } catch {
+        continue;
+      }
+      if (adapter.valueOf(job.field, job.cameraNo, doc) === job.target) return { status: 'applied' };
+      if (adapter.same(doc, job.current)) return { status: 'not-applied', message: LINK_KEPT_OLD };
+      return revert({ ...job, adapter });
+    }
+    return { status: 'unknown' };
   }
 
   /**
    * Waits for a recorder that dropped off after a network change, then checks the value.
-   * Runs in the background; the record's status tells the page.
+   * Runs in the background; the record's status tells the page. Always ends in a final status.
    */
-  async function settle(nvr, record, field, target, doneStatus) {
+  async function settle(job) {
+    const { nvr, record, field, target } = job;
     settling.add(record.id);
     const deadline = now() + reconnectWaitMs;
     try {
       while (now() < deadline) {
         await sleep(pollMs);
-        let doc;
+        let value;
         try {
           const { adapter } = await connect(nvr);
-          doc = await adapter.read(field, record.cameraNo);
-          const value = adapter.valueOf(field, record.cameraNo, doc);
-          const status = value === target ? doneStatus : 'not-applied';
-          await save(nvr, { ...record, status });
-          logger?.info?.(`Settings change ${record.id} on ${nvr.id}: recorder back, ${status}.`);
-          return;
+          value = adapter.valueOf(field, record.cameraNo, await adapter.read(field, record.cameraNo));
         } catch {
-          // not back yet
+          continue; // not back yet
         }
+        await finish(job, { status: value === target ? 'applied' : 'not-applied' });
+        logger?.info?.(`Settings change ${record.id} on ${nvr.id}: recorder back.`);
+        return;
       }
-      await save(nvr, { ...record, status: 'not-back', message: `${STATUS_TEXT['not-back']} (waited ${Math.round(reconnectWaitMs / 1000)} s)` });
+      await finish(job, { status: 'not-back', message: `${STATUS_TEXT['not-back']} (waited ${Math.round(reconnectWaitMs / 1000)} s)` });
       logger?.warn?.(`Settings change ${record.id} on ${nvr.id}: recorder not back after ${reconnectWaitMs} ms.`);
+    } catch (err) {
+      logger?.error?.(`Settings change ${record.id}: ${err.message}`);
+      await finish(job, { status: 'unknown' }).catch(() => undefined);
     } finally {
       settling.delete(record.id);
     }
   }
 
-  /**
-   * Writes one field and checks it, or hands over to settle() when the link drops.
-   * @returns {Promise<object>} the saved record
-   */
-  async function writeField(nvr, adapter, field, cameraNo, current, target, record, doneStatus) {
-    const next = adapter.withValue(field, cameraNo, current, target);
-    try {
-      await adapter.write(field, cameraNo, next);
-    } catch (err) {
-      if (field.network && isLinkError(err)) return startSettle(nvr, record, field, target, doneStatus);
-      return save(nvr, { ...record, status: isLinkError(err) ? 'revert-failed' : 'failed', message: isLinkError(err) ? `The link to the recorder broke during the change (${err.message}). Check this setting.` : undefined });
-    }
-    try {
-      const status = await verify(adapter, field, cameraNo, target, current);
-      return save(nvr, { ...record, status: status === 'applied' ? doneStatus : status });
-    } catch (err) {
-      if (field.network && isLinkError(err)) return startSettle(nvr, record, field, target, doneStatus);
-      throw err;
-    }
-  }
-
-  async function startSettle(nvr, record, field, target, doneStatus) {
-    const waiting = await save(nvr, { ...record, status: 'reconnecting' });
-    settle(nvr, waiting, field, target, doneStatus).catch((err) => logger?.error?.(`Settings change ${record.id}: ${err.message}`));
+  async function startSettle(job) {
+    const waiting = await save(job.nvr, { ...job.record, status: 'reconnecting' });
+    settle({ ...job, record: waiting });
     return waiting;
   }
 
-  async function takeBackup(nvr, cameraNos, note = '') {
-    const { backupItems } = await connect(nvr);
-    const { items } = backupItems(cameraNos);
-    const saved = [];
-    for (const item of items) {
-      const doc = await item.read().catch((err) => {
-        if (isLinkError(err)) throw err;
-        return null; // a page this recorder does not have
-      });
-      if (doc !== null) saved.push({ key: item.key, network: item.network, doc });
+  /**
+   * Writes one field and checks it; every path ends in a final status (or "reconnecting",
+   * handed to settle()).
+   * @param {{ nvr: object, adapter: object, field: object, cameraNo: number, current: unknown,
+   *   target: unknown, record: object, doneStatus: string }} job
+   */
+  async function writeField(job) {
+    const { adapter, field, cameraNo, current, target } = job;
+    let next;
+    try {
+      next = adapter.withValue(field, cameraNo, current, target);
+    } catch (err) {
+      return finish(job, { status: 'failed', message: err.message });
     }
-    const snapshot = { id: newId(now()), at: now(), brand: brandOf(nvr), note, cameraNos, items: saved };
-    await backups.saveSnapshot(nvr.id, snapshot);
-    return Object.freeze({ id: snapshot.id, at: snapshot.at, note, parts: saved.length });
+    try {
+      await adapter.write(field, cameraNo, next);
+    } catch (err) {
+      if (!isLinkError(err)) return finish(job, { status: 'failed' });
+      return field.network ? startSettle(job) : finish(job, await checkAfterBreak(job));
+    }
+    try {
+      return await finish(job, await verify(job));
+    } catch (err) {
+      if (field.network && isLinkError(err)) return startSettle(job);
+      return finish(job, await checkAfterBreak(job));
+    }
   }
 
-  const needConfirm = (field, confirm) => {
-    if (field.network && confirm !== true) throw Object.assign(new IsapiError('CONFIRM_REQUIRED', NETWORK_WARNING), { warning: NETWORK_WARNING });
-  };
+  /** A record left running by an app that stopped is closed as unknown. */
+  async function resolveStale(nvr, record) {
+    if (!RUNNING.has(record.status) || busy.has(nvr.id) || settling.has(record.id)) return record;
+    return save(nvr, { ...record, status: 'unknown', message: STALE_TEXT });
+  }
+
+  /** The confirmation for a network field, with a subnet warning when the gateway would sit outside it. */
+  function needConfirm(nvr, field, confirm, { adapter, doc, value } = {}) {
+    if (!field.network || confirm === true) return;
+    const note = doc === undefined ? '' : subnetNote(brandOf(nvr), adapter, field, doc, value);
+    const warning = note ? `${NETWORK_WARNING} ${note}` : NETWORK_WARNING;
+    throw Object.assign(new IsapiError('CONFIRM_REQUIRED', warning), { warning });
+  }
+
+  function subnetNote(brand, adapter, field, doc, value) {
+    if (!['ipAddress', 'gateway'].includes(field.id) || !brand) return '';
+    const read = (f) => (f ? adapter.valueOf(f, 0, doc) : undefined);
+    return subnetWarning({
+      ip: field.id === 'ipAddress' ? value : read(fieldOf(brand, 'ipAddress')),
+      gateway: field.id === 'gateway' ? value : read(fieldOf(brand, 'gateway')),
+      mask: read(SUBNET_MASK[brand]),
+    });
+  }
+
+  const whole = createWholeBackups({ connect, brandOf, backups, now, isLinkError });
 
   return Object.freeze({
     /** The settings this recorder may change (none for brands without an adapter). */
@@ -182,80 +254,61 @@ export function createSettingsChanges({
       if ((field.scope === 'camera') !== (cameraNo > 0)) throw new IsapiError('VALIDATION', field.scope === 'camera' ? 'Choose a camera.' : 'This is a recorder setting.');
       const checked = validateValue(field, value);
       if (checked.error) throw new IsapiError('VALIDATION', checked.error);
-      needConfirm(field, confirm);
-      const { adapter } = await connect(nvr);
+      const { adapter, serial } = await connect(nvr);
       const before = await adapter.read(field, cameraNo);
+      needConfirm(nvr, field, confirm, { adapter, doc: before, value: checked.value });
       const fromValue = adapter.valueOf(field, cameraNo, before);
       const record = {
         id: newId(now()), nvrId: nvr.id, fieldId, label: field.label, cameraNo, network: Boolean(field.network),
         fromValue, toValue: checked.value, at: now(), before, status: 'writing',
       };
       if (fromValue === checked.value) return summary(await save(nvr, { ...record, status: 'unchanged' }));
-      await save(nvr, record); // the backup is on disk before anything is written
-      return summary(await writeField(nvr, adapter, field, cameraNo, before, checked.value, record, 'applied'));
+      const withSerial = await save(nvr, { ...record, serial: await serial() }); // kept before anything is written
+      return summary(await writeField({
+        nvr, adapter, field, cameraNo, current: before, target: checked.value, record: withSerial, doneStatus: 'applied',
+      }));
     }),
 
     /** Puts a field back to the value it had before the change (only if nobody changed it since). */
     undo: (nvr, id, { confirm } = {}) => exclusive(nvr, async () => {
       const record = await backups.change(nvr.id, id);
       if (!record) throw new IsapiError('NOT_FOUND', 'That change is not known.');
+      if (record.undoOf) throw new IsapiError('CONFLICT', 'An undo is not undone again; change the setting instead.');
       if (record.status !== 'applied') throw new IsapiError('CONFLICT', 'Only a change that was applied can be undone.');
       const field = fieldFor(nvr, record.fieldId);
-      needConfirm(field, confirm);
-      const { adapter } = await connect(nvr);
+      needConfirm(nvr, field, confirm);
+      const { adapter, serial } = await connect(nvr);
       const current = await adapter.read(field, record.cameraNo);
       if (adapter.valueOf(field, record.cameraNo, current) !== record.toValue) {
         throw new IsapiError('CONFLICT', 'This setting was changed again since; it is not undone.');
       }
-      const undo = { ...record, status: 'writing' };
-      return summary(await writeField(nvr, adapter, field, record.cameraNo, current, record.fromValue, undo, 'undone'));
+      const deviceSerial = await serial();
+      checkSameDevice(record.serial, deviceSerial);
+      const undo = await save(nvr, {
+        id: newId(now()), nvrId: nvr.id, fieldId: record.fieldId, label: record.label, cameraNo: record.cameraNo,
+        network: record.network, fromValue: record.toValue, toValue: record.fromValue, at: now(), before: current,
+        status: 'writing', serial: deviceSerial, undoOf: record.id,
+      });
+      return summary(await writeField({
+        nvr, adapter, field, cameraNo: record.cameraNo, current, target: record.fromValue, record: undo, doneStatus: 'undone',
+      }));
     }),
 
     get: async (nvr, id) => {
       const r = await backups.change(nvr.id, id);
-      return r ? summary(r) : null;
+      return r ? summary(await resolveStale(nvr, r)) : null;
     },
-    list: async (nvr) => (await backups.changes(nvr.id)).map(summary),
+    list: async (nvr) => {
+      const out = [];
+      for (const r of await backups.changes(nvr.id)) out.push(summary(await resolveStale(nvr, r)));
+      return out;
+    },
     isSettling: (id) => settling.has(id),
 
     /** A whole-settings backup: every document the change pages use, read one at a time. */
-    backup: (nvr, { cameraNos = [] } = {}) => exclusive(nvr, () => takeBackup(nvr, cameraNos)),
+    backup: (nvr, { cameraNos = [] } = {}) => exclusive(nvr, () => whole.take(nvr, cameraNos)),
     backupsOf: (nvr) => backups.snapshots(nvr.id),
-
-    /**
-     * Writes back every document of a backup that differs now (network ones last, and only
-     * with `confirm`). Each is read back; what still differs is listed.
-     */
-    restore: (nvr, id, { confirm } = {}) => exclusive(nvr, async () => {
-      const snapshot = await backups.snapshot(nvr.id, id);
-      if (!snapshot) throw new IsapiError('NOT_FOUND', 'That backup is not known.');
-      const { backupItems } = await connect(nvr);
-      const { items, same } = backupItems(snapshot.cameraNos ?? []);
-      const byKey = new Map(items.map((i) => [i.key, i]));
-      const todo = [];
-      for (const saved of snapshot.items) {
-        const item = byKey.get(saved.key);
-        if (!item) continue;
-        const current = await item.read().catch(() => null);
-        if (current === null || !same(current, saved.doc)) todo.push({ item, saved });
-      }
-      const network = todo.filter((t) => t.item.network);
-      if (network.length && confirm !== true) {
-        throw Object.assign(new IsapiError('CONFIRM_REQUIRED', NETWORK_WARNING), { warning: NETWORK_WARNING, parts: network.map((t) => t.item.key) });
-      }
-      const safety = todo.length ? await takeBackup(nvr, snapshot.cameraNos ?? [], `Before restoring ${id}`) : null;
-      const results = [];
-      for (const { item, saved } of [...todo.filter((t) => !t.item.network), ...network]) {
-        try {
-          await item.write(saved.doc);
-          const back = await item.read();
-          results.push({ part: item.key, status: same(back, saved.doc) ? 'restored' : 'differs' });
-        } catch (err) {
-          results.push({ part: item.key, status: item.network && isLinkError(err) ? 'reconnecting' : 'failed', message: err.message });
-          if (isLinkError(err)) break;
-        }
-      }
-      return Object.freeze({ id, unchanged: snapshot.items.length - todo.length, results, safetyBackup: safety?.id ?? null });
-    }),
+    /** Writes back a whole-settings backup (whole-backup.js). */
+    restore: (nvr, id, { confirm } = {}) => exclusive(nvr, () => whole.restore(nvr, id, { confirm })),
   });
 }

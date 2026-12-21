@@ -50,11 +50,13 @@ export function createBackupStore(dir) {
   return Object.freeze({
     /** @returns {Promise<object[]>} newest first */
     changes: async (nvrId) => readJson(path.join(folder(nvrId), 'changes.json'), []),
-    /** Adds or replaces (same id) one change record. */
+    /** Adds a change record (newest first) or replaces one with the same id where it is. */
     saveChange: (nvrId, record) => serial(nvrId, async () => {
       const file = path.join(folder(nvrId), 'changes.json');
-      const list = (await readJson(file, [])).filter((r) => r.id !== record.id);
-      await writeJson(file, [record, ...list].slice(0, MAX_CHANGES));
+      const list = await readJson(file, []);
+      const at = list.findIndex((r) => r.id === record.id);
+      const next = at >= 0 ? list.map((r, i) => (i === at ? record : r)) : [record, ...list];
+      await writeJson(file, next.slice(0, MAX_CHANGES));
     }),
     change: async (nvrId, id) => (ID_RE.test(id) ? (await readJson(path.join(folder(nvrId), 'changes.json'), [])).find((r) => r.id === id) ?? null : null),
     saveSnapshot: (nvrId, snapshot) => serial(nvrId, async () => {

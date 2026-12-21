@@ -16,6 +16,7 @@ import { settingsChangeRoutes } from './web/settings-change-routes.js';
 import { alertRoutes } from './web/alert-routes.js';
 import { createLiveStats } from './media/live-stats.js';
 import { createWarmKeeper } from './media/warm-keeper.js';
+import { createRecorderLifecycle } from './recorder-lifecycle.js';
 
 const LIVE_NAME_RE = /^nvr_(?<id>[a-f0-9]{8})_\d{3,5}$/;
 
@@ -82,6 +83,7 @@ export function createApp({
   const route = createRouter([
     ...buildRoutes({
       store, service, media, views, autoConnectPort, isupPort, reachability: createReachabilityLog({ logger }), playback, rpcConsole, phoneLinks,
+      lifecycle: createRecorderLifecycle({ settingsChanges, alerts }),
     }),
     ...clipRoutes({ store, service, clips, ensureStream, playback, clipMaxSecs }),
     ...liveRoutes({ store, stats: live.stats, keeper: live.keeper, warmSecs: live.keeper ? warmSecs : 0 }),

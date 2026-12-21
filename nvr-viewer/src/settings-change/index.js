@@ -7,10 +7,11 @@ import { createBackupStore } from './backup-store.js';
 import { createSettingsChanges } from './engine.js';
 import { cpplusAdapter, cpplusBackupItems } from './cpplus-adapter.js';
 import { hikvisionAdapter, hikvisionBackupItems } from './hikvision-adapter.js';
+import { cpplusSerial, hikvisionSerial } from './device-identity.js';
 
 const ADAPTERS = Object.freeze({
-  cpplus: { adapter: cpplusAdapter, backupItems: cpplusBackupItems },
-  hikvision: { adapter: hikvisionAdapter, backupItems: hikvisionBackupItems },
+  cpplus: { adapter: cpplusAdapter, backupItems: cpplusBackupItems, serial: cpplusSerial },
+  hikvision: { adapter: hikvisionAdapter, backupItems: hikvisionBackupItems, serial: hikvisionSerial },
 });
 
 /**
@@ -26,7 +27,9 @@ export function createSettingsChangeService({ service, dir, cpplusWrites = false
     const { brand, client } = await service.settingsClient(nvr);
     const pair = ADAPTERS[brand];
     if (!pair || brand !== brandOf(nvr)) throw new IsapiError('NOT_SUPPORTED', "Settings of this recorder can't be changed here.");
-    return { adapter: pair.adapter(client), backupItems: (cameraNos) => pair.backupItems(client, cameraNos) };
+    return {
+      adapter: pair.adapter(client), backupItems: (cameraNos) => pair.backupItems(client, cameraNos), serial: () => pair.serial(client),
+    };
   };
   const backups = createBackupStore(dir);
   const changes = createSettingsChanges({ connect, brandOf, backups, logger, ...engine });
@@ -39,6 +42,7 @@ export function createSettingsChangeService({ service, dir, cpplusWrites = false
         ? 'Changing CP Plus settings is switched off (NVR_APP_CPPLUS_WRITES).'
         : "Settings of this recorder can't be changed here.";
     },
-    forget: (nvrId) => backups.forget(nvrId).catch(() => undefined),
+    /** Deletes every backup and change record of a removed recorder (they may hold its passwords). */
+    forget: (nvrId) => backups.forget(nvrId).catch((err) => logger?.warn?.(`Settings backups of ${nvrId} could not be deleted: ${err.message}`)),
   });
 }

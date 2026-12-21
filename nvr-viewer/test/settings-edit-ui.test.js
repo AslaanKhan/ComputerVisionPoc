@@ -20,6 +20,16 @@ test('a change that waits for the recorder shows "reconnecting" until the server
   assert.deepEqual(shown, ['reconnecting', 'reconnecting', 'applied']);
 });
 
+test('following a change gives up after its deadline instead of polling for ever', async () => {
+  let clock = 0;
+  let polls = 0;
+  const api = { settingChange: async () => { polls += 1; return { id: 'c1', status: 'reconnecting', message: 'reconnecting', undoable: false }; } };
+  const final = await _test.follow(api, 'c0ffee01', { id: 'c1', status: 'writing', message: '' }, () => undefined, async (ms) => { clock += ms; }, () => clock);
+  assert.equal(final.status, 'reconnecting');
+  assert.match(final.message, /reopen this window later/);
+  assert.equal(polls, 60, '3 minutes of 3-second polls');
+});
+
 test('a change that needs no confirmation is sent once; inputs carry the field type', async () => {
   const sent = [];
   const result = await _test.withConfirm(async (confirm) => { sent.push(confirm); return { status: 'applied' }; }, 'x');

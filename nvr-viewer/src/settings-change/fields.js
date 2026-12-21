@@ -102,6 +102,44 @@ export const fieldOf = (brand, id) => fieldsFor(brand).find((f) => f.id === id) 
 
 const IPV4_RE = /^(25[0-5]|2[0-4]\d|1?\d?\d)(\.(25[0-5]|2[0-4]\d|1?\d?\d)){3}$/;
 
+/** An IPv4 address as a 32-bit number, or null. @param {unknown} value */
+const ipNumber = (value) => {
+  const ip = String(value ?? '').trim();
+  if (!IPV4_RE.test(ip)) return null;
+  return ip.split('.').reduce((n, part) => (n * 256) + Number(part), 0);
+};
+
+/**
+ * Why an address cannot be a recorder's own address or gateway: "this network" (0.x),
+ * loopback (127.x), multicast (224-239.x), reserved and broadcast (240.x and up); '' when fine.
+ * @param {string} ip
+ */
+export function unusableAddress(ip) {
+  const first = Number(ip.split('.')[0]);
+  if (first === 0) return 'an address starting with 0 is not a device address';
+  if (first === 127) return 'a 127.x address is the device itself (loopback)';
+  if (first >= 224 && first <= 239) return 'a 224-239.x address is for multicast';
+  if (first >= 240) return 'a 240.x address or higher (including 255.255.255.255) is reserved or broadcast';
+  return '';
+}
+
+/** Where the subnet mask is kept, read to warn about a gateway outside the recorder's subnet. */
+export const SUBNET_MASK = Object.freeze({
+  cpplus: Object.freeze({ id: 'subnetMask', kind: 'text', cpplus: { table: 'Network', path: (ch, t) => [mainInterface(t), 'SubnetMask'] } }),
+  hikvision: Object.freeze({ id: 'subnetMask', kind: 'text', hikvision: { path: () => '/ISAPI/System/Network/interfaces/1', leaf: ['IPAddress', 'subnetMask'] } }),
+});
+
+/**
+ * A warning when the gateway is not in the recorder's subnet ('' when it is, or when any of
+ * the three is unknown). @param {{ ip?: unknown, gateway?: unknown, mask?: unknown }} network
+ */
+export function subnetWarning({ ip, gateway, mask }) {
+  const [a, g, m] = [ipNumber(ip), ipNumber(gateway), ipNumber(mask)];
+  if (a === null || g === null || m === null || m === 0) return '';
+  const net = (n) => (n & m) >>> 0;
+  return net(a) === net(g) ? '' : `The gateway ${String(gateway).trim()} is outside the recorder's subnet (${String(ip).trim()}, mask ${String(mask).trim()}), so the recorder may not reach other networks.`;
+}
+
 /**
  * Checks a new value against the field. IP fields must be IPv4 addresses.
  * @param {Field} field @param {unknown} value @returns {{ value: boolean|number|string }|{ error: string }}
@@ -119,7 +157,11 @@ export function validateValue(field, value) {
   if (typeof value !== 'string' || !value.trim() || value.length > field.maxLength || /[\u0000-\u001f<>&"]/.test(value)) {
     return { error: `${field.label}: up to ${field.maxLength} characters, without < > & " or control characters.` };
   }
-  if (['ipAddress', 'gateway'].includes(field.id) && !IPV4_RE.test(value.trim())) return { error: `${field.label}: an address like 192.168.1.10.` };
+  if (['ipAddress', 'gateway'].includes(field.id)) {
+    if (!IPV4_RE.test(value.trim())) return { error: `${field.label}: an address like 192.168.1.10.` };
+    const why = unusableAddress(value.trim());
+    if (why) return { error: `${field.label}: ${why}.` };
+  }
   return { value: value.trim() };
 }
 
