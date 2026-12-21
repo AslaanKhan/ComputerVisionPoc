@@ -61,7 +61,7 @@ test('search and playback requests are checked before anything reaches a recorde
   assert.match(q('camera=1&from=2026-12-20T00:00:00&to=2026-12-21T23:59:59').error, /one day/);
 
   const p = validatePlaybackRequest({ camera: 5, start: '2026-12-21T10:15:00' }).value;
-  assert.deepEqual(p, { cameraNo: 5, start: START, end: START + 3 * 3600 });
+  assert.deepEqual(p, { cameraNo: 5, start: START, end: START + 3 * 3600, quality: 'main' });
   assert.match(validatePlaybackRequest({ camera: 'x', start: '2026-12-21T10:15:00' }).error, /camera/);
   assert.match(validatePlaybackRequest({ camera: true, start: '2026-12-21T10:15:00' }).error, /camera/);
   assert.match(validatePlaybackRequest({ camera: 5, start: '20261221T101500' }).error, /start/);
@@ -176,7 +176,12 @@ function describeRoutes() {
         service.lastQuery = q;
         return q.cameraNos.map((cameraNo) => ({ cameraNo, truncated: false, segments: [{ start: q.from + 60, end: q.from + 3600, type: 'motion' }] }));
       },
-      playbackSource: async (nvr, span) => (service.support.playback ? `ffmpeg:http://gw/playback/J1/${span.cameraNo}?start=x#input=isuppb#video=copy` : null),
+      playbackSource: async (nvr, span) => {
+        service.lastSpan = span;
+        return service.support.playback ? `ffmpeg:http://gw/playback/J1/${span.cameraNo}?start=x#input=isuppb#video=copy` : null;
+      },
+      subKept: false,
+      playbackSubAvailable: async () => service.subKept,
       forget() {},
     };
     const store = await createStore(path.join(await mkdtemp(path.join(tmpdir(), 'nvr-rec-')), 'nvrs.json'));
@@ -235,6 +240,21 @@ function describeRoutes() {
     const stop = await call('DELETE', `/api/nvrs/${nvrId}/playback/${name}`);
     assert.deepEqual(stop.body.data, { stream: name, stopped: true });
     assert.equal(media.streams.has(name), false);
+  });
+
+  test('POST playback plays the sub stream only where the recorder kept it, and says which', async () => {
+    const asked = { camera: 5, start: '2026-12-21T10:15:00', quality: 'sub' };
+    const main = await call('POST', `/api/nvrs/${nvrId}/playback`, asked);
+    assert.equal(main.body.data.quality, 'main');
+    assert.equal(service.lastSpan.quality, 'main');
+    service.subKept = true;
+    const sub = await call('POST', `/api/nvrs/${nvrId}/playback`, asked);
+    service.subKept = false;
+    assert.equal(sub.body.data.quality, 'sub');
+    assert.equal(service.lastSpan.quality, 'sub');
+    assert.equal((await call('POST', `/api/nvrs/${nvrId}/playback`, { ...asked, quality: 'best' })).status, 400);
+    await call('DELETE', `/api/nvrs/${nvrId}/playback/${main.body.data.stream}`);
+    await call('DELETE', `/api/nvrs/${nvrId}/playback/${sub.body.data.stream}`);
   });
 
   test('POST playback refuses bad input and recorders that cannot play back yet', async () => {

@@ -10,7 +10,7 @@ import { createIsupGateway } from './isup/gateway.js';
 import { DEFAULT_TIMEOUT_MS } from './config.js';
 import { createAutoTester, detectWeb, testWith } from './detect/auto.js';
 import { fingerprintWeb, probePort } from './detect/probe.js';
-import { playbackRtspPath, searchRecordings } from './drivers/hikvision-recordings.js';
+import { hasSubRecording, playbackRtspPath, searchRecordings } from './drivers/hikvision-recordings.js';
 import { compactClock } from './recordings/clock.js';
 import { cpplusEvents, hikvisionEvents } from './events/search.js';
 import { readHikvisionCameraSettings, readHikvisionHealth } from './drivers/hikvision-health.js';
@@ -18,6 +18,9 @@ import { COMING_AFTER_CAPTURE, readCpplusHealth } from './drivers/cpplus-health.
 
 /** HTTP platforms tried in order when the brand is "auto". */
 export const DRIVERS = Object.freeze({ hikvision: hikvisionDriver, dahua: dahuaDriver });
+/** How long a "has the sub stream been recorded" answer is trusted, and how far after start it looks. */
+const SUB_CHECK_KEEP_MS = 10 * 60_000;
+const SUB_CHECK_SECS = 120;
 /** "cpplus" (private protocol over TCP+TLS) is tried by "auto" only when the web checks find nothing. */
 export const VENDORS = Object.freeze(['auto', ...Object.keys(DRIVERS), 'cpplus']);
 const isCpplus = (nvr) => nvr.vendor === 'cpplus';
@@ -63,6 +66,7 @@ export function createNvrService({
   const detected = new Map(); // nvr id -> driver, for recorders saved with brand "auto"
   const isupClients = new Map(); // nvr id -> { version, client }
   const audioStreams = new Map(); // "nvrId:streamId" -> whether the stream carries sound
+  const subRecordings = new Map(); // "nvrId:camera:hour" -> { at, found }: sub-stream recordings seen
 
   /**
    * How a recorder is reached: its own address ("http"), a CP Plus session ("cpplus"),
@@ -340,7 +344,7 @@ export function createNvrService({
      * @param {object} nvr @param {{ cameraNo: number, start: number, end: number }} span
      * @returns {Promise<string|null>}
      */
-    playbackSource: async (nvr, { cameraNo, start, end }) => {
+    playbackSource: async (nvr, { cameraNo, start, end, quality = 'main' }) => {
       const route = routeOf(nvr);
       if (route === 'cpplus') return null;
       if (route === 'isup') {
@@ -350,7 +354,25 @@ export function createNvrService({
       const driver = await driverOnly(nvr);
       if (driver.id !== hikvisionDriver.id) return null;
       const auth = `${encodeURIComponent(nvr.username)}:${encodeURIComponent(nvr.password)}`;
-      return `rtsp://${auth}@${formatHost(nvr.host)}:${nvr.rtspPort}${playbackRtspPath(cameraNo, start, end)}`;
+      const streamType = quality === 'sub' ? 2 : 1;
+      return `rtsp://${auth}@${formatHost(nvr.host)}:${nvr.rtspPort}${playbackRtspPath(cameraNo, start, end, streamType)}`;
+    },
+
+    /**
+     * Whether a camera's sub-stream recording can be played from `start`: a Hikvision reached
+     * directly that kept the sub stream then (one search, remembered for 10 minutes per hour of
+     * the day). Over ISUP the gateway plays the main stream, so never there.
+     * @param {object} nvr @param {number} cameraNo @param {number} start @returns {Promise<boolean>}
+     */
+    playbackSubAvailable: async (nvr, cameraNo, start) => {
+      if (routeOf(nvr) !== 'http') return false;
+      const key = `${nvr.id}:${nvr.updatedAt ?? ''}:${cameraNo}:${Math.floor(start / 3600)}`;
+      const known = subRecordings.get(key);
+      if (known && Date.now() - known.at < SUB_CHECK_KEEP_MS) return known.found;
+      const found = await withDriver(nvr, (driver, client) => (driver.id === hikvisionDriver.id
+        ? hasSubRecording(client, cameraNo, start, start + SUB_CHECK_SECS) : false)).catch(() => false);
+      subRecordings.set(key, { at: Date.now(), found });
+      return found;
     },
 
     /**

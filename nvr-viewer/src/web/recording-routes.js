@@ -52,15 +52,17 @@ export function recordingRoutes({ findNvr, service, media, playback, sendIsapiEr
     if (request.error) return fail(res, 400, request.error, { code: 'VALIDATION' });
     if (!media.status().running) return fail(res, 503, 'The video player server is off, so recordings cannot play.', { code: 'MEDIA_DOWN' });
     try {
-      const source = await service.playbackSource(nvr, request.value);
-      if (!source) return fail(res, 409, NO_PLAYBACK, { code: 'NOT_SUPPORTED' });
       const { cameraNo, start, end } = request.value;
+      // The sub stream (sync view of several cameras) only where the recorder kept it.
+      const quality = request.value.quality === 'sub' && await service.playbackSubAvailable?.(nvr, cameraNo, start) ? 'sub' : 'main';
+      const source = await service.playbackSource(nvr, { ...request.value, quality });
+      if (!source) return fail(res, 409, NO_PLAYBACK, { code: 'NOT_SUPPORTED' });
       const name = playbackStreamName(nvr.id, cameraNo, start);
       // The H.264 copy is only started for a browser that cannot play the recorder's H.265.
       if (!(await playback.open(name, [source, `ffmpeg:${name}#video=h264`]))) {
         return fail(res, 503, 'The video player server did not take this recording. Try again in a moment.', { code: 'MEDIA_DOWN' });
       }
-      return ok(res, { stream: name, cameraNo, start: formatClock(start), end: formatClock(end), media: media.status() }, 201);
+      return ok(res, { stream: name, cameraNo, start: formatClock(start), end: formatClock(end), quality, media: media.status() }, 201);
     } catch (err) {
       return sendIsapiError(res, err);
     }

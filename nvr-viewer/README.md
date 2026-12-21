@@ -254,6 +254,24 @@ when the page asks; nothing is subscribed to on the recorder and nothing is chan
   `{ from, to, type, playback, truncated, notes, events: [{ time, end, category, label, cameraNo,
   detail, source }] }` with times on the recorder's clock; `source` is `log` or `recording`.
 
+## Several cameras together
+
+**Recordings › Several cameras** plays 2 to 4 cameras of a Hikvision recorder on one clock: one
+day bar (the recordings of every chosen camera), and seek, pause and the jump buttons act on all
+of them.
+
+- **From the recorder:** one play session per camera, opened one after another. Where the
+  recorder is reached directly and kept the sub stream's recording (track `<n>02`; one small
+  search, remembered for 10 minutes per hour of the day), that smaller recording is played, which
+  is gentler on the office upload. Over ISUP the gateway plays the main stream. The recorder sends
+  at the video's own pace, so these play at normal speed; a camera that falls more than 3 s behind
+  is restarted ahead of the others, at most twice per seek.
+- **Save and play at any speed:** saves the same 1, 2 or 5 minutes of each camera as MP4 on this
+  server (as Save part of a recording does), then plays them in step at 1/8× to 8×.
+- `POST /api/nvrs/<id>/playback` takes an optional `quality`: `main` (default) or `sub`. The answer
+  says which one plays (`quality`); `sub` falls back to `main` where the recorder has no sub-stream
+  recording at that time.
+
 ## Health and settings (read only)
 
 A recorder's **⋯ › Health and settings** window shows, without changing anything:

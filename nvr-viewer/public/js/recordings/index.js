@@ -10,6 +10,7 @@ import { attachPictureZoom } from '../tile-tools.js';
 import { createSavedVideos } from './saved-videos.js';
 import { createPreviewSource } from './previews.js';
 import { createEventsPanel } from './events.js';
+import { createSyncView } from './sync-view.js';
 import { DAY_SECS, dateOf, dayStart, formatClock, longDate, timeOfDay, today } from './clock.js';
 
 const ALL = 'all';
@@ -56,15 +57,15 @@ const legend = () => el('div', { className: 'rec-legend' }, ['continuous', 'moti
   el('span', {}, [el('i', { className: `rec-swatch rec-type-${t}` }), TYPE_LABELS[t]]))));
 
 /**
- * The two views of the section: the day timeline and the events list.
- * @param {(view: 'timeline'|'events') => void} onPick
+ * The views of the section: the day timeline, the events list and several cameras together.
+ * @param {(view: 'timeline'|'events'|'sync') => void} onPick
  */
 function createTabs(onPick) {
   const tab = (view, label) => el('button', {
     className: 'rec-tab', text: label, attrs: { type: 'button', role: 'tab', 'aria-selected': String(view === 'timeline') },
     on: { click: () => onPick(view) },
   });
-  const buttons = { timeline: tab('timeline', 'Timeline'), events: tab('events', 'Events') };
+  const buttons = { timeline: tab('timeline', 'Timeline'), events: tab('events', 'Events'), sync: tab('sync', 'Several cameras') };
   const element = el('div', { className: 'rec-tabs', attrs: { role: 'tablist', 'aria-label': 'Recordings view' } }, Object.values(buttons));
   const select = (view) => Object.entries(buttons).forEach(([v, b]) => b.setAttribute('aria-selected', String(v === view)));
   return { element, select };
@@ -123,6 +124,12 @@ export function mountRecordings(container, { api: appApi = {}, nvrs = [], onClos
     onJump: (cameraNo, secs) => jumpTo(cameraNo, secs),
   });
   events.element.hidden = true;
+  // Several cameras on one clock (Hikvision playback): sync-view.js.
+  const sync = createSyncView({
+    api,
+    getContext: () => ({ nvrId: state.nvrId, date: state.date, cameras: state.cameras, support: state.support }),
+  });
+  sync.element.hidden = true;
   const tabs = createTabs((view) => showView(view));
 
   const header = el('header', { className: 'rec-head' }, [
@@ -136,7 +143,7 @@ export function mountRecordings(container, { api: appApi = {}, nvrs = [], onClos
     onClose ? el('button', { className: 'rec-btn rec-close', text: 'Close', attrs: { type: 'button' }, on: { click: () => onClose() } }) : null,
   ]);
   const recordingsView = el('div', { className: 'rec-view' }, [notice, body, saved.savedSection]);
-  const root = el('div', { className: 'rec-root' }, [header, recordingsView, events.element]);
+  const root = el('div', { className: 'rec-root' }, [header, recordingsView, events.element, sync.element]);
   container.append(root);
 
   const player = createPlayer(stage, {
@@ -182,13 +189,18 @@ export function mountRecordings(container, { api: appApi = {}, nvrs = [], onClos
     player.play(from);
   }
 
-  /** Shows the timeline or the events list. @param {'timeline'|'events'} view */
+  /** Shows the timeline, the events list or several cameras. @param {'timeline'|'events'|'sync'} view */
   function showView(view) {
+    const was = state.view;
     state.view = view;
     recordingsView.hidden = view !== 'timeline';
     events.element.hidden = view !== 'events';
+    sync.element.hidden = view !== 'sync';
     tabs.select(view);
-    if (view === 'events') { player.stop(); events.load(); }
+    if (view !== 'timeline') player.stop();
+    if (was === 'sync' && view !== 'sync') sync.leave();
+    if (view === 'events') events.load();
+    if (view === 'sync') sync.enter();
   }
 
   /** From an event: the timeline of its camera and day, playing from just before it. */
@@ -205,6 +217,7 @@ export function mountRecordings(container, { api: appApi = {}, nvrs = [], onClos
   /** What the page shows changed (recorder, camera or day): the events list follows. */
   function refreshEvents() {
     if (state.view === 'events') events.load();
+    if (state.view === 'sync') sync.enter();
   }
 
   function shiftDay(delta) {
@@ -324,7 +337,7 @@ export function mountRecordings(container, { api: appApi = {}, nvrs = [], onClos
     loadDay();
     refreshEvents();
   });
-  const onPageHide = () => player.stop();
+  const onPageHide = () => { player.stop(); sync.leave(); };
   window.addEventListener('pagehide', onPageHide);
 
   showState('idle');
@@ -338,6 +351,7 @@ export function mountRecordings(container, { api: appApi = {}, nvrs = [], onClos
       state.load += 1;
       state.overview?.cancel();
       player.stop();
+      sync.leave();
       saved.destroy();
       destroyed = true;
       timeline.setPreview(null);

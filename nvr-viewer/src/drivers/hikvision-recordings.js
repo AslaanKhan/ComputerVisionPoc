@@ -9,8 +9,8 @@ import { compactClock } from '../recordings/clock.js';
 const PAGE_SIZE = 50;
 const MAX_PAGES = 40;
 
-/** Track id of a camera's main-stream recording ("101" for camera 1). */
-export const trackIdOf = (cameraNo) => `${cameraNo}01`;
+/** Track id of a camera's main-stream recording ("101" for camera 1), or its sub stream's ("102"). */
+export const trackIdOf = (cameraNo, streamType = 1) => `${cameraNo}0${streamType}`;
 
 /** Some firmware refuses the record-type filter as bad XML; they then get a plain search. */
 const isRefusedBody = (err) => err instanceof IsapiError && (err.status === 400 || err.code === 'FORBIDDEN');
@@ -61,9 +61,24 @@ export async function searchRecordings(client, { cameraNos, from, to, signal }) 
 }
 
 /**
- * RTSP path that plays a camera's recording from `start` to `end` (clock seconds). Hikvision
- * reads these times as its local time, even with the "Z".
- * @param {number} cameraNo @param {number} start @param {number} end
+ * Whether the recorder kept a camera's sub stream between two clock times (a recorder set to
+ * record both streams). One search, one result at most.
+ * @param {{ postXml: Function }} client @param {number} cameraNo @param {number} from @param {number} to
+ * @param {{ signal?: AbortSignal }} [opts] @returns {Promise<boolean>}
  */
-export const playbackRtspPath = (cameraNo, start, end) =>
-  `/Streaming/tracks/${trackIdOf(cameraNo)}/?starttime=${compactClock(start)}Z&endtime=${compactClock(end)}Z`;
+export async function hasSubRecording(client, cameraNo, from, to, { signal } = {}) {
+  if (!client.postXml) return false;
+  const xml = buildRecordSearchXml({
+    searchId: randomUUID().toUpperCase(), trackIds: [trackIdOf(cameraNo, 2)], from, to, position: 0, maxResults: 1, withTypes: false,
+  });
+  const result = parseRecordSearch((await client.postXml(SEARCH_PATH, xml, { signal })).body);
+  return result.matches.length > 0;
+}
+
+/**
+ * RTSP path that plays a camera's recording from `start` to `end` (clock seconds). Hikvision
+ * reads these times as its local time, even with the "Z". streamType 2 plays the sub stream's.
+ * @param {number} cameraNo @param {number} start @param {number} end @param {1|2} [streamType]
+ */
+export const playbackRtspPath = (cameraNo, start, end, streamType = 1) =>
+  `/Streaming/tracks/${trackIdOf(cameraNo, streamType)}/?starttime=${compactClock(start)}Z&endtime=${compactClock(end)}Z`;

@@ -42,14 +42,17 @@ export function validateSearchQuery(params) {
 }
 
 /**
- * POST /playback body: { camera, start }. The session plays PLAYBACK_WINDOW_SECS from start.
+ * POST /playback body: { camera, start[, quality] }. The session plays PLAYBACK_WINDOW_SECS from
+ * start. quality "sub" asks for the sub stream's recording where the recorder kept one.
  * @param {unknown} body
- * @returns {{ value?: { cameraNo: number, start: number, end: number }, error?: string }}
+ * @returns {{ value?: { cameraNo: number, start: number, end: number, quality: 'main'|'sub' }, error?: string }}
  */
 export function validatePlaybackRequest(body) {
   const cameraNo = Number(body?.camera);
   if (!isCameraNo(cameraNo) || typeof body?.camera === 'boolean') return { error: 'Choose a camera.' };
   const start = parseClock(body?.start);
   if (start === null) return { error: 'start must be a time like 2026-12-21T10:15:00.' };
-  return { value: Object.freeze({ cameraNo, start, end: start + PLAYBACK_WINDOW_SECS }) };
+  const quality = body?.quality ?? 'main';
+  if (quality !== 'main' && quality !== 'sub') return { error: 'quality must be main or sub.' };
+  return { value: Object.freeze({ cameraNo, start, end: start + PLAYBACK_WINDOW_SECS, quality }) };
 }

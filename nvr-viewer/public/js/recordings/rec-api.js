@@ -36,8 +36,11 @@ export function createRecordingsApi(appApi = {}) {
       const q = new URLSearchParams({ camera: cameraNos.join(','), from, to });
       return call('GET', `${base(id)}/recordings?${q}`);
     },
-    /** @returns {Promise<{ stream: string, start: string, end: string, media: { url: string } }>} */
-    play: (id, cameraNo, start) => call('POST', `${base(id)}/playback`, { camera: cameraNo, start }),
+    /**
+     * @param {'main'|'sub'} [quality]  'sub' asks for the small recording where the recorder keeps one
+     * @returns {Promise<{ stream: string, start: string, end: string, quality: 'main'|'sub', media: { url: string } }>}
+     */
+    play: (id, cameraNo, start, quality) => call('POST', `${base(id)}/playback`, quality ? { camera: cameraNo, start, quality } : { camera: cameraNo, start }),
     /** Ends a play session; also works while the page is closing. */
     stop: (id, stream) => call('DELETE', `${base(id)}/playback/${encodeURIComponent(stream)}`, undefined, { keepalive: true }),
     /** Whether the server keeps timeline preview pictures: { enabled, everySecs, … }. */

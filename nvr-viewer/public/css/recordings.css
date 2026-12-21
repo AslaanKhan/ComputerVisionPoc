@@ -220,3 +220,16 @@
 .rec-ev-alarm, .rec-ev-smart, .rec-ev-temperature, .rec-ev-disk, .rec-ev-video-loss { background: var(--bad-soft, #f6dcd8); }
 .rec-ev-detail { color: var(--text-2, #4d5055); overflow-wrap: anywhere; }
 @media (max-width: 720px) { .rec-ev { grid-template-columns: 1fr 1fr; } }
+
+/* Several cameras on one clock (sync-view.js): 2 side by side, 3 or 4 in a 2×2 grid. */
+.rec-sync { display: flex; flex-direction: column; gap: 12px; min-height: 0; }
+.rec-sync-pick { display: flex; flex-wrap: wrap; gap: 4px 14px; margin: 0; padding: 6px 10px; border: 1px solid var(--line-2, #c4c6c0); border-radius: var(--radius, 6px); }
+.rec-sync-pick legend { padding: 0 4px; color: var(--text-2, #4d5055); font-weight: 600; }
+.rec-sync-cam { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; }
+.rec-sync-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.rec-sync-grid:empty { display: none; }
+.rec-sync-cell { display: flex; flex-direction: column; gap: 4px; margin: 0; min-width: 0; }
+.rec-sync-cell figcaption { color: var(--text-2, #4d5055); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rec-sync-status { margin: 0; color: var(--text-2, #4d5055); }
+.rec-speed:disabled { opacity: 0.6; }
+@media (max-width: 720px) { .rec-sync-grid { grid-template-columns: minmax(0, 1fr); } }
