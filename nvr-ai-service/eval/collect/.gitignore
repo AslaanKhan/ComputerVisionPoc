@@ -1,0 +1,6 @@
+# Only the scripts live here. Footage, frames, state and logs are written to nvr-lab-testset/collect/
+# (outside the repository); these rules are a second guard in case anything lands here by mistake.
+*
+!.gitignore
+!*.py
+!README.md

@@ -172,3 +172,10 @@ Then outside the server: point the recorders elsewhere (or off), and remove the 
 - Added `NVR_APP_CPPLUS_MAX_STREAMS: "16"` (the code's ceiling, so no practical limit) to /opt/nvr-platform/compose.yaml. The previous file is kept as `compose.yaml.bak-<UTC>`. Then ran `docker compose up -d nvr-viewer`.
 - NVR001 re-registered 10 s after the restart.
 - To undo: remove the line, or set it to 2, then run `docker compose up -d nvr-viewer`.
+
+### 2026-12-21 15:05 UTC onwards: footage collection for the person-detector set (collector agent)
+- **No configuration, compose, container or code change.** Access is an SSH port-forward from the dev PC to nvr-viewer:8787 on the `nvr-platform` network (`ssh -L 127.0.0.1:<port>:<container ip>:8787`); remote commands used are read-only (`docker inspect`, `docker compose logs`, `df`).
+- Uses only the app's own API: Hikvision recordings search, `POST /api/nvrs/69ad3db5/exports` (MP4 export into the clips folder), `POST /api/clips/<id>/stop`, `GET …/file`, `DELETE /api/clips/<id>` right after each download; CP Plus `GET /api/nvrs/8bf6a946/snapshot/<stream>` (no file on the VM).
+- **Side effect:** the first export created the empty directory `/data/clips` inside volume V1 (`nvr-viewer-data`), which did not exist before. Every exported MP4 is deleted from it after it is copied to the PC. Removal: it goes with V1 (section 7), or `sudo rm -rf /var/lib/docker/volumes/nvr-viewer-data/_data/clips` when empty.
+- VM disk before: 24 GB free of 28 GB (4.5 GB used).
+- Scripts: `nvr-ai-service/eval/collect/` on the PC; footage only in `nvr-lab-testset/collect/` on the PC.
