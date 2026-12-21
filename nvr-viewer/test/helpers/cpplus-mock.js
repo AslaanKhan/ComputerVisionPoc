@@ -99,12 +99,16 @@ function upgrade(socket, rest) {
 }
 
 /**
- * @param {{ refuseAck?: boolean, refuseStart?: boolean }} [opts]
+ * @param {{ refuseAck?: boolean, refuseStart?: boolean, binaryReply?: ((frame: { header: Buffer, payload: Buffer }) => Buffer|null)|null }} [opts]
+ *   binaryReply: answers other binary frames on the main session (e.g. the 0xa5 month query): returns
+ *   the answer, or null and writes later with its second argument
  */
-export async function startMockRecorder({ refuseAck = false, refuseStart = false, replyDelayMs = 0, rpcReply = null } = {}) {
+export async function startMockRecorder({ refuseAck = false, refuseStart = false, replyDelayMs = 0, rpcReply = null, binaryReply = null } = {}) {
   const calls = [];
   /** Every f4 body the main session received, as text (field order and endings). */
   const rawF4 = [];
+  /** Every other binary frame the main session received, whole. */
+  const binaryFrames = [];
   const subs = new Map(); // connectionId -> media socket
   const mains = new Set();
   let nextConnection = 500;
@@ -150,7 +154,12 @@ export async function startMockRecorder({ refuseAck = false, refuseStart = false
         secure.write(Buffer.concat([h, body]));
         return;
       }
-      if (cmd !== 0xf4) return;
+      if (cmd !== 0xf4) {
+        binaryFrames.push(Buffer.concat([header, payload]));
+        const answer = binaryReply?.({ header, payload }, (bytes) => secure.write(bytes));
+        if (answer) secure.write(answer);
+        return;
+      }
       const req = parseF4(payload);
       calls.push(req);
       rawF4.push(payload.toString('latin1'));
@@ -202,6 +211,7 @@ export async function startMockRecorder({ refuseAck = false, refuseStart = false
     port: server.address().port,
     calls,
     rawF4,
+    binaryFrames,
     keepalives: () => keepalives,
     logins: () => loginCount,
     /** Sends bytes on a bound media connection. */

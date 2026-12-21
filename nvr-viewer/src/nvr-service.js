@@ -16,6 +16,9 @@ import { cpplusEvents, hikvisionEvents } from './events/search.js';
 import { readHikvisionCameraSettings, readHikvisionHealth } from './drivers/hikvision-health.js';
 import { readCpplusCameraSettings, readCpplusHealth } from './drivers/cpplus-health.js';
 import { searchCpplusRecordings } from './cpplus/media-find.js';
+import { cpplusDayHasRecording, queryMonthDays } from './cpplus/record-month.js';
+import { hikvisionDayHasRecording, hikvisionMonthDays } from './drivers/hikvision-calendar.js';
+import { createRecordingCalendar } from './recordings/calendar.js';
 
 /** HTTP platforms tried in order when the brand is "auto". */
 export const DRIVERS = Object.freeze({ hikvision: hikvisionDriver, dahua: dahuaDriver });
@@ -62,6 +65,7 @@ export function createNvrService({
   clientFactory = createIsapiClient, timeoutMs = DEFAULT_TIMEOUT_MS,
   cpplus = createCpplusManager({ timeoutMs }), probe = probePort, fingerprint = fingerprintWeb,
   isup = createIsupGateway(), cpplusVideo = null, cpplusPlayback = null,
+  calendar = createRecordingCalendar(),
 } = {}) {
   /** CP Plus video over the private protocol (NVR_APP_CPPLUS_VIDEO), for recorders it serves. */
   const privateVideo = (nvr) => Boolean(cpplusVideo?.ready && cpplusVideo.servesRecorder(nvr));
@@ -348,6 +352,24 @@ export function createNvrService({
     },
 
     /**
+     * Which days of a month a camera has recordings on, and whether the recorder answered the
+     * month at once ("fast": CP Plus 0xa5 frame, Hikvision dailyDistribution) or it was searched
+     * day by day ("fallback"). Kept for a while (recordings/calendar.js).
+     * @param {object} nvr @param {{ cameraNo: number, year: number, month: number, signal?: AbortSignal }} query
+     * @returns {Promise<import('./recordings/calendar.js').CalendarAnswer>}
+     */
+    recordingCalendar: (nvr, { cameraNo, year, month, signal }) => calendar.month(
+      { recorder: `${nvr.id}:${nvr.updatedAt ?? ''}`, cameraNo, year, month, signal },
+      () => withDriver(nvr, (driver, client) => {
+        if (driver.id === cpplusDriver.id) {
+          return { fast: (q) => queryMonthDays(client, q), dayHas: (q) => cpplusDayHasRecording(client, q) };
+        }
+        if (driver.id !== hikvisionDriver.id) throw new IsapiError('NOT_FOUND', "Recordings for this recorder aren't available yet.");
+        return { fast: (q) => hikvisionMonthDays(client, q), dayHas: (q) => hikvisionDayHasRecording(client, q) };
+      }),
+    ),
+
+    /**
      * go2rtc source that plays a camera's recording from `start` to `end` (clock seconds):
      * through the ISUP gateway, or straight from the recorder over RTSP. Null when unsupported.
      * A CP Plus recording is read over the private protocol: `name` (the play stream) is needed,
@@ -434,7 +456,7 @@ export function createNvrService({
 
     /** Drops the cached client/session for a removed recorder. */
     forget: (id) => {
-      clients.delete(id); detected.delete(id); isupClients.delete(id); cpplus.release(id); cpplusPlayback?.closeRecorder(id);
+      clients.delete(id); detected.delete(id); isupClients.delete(id); cpplus.release(id); cpplusPlayback?.closeRecorder(id); calendar.forget(id);
       for (const key of [...audioStreams.keys()]) if (key.startsWith(`${id}:`)) audioStreams.delete(key);
     },
 

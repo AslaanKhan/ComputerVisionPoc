@@ -287,6 +287,30 @@ Hikvision. Every request below is one the recorder's own app (KVMS) was seen sen
   0.125, 0.25, 0.5, 1, 2, 4, 8): 409 `NOT_SUPPORTED` for recorders whose speed is not controlled
   by the server. `GET /api/nvrs/<id>/recordings/support` says `controls: true` when it is.
 
+## Month calendar of recordings
+
+Beside the day bar, a month calendar marks the days the chosen camera has recordings on; today
+is ringed, the arrows change month, and a click (or arrow keys and Enter) loads that day. With
+"All cameras" it asks nothing and says to choose one camera.
+
+`GET /api/nvrs/<id>/recordings/calendar?camera=<n>&month=YYYY-MM` answers
+`{ camera, month, days: [11, 12, 21], source, cached }`. `source` is `fast` when the recorder
+answered the whole month at once and `fallback` when each day was searched. A past month is kept
+for 6 hours, the current month for 2 minutes; a recorder that refused the fast way is not asked
+it again for 30 minutes.
+
+- **CP Plus, fast:** the binary frame KVMS sends (32 bytes: `0xa5`, camera number 1-based at byte
+  8, year little-endian at 9-10, month at 11, the constant 1 at 20). The recorder answers `0xb6`
+  with 96 bytes, one per day (non-zero = recorded). The answer carries no id, so these go one at a
+  time on a session, and a late answer is dropped rather than given to the next request.
+- **CP Plus, fallback** (no answer in time): the usual `mediaFileFind` sequence for each day up to
+  today, reading one page at most.
+- **Hikvision, fast:** `POST /ISAPI/ContentMgmt/record/tracks/<camera>01/dailyDistribution`
+  with `<trackDailyParam><year>…</year><monthOfYear>…</monthOfYear></trackDailyParam>` (a read),
+  directly or through the ISUP gateway.
+- **Hikvision, fallback** (the recorder refuses it): one `CMSearchDescription` per day asking for a
+  single result.
+
 ## Several cameras together
 
 **Recordings › Several cameras** plays 2 to 4 cameras of a Hikvision (or, with `NVR_APP_CPPLUS_PLAYBACK`, CP Plus) recorder on one clock: one

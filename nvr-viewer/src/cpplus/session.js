@@ -59,6 +59,9 @@ export class CpplusSession extends EventEmitter {
   #nextTransaction = 1;
   #triesLeft = null;
   #binaryWaiter = null; // { resolve, reject } for the next login-phase frame
+  #replyWaiters = new Map(); // reply command -> { resolve, reject } of the binary request waiting for it
+  #replyChains = new Map(); // reply command -> the last queued binary request (one at a time)
+  #lateReplies = new Map(); // reply command -> until when each request that gave up may still be answered (ms epoch)
   #keepTimer = null;
   #closed = false;
   #awaitRegistration = false;
@@ -191,6 +194,7 @@ export class CpplusSession extends EventEmitter {
       waiter.resolve(frame);
       return;
     }
+    if (this.#takeReply(frame)) return;
     if (frame.header[0] === F4_CMD) {
       this.#dispatchF4(parseF4(frame.payload));
       return;
@@ -210,6 +214,28 @@ export class CpplusSession extends EventEmitter {
       this.#pending.delete(message.id);
       waiter.resolve(message);
     }
+  }
+
+  /**
+   * A binary reply (e.g. 0xb6, the month calendar) goes to the request waiting for its command.
+   * Such replies carry no id, so an answer that arrives after its request gave up is dropped
+   * rather than handed to the next request. @returns {boolean} true when the frame was taken
+   */
+  #takeReply(frame) {
+    const cmd = frame.header[0];
+    // A request that gave up is still owed its answer for one more timeout; after that it is
+    // taken as never answered, so one lost answer can't swallow every later one.
+    const owed = (this.#lateReplies.get(cmd) ?? []).filter((until) => until > Date.now());
+    if (owed.length) {
+      if (owed.length === 1) this.#lateReplies.delete(cmd); else this.#lateReplies.set(cmd, owed.slice(1));
+      return true;
+    }
+    this.#lateReplies.delete(cmd);
+    const waiter = this.#replyWaiters.get(cmd);
+    if (!waiter) return false;
+    this.#replyWaiters.delete(cmd);
+    waiter.resolve(frame);
+    return true;
   }
 
   /**
@@ -350,6 +376,41 @@ export class CpplusSession extends EventEmitter {
     this.#tls.write(buildF4(fields));
   }
 
+  /**
+   * One binary request whose answer is a frame of command `replyCmd` with no id in it (the
+   * month calendar: 0xa5 answered by 0xb6). Requests that wait for the same command go one at
+   * a time, in order, so each answer meets its own request.
+   * @param {Buffer} frame  a whole frame, header included
+   * @param {number} replyCmd
+   * @returns {Promise<Frame>}
+   */
+  binaryRequest(frame, replyCmd) {
+    if (!this.#tls || this.#closed) return Promise.reject(new IsapiError('UNREACHABLE', 'Session is closed.'));
+    const previous = this.#replyChains.get(replyCmd) ?? Promise.resolve();
+    const run = previous.then(() => this.#sendForReply(frame, replyCmd));
+    const settled = run.catch(() => {});
+    this.#replyChains.set(replyCmd, settled);
+    settled.then(() => { if (this.#replyChains.get(replyCmd) === settled) this.#replyChains.delete(replyCmd); });
+    return run;
+  }
+
+  #sendForReply(frame, replyCmd) {
+    if (!this.#tls || this.#closed) return Promise.reject(new IsapiError('UNREACHABLE', 'Session is closed.'));
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => {
+        this.#replyWaiters.delete(replyCmd);
+        this.#lateReplies.set(replyCmd, [...(this.#lateReplies.get(replyCmd) ?? []), Date.now() + this.#timeoutMs]);
+        reject(new IsapiError('TIMEOUT', 'The recorder took too long to answer. Try again in a moment.'));
+      }, this.#timeoutMs);
+      timer.unref?.();
+      this.#replyWaiters.set(replyCmd, {
+        resolve: (f) => { clearTimeout(timer); resolve(f); },
+        reject: (e) => { clearTimeout(timer); reject(e); },
+      });
+      this.#tls.write(frame);
+    });
+  }
+
   /** Starts the keepAlive loop that holds the session open. Safe to call once after login. */
   startKeepAlive() {
     if (this.#keepTimer) return;
@@ -407,6 +468,8 @@ export class CpplusSession extends EventEmitter {
     this.#pending.clear();
     for (const waiter of this.#pendingF4.values()) waiter.reject(reason);
     this.#pendingF4.clear();
+    for (const waiter of this.#replyWaiters.values()) waiter.reject(reason);
+    this.#replyWaiters.clear();
     if (this.#binaryWaiter) { this.#binaryWaiter.reject(reason); this.#binaryWaiter = null; }
     if (!this.#emittedClose) {
       this.#emittedClose = true;

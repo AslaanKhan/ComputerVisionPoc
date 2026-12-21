@@ -37,6 +37,15 @@ export function createRecordingsApi(appApi = {}) {
       return call('GET', `${base(id)}/recordings?${q}`);
     },
     /**
+     * Which days of a month one camera has recordings on.
+     * @param {string} id @param {number} cameraNo @param {string} month "YYYY-MM"
+     * @returns {Promise<{ camera: number, month: string, days: number[], source: 'fast'|'fallback', cached: boolean }>}
+     */
+    calendar: (id, cameraNo, month) => {
+      const q = new URLSearchParams({ camera: String(cameraNo), month });
+      return call('GET', `${base(id)}/recordings/calendar?${q}`);
+    },
+    /**
      * @param {'main'|'sub'} [quality]  'sub' asks for the small recording where the recorder keeps one
      * @returns {Promise<{ stream: string, start: string, end: string, quality: 'main'|'sub', media: { url: string } }>}
      */

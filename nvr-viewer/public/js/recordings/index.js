@@ -11,11 +11,13 @@ import { createSavedVideos } from './saved-videos.js';
 import { createPreviewSource } from './previews.js';
 import { createEventsPanel } from './events.js';
 import { createSyncView } from './sync-view.js';
+import { createMonthCalendar } from './month-calendar.js';
 import { SPEEDS, speedLabel } from './clip-viewer.js';
 import { DAY_SECS, dateOf, dayStart, formatClock, longDate, timeOfDay, today } from './clock.js';
 
 const ALL = 'all';
 const NOT_AVAILABLE = "Recordings for this recorder aren't available yet.";
+const CALENDAR_HINT = 'Choose one camera to see which days have recordings.';
 const STATE_TEXT = Object.freeze({
   idle: 'Click the bar below to play from that moment.',
   searching: 'Looking up what was recorded…',
@@ -128,6 +130,12 @@ export function mountRecordings(container, { api: appApi = {}, nvrs = [], onClos
   const single = el('section', { className: 'rec-single' }, [stage, controls.row, timeline.element, legend(), saved.exportRow]);
   const many = el('section', { className: 'rec-many', attrs: { hidden: '' } });
   const body = el('div', { className: 'rec-body' }, [single, many]);
+  // Which days of the month the chosen camera recorded; a day click opens that day.
+  const calendar = createMonthCalendar({
+    load: (month) => api.calendar(state.nvrId, state.cameraNo, month),
+    onPick: (date) => pickDate(date),
+  });
+  const main = el('div', { className: 'rec-main' }, [body, calendar.element]);
   // Events: the recorder's own log for the chosen day and camera.
   const events = createEventsPanel({
     getContext: () => ({
@@ -154,7 +162,7 @@ export function mountRecordings(container, { api: appApi = {}, nvrs = [], onClos
     ]),
     onClose ? el('button', { className: 'rec-btn rec-close', text: 'Close', attrs: { type: 'button' }, on: { click: () => onClose() } }) : null,
   ]);
-  const recordingsView = el('div', { className: 'rec-view' }, [notice, body, saved.savedSection]);
+  const recordingsView = el('div', { className: 'rec-view' }, [notice, main, saved.savedSection]);
   const root = el('div', { className: 'rec-root' }, [header, recordingsView, events.element, sync.element]);
   container.append(root);
 
@@ -241,6 +249,7 @@ export function mountRecordings(container, { api: appApi = {}, nvrs = [], onClos
     cameraSelect.value = String(cameraNo);
     state.date = dateOf(secs);
     dateInput.value = state.date;
+    refreshCalendar();
     const from = Math.max(dayStart(state.date), secs - EVENT_LEAD_SECS);
     loadDay().then((current) => { if (current) pick(from, timeline.spans()); });
   }
@@ -251,6 +260,23 @@ export function mountRecordings(container, { api: appApi = {}, nvrs = [], onClos
     if (state.view === 'sync') sync.enter();
   }
 
+  /** The calendar follows the chosen recorder and camera (one camera at a time). */
+  function refreshCalendar() {
+    const on = Boolean(state.nvrId && state.support?.search && state.cameraNo !== ALL && state.cameraNo !== null);
+    calendar.element.hidden = !state.support?.search;
+    calendar.setEnabled(on, state.cameraNo === ALL ? CALENDAR_HINT : '');
+    if (on) calendar.reload(state.date);
+  }
+
+  /** A day picked on the calendar. @param {string} date */
+  function pickDate(date) {
+    if (dayStart(date) === null || date > today()) return;
+    state.date = date;
+    dateInput.value = date;
+    loadDay();
+    refreshEvents();
+  }
+
   function shiftDay(delta) {
     const start = dayStart(state.date);
     if (start === null) return;
@@ -258,6 +284,7 @@ export function mountRecordings(container, { api: appApi = {}, nvrs = [], onClos
     if (next > today()) return;
     dateInput.value = next;
     state.date = next;
+    calendar.show(next);
     loadDay();
     refreshEvents();
   }
@@ -305,6 +332,7 @@ export function mountRecordings(container, { api: appApi = {}, nvrs = [], onClos
       onPick: (cameraNo, secs, spans) => {
         state.cameraNo = cameraNo;
         cameraSelect.value = String(cameraNo);
+        refreshCalendar();
         loadDay().then((current) => { if (current) pick(secs, spans); });
       },
     });
@@ -320,6 +348,7 @@ export function mountRecordings(container, { api: appApi = {}, nvrs = [], onClos
     state.support = null;
     cameraSelect.replaceChildren();
     body.hidden = true;
+    refreshCalendar();
     if (!state.nvrId) { showNotice('Add a recorder first.'); return; }
     try {
       const support = await api.support(state.nvrId);
@@ -338,6 +367,7 @@ export function mountRecordings(container, { api: appApi = {}, nvrs = [], onClos
       body.hidden = false;
       setPlayable(false);
       loadDay();
+      refreshCalendar();
     } catch (err) {
       if (mine === state.load) showNotice(err.message);
     }
@@ -361,10 +391,12 @@ export function mountRecordings(container, { api: appApi = {}, nvrs = [], onClos
     state.cameraNo = cameraSelect.value === ALL ? ALL : Number(cameraSelect.value);
     loadDay();
     refreshEvents();
+    refreshCalendar();
   });
   dateInput.addEventListener('change', () => {
     if (dayStart(dateInput.value) === null) return;
     state.date = dateInput.value;
+    calendar.show(state.date);
     loadDay();
     refreshEvents();
   });

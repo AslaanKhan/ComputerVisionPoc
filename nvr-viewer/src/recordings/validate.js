@@ -79,3 +79,27 @@ export function validatePlaybackControl(body) {
   if (!Object.keys(value).length) return { error: 'Give a speed or paused.' };
   return { value: Object.freeze(value) };
 }
+
+const MONTH_RE = /^(\d{4})-(\d{2})$/;
+/** The oldest month the calendar asks about. */
+export const MIN_CALENDAR_YEAR = 2000;
+
+/**
+ * GET /recordings/calendar?camera=<n>&month=YYYY-MM. A month after the current one (on this
+ * computer's clock, a day ahead to allow for a recorder in a later time zone) is refused.
+ * @param {URLSearchParams} params @param {Date} [now]
+ * @returns {{ value?: { cameraNo: number, year: number, month: number }, error?: string }}
+ */
+export function validateCalendarQuery(params, now = new Date()) {
+  const raw = String(params.get('camera') ?? '').trim();
+  const cameraNo = /^\d{1,3}$/.test(raw) ? Number(raw) : NaN;
+  if (!isCameraNo(cameraNo)) return { error: `Choose one camera (1 to ${MAX_CAMERA_NO}).` };
+  const m = MONTH_RE.exec(String(params.get('month') ?? '').trim());
+  if (!m) return { error: 'month must look like 2026-12.' };
+  const year = Number(m[1]);
+  const month = Number(m[2]);
+  if (month < 1 || month > 12 || year < MIN_CALENDAR_YEAR) return { error: 'month must look like 2026-12.' };
+  const ahead = new Date(now.getTime() + 24 * 3600_000);
+  if (year * 12 + month > ahead.getFullYear() * 12 + ahead.getMonth() + 1) return { error: 'That month has not started yet.' };
+  return { value: Object.freeze({ cameraNo, year, month }) };
+}

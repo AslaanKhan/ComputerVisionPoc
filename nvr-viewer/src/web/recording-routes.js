@@ -3,7 +3,10 @@
 import { fail, ok, readJson } from './http-utils.js';
 import { formatClock } from '../recordings/clock.js';
 import { parsePlaybackName, playbackStreamName } from '../recordings/playback-streams.js';
-import { validatePlaybackControl, validatePlaybackRequest, validateSearchQuery } from '../recordings/validate.js';
+import {
+  validateCalendarQuery, validatePlaybackControl, validatePlaybackRequest, validateSearchQuery,
+} from '../recordings/validate.js';
+import { monthText } from '../recordings/calendar.js';
 
 const ID = '(?<id>[a-f0-9]{8})';
 export const NOT_AVAILABLE = "Recordings for this recorder aren't available yet.";
@@ -40,6 +43,26 @@ export function recordingRoutes({ findNvr, service, media, playback, sendIsapiEr
         playback: support.playback,
         cameras: found.map((c) => ({ cameraNo: c.cameraNo, truncated: c.truncated, segments: c.segments.map(toSegment) })),
       });
+    } catch (err) {
+      return sendIsapiError(res, err);
+    }
+  }
+
+  /**
+   * Which days of a month one camera has recordings on: { camera, month, days[], source, cached }.
+   * `source` is "fast" (the recorder answered the month) or "fallback" (searched day by day).
+   */
+  async function calendar({ res, params, url }) {
+    const nvr = findNvr(res, params.id);
+    if (!nvr) return undefined;
+    const query = validateCalendarQuery(url.searchParams);
+    if (query.error) return fail(res, 400, query.error, { code: 'VALIDATION' });
+    try {
+      const support = await service.recordingSupport(nvr);
+      if (!support.search || !service.recordingCalendar) return fail(res, 409, NOT_AVAILABLE, { code: 'NOT_SUPPORTED' });
+      const { cameraNo, year, month } = query.value;
+      const answer = await service.recordingCalendar(nvr, { cameraNo, year, month, signal: abortOnDisconnect(res) });
+      return ok(res, { camera: cameraNo, month: monthText(year, month), days: answer.days, source: answer.source, cached: answer.cached });
     } catch (err) {
       return sendIsapiError(res, err);
     }
@@ -100,6 +123,7 @@ export function recordingRoutes({ findNvr, service, media, playback, sendIsapiEr
   return [
     { method: 'GET', pattern: new RegExp(`^/api/nvrs/${ID}/recordings/support$`), handler: support },
     { method: 'GET', pattern: new RegExp(`^/api/nvrs/${ID}/recordings$`), handler: search },
+    { method: 'GET', pattern: new RegExp(`^/api/nvrs/${ID}/recordings/calendar$`), handler: calendar },
     { method: 'POST', pattern: new RegExp(`^/api/nvrs/${ID}/playback$`), handler: startPlayback },
     { method: 'DELETE', pattern: new RegExp(`^/api/nvrs/${ID}/playback/(?<stream>[A-Za-z0-9_]{1,64})$`), handler: stopPlayback },
     { method: 'POST', pattern: new RegExp(`^/api/nvrs/${ID}/playback/(?<stream>[A-Za-z0-9_]{1,64})/control$`), handler: controlPlayback },
