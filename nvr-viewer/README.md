@@ -128,6 +128,7 @@ with the same settings.
 | `NVR_APP_CPPLUS_VIDEO` | off | `1` plays CP Plus cameras over the recorder's private protocol instead of RTSP (also recorders at other sites over Auto Connect) |
 | `NVR_APP_CPPLUS_MAX_STREAMS` | `2` | Most CP Plus videos at once from one recorder (1 to 16) |
 | `NVR_APP_CPPLUS_PLAYBACK` | off | `1` plays and saves CP Plus recordings over the private protocol (needs `NVR_APP_CPPLUS_VIDEO`). Searching recordings works without it. **Not yet tried on a real recorder: the first real test needs the owner's approval** (see "CP Plus recordings") |
+| `NVR_APP_CPPLUS_WRITES` | off | `1` lets **Change settings** write to CP Plus recorders. **Not yet tried on a real recorder: the first real write needs the owner's go-ahead** (see "Changing settings") |
 | `NVR_APP_CPPLUS_SUBLINK_TLS` | on | Auto Connect video connections are encrypted (TLS, checked against the recorder's pinned certificate). `0` sends them in plaintext instead (fallback). |
 | `NVR_APP_BASE_PATH` | (none) | Serve the app under a sub-path behind a reverse proxy, e.g. `/nvr` |
 | `NVR_APP_ISUP_GATEWAY_URL` | (none) | ISUP gateway API, e.g. `http://isup-gateway:8081`. Off unless URL and token are set. |
@@ -304,7 +305,8 @@ of them.
 
 ## Health and settings (read only)
 
-A recorder's **⋯ › Health and settings** window shows, without changing anything:
+A recorder's **⋯ › Health and settings** window shows, without changing anything (changes are
+made only under its "Change settings" part, see "Changing settings"):
 
 - **Hikvision** (ISAPI GETs, also over ISUP), one request at a time: recording on/off and online
   per camera (`/ISAPI/System/workingstatus`), disks (`/ISAPI/ContentMgmt/Storage`), CPU, memory,
@@ -329,6 +331,50 @@ A recorder's **⋯ › Health and settings** window shows, without changing anyt
 - `GET /api/nvrs/<id>/recorder-health`: `{ vendor, sections: { <part>: { available, data } or
   { available: false, reason } } }`.
 - `GET /api/nvrs/<id>/camera-settings/<camera>`: `{ vendor, cameraNo, sections, message? }`.
+
+## Changing settings
+
+**⋯ › Health and settings › Change settings** (and **Change this camera** under a chosen camera)
+changes one setting at a time, the same way for both brands:
+
+1. The setting's whole document is read and kept on this server (`<data>/settings-backups/`,
+   file mode 600; never sent to the browser) before anything is written.
+2. One field is changed and the whole document is written back: for CP Plus exactly as the
+   recorder's own web page does when Apply is pressed (`configManager.setConfig { name, table,
+   options: [] }`, with `channel` for a camera's picture and streams, and
+   `configManager.setChannelConfig { name, table: [entry], channels: [n], options: [] }` for motion
+   detection); for Hikvision the page's ISAPI document with one element changed (PUT).
+3. The setting is read back. If the recorder did not keep the new value, the previous document
+   is written again and the page says so. **Undo** puts the old value back the same way, unless
+   the setting was changed again since.
+4. Settings that change how the recorder is reached (IP address, gateway, DHCP, ports, Auto
+   Connect) show a warning and need a confirmation. A recorder usually drops off and comes back
+   within a minute after such a change (a CP Plus re-registered twice within a minute after its
+   Auto Connect page was applied); the page shows "reconnecting" and, after 2 minutes without
+   it, says plainly that it has not come back.
+5. **Back up all settings** keeps every document the change list uses (recorder-wide and per
+   camera); **Restore** writes back what differs, network parts last and only after a
+   confirmation, and backs up the current settings first.
+
+What can be changed: recorder name; CP Plus also overwrite when full, disk sleep, e-mail alerts,
+Auto Connect on/off, server and port, the recorder's TCP port, IP address, gateway and DHCP; per
+camera its name, brightness, contrast, saturation, day/night, motion detection, name and time on
+the picture, main and sub stream frame rate and bit rate, recording mode and pre-record.
+Hikvision: recorder name, IP address, gateway and addressing; per camera brightness, contrast,
+saturation, motion detection and the name and time on the picture.
+
+CP Plus changes are off unless `NVR_APP_CPPLUS_WRITES=1`; the write shapes come from pressing
+Apply without changes on every page of the recorder's web interface, and **the first real write
+needs the owner's go-ahead**. Never sent: `RemoteDevicePreview.deleteCamera` (the web page sends
+it when the Add IP camera page opens; it only clears a preview).
+
+- `GET /api/nvrs/<id>/editable[?camera=<n>][&values=1]`: `{ reason, fields, values }`.
+- `POST /api/nvrs/<id>/changes` `{ field, camera?, value, confirm? }`: 201 with `{ id, field, from, to,
+  status, message, undoable }` (`status`: `applied`, `unchanged`, `reverted`, `revert-failed`,
+  `failed`, `reconnecting`, `not-back`, `not-applied`, `undone`); 409 `CONFIRM_REQUIRED` with
+  `warning` for network settings sent without `confirm: true`.
+- `GET /api/nvrs/<id>/changes[/<change>]`, `POST /api/nvrs/<id>/changes/<change>/undo`.
+- `GET|POST /api/nvrs/<id>/settings-backups`, `POST /api/nvrs/<id>/settings-backups/<b>/restore`.
 
 ## Security notes
 

@@ -1,0 +1,176 @@
+// "Change settings" inside the Health and settings window: one setting at a time, read back by
+// the server, with Undo; a backup of all settings and restore. Settings that change how the
+// recorder is reached ask first, and a recorder that drops off after such a change shows
+// "reconnecting" until the server says whether it came back. Server: src/settings-change.
+import { el } from './dom.js';
+import { confirmDialog } from './ui-kit.js';
+
+const POLL_MS = 3000;
+const DONE = new Set(['applied', 'unchanged', 'undone']);
+
+/** How a value reads in the list. @param {object} field @param {unknown} value */
+export function valueText(field, value) {
+  if (value === undefined || value === null) return '';
+  if (field.kind === 'bool') return value ? 'On' : 'Off';
+  if (field.kind === 'enum') return field.options.find((o) => o.value === value)?.label ?? String(value);
+  return String(value);
+}
+
+/** The input for a field, holding its current value. */
+function inputFor(field, value) {
+  if (field.kind === 'bool' || field.kind === 'enum') {
+    const options = field.kind === 'bool' ? [{ value: true, label: 'On' }, { value: false, label: 'Off' }] : field.options;
+    const select = el('select', { attrs: { 'aria-label': field.label } }, options.map((o, i) => el('option', { text: o.label, attrs: { value: String(i) } })));
+    select.value = String(Math.max(0, options.findIndex((o) => o.value === value)));
+    return { node: select, read: () => options[Number(select.value)].value };
+  }
+  const input = el('input', {
+    attrs: field.kind === 'int'
+      ? { type: 'number', min: String(field.min), max: String(field.max), step: '1', 'aria-label': field.label }
+      : { type: 'text', maxlength: String(field.maxLength), 'aria-label': field.label },
+  });
+  input.value = value === undefined ? '' : String(value);
+  return { node: input, read: () => (field.kind === 'int' ? Number(input.value) : input.value) };
+}
+
+/** Asks again when the server says the change needs a confirmation. */
+async function withConfirm(send, title) {
+  try {
+    return await send(false);
+  } catch (err) {
+    if (err.code !== 'CONFIRM_REQUIRED') throw err;
+    const ok = await confirmDialog({ title, text: err.warning || err.message, confirmLabel: 'Change anyway', danger: true });
+    return ok ? send(true) : null;
+  }
+}
+
+/**
+ * Follows a change while the recorder reconnects, calling `show` with each new state.
+ * @returns {Promise<object>} the final state
+ */
+async function follow(api, nvrId, change, show, sleep = (ms) => new Promise((r) => setTimeout(r, ms))) {
+  let state = change;
+  while (state.status === 'reconnecting') {
+    show(state);
+    await sleep(POLL_MS);
+    state = await api.settingChange(nvrId, state.id).catch(() => state);
+  }
+  show(state);
+  return state;
+}
+
+/**
+ * One row: label, current value, an input and Apply; after a change its outcome and Undo.
+ */
+function fieldRow(field, value, { api, nvrId, cameraNo, onChanged }) {
+  const current = el('span', { className: 'muted', text: valueText(field, value) });
+  const input = inputFor(field, value);
+  const note = el('p', { className: 'muted settings-note' });
+  const apply = el('button', { className: 'btn btn-quiet', text: 'Apply', attrs: { type: 'button' } });
+  const undo = el('button', { className: 'btn btn-quiet', text: 'Undo', attrs: { type: 'button', hidden: '' } });
+  const show = (state) => {
+    note.textContent = state.message;
+    note.className = `settings-note ${DONE.has(state.status) ? 'muted' : 'warn'}`;
+    undo.hidden = !state.undoable;
+    if (DONE.has(state.status)) current.textContent = valueText(field, state.status === 'undone' ? state.from : state.to);
+  };
+  let last = null;
+  apply.addEventListener('click', async () => {
+    apply.disabled = true;
+    try {
+      const change = await withConfirm((confirm) => api.changeSetting(nvrId, { field: field.id, camera: cameraNo || undefined, value: input.read(), confirm }), `Change ${field.label}?`);
+      if (change) { last = await follow(api, nvrId, change, show); onChanged(); }
+    } catch (err) {
+      note.textContent = err.message;
+      note.className = 'settings-note warn';
+    } finally {
+      apply.disabled = false;
+    }
+  });
+  undo.addEventListener('click', async () => {
+    if (!last) return;
+    undo.disabled = true;
+    try {
+      const back = await withConfirm((confirm) => api.undoSetting(nvrId, last.id, confirm), `Undo ${field.label}?`);
+      if (back) { last = await follow(api, nvrId, back, show); onChanged(); }
+    } catch (err) {
+      note.textContent = err.message;
+    } finally {
+      undo.disabled = false;
+    }
+  });
+  const warn = field.network ? el('span', { className: 'badge', text: 'Changes how the recorder is reached', attrs: { title: field.warning } }) : null;
+  return el('div', { className: 'settings-row' }, [
+    el('label', { className: 'field' }, [el('span', { text: field.label }), input.node]), warn, current, apply, undo, note,
+  ]);
+}
+
+/** Backups of all settings: take one, restore one. */
+function backupPart(api, nvrId) {
+  const list = el('ul', { className: 'settings-backups' });
+  const status = el('p', { className: 'muted' });
+  async function load() {
+    const { backups } = await api.settingsBackups(nvrId).catch(() => ({ backups: [] }));
+    list.replaceChildren(...backups.map((b) => el('li', {}, [
+      el('span', { text: `${new Date(b.at).toLocaleString()} · ${b.parts} parts${b.note ? ` · ${b.note}` : ''}` }),
+      el('button', { className: 'btn btn-quiet', text: 'Restore…', attrs: { type: 'button' }, on: { click: () => restore(b) } }),
+    ])));
+  }
+  async function restore(b) {
+    const ok = await confirmDialog({ title: 'Restore these settings?', text: `Settings that differ from the backup of ${new Date(b.at).toLocaleString()} are written back. The current settings are backed up first.`, confirmLabel: 'Restore', danger: true });
+    if (!ok) return;
+    status.textContent = 'Restoring…';
+    try {
+      const done = await withConfirm((confirm) => api.restoreSettings(nvrId, b.id, confirm), 'Restore network settings too?');
+      if (!done) { status.textContent = 'Not restored.'; return; }
+      const bad = done.results.filter((r) => r.status !== 'restored');
+      status.textContent = done.results.length
+        ? `${done.results.length - bad.length} part(s) restored${bad.length ? `; ${bad.map((r) => `${r.part}: ${r.status === 'reconnecting' ? 'the recorder is reconnecting' : r.status}`).join(', ')}` : ''}.`
+        : 'Nothing differed from the backup.';
+      load();
+    } catch (err) {
+      status.textContent = err.message;
+    }
+  }
+  const take = el('button', { className: 'btn btn-quiet', text: 'Back up all settings', attrs: { type: 'button' } });
+  take.addEventListener('click', async () => {
+    take.disabled = true;
+    status.textContent = 'Reading every setting…';
+    try {
+      const b = await api.backUpSettings(nvrId);
+      status.textContent = `Backed up (${b.parts} parts).`;
+      load();
+    } catch (err) {
+      status.textContent = err.message;
+    } finally {
+      take.disabled = false;
+    }
+  });
+  load();
+  return el('div', { className: 'settings-backup' }, [el('h3', { text: 'Backups of all settings' }), take, status, list]);
+}
+
+/**
+ * The editor for the recorder (cameraNo 0) or one camera.
+ * @param {{ id: string }} nvr @param {number} cameraNo @param {object} api
+ */
+export function settingsEditor(nvr, cameraNo, api) {
+  const box = el('div', { className: 'settings-edit' }, [el('p', { className: 'muted', text: 'Reading what can be changed…' })]);
+  (async () => {
+    try {
+      const { reason, fields, values } = await api.editable(nvr.id, cameraNo, true);
+      if (reason || !fields.length) { box.replaceChildren(el('p', { className: 'muted', text: reason || 'Nothing here can be changed from this app.' })); return; }
+      const rows = fields.map((f) => fieldRow(f, values[f.id], { api, nvrId: nvr.id, cameraNo, onChanged: () => undefined }));
+      box.replaceChildren(
+        el('p', { className: 'muted', text: 'Each change is read back from the recorder; if it did not take, the previous setting is put back. Undo is offered after each change.' }),
+        ...rows,
+        cameraNo ? null : backupPart(api, nvr.id),
+      );
+    } catch (err) {
+      box.replaceChildren(el('p', { className: 'muted', text: err.message }));
+    }
+  })();
+  return box;
+}
+
+export const _test = Object.freeze({ follow, withConfirm, inputFor });

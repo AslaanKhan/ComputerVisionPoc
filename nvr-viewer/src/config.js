@@ -161,6 +161,14 @@ export const CONFIG = Object.freeze({
    * Searching recordings does not need it.
    */
   cpplusPlayback: process.env.NVR_APP_CPPLUS_PLAYBACK === '1',
+  /**
+   * Changing CP Plus settings (src/settings-change), off unless NVR_APP_CPPLUS_WRITES=1: the
+   * writes are shaped like the recorder's web page's own, but the first real write needs the
+   * owner's go-ahead. Hikvision changes use ISAPI and are always offered.
+   */
+  cpplusWrites: process.env.NVR_APP_CPPLUS_WRITES === '1',
+  /** Settings backups taken before each change and on request (src/settings-change). */
+  settingsBackupsDir: path.join(dataDir, 'settings-backups'),
   /** Most CP Plus videos at once from one recorder (NVR_APP_CPPLUS_MAX_STREAMS, 1–16). */
   cpplusMaxStreams: readCpplusMaxStreams(process.env.NVR_APP_CPPLUS_MAX_STREAMS),
   /**

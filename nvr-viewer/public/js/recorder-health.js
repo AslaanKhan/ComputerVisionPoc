@@ -3,6 +3,7 @@
 // settings (Hikvision; CP Plus shows its own record plan, storage, user groups and remote access). Nothing here changes the recorder. Server side: src/web/health-routes.js.
 import { el, facts } from './dom.js';
 import { contentDialog } from './ui-kit.js';
+import { settingsEditor } from './settings-edit.js';
 
 const yesNo = (value, yes = 'Yes', no = 'No') => (value === true ? yes : value === false ? no : '');
 const gb = (bytes) => (Number.isFinite(bytes) ? `${(bytes / 1024 ** 3).toFixed(0)} GB` : '');
@@ -164,8 +165,10 @@ export function openRecorderHealth(nvr, api) {
   const cameraSelect = el('select', { attrs: { 'aria-label': 'Camera' } });
   const cameraPart = el('div');
   const body = el('div', { className: 'health-body' }, [
-    el('p', { className: 'muted', text: 'Read only: nothing here changes the recorder.' }),
+    el('p', { className: 'muted', text: 'What the recorder reports. Changes are made only under "Change settings", one at a time.' }),
     recorderPart,
+    el('h2', { text: 'Change settings' }),
+    settingsEditor(nvr, 0, api),
     el('h2', { text: 'Camera settings' }),
     el('label', { className: 'field' }, [el('span', { text: 'Camera' }), cameraSelect]),
     cameraPart,
@@ -177,7 +180,9 @@ export function openRecorderHealth(nvr, api) {
     cameraPart.replaceChildren(nothing('Reading the camera\'s settings…'));
     try {
       const settings = await api.cameraSettings(nvr.id, Number(cameraSelect.value));
-      if (mine === ticket) cameraPart.replaceChildren(renderCameraSettings(settings));
+      if (mine === ticket) {
+        cameraPart.replaceChildren(renderCameraSettings(settings), el('h3', { text: 'Change this camera' }), settingsEditor(nvr, Number(cameraSelect.value), api));
+      }
     } catch (err) {
       if (mine === ticket) cameraPart.replaceChildren(nothing(err.message));
     }

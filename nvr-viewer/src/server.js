@@ -18,6 +18,7 @@ import { networkInterfaces } from 'node:os';
 import { existsSync } from 'node:fs';
 import { phoneLinks } from './web/phone-links.js';
 import { createPreviews } from './previews/index.js';
+import { createSettingsChangeService } from './settings-change/index.js';
 
 /** Docker or Podman: the network addresses seen inside are the container's own. */
 const IN_CONTAINER = existsSync('/.dockerenv') || existsSync('/run/.containerenv');
@@ -57,6 +58,9 @@ async function main() {
     ? createPlaybackSessions({ cpplus, video: cpplusVideo, logger }) : null;
   if (cpplusPlayback) logger.info('CP Plus recordings: playback and saving over the private protocol (NVR_APP_CPPLUS_PLAYBACK=1).');
   const service = createNvrService({ timeoutMs: CONFIG.isapiTimeoutMs, isup, cpplus, cpplusVideo, cpplusPlayback });
+  // Settings changes with a backup, a read-back and undo; CP Plus only with NVR_APP_CPPLUS_WRITES=1.
+  const settingsChanges = createSettingsChangeService({ service, dir: CONFIG.settingsBackupsDir, cpplusWrites: CONFIG.cpplusWrites, logger });
+  if (CONFIG.cpplusWrites) logger.info('CP Plus settings can be changed (NVR_APP_CPPLUS_WRITES=1).');
   const media = createMediaServer({
     binPath: CONFIG.go2rtcBin,
     apiUrl: CONFIG.go2rtcApi,
@@ -82,7 +86,7 @@ async function main() {
     store, service, media, views, autoConnectPort: CONFIG.autoConnectPort, publicDir: CONFIG.publicDir,
     isupPort: isup.enabled ? CONFIG.isupPort : 0,
     allowedHosts: CONFIG.allowedHosts, basePath: CONFIG.basePath,
-    clips, clipMaxSecs: CONFIG.clipMaxSecs, rpcConsole: CONFIG.rpcConsole, warmSecs: CONFIG.warmSecs, previews,
+    clips, clipMaxSecs: CONFIG.clipMaxSecs, rpcConsole: CONFIG.rpcConsole, warmSecs: CONFIG.warmSecs, previews, settingsChanges,
     // For "Show QR" on a page opened at localhost: addresses a phone on this network could open,
     // worked out per request (adapters come and go). Off unless NVR_APP_PHONE_LINKS=1.
     phoneLinks: () => phoneLinks({

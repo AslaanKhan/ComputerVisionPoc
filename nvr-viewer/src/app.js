@@ -12,6 +12,7 @@ import { createPlaybackStreams } from './recordings/playback-streams.js';
 import { clipRoutes } from './web/clip-routes.js';
 import { liveRoutes } from './web/live-routes.js';
 import { previewRoutes } from './web/preview-routes.js';
+import { settingsChangeRoutes } from './web/settings-change-routes.js';
 import { createLiveStats } from './media/live-stats.js';
 import { createWarmKeeper } from './media/warm-keeper.js';
 
@@ -58,12 +59,14 @@ function stripBase(url, basePath) {
  *   request and shown by /api/status to a local, direct page only.
  *   `liveStats` times live starts (a new one by default); `warmSecs` (NVR_APP_WARM_SECS, 0 = off)
  *   keeps unwatched sub streams running that long. `previews` (src/previews, NVR_APP_PREVIEWS) serves
- *   the timeline pictures; without it those routes say they are off.
+ *   the timeline pictures; without it those routes say they are off. `settingsChanges`
+ *   (src/settings-change) changes recorder settings with backup and undo; without it those routes say so.
  * @returns {import('node:http').Server}
  */
 export function createApp({
   store, service, media, views, autoConnectPort = 0, isupPort = 0, publicDir, allowedHosts = [], basePath = '', logger = defaultLogger,
   clips = null, clipMaxSecs, rpcConsole = false, phoneLinks = () => [], liveStats = null, warmSecs = 0, previews = null,
+  settingsChanges = null,
 }) {
   const findNvr = (res, id) => {
     const nvr = store.get(id);
@@ -81,6 +84,10 @@ export function createApp({
     ...clipRoutes({ store, service, clips, ensureStream, playback, clipMaxSecs }),
     ...liveRoutes({ store, stats: live.stats, keeper: live.keeper, warmSecs: live.keeper ? warmSecs : 0 }),
     ...previewRoutes({ findNvr, previews }),
+    ...settingsChangeRoutes({
+      store, changes: settingsChanges,
+      cameraNos: async (nvr) => (await service.listCameras(nvr)).map((c) => c.cameraNo).filter(Number.isInteger),
+    }),
   ]);
   const serveStatic = createStaticHandler(publicDir);
   const proxy = createMediaProxy(media, { ensureStream, stats: live.stats, keeper: live.keeper });

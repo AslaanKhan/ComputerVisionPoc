@@ -18,7 +18,7 @@ async function call(method, url, body) {
   const json = await res.json().catch(() => null);
   if (!json?.success) {
     throw Object.assign(new Error(json?.error || `Something went wrong (code ${res.status}). Try again.`), {
-      code: json?.code, details: json?.details ?? [],
+      code: json?.code, details: json?.details ?? [], warning: json?.warning, parts: json?.parts,
     });
   }
   return json.data;
@@ -68,5 +68,15 @@ export const api = Object.freeze({
   liveStats: () => call('GET', 'api/live-stats'),
   /** A tile's own timing: { stream, firstFrameMs } or { stream, bufferMs }. */
   reportLive: (body) => call('POST', 'api/live-stats', body),
+  /** Settings this app may change, with current values when asked. */
+  editable: (id, cameraNo, withValues) => call('GET', `api/nvrs/${encodeURIComponent(id)}/editable?${new URLSearchParams({ ...(cameraNo ? { camera: String(cameraNo) } : {}), ...(withValues ? { values: '1' } : {}) })}`),
+  /** One change: { field, camera?, value, confirm? }; read back by the server, with undo. */
+  changeSetting: (id, body) => call('POST', `api/nvrs/${encodeURIComponent(id)}/changes`, body),
+  settingChange: (id, changeId) => call('GET', `api/nvrs/${encodeURIComponent(id)}/changes/${encodeURIComponent(changeId)}`),
+  settingChanges: (id) => call('GET', `api/nvrs/${encodeURIComponent(id)}/changes`),
+  undoSetting: (id, changeId, confirm) => call('POST', `api/nvrs/${encodeURIComponent(id)}/changes/${encodeURIComponent(changeId)}/undo`, { confirm: Boolean(confirm) }),
+  settingsBackups: (id) => call('GET', `api/nvrs/${encodeURIComponent(id)}/settings-backups`),
+  backUpSettings: (id) => call('POST', `api/nvrs/${encodeURIComponent(id)}/settings-backups`, {}),
+  restoreSettings: (id, backupId, confirm) => call('POST', `api/nvrs/${encodeURIComponent(id)}/settings-backups/${encodeURIComponent(backupId)}/restore`, { confirm: Boolean(confirm) }),
   snapshotUrl: (id, streamId) => `api/nvrs/${encodeURIComponent(id)}/snapshot/${encodeURIComponent(streamId)}`,
 });

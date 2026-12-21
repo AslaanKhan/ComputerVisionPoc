@@ -440,5 +440,20 @@ export function createNvrService({
 
     /** The private-protocol session manager (for the Auto Connect listener and shutdown). */
     sessions: cpplus,
+
+    /**
+     * Which settings-change adapter a recorder uses, without contacting it: CP Plus over its
+     * private protocol, Hikvision over ISAPI (direct or ISUP); null for the rest. An "auto"
+     * recorder on a local address is a Hikvision only once it was detected as one.
+     * @param {object} nvr @returns {'cpplus'|'hikvision'|null}
+     */
+    settingsBrand: (nvr) => {
+      const route = routeOf(nvr);
+      if (route === 'cpplus') return 'cpplus';
+      if (route === 'isup' || nvr.vendor === 'hikvision') return 'hikvision';
+      return detected.get(nvr.id)?.driver?.id === hikvisionDriver.id ? 'hikvision' : null;
+    },
+    /** The recorder's connection for a settings change: { brand, client } (session or ISAPI client). */
+    settingsClient: (nvr) => withDriver(nvr, (driver, client) => ({ brand: driver.id, client })),
   });
 }

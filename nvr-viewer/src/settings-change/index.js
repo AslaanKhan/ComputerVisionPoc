@@ -1,0 +1,44 @@
+// Settings changes for the app: the engine (engine.js) on the recorder connections of the
+// NVR service. CP Plus changes are off unless NVR_APP_CPPLUS_WRITES=1: their commands were seen
+// only from the recorder's web page pressing Apply without changes, and the first real write
+// needs the owner's go-ahead.
+import { IsapiError } from '../isapi/client.js';
+import { createBackupStore } from './backup-store.js';
+import { createSettingsChanges } from './engine.js';
+import { cpplusAdapter, cpplusBackupItems } from './cpplus-adapter.js';
+import { hikvisionAdapter, hikvisionBackupItems } from './hikvision-adapter.js';
+
+const ADAPTERS = Object.freeze({
+  cpplus: { adapter: cpplusAdapter, backupItems: cpplusBackupItems },
+  hikvision: { adapter: hikvisionAdapter, backupItems: hikvisionBackupItems },
+});
+
+/**
+ * @param {{ service: { settingsBrand: Function, settingsClient: Function }, dir: string,
+ *   cpplusWrites?: boolean, logger?: object, engine?: object }} deps  `engine`: extra engine options (tests)
+ */
+export function createSettingsChangeService({ service, dir, cpplusWrites = false, logger = null, engine = {} }) {
+  const brandOf = (nvr) => {
+    const brand = service.settingsBrand(nvr);
+    return brand === 'cpplus' && !cpplusWrites ? null : brand;
+  };
+  const connect = async (nvr) => {
+    const { brand, client } = await service.settingsClient(nvr);
+    const pair = ADAPTERS[brand];
+    if (!pair || brand !== brandOf(nvr)) throw new IsapiError('NOT_SUPPORTED', "Settings of this recorder can't be changed here.");
+    return { adapter: pair.adapter(client), backupItems: (cameraNos) => pair.backupItems(client, cameraNos) };
+  };
+  const backups = createBackupStore(dir);
+  const changes = createSettingsChanges({ connect, brandOf, backups, logger, ...engine });
+  return Object.freeze({
+    ...changes,
+    /** Why a recorder offers no changes (shown instead of the list). */
+    reasonOff: (nvr) => {
+      if (brandOf(nvr)) return '';
+      return service.settingsBrand(nvr) === 'cpplus'
+        ? 'Changing CP Plus settings is switched off (NVR_APP_CPPLUS_WRITES).'
+        : "Settings of this recorder can't be changed here.";
+    },
+    forget: (nvrId) => backups.forget(nvrId).catch(() => undefined),
+  });
+}
