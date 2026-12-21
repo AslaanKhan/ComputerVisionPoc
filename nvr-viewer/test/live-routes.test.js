@@ -77,3 +77,12 @@ test('unwatched sub streams are held for Hikvision and RTSP recorders, not for C
   assert.equal(service.keepsWarm({ id: 'b', vendor: 'dahua', host: '10.0.0.3' }), true);
   assert.equal(service.keepsWarm({ id: 'c', vendor: 'cpplus', host: '10.0.0.4' }), false);
 });
+
+test('timeline pictures: snapshots for Hikvision and RTSP, live frames only for CP Plus private video, none for a CP Plus elsewhere without video', async () => {
+  const { createNvrService } = await import('../src/nvr-service.js');
+  const service = createNvrService({ cpplusVideo: { ready: true, servesRecorder: (nvr) => nvr.vendor === 'cpplus' && Boolean(nvr.host) } });
+  assert.equal(service.previewMode({ id: 'a', vendor: 'hikvision', host: '10.0.0.2' }), 'snapshot');
+  assert.equal(service.previewMode({ id: 'b', vendor: 'dahua', host: '10.0.0.3' }), 'snapshot');
+  assert.equal(service.previewMode({ id: 'c', vendor: 'cpplus', host: '10.0.0.4' }), 'live');
+  assert.equal(service.previewMode({ id: 'd', vendor: 'cpplus', registrationId: 'R1' }), 'none');
+});

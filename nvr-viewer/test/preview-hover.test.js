@@ -32,16 +32,16 @@ test('hovering asks the server for the nearest picture once per minute of the ba
   assert.equal(asked[0], `api/nvrs/0a1b2c3d/previews/3?at=${clockToEpochMs(minute + 30)}`);
 });
 
-test('no picture, or no camera picked, gives nothing (and is remembered for that minute)', async () => {
+test('no picture, or no camera picked, gives nothing (asked again later: one may come)', async () => {
   let calls = 0;
   const source = createPreviewSource({ fetchFn: async () => { calls += 1; return { ok: false, headers: { get: () => null } }; }, makeUrl: () => 'x', dropUrl: () => {} });
   const forCam = source.forCamera(() => '0a1b2c3d', () => 3);
   assert.equal(await forCam(1_800_000_000), null);
   assert.equal(await forCam(1_800_000_010), null);
-  assert.equal(calls, 1);
+  assert.equal(calls, 2, 'a missing picture is not remembered');
   const noCam = source.forCamera(() => '0a1b2c3d', () => 'all');
   assert.equal(await noCam(1_800_000_000), null);
-  assert.equal(calls, 1, 'not asked without a single camera');
+  assert.equal(calls, 2, 'not asked without a single camera');
   const failing = createPreviewSource({ fetchFn: async () => { throw new Error('offline'); }, makeUrl: () => 'x', dropUrl: () => {} });
   assert.equal(await failing.forCamera(() => '0a1b2c3d', () => 1)(1_800_000_000), null);
 });
@@ -68,4 +68,28 @@ test('the hover card says when the picture is from another time', () => {
   assert.equal(hoverCaption(secs, { at: secs - 20 }), '10:15:30');
   assert.equal(hoverCaption(secs, { at: secs - 150 }), '10:15:30 · picture from 10:13:00');
   assert.equal(hoverCaption(secs, null), '10:15:30');
+});
+
+test('pictures near now are asked again after a minute; older ones are kept', async () => {
+  let t = clockToEpochMs(parseClock('2026-12-21T12:00:00'));
+  let calls = 0;
+  const source = createPreviewSource({
+    fetchFn: async (url) => { calls += 1; return okResponse(Number(new URL(url, 'http://h').searchParams.get('at'))); },
+    makeUrl: () => `blob:${calls}`, dropUrl: () => {}, now: () => t, recentMs: 10 * 60_000, freshMs: 60_000,
+  });
+  const forCam = source.forCamera(() => '0a1b2c3d', () => 1);
+  const recent = parseClock('2026-12-21T11:58:00');
+  const old = parseClock('2026-12-21T09:00:00');
+  await forCam(recent); await forCam(old);
+  t += 90_000;
+  await forCam(recent); await forCam(old);
+  assert.equal(calls, 3, 'only the recent minute was asked again');
+});
+
+test('after leaving Recordings nothing new is fetched (no picture memory left behind)', async () => {
+  let calls = 0;
+  const source = createPreviewSource({ fetchFn: async () => { calls += 1; return okResponse(0); }, makeUrl: () => 'x', dropUrl: () => {} });
+  source.clear();
+  assert.equal(await source.forCamera(() => '0a1b2c3d', () => 1)(1_800_000_000), null);
+  assert.equal(calls, 0);
 });

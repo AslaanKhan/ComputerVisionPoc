@@ -56,6 +56,8 @@ export async function createPreviewStore({ dir }) {
       for (const cam of cams.filter((c) => CAMERA_DIR_RE.test(c))) {
         const folder = path.join(dir, nvrId, cam);
         for (const name of await fs.readdir(folder).catch(() => [])) {
+          // A picture half written when the app stopped: never finished, so not kept.
+          if (name.endsWith('.jpg.part')) { await fs.rm(path.join(folder, name), { force: true }); continue; }
           const at = Number(FILE_RE.exec(name)?.[1]);
           if (!Number.isInteger(at)) continue;
           const file = path.join(folder, name);

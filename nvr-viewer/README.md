@@ -23,8 +23,10 @@ What the wall does:
   press **Enlarge**, for one camera in high quality; the other tiles stop streaming meanwhile.
 - **Quick starts:** a sub stream nobody watches any more keeps running for 30 s
   (`NVR_APP_WARM_SECS`), so paging back, switching sections or changing the layout restarts its
-  tiles at once. Not for CP Plus private-protocol video (it keeps its own streams 30 s), and a
-  recorder's held streams stop as soon as one of its main streams is watched.
+  tiles without the recorder starting the stream again (the player still waits for the camera's
+  next keyframe). Only streams that really played are kept, at most 16 per recorder, none while
+  one of that recorder's main streams is watched, and not for CP Plus private-protocol video (it
+  keeps its own streams 30 s).
 - **Pause** a camera, or **Pause all / Play all** from the toolbar. A paused camera sends no video
   at all. The choice is kept in the browser. A tab hidden for 30 s disconnects its live video.
 - Live video through [go2rtc](https://github.com/AlexxIT/go2rtc). Without it, tiles refresh a
@@ -204,6 +206,10 @@ recorder sends it). Hovering a day bar in **Recordings** then shows the picture 
 moment, and says when it is from another time. Pictures exist only from the moment this was
 turned on; the recorder's own recordings are not read for them.
 
+- **Which recorders:** Hikvision and recorders reached over RTSP get the sub stream's still
+  picture. CP Plus private-protocol video gets pictures only while a camera is watched (a still
+  picture there starts a stream and takes one of the recorder's places); a CP Plus at another
+  site without private video gets none.
 - **Gentle on the recorders:** one recorder's cameras are asked one at a time (a Hikvision over
   ISUP takes about 5.6 s per picture, so 21 cameras take about 2 minutes). A camera someone is
   watching gives its picture from the running live video instead, without asking the recorder.

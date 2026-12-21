@@ -45,24 +45,36 @@ const upgradeRequest = (target, src, authorization, headers) => [
  * @param {{ target: () => ({ apiUrl: string, authorization: string } | null) }} media
  * @param {{ ensureStream?: (name: string) => Promise<boolean>,
  *   stats?: ReturnType<typeof import('../media/live-stats.js').createLiveStats>|null,
- *   keeper?: { viewerJoined: (n: string) => void, viewerLeft: (n: string) => void, isWarm: (n: string) => boolean }|null }} [options]
+ *   keeper?: { viewerJoined: (n: string) => void, viewerPlaying: (n: string) => void, viewerLeft: (n: string) => void,
+ *     isWarm: (n: string) => boolean }|null }} [options]
  *   ensureStream re-registers a stream go2rtc forgot (it restarted while the page stayed open);
  *   stats times each live start; keeper hears when live players come and go (media/warm-keeper.js)
  */
 export function createMediaProxy(media, { ensureStream = async () => true, stats = null, keeper = null } = {}) {
   /**
    * Times a live start from the browser's request to go2rtc's first video segment, and tells
-   * the keeper about the player. Recordings are left alone.
+   * the keeper about the player (and when its stream really plays). Recordings are left alone.
    */
   function watchLive(src, startedAt, upstream, socket) {
     if (!LIVE_STREAM_RE.test(src)) return;
     const timing = stats?.begin(src, { warm: keeper?.isWarm(src) ?? false, startedAt }) ?? null;
     keeper?.viewerJoined(src);
     socket.on('close', () => { timing?.close(); keeper?.viewerLeft(src); });
-    if (!timing) return;
+    if (!timing && !keeper) return;
+    let binaries = 0;
+    let finished = false;
+    const finish = () => { finished = true; upstream.removeListener('data', feed); };
     const feed = createFrameWatcher({
-      onStatus: (status) => { timing.onStatus(status); if (timing.done) upstream.removeListener('data', feed); },
-      onFrame: (opcode) => { timing.onFrame(opcode); if (timing.done) upstream.removeListener('data', feed); },
+      onStatus: (status) => {
+        timing?.onStatus(status);
+        if (status !== 101) finish();
+      },
+      onFrame: (opcode) => {
+        timing?.onFrame(opcode);
+        if (opcode === 2) binaries += 1;
+        // The init segment, then the first video: the stream really plays.
+        if (binaries === 2 && !finished) { finish(); keeper?.viewerPlaying(src); }
+      },
     });
     upstream.on('data', feed);
   }

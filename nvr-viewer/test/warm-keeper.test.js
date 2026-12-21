@@ -49,101 +49,122 @@ const until = async (check, ms = 2000) => {
   }
 };
 
-test('a sub stream nobody watches any more is held open for a while, then let go', async () => {
+/** A viewer that joins and plays (its first video came). */
+const watch = (keeper, name) => { keeper.viewerJoined(name); keeper.viewerPlaying(name); };
+
+test('a playing sub stream gets our own player alongside, kept a while after the last viewer leaves', async () => {
   conns.length = 0;
   const keeper = keeperWith();
   keeper.viewerJoined('nvr_0a1b2c3d_102');
-  assert.equal(conns.length, 0, 'nothing is held while someone watches');
-  keeper.viewerLeft('nvr_0a1b2c3d_102');
+  assert.equal(conns.length, 0, 'nothing before the stream has played');
+  keeper.viewerPlaying('nvr_0a1b2c3d_102');
   await until(() => conns[0]?.messages.length === 1);
   assert.equal(conns[0].url, '/api/ws?src=nvr_0a1b2c3d_102');
   assert.equal(conns[0].auth, AUTH);
   assert.deepEqual(JSON.parse(conns[0].messages[0]), { type: 'mse', value: KEEPER_CODECS });
-  assert.equal(keeper.isWarm('nvr_0a1b2c3d_102'), true);
+  assert.equal(keeper.isWarm('nvr_0a1b2c3d_102'), false, 'watched, so not "kept warm"');
+  await delay(200);
+  assert.equal(conns[0].open, true, 'no time limit while someone watches');
+  keeper.viewerLeft('nvr_0a1b2c3d_102');
+  assert.equal(keeper.isWarm('nvr_0a1b2c3d_102'), true, 'already attached when the viewer leaves: no gap');
   await until(() => !conns[0].open);
   assert.equal(keeper.isWarm('nvr_0a1b2c3d_102'), false);
   keeper.stop();
 });
 
-test('a viewer coming back takes over: the hold ends shortly after, not at once', async () => {
+test('a viewer coming back keeps the same hold; it ends only after the last one leaves again', async () => {
   conns.length = 0;
-  const keeper = keeperWith({ holdMs: 10_000 });
-  keeper.viewerJoined('nvr_0a1b2c3d_202');
-  keeper.viewerLeft('nvr_0a1b2c3d_202');
+  const keeper = keeperWith({ holdMs: 150 });
+  watch(keeper, 'nvr_0a1b2c3d_202');
   await until(() => conns[0]?.messages.length === 1);
-  keeper.viewerJoined('nvr_0a1b2c3d_202');
-  assert.equal(conns[0].open, true, 'still open while the new viewer attaches');
+  keeper.viewerLeft('nvr_0a1b2c3d_202');
+  await delay(80);
+  watch(keeper, 'nvr_0a1b2c3d_202');
+  await delay(150);
+  assert.equal(conns[0].open, true, 'the timer stopped when the viewer came back');
+  assert.equal(conns.length, 1, 'no second connection');
+  keeper.viewerLeft('nvr_0a1b2c3d_202');
   await until(() => !conns[0].open);
   keeper.stop();
 });
 
-test('a viewer that leaves during the handoff gets the full hold again, on the same connection', async () => {
+test('a start that never played (refused, no video) holds nothing: the recorder is not dialled again', async () => {
   conns.length = 0;
-  const keeper = keeperWith({ holdMs: 300, handoffMs: 100 });
-  keeper.viewerJoined('nvr_0a1b2c3d_502');
-  keeper.viewerLeft('nvr_0a1b2c3d_502');
-  await until(() => conns[0]?.messages.length === 1);
-  keeper.viewerJoined('nvr_0a1b2c3d_502');
-  keeper.viewerLeft('nvr_0a1b2c3d_502'); // a short look, gone before the handoff ends
-  await delay(180);
-  assert.equal(conns[0].open, true, 'not let go at the end of the handoff');
-  assert.equal(conns.length, 1, 'no second connection');
-  await until(() => !conns[0].open);
+  const keeper = keeperWith();
+  keeper.viewerJoined('nvr_0a1b2c3d_102');
+  keeper.viewerLeft('nvr_0a1b2c3d_102');
+  await delay(60);
+  assert.equal(conns.length, 0);
   keeper.stop();
 });
 
 test('main streams, recorders that cannot be held, and a hold time of 0 hold nothing', async () => {
   conns.length = 0;
-  const a = keeperWith();
-  a.viewerJoined('nvr_0a1b2c3d_101');
-  a.viewerLeft('nvr_0a1b2c3d_101');
-  const b = keeperWith({ canKeep: () => false });
-  b.viewerJoined('nvr_0a1b2c3d_102');
-  b.viewerLeft('nvr_0a1b2c3d_102');
-  const c = keeperWith({ holdMs: 0 });
-  c.viewerJoined('nvr_0a1b2c3d_102');
-  c.viewerLeft('nvr_0a1b2c3d_102');
-  const d = keeperWith({ target: () => null }); // live video is off
-  d.viewerJoined('nvr_0a1b2c3d_102');
-  d.viewerLeft('nvr_0a1b2c3d_102');
+  const keepers = [keeperWith(), keeperWith({ canKeep: () => false }), keeperWith({ holdMs: 0 }), keeperWith({ target: () => null })];
+  watch(keepers[0], 'nvr_0a1b2c3d_101');
+  keepers.slice(1).forEach((k) => watch(k, 'nvr_0a1b2c3d_102'));
   await delay(60);
   assert.equal(conns.length, 0);
-  [a, b, c, d].forEach((k) => k.stop());
+  keepers.forEach((k) => k.stop());
 });
 
-test('a second viewer keeps the stream in use: leaving once holds nothing', async () => {
+test('a second viewer keeps the stream in use: leaving once starts no timer', async () => {
   conns.length = 0;
-  const keeper = keeperWith();
-  keeper.viewerJoined('nvr_0a1b2c3d_302');
-  keeper.viewerJoined('nvr_0a1b2c3d_302');
+  const keeper = keeperWith({ holdMs: 50 });
+  watch(keeper, 'nvr_0a1b2c3d_302');
+  watch(keeper, 'nvr_0a1b2c3d_302');
   keeper.viewerLeft('nvr_0a1b2c3d_302');
-  await delay(60);
-  assert.equal(conns.length, 0);
+  await until(() => conns[0]?.messages.length === 1);
+  await delay(120);
+  assert.equal(conns[0].open, true);
+  assert.equal(conns.length, 1, 'one hold per stream');
   keeper.stop();
 });
 
-test('watching a main stream lets go of that recorder\'s held sub streams (its upload is for the big picture)', async () => {
+test('while a recorder\'s main stream is watched, its sub streams are not held unwatched', async () => {
   conns.length = 0;
   const keeper = keeperWith({ holdMs: 10_000 });
-  for (const name of ['nvr_0a1b2c3d_102', 'nvr_0a1b2c3d_202', 'nvr_99999999_102']) {
-    keeper.viewerJoined(name);
-    keeper.viewerLeft(name);
-  }
+  for (const name of ['nvr_0a1b2c3d_102', 'nvr_0a1b2c3d_202', 'nvr_99999999_102']) watch(keeper, name);
   await until(() => conns.filter((c) => c.messages.length).length === 3);
-  keeper.viewerJoined('nvr_0a1b2c3d_401');
-  await until(() => conns.filter((c) => !c.open).length === 2);
+  keeper.viewerLeft('nvr_0a1b2c3d_102'); // held unwatched until the main stream starts
+  watch(keeper, 'nvr_0a1b2c3d_401'); // enlarge: the main stream is watched
+  keeper.viewerLeft('nvr_0a1b2c3d_202'); // leaves after the main stream joined (focus layouts, races)
+  keeper.viewerLeft('nvr_99999999_102');
+  await until(() => conns.filter((c) => c.url.includes('0a1b2c3d') && !c.open).length === 2);
   assert.equal(conns.find((c) => c.url.includes('99999999')).open, true, 'another recorder keeps its hold');
   assert.deepEqual(keeper.status().map((s) => s.stream), ['nvr_99999999_102']);
   keeper.stop();
   await until(() => conns.every((c) => !c.open));
 });
 
+test('a sub stream watched next to its recorder\'s main stream (focus layout) is held while watched', async () => {
+  conns.length = 0;
+  const keeper = keeperWith({ holdMs: 10_000 });
+  watch(keeper, 'nvr_0a1b2c3d_101');
+  watch(keeper, 'nvr_0a1b2c3d_202');
+  await until(() => conns[0]?.messages.length === 1);
+  keeper.viewerLeft('nvr_0a1b2c3d_202');
+  await until(() => !conns[0].open);
+  keeper.stop();
+});
+
+test('at most a set number of unwatched streams per recorder are held; the oldest goes first', async () => {
+  conns.length = 0;
+  const keeper = keeperWith({ holdMs: 10_000, maxUnwatched: 2 });
+  for (const n of [1, 2, 3]) watch(keeper, `nvr_0a1b2c3d_${n}02`);
+  await until(() => conns.filter((c) => c.messages.length).length === 3);
+  for (const n of [1, 2, 3]) { keeper.viewerLeft(`nvr_0a1b2c3d_${n}02`); await delay(5); }
+  await until(() => conns.filter((c) => !c.open).length === 1);
+  assert.equal(conns.find((c) => !c.open).url, '/api/ws?src=nvr_0a1b2c3d_102');
+  keeper.stop();
+});
+
 test('a refused hold (wrong go2rtc password) is dropped quietly', async () => {
   conns.length = 0;
   const keeper = keeperWith({ target: () => ({ ...target(), authorization: 'Basic eDp5' }) });
-  keeper.viewerJoined('nvr_0a1b2c3d_102');
-  keeper.viewerLeft('nvr_0a1b2c3d_102');
+  watch(keeper, 'nvr_0a1b2c3d_102');
   await until(() => conns.length === 1 && !conns[0].open);
+  keeper.viewerLeft('nvr_0a1b2c3d_102');
   await until(() => !keeper.isWarm('nvr_0a1b2c3d_102'));
   keeper.stop();
 });

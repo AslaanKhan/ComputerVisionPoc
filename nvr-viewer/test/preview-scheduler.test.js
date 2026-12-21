@@ -156,3 +156,36 @@ test('a camera whose picture fails is logged once, not at every try', async () =
   assert.equal(about.length, 1);
   assert.match(about[0], /Shop.*camera 1.*broken picture/);
 });
+
+test('recorders whose pictures would cost a stream (CP Plus private video) get pictures only while watched', async () => {
+  const w = await world({ live: (nvr, cam) => (cam.cameraNo === 2 ? jpeg('live 2') : null) });
+  const { createPreviewScheduler: make } = await import('../src/previews/scheduler.js');
+  const calls = [];
+  const scheduler = make({
+    store: { list: () => w.recorders, get: (id) => w.recorders.find((r) => r.id === id) },
+    service: {
+      previewMode: () => 'live',
+      listCameras: async () => [camera(1), camera(2)],
+      getSnapshot: async () => { calls.push('snapshot'); return jpeg('x'); },
+    },
+    previews: w.previews, logger: quiet, now: w.now, everyMs: 3 * MIN, keepMs: 7 * 24 * 60 * MIN, maxBytes: 1e7,
+    liveFrame: async (nvr, cam) => (cam.cameraNo === 2 ? jpeg('live 2') : null),
+  });
+  await scheduler.tick();
+  assert.deepEqual(calls, [], 'no snapshot asked');
+  assert.ok(w.previews.nearest('0a1b2c3d', 2, w.now(), MIN));
+  assert.equal(w.previews.nearest('0a1b2c3d', 1, w.now(), MIN), null);
+});
+
+test('recorders with no pictures at all are not asked', async () => {
+  const w = await world();
+  const { createPreviewScheduler: make } = await import('../src/previews/scheduler.js');
+  const calls = [];
+  const scheduler = make({
+    store: { list: () => w.recorders, get: (id) => w.recorders.find((r) => r.id === id) },
+    service: { previewMode: () => 'none', listCameras: async () => { calls.push('list'); return []; }, getSnapshot: async () => jpeg('x') },
+    previews: w.previews, logger: quiet, now: w.now, everyMs: 3 * MIN, keepMs: 7 * 24 * 60 * MIN, maxBytes: 1e7,
+  });
+  await scheduler.tick();
+  assert.deepEqual(calls, []);
+});

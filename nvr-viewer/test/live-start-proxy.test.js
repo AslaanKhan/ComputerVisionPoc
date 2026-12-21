@@ -16,6 +16,7 @@ const stats = createLiveStats({ logger: quiet });
 let warm = false;
 const keeper = {
   viewerJoined: (n) => events.push(['joined', n]),
+  viewerPlaying: (n) => events.push(['playing', n]),
   viewerLeft: (n) => events.push(['left', n]),
   isWarm: () => warm,
 };
@@ -70,10 +71,11 @@ test('a live start is timed to its first video segment and the keeper hears of t
   const row = stats.summary().find((r) => r.stream === 'nvr_0a1b2c3d_102');
   assert.ok(row.serverMs.last >= 40, `first video after the fake's delay (${row.serverMs.last} ms)`);
   assert.ok(row.last.codecsMs <= row.serverMs.last);
-  assert.deepEqual(events, [['joined', 'nvr_0a1b2c3d_102']]);
-  socket.destroy();
   await until(() => events.length === 2);
-  assert.deepEqual(events[1], ['left', 'nvr_0a1b2c3d_102']);
+  assert.deepEqual(events, [['joined', 'nvr_0a1b2c3d_102'], ['playing', 'nvr_0a1b2c3d_102']]);
+  socket.destroy();
+  await until(() => events.length === 3);
+  assert.deepEqual(events[2], ['left', 'nvr_0a1b2c3d_102']);
 });
 
 test('a start the keeper held open is marked warm', async () => {
@@ -87,8 +89,10 @@ test('a start the keeper held open is marked warm', async () => {
   } finally { warm = false; }
 });
 
-test('a player that leaves before any video counts as a start without video', async () => {
+test('a player that leaves before any video counts as a start without video, and never as playing', async () => {
   const socket = await play('nvr_0a1b2c3d_302');
   socket.destroy();
   await until(() => stats.summary().some((r) => r.stream === 'nvr_0a1b2c3d_302' && r.failed === 1));
+  await until(() => events.some((e) => e[0] === 'left' && e[1] === 'nvr_0a1b2c3d_302'));
+  assert.equal(events.some((e) => e[0] === 'playing' && e[1] === 'nvr_0a1b2c3d_302'), false);
 });

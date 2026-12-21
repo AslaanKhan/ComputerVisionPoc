@@ -24,6 +24,7 @@ before(async () => {
   const previews = await createPreviewStore({ dir: await mkdtemp(path.join(tmpdir(), 'prev-')) });
   await previews.save(nvrId, 2, T0 + 100 * MIN, jpeg('at 100'));
   await previews.save(nvrId, 2, T0 + 103 * MIN, jpeg('at 103'));
+  await previews.save(nvrId, 5, Date.now() - MIN, jpeg('recent'));
   const settings = { enabled: true, everySecs: 150, keepDays: 7, maxMb: 2048 };
   on = await startApp(createApp({ store, service: {}, media, publicDir: CONFIG.publicDir, logger: quiet, previews: { store: previews, settings, scheduler: { status: () => [] } } }));
   off = await startApp(createApp({ store, service: {}, media, publicDir: CONFIG.publicDir, logger: quiet }));
@@ -40,6 +41,12 @@ test('the nearest picture for a camera and time, with the time it was taken', as
   assert.equal(res.headers.get('x-preview-at'), String(T0 + 100 * MIN));
   assert.match(res.headers.get('cache-control'), /private/);
   assert.match(Buffer.from(await res.arrayBuffer()).toString('latin1'), /at 100/);
+});
+
+test('a picture near now is not cached: a nearer one may still come', async () => {
+  const res = await fetch(`${on.base}/api/nvrs/${nvrId}/previews/5?at=${Date.now()}`);
+  assert.equal(res.status, 200);
+  assert.equal(res.headers.get('cache-control'), 'no-store');
 });
 
 test('no picture near that time: a plain 404', async () => {
@@ -65,7 +72,7 @@ test('the settings say whether pictures are kept; with them off the picture rout
   const yes = (await (await fetch(`${on.base}/api/previews`)).json()).data;
   assert.equal(yes.enabled, true);
   assert.equal(yes.everySecs, 150);
-  assert.equal(yes.files, 2);
+  assert.equal(yes.files, 3);
   const no = (await (await fetch(`${off.base}/api/previews`)).json()).data;
   assert.equal(no.enabled, false);
   const res = await fetch(`${off.base}/api/nvrs/${nvrId}/previews/2?at=1`);

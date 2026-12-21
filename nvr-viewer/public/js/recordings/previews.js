@@ -8,6 +8,10 @@ export const BUCKET_SECS = 60;
 /** A picture further than this from the hovered time is labelled with its own time. */
 const SAME_TIME_SECS = 60;
 const MAX_KEPT = 120;
+/** Pictures for times this close to now may still be beaten by a newer one... */
+const RECENT_MS = 10 * 60_000;
+/** ...so they are asked again after this long. */
+const FRESH_MS = 60_000;
 
 /** Clock seconds (fields read as UTC) to the instant those fields mean on this computer. @param {number} secs */
 export function clockToEpochMs(secs) {
@@ -29,20 +33,33 @@ export function hoverCaption(secs, picture) {
 }
 
 /**
- * Fetches and keeps the nearest picture per camera and minute of the bar.
- * @param {{ fetchFn?: typeof fetch, makeUrl?: (blob: Blob) => string, dropUrl?: (url: string) => void, maxKept?: number }} [deps]
+ * Fetches and keeps the nearest picture per camera and minute of the bar. A missing picture is
+ * not remembered, and a picture for a time near now is asked again after a minute.
+ * @param {{ fetchFn?: typeof fetch, makeUrl?: (blob: Blob) => string, dropUrl?: (url: string) => void,
+ *   maxKept?: number, now?: () => number, recentMs?: number, freshMs?: number }} [deps]
+ *   recentMs: how close to now a picture may still change (the server's maxGapMs)
  */
 export function createPreviewSource({
   fetchFn = (url) => fetch(url), makeUrl = (blob) => URL.createObjectURL(blob),
   dropUrl = (url) => URL.revokeObjectURL(url), maxKept = MAX_KEPT,
+  now = Date.now, recentMs = RECENT_MS, freshMs = FRESH_MS,
 } = {}) {
-  /** key -> Promise<{ url: string, at: number }|null>, oldest first */
+  /** key -> { picture: Promise<{ url: string, at: number }|null>, until: number }, oldest first */
   const kept = new Map();
+  let cleared = false;
 
   const forget = (key) => {
     const entry = kept.get(key);
     kept.delete(key);
-    entry?.then((p) => { if (p) dropUrl(p.url); });
+    entry?.picture.then((p) => { if (p) dropUrl(p.url); });
+  };
+
+  /** Keeps a fetch; a missing picture is dropped once known, so it is asked again next time. */
+  const keep = (key, picture, until) => {
+    const entry = { picture, until };
+    kept.set(key, entry);
+    picture.then((p) => { if (!p && kept.get(key) === entry) kept.delete(key); });
+    while (kept.size > maxKept) forget(kept.keys().next().value);
   };
 
   async function load(nvrId, cameraNo, bucket) {
@@ -65,17 +82,21 @@ export function createPreviewSource({
     forCamera: (nvrIdOf, cameraNoOf) => (secs) => {
       const nvrId = nvrIdOf();
       const cameraNo = cameraNoOf();
-      if (!nvrId || !Number.isInteger(cameraNo)) return Promise.resolve(null);
+      if (cleared || !nvrId || !Number.isInteger(cameraNo)) return Promise.resolve(null);
       const bucket = Math.floor(secs / BUCKET_SECS) * BUCKET_SECS;
       const key = `${nvrId}:${cameraNo}:${bucket}`;
-      if (!kept.has(key)) {
-        kept.set(key, load(nvrId, cameraNo, bucket));
-        while (kept.size > maxKept) forget(kept.keys().next().value);
-      }
-      return kept.get(key);
+      const existing = kept.get(key);
+      if (existing && existing.until > now()) return existing.picture;
+      if (existing) forget(key);
+      const recent = clockToEpochMs(bucket + BUCKET_SECS) + recentMs > now();
+      keep(key, load(nvrId, cameraNo, bucket), recent ? now() + freshMs : Infinity);
+      return kept.get(key).picture;
     },
 
-    /** Gives every picture's memory back (leaving Recordings). */
-    clear() { [...kept.keys()].forEach(forget); },
+    /** Gives every picture's memory back and fetches no more (leaving Recordings). */
+    clear() {
+      cleared = true;
+      [...kept.keys()].forEach(forget);
+    },
   });
 }

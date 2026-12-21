@@ -76,14 +76,18 @@ export function createPreviewScheduler({
     && (previews.latest(nvr.id, camera.cameraNo) ?? -Infinity) + everyMs <= now()
     && (s.retryAt.get(camera.cameraNo) ?? -Infinity) <= now();
 
-  /** One picture: from the live stream when it runs, else the sub stream's snapshot. */
-  async function takePicture(nvr, camera) {
+  /** How a recorder's pictures are taken: 'snapshot', 'live' (only while watched) or 'none'. */
+  const modeOf = (nvr) => service.previewMode?.(nvr) ?? 'snapshot';
+
+  /** One picture: from the live stream when it runs, else (mode "snapshot") the sub stream's snapshot. */
+  async function takePicture(nvr, camera, mode) {
     const live = await liveFrame(nvr, camera).catch(() => null);
+    if (!live && mode !== 'snapshot') return;
     const jpeg = live ?? await service.getSnapshot(nvr, camera.sub.id, { signal: controller.signal });
     await previews.save(nvr.id, camera.cameraNo, now(), await shrink(jpeg));
   }
 
-  async function runRecorder(nvr, s) {
+  async function runRecorder(nvr, s, mode) {
     s.running = true;
     try {
       let cameras;
@@ -91,7 +95,7 @@ export function createPreviewScheduler({
       for (const camera of cameras.filter((c) => isDue(nvr, s, c))) {
         if (stopped) return;
         try {
-          await takePicture(nvr, camera);
+          await takePicture(nvr, camera, mode);
           s.failing.delete(camera.cameraNo);
         } catch (err) {
           s.retryAt.set(camera.cameraNo, now() + everyMs);
@@ -122,8 +126,9 @@ export function createPreviewScheduler({
     const runs = [];
     for (const nvr of store.list()) {
       const s = stateOf(nvr);
-      if (s.running || s.blockedUntil > now()) continue;
-      runs.push(runRecorder(nvr, s));
+      const mode = modeOf(nvr);
+      if (mode === 'none' || s.running || s.blockedUntil > now()) continue;
+      runs.push(runRecorder(nvr, s, mode));
     }
     for (const id of [...recorders.keys()]) if (!store.get(id)) recorders.delete(id);
     await Promise.all(runs);

@@ -261,6 +261,19 @@ export function createNvrService({
      */
     keepsWarm: (nvr) => !privateVideo(nvr) && !(routeOf(nvr) === 'cpplus' && nvr.registrationId),
 
+    /**
+     * How timeline preview pictures (src/previews) are taken for this recorder: "snapshot" (the
+     * sub stream's still picture, or the live video while watched), "live" (only from live video
+     * someone watches: a CP Plus private-protocol still picture starts a stream and takes one of
+     * the recorder's places), or "none" (a CP Plus elsewhere without private video: no pictures).
+     * @param {object} nvr @returns {'snapshot'|'live'|'none'}
+     */
+    previewMode: (nvr) => {
+      if (privateVideo(nvr)) return 'live';
+      if (routeOf(nvr) !== 'cpplus') return 'snapshot';
+      return nvr.registrationId ? 'none' : 'live';
+    },
+
     getSnapshot: (nvr, streamId, opts = {}) => (privateVideo(nvr)
       ? cpplusVideo.snapshot(nvr, streamId, opts)
       : withDriver(nvr, (driver, client) => driver.getSnapshot(client, streamId, opts))),

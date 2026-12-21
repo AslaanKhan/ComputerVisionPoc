@@ -142,7 +142,10 @@ export function createTimeline({ onPick, label = 'Recordings of the day', compac
      */
     setPreview(fn) {
       previewOf = fn;
-      if (!fn) hoverImg.hidden = true;
+      if (fn) return;
+      previewSeq += 1;
+      clearTimeout(previewTimer);
+      hoverImg.hidden = true;
     },
     /** The spans shown, in clock seconds. */
     spans: () => spans,

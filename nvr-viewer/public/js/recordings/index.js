@@ -75,11 +75,15 @@ export function mountRecordings(container, { api: appApi = {}, nvrs = [], onClos
   const controls = buildControls(() => togglePlay(), (secs) => player.jump(secs), (factor) => zoom.zoomBy(factor));
   const timeline = createTimeline({ onPick: (secs) => pick(secs, timeline.spans()) });
   // Hover pictures on the day bars, when the server keeps them (NVR_APP_PREVIEWS=1).
-  const previewSource = createPreviewSource();
+  let previewSource = createPreviewSource();
   let previewsOn = false;
+  let destroyed = false;
   api.previews().then((p) => {
     previewsOn = p?.enabled === true;
-    if (previewsOn) timeline.setPreview(previewSource.forCamera(() => state.nvrId, () => state.cameraNo));
+    if (!previewsOn || destroyed) return;
+    // A picture may still change while it is this close to now (the server's own gap).
+    previewSource = createPreviewSource({ recentMs: Number(p.maxGapMs) || undefined });
+    timeline.setPreview(previewSource.forCamera(() => state.nvrId, () => state.cameraNo));
   }).catch(() => {});
   // Saving part of a recording as MP4, and every video saved on the server (live clips too).
   const saved = createSavedVideos({
@@ -274,6 +278,8 @@ export function mountRecordings(container, { api: appApi = {}, nvrs = [], onClos
       state.overview?.cancel();
       player.stop();
       saved.destroy();
+      destroyed = true;
+      timeline.setPreview(null);
       previewSource.clear();
       window.removeEventListener('pagehide', onPageHide);
       root.remove();

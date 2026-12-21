@@ -6,8 +6,12 @@ const MAX_RANGE_MS = 2 * 24 * 3600 * 1000;
 /** A time as milliseconds since 1970: digits only, from 2000 to 2100. */
 const MIN_AT = Date.UTC(2000, 0, 1);
 const MAX_AT = Date.UTC(2100, 0, 1);
-/** A picture never changes once taken; the browser may keep it a while. */
+/**
+ * The answer for a time long past never changes (no nearer picture can come), so the browser may
+ * keep it; one near now may still be beaten by the next picture, so it is not kept.
+ */
 const PICTURE_CACHE = 'private, max-age=3600';
+const RECENT_CACHE = 'no-store';
 
 const readTime = (raw) => {
   if (!/^\d{1,15}$/.test(String(raw ?? ''))) return null;
@@ -62,12 +66,13 @@ export function previewRoutes({ findNvr, previews }) {
         if (!where) return undefined;
         const at = readTime(url.searchParams.get('at'));
         if (at === null || at < MIN_AT) return fail(res, 400, 'Send the time as ?at=<milliseconds since 1970>.', { code: 'VALIDATION' });
-        const entry = previews.store.nearest(where.nvr.id, where.cameraNo, at, maxGapMs(previews.settings.everySecs));
+        const gap = maxGapMs(previews.settings.everySecs);
+        const entry = previews.store.nearest(where.nvr.id, where.cameraNo, at, gap);
         if (!entry) return fail(res, 404, 'No picture near that time.', { code: 'NO_PREVIEW' });
         const jpeg = await previews.store.read(entry).catch(() => null);
         if (!jpeg) return fail(res, 404, 'No picture near that time.', { code: 'NO_PREVIEW' });
         res.writeHead(200, {
-          'Content-Type': 'image/jpeg', 'Content-Length': jpeg.length, 'Cache-Control': PICTURE_CACHE,
+          'Content-Type': 'image/jpeg', 'Content-Length': jpeg.length, 'Cache-Control': at + gap < Date.now() ? PICTURE_CACHE : RECENT_CACHE,
           'X-Preview-At': String(entry.at),
         });
         res.end(jpeg);

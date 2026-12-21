@@ -70,3 +70,11 @@ test('pruning drops every picture of a recorder that was removed', async () => {
   assert.ok(store.nearest(NVR, 1, MIN, MIN));
   assert.deepEqual(await readdir(store.dir), [NVR]);
 });
+
+test('half-written pictures left by a crash are removed at start', async () => {
+  const dir = await mkdtemp(path.join(tmpdir(), 'previews-'));
+  await mkdir(path.join(dir, NVR, '1'), { recursive: true });
+  await writeFile(path.join(dir, NVR, '1', '60000.jpg.part'), 'half');
+  await createPreviewStore({ dir });
+  assert.deepEqual(await readdir(path.join(dir, NVR, '1')), []);
+});
