@@ -173,11 +173,20 @@ export function createCpplusVideo({
     return hub.join(key, open, reader, { group: limitGroupOf(nvr), brief });
   };
 
-  /** One go2rtc reader: DHAV packets as they come, until the stream ends or go2rtc leaves. */
-  function serveLive(req, res, nvr, streamId) {
+  /**
+   * One go2rtc reader: DHAV packets as they come, until the stream ends or go2rtc leaves. Sound
+   * packets only for a reader that asked for them (`withSound`: the camera's audio is enabled).
+   */
+  function serveLive(req, res, nvr, streamId, withSound) {
     let leave = () => {};
+    let soundNoted = false;
     const reader = {
       onPacket(packet) {
+        if (packet.audio && !withSound) return;
+        if (packet.audio && !soundNoted) {
+          soundNoted = true;
+          logger.info(`CP Plus video: sound (${packet.audioCodec ?? 'unknown codec'}) on stream ${streamId} of ${nvr.name ?? nvr.id}.`);
+        }
         if (!res.headersSent) {
           problems.delete(`${nvr.id}:${streamId}`);
           res.writeHead(200, { 'Content-Type': 'video/x-dhav', 'Cache-Control': 'no-store' });
@@ -205,7 +214,7 @@ export function createCpplusVideo({
     const nvr = store.get(match[1]);
     if (!serves(nvr)) { res.writeHead(404).end(); return; }
     try {
-      serveLive(req, res, nvr, match[2]);
+      serveLive(req, res, nvr, match[2], url.searchParams.get('audio') === '1');
     } catch (err) {
       if (!res.headersSent) res.writeHead(err?.code === 'NOT_FOUND' ? 404 : 500).end();
     }
@@ -243,12 +252,15 @@ export function createCpplusVideo({
 
     /**
      * go2rtc source for one camera stream. The token is masked in logs by go2rtc.js.
-     * @param {string} nvrId @param {string} streamId @returns {string}
+     * @param {string} nvrId @param {string} streamId @param {{ audio?: boolean }} [opts]  audio: with
+     *   the camera's sound (only where its Encode.AudioEnable is on) @returns {string}
      */
-    liveSource(nvrId, streamId) {
+    liveSource(nvrId, streamId, { audio = false } = {}) {
       const { port: bound } = server.address();
       const path = `/cpplus-live/${encodeURIComponent(nvrId)}/${encodeURIComponent(streamId)}`;
-      return `ffmpeg:http://${host}:${bound}${path}?token=${encodeURIComponent(token)}#input=cpplus#video=copy`;
+      const query = `token=${encodeURIComponent(token)}${audio ? '&audio=1' : ''}`;
+      // The camera's sound (G.711 most of the time) becomes AAC for the browser, as for ISUP.
+      return `ffmpeg:http://${host}:${bound}${path}?${query}#input=cpplus#video=copy${audio ? '#audio=aac' : ''}`;
     },
 
     /**

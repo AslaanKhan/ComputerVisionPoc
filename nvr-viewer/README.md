@@ -36,6 +36,9 @@ What the wall does:
   (four arrows), zooms by itself (magnifier). No icon means the camera cannot do it.
 - **Sound**: cameras that send sound get a speaker button on their tile. Only one camera is heard at
   a time; turning one on mutes the others. Sound is converted to AAC for the browser.
+  CP Plus private-protocol video (`NVR_APP_CPPLUS_VIDEO`) carries sound only for streams whose
+  audio is enabled on the recorder (`Encode.AudioEnable`); it arrives in the same stream as the
+  video, so no extra request is sent to the recorder.
 - **Zoom into the picture** works on every camera: scroll on the picture (or use **+** and **−** on
   the tile), drag to look around, click the **N.N×** badge to go back.
 - **Save picture** takes a full-size picture. On a CP Plus over its private protocol the picture

@@ -287,9 +287,11 @@ export function createNvrService({
       const route = routeOf(nvr);
       const audio = audioStreams.get(`${nvr.id}:${streamId}`) === true;
       if (privateVideo(nvr)) {
-        // The camera's own video over the recorder's private protocol, no RTSP (no sound yet):
-        // dialled on this network, or dialled back over Auto Connect for a recorder elsewhere.
-        return { url: cpplusVideo.liveSource(nvr.id, streamId), path: `CP Plus private ${streamId}`, audio: false, audioInSource: true };
+        // The camera's own video over the recorder's private protocol, no RTSP: dialled on this
+        // network, or dialled back over Auto Connect for a recorder elsewhere. Its sound (when the
+        // channel's audio is enabled) comes in the same stream.
+        const url = cpplusVideo.liveSource(nvr.id, streamId, { audio });
+        return { url, path: `CP Plus private ${streamId}`, audio, audioInSource: true };
       }
       if (route === 'cpplus' && nvr.registrationId) return null;
       if (route === 'isup') {

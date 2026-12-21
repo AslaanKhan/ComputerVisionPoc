@@ -19,6 +19,8 @@ export const AV_HEADER_LEN = 24;
 export const AV_TRAILER_LEN = 8;
 export const TYPE_I_FRAME = 0xfd;
 export const TYPE_P_FRAME = 0xfc;
+/** Sound, in the same stream as the video (only when the channel's Encode.AudioEnable is on). */
+export const TYPE_AUDIO = 0xf0;
 /** No single video frame comes close to this; a bigger length means we lost the framing. */
 export const MAX_AV_PACKET_BYTES = 8 * 1024 * 1024;
 /** Transport pieces are 32 KB; anything far bigger is a desynchronised stream. */
@@ -26,8 +28,19 @@ export const MAX_TRANSPORT_PAYLOAD = 1024 * 1024;
 
 const MAGICS = Object.freeze(['CPAV', 'DHAV']);
 const VIDEO_CODECS = Object.freeze({ 0x01: 'mpeg4', 0x02: 'h264', 0x03: 'mjpeg', 0x04: 'h264', 0x08: 'h264', 0x0c: 'hevc' });
+/** Sound codec numbers, as ffmpeg's dhav demuxer maps them (libavformat/dhav.c). */
+const AUDIO_CODECS = Object.freeze({
+  0x07: 'pcm8', 0x0a: 'g711u', 0x0c: 'pcm16', 0x0d: 'adpcm', 0x0e: 'g711a', 0x10: 'pcm16',
+  0x16: 'g711u', 0x1a: 'aac', 0x1f: 'mp2', 0x21: 'mp3',
+});
 
-/** @param {Buffer} ext @returns {{ width?: number, height?: number, codec?: string, fps?: number }} */
+/** A sound codec number in words ("g711a"), or its hex number when unknown. @param {number} n */
+export const describeAudioCodec = (n) => AUDIO_CODECS[n] ?? `0x${n.toString(16)}`;
+
+/**
+ * @param {Buffer} ext
+ * @returns {{ width?: number, height?: number, codec?: string, fps?: number, audioCodec?: string }}
+ */
 function parseExtensions(ext) {
   const info = {};
   let i = 0;
@@ -36,6 +49,8 @@ function parseExtensions(ext) {
     if (tag === 0x80) { info.width = ext[i + 2] * 8; info.height = ext[i + 3] * 8; i += 4; }
     else if (tag === 0x81) { info.codec = VIDEO_CODECS[ext[i + 2]] ?? `0x${ext[i + 2].toString(16)}`; info.fps = ext[i + 3]; i += 4; }
     else if (tag === 0x82 && i + 8 <= ext.length) { info.width = ext.readUInt16LE(i + 4); info.height = ext.readUInt16LE(i + 6); i += 8; }
+    else if (tag === 0x83) { info.audioCodec = describeAudioCodec(ext[i + 2]); i += 4; }
+    else if (tag === 0x8c && i + 8 <= ext.length) { info.audioCodec = describeAudioCodec(ext[i + 3]); i += 8; }
     else if (tag === 0x88) i += 8;
     else i += 4; // other tags seen so far are 4 bytes
   }
@@ -84,7 +99,8 @@ function findMagic(buf, from) {
 
 /**
  * One parsed packet, rewritten as standard DHAV (ffmpeg's "dhav" demuxer reads it).
- * @typedef {{ type: number, keyframe: boolean, video: boolean, frameNo: number, ms: number,
+ * @typedef {{ type: number, keyframe: boolean, video: boolean, audio: boolean,
+ *   audioCodec: string|undefined, frameNo: number, ms: number,
  *   codec: string|undefined, fps: number|undefined, width: number|undefined, height: number|undefined,
  *   dhav: Buffer, data: Buffer }} AvPacket
  */
@@ -98,6 +114,8 @@ function toPacket(raw, info) {
     type: info.type,
     keyframe: info.type === TYPE_I_FRAME,
     video: info.type === TYPE_I_FRAME || info.type === TYPE_P_FRAME,
+    audio: info.type === TYPE_AUDIO,
+    audioCodec: info.ext.audioCodec,
     frameNo: info.frameNo,
     ms: info.ms,
     codec: info.ext.codec,

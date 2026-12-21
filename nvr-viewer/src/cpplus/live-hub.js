@@ -109,8 +109,9 @@ export function createLiveHub({
   };
 
   const onPacketFor = (entry) => (packet) => {
-    if (!packet.video) return;
-    entry.started?.();
+    // Sound (CPAV 0xf0) goes along with the video; other packets (aux data) are not passed on.
+    if (!packet.video && !packet.audio) return;
+    if (packet.video) entry.started?.();
     keep(entry, packet);
     for (const reader of entry.readers) {
       if (!reader.synced && !packet.keyframe) continue;
