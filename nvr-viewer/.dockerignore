@@ -9,3 +9,8 @@ bridge
 *.log
 npm-debug.log*
 *.env
+# AI lab models stay on the dev PC (the lab runs only there via tools/lab/dev-server.js).
+public/vendor/ort
+public/vendor/faces
+public/vendor/dfine
+public/vendor/vision

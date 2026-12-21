@@ -1,6 +1,6 @@
 # NVR VM (AWS EC2, 3.110.37.141): what our NVR platform has put on the server
 
-This file lists everything our NVR platform has added to the VM, so it can be run, updated, backed up and removed cleanly. **Update the change log (section 8) before and after every change on the VM.** The VM is dedicated to the NVR platform; unlike test8, nothing else runs on it.
+This file lists everything our NVR platform has added to the VM, so it can be run, updated, backed up and removed cleanly. **Update the change log (section 9) before and after every change on the VM.** The VM is dedicated to the NVR platform; unlike test8, nothing else runs on it.
 
 ## 1. Server and method
 
@@ -23,14 +23,14 @@ This file lists everything our NVR platform has added to the VM, so it can be ru
 | K4 | Group / units | group `docker` (gid from the package), units `docker.service`, `docker.socket`, `containerd.service` enabled | Created by the packages | `ubuntu` is **not** in the docker group; use `sudo docker`. |
 | D1 | Directory | `/opt/nvr-platform/` (root:root 755) | The stack | `compose.yaml` (644), `Caddyfile` (644), `.env` (600; PUBLIC_ADDRESS, DOMAIN, TLS_EMAIL; not secret) |
 | D2 | Directory | `/opt/nvr-platform/secrets/` (root 700) | Secrets | `gateway.env` (600: ISUP_KEY, ISUP_DEVICES, GATEWAY_TOKEN, same values as test8; ISUP_PUBLIC_IP removed because it now comes from `.env`), `isup.env` (600: NVR_APP_ISUP_GATEWAY_URL/TOKEN/PORT, same as test8), `basicauth.caddy` (600: user `nvradmin` and the same bcrypt hash as test8's htpasswd, so the password is unchanged) |
-| D3 | Directory | `/opt/nvr-platform/seed/` | Seed copies used once to fill the data volume | Shredded after seeding (change log). |
+| D3 | Directory (gone) | `/opt/nvr-platform/seed/` and `/opt/nvr-platform/build/` | Seed files for the data volume; build contexts | Both deleted after use (seed files shredded). |
 | C1 | Container | `nvr-viewer` | Web app, go2rtc + ffmpeg, CP Plus Auto Connect listener | Image `nvr-viewer:latest`. Publishes **only 7000/tcp**; the web port 8787 is reachable only on the `nvr-platform` network (Caddy). Env: test8's `isup.env` plus NVR_APP_BASE_PATH=/nvr, NVR_APP_ALLOWED_HOSTS=${DOMAIN}, NVR_APP_CPPLUS_VIDEO=1, NVR_APP_CPPLUS_SUBLINK_TLS=1, NVR_APP_CLIPS_MAX_GB=10, NVR_APP_RPC_CONSOLE=0; NVR_APP_PHONE_LINKS unset. mem 2 GB, pids 512, no-new-privileges, healthcheck on /nvr/api/status. |
 | C2 | Container | `isup-gateway` | Hikvision ISUP 5.0 gateway | Image `isup-gateway:latest`. Publishes 7660/tcp, 7660/udp, 7661/tcp, 7662/tcp. API 8081 only on the private network. ISUP_PUBLIC_IP = `${PUBLIC_ADDRESS}`. Read-only root, cap_drop ALL, no-new-privileges, tmpfs /tmp, mem 3 GB, pids 512, TCP healthcheck on 8081. |
 | C3 | Container | `nvr-caddy` | Reverse proxy, TLS, Basic Auth | Image `caddy:2-alpine` (v2.11.9). Publishes 80/tcp and 443/tcp. cap_drop ALL + NET_BIND_SERVICE, mem 256 MB. |
-| I1 | Image | `nvr-viewer:latest` = `nvr-viewer:vm-20261221` | App | Built on the dev PC for linux/amd64 after `npm test` 900/900, shipped with `docker save | xz | ssh … docker load`. Contains only src/, public/, scripts/ (no tools/lab). |
-| I2 | Image | `isup-gateway:latest` | Gateway | The PC's `isup-gateway:playback-local` (built 2026-12-21 07:17 UTC, after the last source change at 07:17:26 UTC; includes playback). **Contains Hikvision SDK binaries: never push it to a registry.** |
-| I3 | Image | `caddy:2-alpine` | Proxy | Pulled from Docker Hub. |
-| V1 | Volume | `nvr-viewer-data` → /data | nvrs.json (recorder logins, ISUP keys, CP Plus TLS pin), go2rtc.yaml, views.json, clips/ | Seeded from test8's nvrs.json and go2rtc.yaml (test8 had no views.json). **Secret content.** |
+| I1 | Image | `nvr-viewer:latest` = `nvr-viewer:vm-20261221` (f2b28babec0d, 682 MB) | App | Built **on the VM** from the exact source tree that passed `npm test` 900/900 on the PC (per-file SHA-256 compared after upload). Contains only src/, public/, scripts/: no tools/lab, and since 2026-12-21 no AI-lab models (`.dockerignore` excludes public/vendor/ort, faces, dfine, vision; only jsqr and qrcode-generator remain). |
+| I2 | Image | `isup-gateway:latest` = `isup-gateway:vm-20261221` (0052f8e357cd, 560 MB) | Gateway | Built **on the VM** from the same isup-gateway source as the PC's `isup-gateway:playback-local` (includes playback; per-file SHA-256 compared). **Contains Hikvision SDK binaries: never push it to a registry.** The build context was deleted and the build cache pruned afterwards. |
+| I3 | Image | `caddy:2-alpine` (Caddy v2.11.9, sha256:003a9780…836f0) | Proxy | Pulled from Docker Hub. |
+| V1 | Volume | `nvr-viewer-data` → /data (created with `docker volume create`, so it has no compose labels) | nvrs.json (recorder logins, ISUP keys, CP Plus TLS pin), go2rtc.yaml, views.json, clips/ | Seeded from test8's nvrs.json and go2rtc.yaml (test8 had no views.json). **Secret content.** |
 | V2 | Volume | `nvr-caddy-data` | Caddy's internal CA and certificates (later: Let's Encrypt account and certs) | Contains private keys. |
 | V3 | Volume | `nvr-caddy-config` | Caddy autosave config | |
 | N1 | Network | `nvr-platform` (bridge) | Private link between the three containers | |
@@ -59,29 +59,30 @@ sudo docker compose restart caddy         # after editing Caddyfile
 sudo docker compose down                  # stop everything (volumes are kept)
 ```
 
-**Update the app (nvr-viewer)** — from the dev PC, after `npm test` passes:
+**Update the app or the gateway.** The dev PC's upload to AWS is slow (measured 0.05–0.3 MB/s; a 200 MB image took 17+ minutes and stalled at times), so the images are **built on the VM** from a checked source tree (2–20 MB) instead of shipped:
 
 ```bash
-# on the PC, in nvr-viewer/
-docker build --platform linux/amd64 -t nvr-viewer:vm-<YYYYMMDD> .
-docker save --platform linux/amd64 nvr-viewer:vm-<YYYYMMDD> | xz -T0 -6 | \
-  ssh -i ~/.ssh/poc.pem ubuntu@3.110.37.141 'unxz | sudo docker load'
-# on the VM
-OLD=$(sudo docker image inspect nvr-viewer:latest --format '{{.Id}}')
-sudo docker tag nvr-viewer:vm-<YYYYMMDD> nvr-viewer:latest
-cd /opt/nvr-platform && sudo docker compose up -d nvr-viewer
-# once it is healthy, remove the superseded image (keeps the disk small); no prune -a needed:
-sudo docker rmi nvr-viewer:vm-<previous> 2>/dev/null; sudo docker rmi "$OLD" 2>/dev/null || true
-sudo docker image ls; sudo docker builder prune -f    # the VM never builds, so the cache stays empty
+# 1. On the PC: run the tests in nvr-viewer/ (npm test must pass), then upload the build context.
+ssh -i ~/.ssh/poc.pem ubuntu@3.110.37.141 'sudo install -d -m 700 /opt/nvr-platform/build/nvr-viewer'
+cd nvr-viewer && tar czf - --exclude=public/vendor/ort --exclude=public/vendor/faces \
+   --exclude=public/vendor/dfine --exclude=public/vendor/vision \
+   Dockerfile .dockerignore package.json package-lock.json src public scripts | \
+  ssh -i ~/.ssh/poc.pem ubuntu@3.110.37.141 'sudo tar xzf - -C /opt/nvr-platform/build/nvr-viewer'
+#    gateway: same with  Dockerfile .dockerignore sdk src third_party  into build/isup-gateway
+# 2. On the VM: build with a dated tag, switch, then remove the build context, cache and old image.
+T=vm-<YYYYMMDD>; OLD=$(sudo docker image inspect nvr-viewer:latest --format '{{.Id}}')
+sudo docker build -t nvr-viewer:$T -t nvr-viewer:latest /opt/nvr-platform/build/nvr-viewer
+cd /opt/nvr-platform && sudo docker compose up -d nvr-viewer && sudo docker compose ps
+sudo rm -rf /opt/nvr-platform/build && sudo docker builder prune -af
+sudo docker rmi nvr-viewer:vm-<previous>  ||  true      # once the new one is healthy
+sudo docker image ls; df -h /
 ```
 
-Rollback: keep the previous tag until the new one is checked, then `docker tag nvr-viewer:vm-<previous> nvr-viewer:latest && docker compose up -d nvr-viewer`.
+Rollback: keep the previous tag until the new one is checked; then `sudo docker tag nvr-viewer:vm-<previous> nvr-viewer:latest && sudo docker compose up -d nvr-viewer`.
 
-**Update the gateway:** the same with `isup-gateway` (build on the PC with `docker build -t isup-gateway:<tag> .` in isup-gateway/). Never push it to any registry.
+Shipping a PC-built image also works when the upload is fast: `docker save --platform linux/amd64 <img> | xz -T0 -6 | ssh … 'unxz | sudo docker load'` (never stage tarballs on the VM).
 
-**Update Caddy:** `sudo docker compose pull caddy && sudo docker compose up -d caddy && sudo docker image prune -f` (the VM has only our images, so a dangling-image prune is safe here, unlike test8).
-
-The upload from the dev PC is slow (about 0.3–0.6 MB/s): the nvr-viewer image is about 250 MB compressed, the gateway about 200 MB.
+**Update Caddy:** `sudo docker compose pull caddy && sudo docker compose up -d caddy && sudo docker image prune -f` (only our images are on this VM, so a dangling-image prune is safe here, unlike test8).
 
 ## 5. Change the public address, or switch to a real certificate
 
@@ -123,7 +124,9 @@ Restore = recreate the volume, untar into `_data`, put `/opt/nvr-platform` back,
 
 ```bash
 cd /opt/nvr-platform
-sudo docker compose down --volumes --rmi all     # containers, network nvr-platform, volumes V1–V3, images I1–I3
+sudo docker compose down --volumes --rmi all     # containers, network nvr-platform, volumes V2–V3, images I1–I3
+sudo docker volume rm nvr-viewer-data            # V1 has no compose labels, so remove it by name
+sudo docker rmi isup-gateway:vm-20261221 nvr-viewer:vm-20261221 2>/dev/null || true
 sudo docker image ls; sudo docker volume ls; sudo docker network ls   # should list only bridge/host/none
 sudo find /opt/nvr-platform -type f -exec shred -u {} \; ; sudo rm -rf /opt/nvr-platform
 # Docker itself (only if the VM stays and Docker is not wanted):
@@ -136,4 +139,31 @@ sudo groupdel docker 2>/dev/null || true
 
 Then outside the server: point the recorders elsewhere (or off), and remove the security-group rules. Terminating the instance removes everything at once.
 
-__STATE__
+## 8. State at deploy (2026-12-21, 11:25 UTC)
+
+- `docker compose ps`: isup-gateway Up (healthy), nvr-viewer Up (healthy), nvr-caddy Up.
+- `ss -ltnup`: 80, 443, 7000, 7660/tcp, 7660/udp, 7661, 7662 on 0.0.0.0 and [::]. 8787 and 8081 are **not** on the host.
+- Through Caddy: `http://` → 308 to https; `/` → 302 `/nvr/`; `/nvr/` and `/nvr/api/status` without a login → **401** (Basic realm); a wrong password → 401; `/lab-findings/stats` → **404**.
+- App on the private network: `/nvr/api/status` → success; media running; autoConnect enabled on 7000; isup enabled on 7660; rpcConsole off; phoneLinks empty. `/nvr/lab-findings/stats` and `/nvr/vendor/ort/` → 404.
+- TLS: Caddy local CA, certificate SAN `IP Address:3.110.37.141` (short-lived, renewed by Caddy).
+- Logs clean: gateway "public address 3.110.37.141"; app found the ISUP gateway, CP Plus video on, go2rtc running, Auto Connect on 7000. Caddy has no access log (so no Basic Auth user names are logged).
+- From the dev PC: 22, 80, 443, 7000, 7660, 7661, 7662 (TCP) all reachable; `https://3.110.37.141/nvr/` → 401, `/lab-findings/stats` → 404. UDP 7660 can only be confirmed by the Hikvision registering.
+- Resources idle: nvr-viewer 40 MB, gateway 32 MB, Caddy 14 MB RAM; disk 4.0 GB used of 28 GB (25 GB free). Images 1.31 GB, build cache 0.
+- Clips limit 10 GB (NVR_APP_CLIPS_MAX_GB=10). The app's "1 GB free" check only refuses **new saved videos/MP4 jobs** (src/clips/mp4-jobs.js); live viewing never touches the disk check.
+
+## 9. Change log (append on every change)
+
+| Date (UTC) | Who | What changed | Removal step |
+|---|---|---|---|
+| 2026-12-21 ~10:35 | deploy agent | First target was another VM (15.252.180.171, 6.7 GB disk). Docker installed there, gateway image loaded, stack files and secrets placed, gateway started. | **Cleaned 2026-12-21 ~11:05:** containers, images and the network removed; every file in /opt/nvr-platform overwritten with `shred -u -z`, then the directory removed. No volumes had been created. Docker left installed (the user will terminate that instance). No temporary SSH keys were ever created there. |
+| 2026-12-21 10:55–11:25 | deploy agent | This VM: K1–K4 (Docker from the official repo, daemon.json), D1–D2, I1–I3 (built on the VM), V1–V3, N1, C1–C3, P1, F1. Volume seeded from test8's nvrs.json and go2rtc.yaml. | Section 7 |
+| 2026-12-21 | deploy agent | Dev PC: `nvr-viewer/.dockerignore` now excludes public/vendor/{ort,faces,dfine,vision} (AI-lab models, ~159 MB) so they never reach a server image. | Delete the 5 added lines |
+| | | | |
+
+## 10. Things to know
+
+1. **No Elastic IP.** Stopping/starting the instance changes 3.110.37.141. Then: edit PUBLIC_ADDRESS (section 5) and re-point both recorders.
+2. **Self-signed TLS** until a DNS name exists (section 5 has the one-step switch).
+3. **test8 still runs the old platform** (read-only for us). Both recorders currently dial test8/the dev PC; the user re-points them after the DNS name is set.
+4. The data in V1 is test8's as of 2026-12-21 10:35 UTC. Changes made on test8 after that are not here.
+
