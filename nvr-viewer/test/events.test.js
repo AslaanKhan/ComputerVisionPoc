@@ -173,6 +173,12 @@ test('HK log: pages until the recorder says there is no more, per asked log type
   assert.equal(found.items.length, 2);
 });
 
+test('HK log: firmware that ignore the asked type still give only that type', async () => {
+  const client = fakeHkClient([HK_LOG_PAGE_XML, HK_LOG_PAGE_XML]);
+  const found = await readHikvisionLog(client, { logTypes: ['Alarm', 'Exception'], from: FROM, to: TO });
+  assert.deepEqual(found.items.map((i) => i.major), ['Alarm', 'Alarm', 'Exception']);
+});
+
 test('HK log: firmware that refuses the typed search gets the whole log, kept to the asked types', async () => {
   const client = fakeHkClient([HK_LOG_PAGE_XML], { refuseTyped: true });
   const found = await readHikvisionLog(client, { logTypes: ['Alarm'], from: FROM, to: TO });
@@ -187,7 +193,7 @@ test('HK events: log motion joined, event recordings added for chosen cameras on
     + '<searchMatchItem><trackID>301</trackID><timeSpan><startTime>2026-12-21T13:00:00Z</startTime><endTime>2026-12-21T14:00:00Z</endTime></timeSpan>'
     + '<metadataMatches><metadataDescriptor>recordType.meta.hikvision.com/timing</metadataDescriptor></metadataMatches></searchMatchItem>'
     + '</matchList></CMSearchResult>';
-  const everyCamera = await hikvisionEvents(fakeHkClient([HK_LOG_PAGE_XML]), { from: FROM, to: TO, filter: 'all', cameraNos: null });
+  const everyCamera = await hikvisionEvents(fakeHkClient([HK_LOG_PAGE_XML, HK_LOG_PAGE_XML]), { from: FROM, to: TO, filter: 'all', cameraNos: null });
   const camera3 = fakeHkClient([HK_LOG_PAGE_XML], { recordings });
   // Act
   const one = await hikvisionEvents(camera3, { from: FROM, to: TO, filter: 'motion', cameraNos: [3] });

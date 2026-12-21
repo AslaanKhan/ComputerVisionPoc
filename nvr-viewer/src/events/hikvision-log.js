@@ -109,7 +109,8 @@ async function searchLogType(client, { logType, from, to, signal, room }) {
     const xml = buildLogSearchXml({ searchId, logType, from, to, position, maxResults: HK_LOG_PAGE });
     const page = parseLogSearch((await client.postXml(LOG_SEARCH_PATH, xml, { signal })).body);
     if (page.status === 'FAILED') throw new IsapiError('BAD_RESPONSE', "The recorder couldn't search its log. Try again in a moment.");
-    items.push(...page.items);
+    // Some firmware answer every type whatever was asked: keep the asked one only.
+    items.push(...page.items.filter((i) => !logType || !i.major || i.major.toLowerCase() === logType.toLowerCase()));
     position += page.count;
     if (page.status !== 'MORE' || page.count === 0) return { items, truncated: false };
   }
