@@ -11,6 +11,8 @@ const START_ATTEMPTS = 24;
 const PING_TIMEOUT_MS = 1500;
 const REGISTER_TIMEOUT_MS = 3000;
 const CREDENTIAL_BYTES = 18;
+/** A still picture waits for the stream's next keyframe (every 1 to 4 s on most cameras). */
+const FRAME_TIMEOUT_MS = 8000;
 /** Where the browser reaches go2rtc: through this app's /media proxy, never directly. */
 export const MEDIA_PUBLIC_PATH = '/media';
 
@@ -221,6 +223,25 @@ export function createMediaServer({
         if (res.status !== 200) return null;
         const consumers = JSON.parse(String(res.body))?.consumers;
         return Array.isArray(consumers) ? consumers.length : 0;
+      } catch {
+        return null;
+      }
+    },
+
+    /**
+     * A still picture of a stream that is running (go2rtc waits for its next keyframe and makes a
+     * JPEG of it with ffmpeg, scaled to `width`). Only ask for streams that have viewers: for
+     * any other, go2rtc would start the stream on the recorder. Null when there is none.
+     * @param {string} name @param {{ width?: number }} [opts] @returns {Promise<Buffer|null>}
+     */
+    async frameJpeg(name, { width } = {}) {
+      if (!running) return null;
+      const size = Number.isInteger(width) && width > 0 ? `&width=${width}` : '';
+      try {
+        const url = `${apiUrl}/api/frame.jpeg?src=${encodeURIComponent(name)}${size}`;
+        const res = await request({ url, headers, timeoutMs: FRAME_TIMEOUT_MS });
+        const body = res.body;
+        return res.status === 200 && Buffer.isBuffer(body) && body[0] === 0xff && body[1] === 0xd8 ? body : null;
       } catch {
         return null;
       }

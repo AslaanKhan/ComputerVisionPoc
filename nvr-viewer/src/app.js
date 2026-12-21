@@ -11,6 +11,7 @@ import { createReachabilityLog } from './reachability.js';
 import { createPlaybackStreams } from './recordings/playback-streams.js';
 import { clipRoutes } from './web/clip-routes.js';
 import { liveRoutes } from './web/live-routes.js';
+import { previewRoutes } from './web/preview-routes.js';
 import { createLiveStats } from './media/live-stats.js';
 import { createWarmKeeper } from './media/warm-keeper.js';
 
@@ -56,13 +57,19 @@ function stripBase(url, basePath) {
  *   `phoneLinks`: () => this app's network addresses for phones (web/phone-links.js), worked out per
  *   request and shown by /api/status to a local, direct page only.
  *   `liveStats` times live starts (a new one by default); `warmSecs` (NVR_APP_WARM_SECS, 0 = off)
- *   keeps unwatched sub streams running that long.
+ *   keeps unwatched sub streams running that long. `previews` (src/previews, NVR_APP_PREVIEWS) serves
+ *   the timeline pictures; without it those routes say they are off.
  * @returns {import('node:http').Server}
  */
 export function createApp({
   store, service, media, views, autoConnectPort = 0, isupPort = 0, publicDir, allowedHosts = [], basePath = '', logger = defaultLogger,
-  clips = null, clipMaxSecs, rpcConsole = false, phoneLinks = () => [], liveStats = null, warmSecs = 0,
+  clips = null, clipMaxSecs, rpcConsole = false, phoneLinks = () => [], liveStats = null, warmSecs = 0, previews = null,
 }) {
+  const findNvr = (res, id) => {
+    const nvr = store.get(id);
+    if (!nvr) fail(res, 404, 'Recorder not found.', { code: 'NOT_FOUND' });
+    return nvr;
+  };
   const live = createLiveTools({ store, service, media, logger, liveStats, warmSecs });
   // Recordings' play sessions: shared by the routes that open them and the player proxy.
   const playback = createPlaybackStreams({ media });
@@ -73,6 +80,7 @@ export function createApp({
     }),
     ...clipRoutes({ store, service, clips, ensureStream, playback, clipMaxSecs }),
     ...liveRoutes({ store, stats: live.stats, keeper: live.keeper, warmSecs: live.keeper ? warmSecs : 0 }),
+    ...previewRoutes({ findNvr, previews }),
   ]);
   const serveStatic = createStaticHandler(publicDir);
   const proxy = createMediaProxy(media, { ensureStream, stats: live.stats, keeper: live.keeper });

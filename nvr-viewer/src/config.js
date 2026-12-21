@@ -66,6 +66,31 @@ export function readWarmSecs(raw) {
 /** NVR_APP_FAST_PROBE=1: ffmpeg takes a shorter first look at ISUP and CP Plus video (see go2rtc.js). */
 export const readFastProbe = (raw) => String(raw ?? '').trim() === '1';
 
+/** A whole number from min to max, or the fallback. */
+const wholeIn = (raw, min, max, fallback) => {
+  const text = String(raw ?? '').trim();
+  if (!/^\d+$/.test(text)) return fallback;
+  const n = Number(text);
+  return n >= min && n <= max ? n : fallback;
+};
+
+/**
+ * Timeline preview pictures (src/previews): off unless NVR_APP_PREVIEWS=1. One picture per
+ * camera every NVR_APP_PREVIEWS_EVERY_SECS (60–3600, default 150), kept NVR_APP_PREVIEWS_DAYS
+ * (1–90, default 7) and at most NVR_APP_PREVIEWS_MAX_MB (50–100000, default 2048) in
+ * NVR_APP_PREVIEWS_DIR (default <data>/previews).
+ * @param {Record<string, string|undefined>} env @param {string} dataDirectory
+ */
+export function readPreviewSettings(env, dataDirectory) {
+  return {
+    enabled: String(env.NVR_APP_PREVIEWS ?? '').trim() === '1',
+    dir: String(env.NVR_APP_PREVIEWS_DIR ?? '').trim() || path.join(dataDirectory, 'previews'),
+    everySecs: wholeIn(env.NVR_APP_PREVIEWS_EVERY_SECS, 60, 3600, 150),
+    keepDays: wholeIn(env.NVR_APP_PREVIEWS_DAYS, 1, 90, 7),
+    maxMb: wholeIn(env.NVR_APP_PREVIEWS_MAX_MB, 50, 100_000, 2048),
+  };
+}
+
 const DEFAULT_AUTOCONNECT_PORT = 7000;
 
 /**
@@ -158,4 +183,6 @@ export const CONFIG = Object.freeze({
   warmSecs: readWarmSecs(process.env.NVR_APP_WARM_SECS),
   /** Shorter ffmpeg probing for ISUP and CP Plus live video (NVR_APP_FAST_PROBE=1); off by default. */
   fastProbe: readFastProbe(process.env.NVR_APP_FAST_PROBE),
+  /** Timeline preview pictures (NVR_APP_PREVIEWS=1 and its limits); off by default. */
+  previews: Object.freeze(readPreviewSettings(process.env, dataDir)),
 });

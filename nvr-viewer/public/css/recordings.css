@@ -178,3 +178,12 @@
 @media (max-width: 640px) {
   .rec-saved-item { grid-template-columns: minmax(0, 1fr) auto; }
 }
+
+/* Timeline preview pictures (NVR_APP_PREVIEWS): a picture above the time while hovering. */
+.rec-hover { display: flex; flex-direction: column; align-items: center; gap: 3px; z-index: 5; }
+.rec-hover[hidden] { display: none; }
+.rec-hover-img {
+  display: block; width: 192px; aspect-ratio: 16 / 9; object-fit: cover;
+  border-radius: calc(var(--radius-chip, 4px) - 1px); background: #000;
+}
+.rec-hover-img[hidden] { display: none; }

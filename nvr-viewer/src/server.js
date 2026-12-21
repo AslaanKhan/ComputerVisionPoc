@@ -16,6 +16,7 @@ import { createMp4Jobs, STOP_GRACE_MS } from './clips/mp4-jobs.js';
 import { networkInterfaces } from 'node:os';
 import { existsSync } from 'node:fs';
 import { phoneLinks } from './web/phone-links.js';
+import { createPreviews } from './previews/index.js';
 
 /** Docker or Podman: the network addresses seen inside are the container's own. */
 const IN_CONTAINER = existsSync('/.dockerenv') || existsSync('/run/.containerenv');
@@ -66,11 +67,17 @@ async function main() {
   const clips = createMp4Jobs({
     dir: CONFIG.clipsDir, ffmpegBin: CONFIG.ffmpegBin, maxBytes: CONFIG.clipsMaxBytes, logger,
   });
+  // Timeline preview pictures, off unless NVR_APP_PREVIEWS=1 (see src/previews).
+  const previews = await createPreviews({ settings: CONFIG.previews, store, service, media, ffmpegBin: CONFIG.ffmpegBin, logger });
+  if (previews) {
+    previews.scheduler.start();
+    logger.info(`Timeline pictures: one per camera every ${CONFIG.previews.everySecs} s, kept ${CONFIG.previews.keepDays} days.`);
+  }
   const server = createApp({
     store, service, media, views, autoConnectPort: CONFIG.autoConnectPort, publicDir: CONFIG.publicDir,
     isupPort: isup.enabled ? CONFIG.isupPort : 0,
     allowedHosts: CONFIG.allowedHosts, basePath: CONFIG.basePath,
-    clips, clipMaxSecs: CONFIG.clipMaxSecs, rpcConsole: CONFIG.rpcConsole, warmSecs: CONFIG.warmSecs,
+    clips, clipMaxSecs: CONFIG.clipMaxSecs, rpcConsole: CONFIG.rpcConsole, warmSecs: CONFIG.warmSecs, previews,
     // For "Show QR" on a page opened at localhost: addresses a phone on this network could open,
     // worked out per request (adapters come and go). Off unless NVR_APP_PHONE_LINKS=1.
     phoneLinks: () => phoneLinks({
@@ -93,6 +100,7 @@ async function main() {
   const shutdown = async () => {
     setTimeout(() => process.exit(0), HARD_EXIT_MS).unref();
     keySync.stop();
+    previews?.scheduler.stop();
     soundRelay?.stop();
     // Videos being saved are finished first (they read from go2rtc), so their files are kept.
     await clips.stopAll({ limitMs: CLIPS_SHUTDOWN_MS }).catch(() => {});

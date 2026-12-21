@@ -15,10 +15,12 @@ export function inBatches(items, size = BATCH_SIZE) {
  * @param {{ cameras: { cameraNo: number, name: string }[], dayStart: number,
  *   search: (cameraNos: number[]) => Promise<{ cameras: { cameraNo: number, segments: object[] }[] }>,
  *   onPick: (cameraNo: number, secs: number, spans: { start: number, end: number }[]) => void,
- *   onProgress: (done: number, total: number) => void }} options
+ *   onProgress: (done: number, total: number) => void,
+ *   previewFor?: ((cameraNo: number) => (secs: number) => Promise<{ url: string, at: number }|null>)|null }} options
+ *   previewFor: hover pictures per camera row, when the server keeps them
  * @returns {{ element: HTMLElement, load: () => Promise<void>, cancel: () => void }}
  */
-export function createOverview({ cameras, dayStart, search, onPick, onProgress }) {
+export function createOverview({ cameras, dayStart, search, onPick, onProgress, previewFor = null }) {
   let cancelled = false;
   const rows = new Map();
   const scale = el('div', { className: 'rec-row rec-row-scale', attrs: { 'aria-hidden': 'true' } }, [el('div'), hourScale(), el('div')]);
@@ -28,6 +30,7 @@ export function createOverview({ cameras, dayStart, search, onPick, onProgress }
       label: `Recordings of ${c.name || `camera ${c.cameraNo}`}`,
       onPick: (secs) => onPick(c.cameraNo, secs, timeline.spans()),
     });
+    if (previewFor) timeline.setPreview(previewFor(c.cameraNo));
     const state = el('span', { className: 'rec-row-state', text: 'Waiting…' });
     rows.set(c.cameraNo, { timeline, state });
     return el('div', { className: 'rec-row', attrs: { role: 'listitem' } }, [

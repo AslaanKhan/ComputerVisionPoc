@@ -126,6 +126,11 @@ with the same settings.
 | `NVR_APP_ISUP_PORT` | `7660` | Only shown in the "add recorder" instructions |
 | `NVR_APP_WARM_SECS` | `30` | Seconds an unwatched sub stream keeps running so a tile that comes back starts at once (0 to 300; `0` turns it off) |
 | `NVR_APP_FAST_PROBE` | off | `1` gives ffmpeg a shorter first look (64 KB, 0.2–0.3 s) at ISUP and CP Plus live video. Saves part of a second per start; not yet tried on a real recorder |
+| `NVR_APP_PREVIEWS` | off | `1` keeps a small picture of every camera every few minutes for the recordings timeline's hover previews |
+| `NVR_APP_PREVIEWS_EVERY_SECS` | `150` | Seconds between two pictures of one camera (60 to 3600) |
+| `NVR_APP_PREVIEWS_DAYS` | `7` | Days the pictures are kept (1 to 90) |
+| `NVR_APP_PREVIEWS_MAX_MB` | `2048` | Most disk space the pictures may use; the oldest go first (50 to 100000) |
+| `NVR_APP_PREVIEWS_DIR` | `<data>/previews` | Where the pictures are kept |
 | `GO2RTC_BIN` | `./bin/go2rtc(.exe)` | go2rtc binary |
 | `GO2RTC_API` | `http://127.0.0.1:1984` | go2rtc API address |
 | `GO2RTC_VERSION` | latest | Release tag for `npm run setup` (the Docker image pins v1.11.0) |
@@ -190,6 +195,30 @@ kept in memory only.
   command line, the way a tile asks (read only). A gap over `NVR_APP_WARM_SECS` measures cold starts.
 - The full camera-to-screen delay: **Show a clock** in the same panel, put a camera tile beside it
   and take one screenshot; the camera's time stamp minus the clock is the delay.
+
+## Timeline previews
+
+With `NVR_APP_PREVIEWS=1` the app keeps its own small picture of every camera every 2.5 minutes
+(about 15 KB each: 320 px wide when ffmpeg is there, otherwise the sub stream's picture as the
+recorder sends it). Hovering a day bar in **Recordings** then shows the picture nearest that
+moment, and says when it is from another time. Pictures exist only from the moment this was
+turned on; the recorder's own recordings are not read for them.
+
+- **Gentle on the recorders:** one recorder's cameras are asked one at a time (a Hikvision over
+  ISUP takes about 5.6 s per picture, so 21 cameras take about 2 minutes). A camera someone is
+  watching gives its picture from the running live video instead, without asking the recorder.
+  Offline cameras are skipped; a recorder that does not answer is left alone for 5 minutes; one
+  that rejects the login gets no more requests until it is edited (no account lockout).
+- **Disk:** about 150 MB a day for 21 cameras; older than `NVR_APP_PREVIEWS_DAYS`, over
+  `NVR_APP_PREVIEWS_MAX_MB`, or of a removed recorder are deleted every hour.
+- **Time:** the picture is stamped with the server's clock; the browser turns the bar's
+  recorder-clock time into real time with its own time zone, as the rest of Recordings does.
+- `GET /api/previews`: `{ enabled, everySecs, keepDays, maxMb, maxGapMs, files, bytes, recorders }`.
+- `GET /api/nvrs/<id>/previews/<camera>?at=<ms since 1970>`: the nearest picture (JPEG, its time
+  in `X-Preview-At`), or 404 `NO_PREVIEW` when none is within 3 intervals (at least 10 minutes);
+  404 `PREVIEWS_OFF` when the feature is off.
+- `GET /api/nvrs/<id>/previews/<camera>/times?from=<ms>&to=<ms>` (at most two days): the times
+  that have a picture.
 
 ## Security notes
 

@@ -2,11 +2,14 @@
 // keyboard) picks the moment to play from; a line shows where playback is.
 import { el } from '../dom.js';
 import { DAY_SECS, parseClock, timeOfDay } from './clock.js';
+import { hoverCaption } from './previews.js';
 
 /** Short events still get a visible mark, in % of the bar. */
 const MIN_WIDTH_PCT = 0.25;
 const KEY_STEP_SECS = 60;
 const KEY_BIG_STEP_SECS = 600;
+/** The pointer rests this long on the bar before its preview picture is asked for. */
+const PREVIEW_DELAY_MS = 120;
 export const TYPE_LABELS = Object.freeze({
   continuous: 'Recorded', motion: 'Motion', alarm: 'Alarm', event: 'Smart event', manual: 'Manual', other: 'Other',
 });
@@ -56,7 +59,13 @@ export function createTimeline({ onPick, label = 'Recordings of the day', compac
   let cursor = null;
   const tracks = el('div', { className: 'rec-spans' });
   const playhead = el('div', { className: 'rec-playhead', attrs: { hidden: '' } });
-  const hover = el('div', { className: 'rec-hover', attrs: { hidden: '' } });
+  const hoverImg = el('img', { className: 'rec-hover-img', attrs: { alt: '', hidden: '' } });
+  const hoverText = el('span', { className: 'rec-hover-text' });
+  const hover = el('div', { className: 'rec-hover', attrs: { hidden: '' } }, [hoverImg, hoverText]);
+  /** (secs) => the nearest preview picture, when the server keeps them (setPreview). */
+  let previewOf = null;
+  let previewSeq = 0;
+  let previewTimer = null;
   const bar = el('div', {
     className: 'rec-bar',
     attrs: { role: 'slider', tabindex: '0', 'aria-label': label, 'aria-valuemin': '0', 'aria-valuemax': String(DAY_SECS - 1) },
@@ -75,13 +84,32 @@ export function createTimeline({ onPick, label = 'Recordings of the day', compac
     bar.setAttribute('aria-valuetext', timeOfDay(cursor));
   };
 
+  /** Shows the picture nearest the hovered moment, once the pointer rests (not for every pixel). */
+  const showPreview = (secs) => {
+    clearTimeout(previewTimer);
+    if (!previewOf) return;
+    const seq = (previewSeq += 1);
+    previewTimer = setTimeout(async () => {
+      const picture = await previewOf(secs).catch(() => null);
+      if (seq !== previewSeq) return;
+      hoverImg.hidden = !picture;
+      if (picture) hoverImg.src = picture.url;
+      hoverText.textContent = hoverCaption(secs, picture);
+    }, PREVIEW_DELAY_MS);
+  };
+
   bar.addEventListener('pointermove', (e) => {
     const secs = secsAt(e.clientX);
     hover.hidden = false;
-    hover.textContent = timeOfDay(secs);
+    hoverText.textContent = timeOfDay(secs);
     place(hover, secs);
+    showPreview(secs);
   });
-  bar.addEventListener('pointerleave', () => { hover.hidden = true; });
+  bar.addEventListener('pointerleave', () => {
+    hover.hidden = true;
+    previewSeq += 1;
+    clearTimeout(previewTimer);
+  });
   bar.addEventListener('click', (e) => { setCursor(secsAt(e.clientX)); onPick(cursor); });
   bar.addEventListener('keydown', (e) => {
     const step = e.shiftKey ? KEY_BIG_STEP_SECS : KEY_STEP_SECS;
@@ -107,6 +135,14 @@ export function createTimeline({ onPick, label = 'Recordings of the day', compac
         attrs: { style: `left:${s.left}%;width:${s.width}%`, title: `${TYPE_LABELS[s.type] ?? 'Recorded'} ${timeOfDay(s.start)}–${timeOfDay(s.end)}` },
       })));
       element.classList.toggle('rec-empty', spans.length === 0);
+    },
+    /**
+     * Turns hover pictures on (or off with null).
+     * @param {((secs: number) => Promise<{ url: string, at: number }|null>)|null} fn
+     */
+    setPreview(fn) {
+      previewOf = fn;
+      if (!fn) hoverImg.hidden = true;
     },
     /** The spans shown, in clock seconds. */
     spans: () => spans,

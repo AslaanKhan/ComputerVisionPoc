@@ -8,6 +8,7 @@ import { createPlayer } from './player.js';
 import { createOverview } from './overview.js';
 import { attachPictureZoom } from '../tile-tools.js';
 import { createSavedVideos } from './saved-videos.js';
+import { createPreviewSource } from './previews.js';
 import { DAY_SECS, dateOf, dayStart, formatClock, longDate, timeOfDay, today } from './clock.js';
 
 const ALL = 'all';
@@ -73,6 +74,13 @@ export function mountRecordings(container, { api: appApi = {}, nvrs = [], onClos
   const zoom = attachPictureZoom(stage, { media: ZOOM_MEDIA });
   const controls = buildControls(() => togglePlay(), (secs) => player.jump(secs), (factor) => zoom.zoomBy(factor));
   const timeline = createTimeline({ onPick: (secs) => pick(secs, timeline.spans()) });
+  // Hover pictures on the day bars, when the server keeps them (NVR_APP_PREVIEWS=1).
+  const previewSource = createPreviewSource();
+  let previewsOn = false;
+  api.previews().then((p) => {
+    previewsOn = p?.enabled === true;
+    if (previewsOn) timeline.setPreview(previewSource.forCamera(() => state.nvrId, () => state.cameraNo));
+  }).catch(() => {});
   // Saving part of a recording as MP4, and every video saved on the server (live clips too).
   const saved = createSavedVideos({
     getContext: () => ({
@@ -187,6 +195,7 @@ export function mountRecordings(container, { api: appApi = {}, nvrs = [], onClos
       cameras: state.cameras,
       dayStart: start,
       search: (cameraNos) => api.search(state.nvrId, cameraNos, from, to),
+      previewFor: previewsOn ? (cameraNo) => previewSource.forCamera(() => state.nvrId, () => cameraNo) : null,
       onProgress: (done, total) => { if (mine === state.load) progress.textContent = done < total ? `Searched ${done} of ${total} cameras…` : ''; },
       onPick: (cameraNo, secs, spans) => {
         state.cameraNo = cameraNo;
@@ -265,6 +274,7 @@ export function mountRecordings(container, { api: appApi = {}, nvrs = [], onClos
       state.overview?.cancel();
       player.stop();
       saved.destroy();
+      previewSource.clear();
       window.removeEventListener('pagehide', onPageHide);
       root.remove();
     },

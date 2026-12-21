@@ -118,3 +118,23 @@ test('go2rtc output has camera passwords removed before logging', async () => {
   assert.ok(lines.some((l) => l.includes('rtsp://***@1.2.3.4')));
   assert.ok(!lines.some((l) => l.includes('pw@')));
 });
+
+test('a still picture of a running stream comes from go2rtc, small, with its password', async () => {
+  const asked = [];
+  const jpegBytes = Buffer.from([0xff, 0xd8, 1, 2, 0xff, 0xd9]);
+  const media = createMediaServer({
+    binPath: 'missing', apiUrl: API, configPath: 'unused', logger: quiet, credentials: CREDS,
+    request: async (opts) => {
+      asked.push(opts);
+      if (opts.url.endsWith('/api')) return { status: 200 };
+      return opts.url.includes('src=nvr_0a1b2c3d_102') ? { status: 200, body: jpegBytes } : { status: 500, body: Buffer.from('no') };
+    },
+  });
+  assert.equal(await media.frameJpeg('nvr_0a1b2c3d_102', { width: 320 }), null, 'nothing before go2rtc runs');
+  await media.start();
+  assert.deepEqual(await media.frameJpeg('nvr_0a1b2c3d_102', { width: 320 }), jpegBytes);
+  const call = asked.at(-1);
+  assert.equal(call.url, `${API}/api/frame.jpeg?src=nvr_0a1b2c3d_102&width=320`);
+  assert.equal(call.headers.Authorization, BASIC);
+  assert.equal(await media.frameJpeg('nvr_0a1b2c3d_202', { width: 320 }), null, 'a failed answer gives nothing');
+});

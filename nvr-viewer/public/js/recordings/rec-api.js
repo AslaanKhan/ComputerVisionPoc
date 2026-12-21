@@ -40,6 +40,8 @@ export function createRecordingsApi(appApi = {}) {
     play: (id, cameraNo, start) => call('POST', `${base(id)}/playback`, { camera: cameraNo, start }),
     /** Ends a play session; also works while the page is closing. */
     stop: (id, stream) => call('DELETE', `${base(id)}/playback/${encodeURIComponent(stream)}`, undefined, { keepalive: true }),
+    /** Whether the server keeps timeline preview pictures: { enabled, everySecs, … }. */
+    previews: () => call('GET', 'api/previews'),
     /** @returns {Promise<{ id: string, name: string }[]>} */
     recorders: () => (appApi.listNvrs ? appApi.listNvrs() : call('GET', 'api/nvrs')),
     cameras: async (id) => {
