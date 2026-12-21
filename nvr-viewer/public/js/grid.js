@@ -11,6 +11,7 @@ import { mainSlot, resolveShape } from './shapes.js';
 import { abilityIcons, abilitySummary, canSteer } from './abilities.js';
 import { applySound, attachPictureZoom, ptzPad, stopHeldMoveIfGone } from './tile-tools.js';
 import { clipButton } from './clip-recording.js';
+import { noticeDialog } from './ui-kit.js';
 
 const SNAPSHOT_REFRESH_MS = 2000;
 /** After this long without a first frame, the "Starting video…" cover says the camera is slow. */
@@ -41,14 +42,34 @@ const stateBlock = (iconName, title, detail, extraClass = '') => el('div', { cla
 ]);
 
 /** Saves the current full-resolution picture of a camera as a JPEG file. */
-export function downloadSnapshot(nvrId, camera) {
+export async function downloadSnapshot(nvrId, camera) {
   const stamp = new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-');
-  const link = el('a', {
-    attrs: { href: `${api.snapshotUrl(nvrId, camera.main.id)}?t=${Date.now()}`, download: `camera-${pad2(camera.cameraNo)}-${stamp}.jpg` },
-  });
+  const picture = await fetchPicture(`${api.snapshotUrl(nvrId, camera.main.id)}?t=${Date.now()}`);
+  if (picture.error) {
+    await noticeDialog({ title: 'No picture', text: picture.error });
+    return;
+  }
+  const href = URL.createObjectURL(picture.blob);
+  const link = el('a', { attrs: { href, download: `camera-${pad2(camera.cameraNo)}-${stamp}.jpg` } });
   document.body.append(link);
   link.click();
   link.remove();
+  setTimeout(() => URL.revokeObjectURL(href), 10_000);
+}
+
+/**
+ * Fetches a picture; on failure, the server's plain-words reason (e.g. the recorder is busy).
+ * @param {string} url @returns {Promise<{ blob?: Blob, error?: string }>}
+ */
+async function fetchPicture(url) {
+  try {
+    const res = await fetch(url);
+    if (res.ok) return { blob: await res.blob() };
+    const json = await res.json().catch(() => null);
+    return { error: json?.error || `The picture could not be taken (code ${res.status}).` };
+  } catch {
+    return { error: "This app's server isn't responding. Make sure it is running, then try again." };
+  }
 }
 
 /** Opens the current full-resolution picture of a camera in a new tab. */

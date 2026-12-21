@@ -68,6 +68,41 @@ export function channelOf(streamId) {
   return Object.freeze({ channel: cameraNo - 1, stream: streamType - 1 });
 }
 
+const NO_PICTURE_YET = "The camera hasn't sent a picture yet. Try again in a moment.";
+
+/** The live hub's key of one recorder stream; it changes when the recorder is edited. */
+const streamKey = (nvr, streamId) => `${nvr.id}:${nvr.updatedAt ?? ''}:${streamId}`;
+
+/** Why a still picture could not be taken: every video place of the recorder is in use. */
+export const snapshotBusyError = (count) => new IsapiError(
+  'BUSY', `No picture: this recorder is already sending ${count} video${count === 1 ? '' : 's'}, its most at once. Close a camera and try again.`,
+);
+
+/**
+ * Which stream a still picture of `streamId` is taken from: the stream itself when it already
+ * has a picture, else another quality of the same camera that has one, else the stream itself.
+ * @param {ReadonlyArray<{ key: string, hasPicture?: boolean }>} running  the hub's status
+ * @param {object} nvr @param {string} streamId @returns {string}
+ */
+export function pictureSource(running, nvr, streamId) {
+  const { cameraNo, streamType } = splitStreamId(streamId);
+  const others = [1, 2, 3].filter((t) => t !== streamType).map((t) => `${cameraNo}0${t}`);
+  const ready = new Set(running.filter((s) => s.hasPicture).map((s) => s.key));
+  return [streamId, ...others].find((id) => ready.has(streamKey(nvr, id))) ?? streamId;
+}
+
+/**
+ * When the stream `key` is waiting for a place: how many streams of its recorder hold one;
+ * null when it is not waiting.
+ * @param {ReadonlyArray<{ key: string, group: string, waiting: boolean }>} running @param {string} key
+ * @returns {number|null}
+ */
+function waitingForPlace(running, key) {
+  const mine = running.find((s) => s.key === key);
+  if (!mine?.waiting) return null;
+  return running.filter((s) => s.group === mine.group && !s.waiting).length;
+}
+
 /** Constant-time token comparison. */
 const sameToken = (given, token) => {
   const a = Buffer.from(String(given ?? ''));
@@ -92,6 +127,7 @@ export function createCpplusVideo({
   store, cpplus, subLinks = null, ffmpegBin = 'ffmpeg', host = '127.0.0.1', port = 0,
   token = randomBytes(24).toString('base64url'), idleMs = DEFAULT_IDLE_MS,
   maxStreams = DEFAULT_MAX_STREAMS, startGapMs = START_GAP_MS, subLinkTls = true,
+  snapshotWaitMs = SNAPSHOT_WAIT_MS,
   openStream = openLiveStream, toJpeg = keyframeToJpeg,
   subChannelFor = (nvr) => directSubChannel({ host: nvr.host, port: Number(nvr.sdkPort) || DEFAULT_SDK_PORT }),
   logger = defaultLogger,
@@ -124,7 +160,7 @@ export function createCpplusVideo({
    */
   const join = (nvr, streamId, reader, { brief = false } = {}) => {
     const { channel, stream } = channelOf(streamId);
-    const key = `${nvr.id}:${nvr.updatedAt ?? ''}:${streamId}`;
+    const key = streamKey(nvr, streamId);
     const open = async () => {
       const session = await cpplus.acquire(nvr);
       const live = await openStream({ session, channel, stream, link: linkFor(nvr), logger });
@@ -223,6 +259,11 @@ export function createCpplusVideo({
     async snapshot(nvr, streamId, { signal } = {}) {
       if (signal?.aborted) throw new IsapiError('CANCELLED');
       channelOf(streamId); // a bad stream id fails here, before anything starts
+      const source = pictureSource(hub.status(), nvr, streamId);
+      const tooSlow = () => {
+        const busy = waitingForPlace(hub.status(), streamKey(nvr, source));
+        return busy === null ? new IsapiError('TIMEOUT', NO_PICTURE_YET) : snapshotBusyError(busy);
+      };
       const keyframe = await new Promise((resolve, reject) => {
         let leave = () => {};
         let done = false;
@@ -235,11 +276,12 @@ export function createCpplusVideo({
           fn(value);
         };
         const onAbort = () => settle(reject, new IsapiError('CANCELLED'));
-        const timer = setTimeout(() => settle(reject, new IsapiError('TIMEOUT', "The camera hasn't sent a picture yet. Try again in a moment.")), SNAPSHOT_WAIT_MS);
+        const timer = setTimeout(() => settle(reject, tooSlow()), snapshotWaitMs);
         signal?.addEventListener('abort', onAbort, { once: true });
-        // A still picture reuses a running stream's keyframe; otherwise it counts towards the
-        // recorder's limit for its short life, waiting for a free place if needed.
-        leave = join(nvr, streamId, {
+        // A still picture reuses a running stream's keyframe (this camera's other quality too);
+        // otherwise it counts towards the recorder's limit for its short life, waiting for a
+        // free place if needed.
+        leave = join(nvr, source, {
           onPacket: (packet) => { if (packet.keyframe) settle(resolve, packet); },
           onEnd: (err) => settle(reject, err instanceof IsapiError ? err : new IsapiError('UNREACHABLE', err?.message)),
         }, { brief: true });

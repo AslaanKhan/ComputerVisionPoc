@@ -155,6 +155,19 @@ export async function confirmDialog({ title, text, confirmLabel, danger = false 
 }
 
 /**
+ * In-app message with one OK button (instead of window.alert).
+ * @param {{ title: string, text: string }} opts @returns {Promise<void>}
+ */
+export async function noticeDialog({ title, text }) {
+  await modal({
+    title,
+    children: [el('p', { className: 'confirm-text', text })],
+    actions: () => [el('button', { className: 'btn btn-primary', text: 'OK', attrs: { type: 'submit', autofocus: '' } })],
+    onReturn: () => 'ok',
+  });
+}
+
+/**
  * Asks for one short text (e.g. a view name).
  * @param {{ title: string, label: string, value?: string, confirmLabel: string, hint?: string, maxLength?: number }} opts
  * @returns {Promise<string|null>} the trimmed text, or null when cancelled

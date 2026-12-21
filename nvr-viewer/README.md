@@ -38,6 +38,9 @@ What the wall does:
   a time; turning one on mutes the others. Sound is converted to AAC for the browser.
 - **Zoom into the picture** works on every camera: scroll on the picture (or use **+** and **−** on
   the tile), drag to look around, click the **N.N×** badge to go back.
+- **Save picture** takes a full-size picture. On a CP Plus over its private protocol the picture
+  comes from a running video of that camera (either quality) when there is one; when every video
+  place of the recorder is taken, it says so instead of waiting for a picture that cannot come.
 - **Move** (pan, tilt and zoom of the camera itself) appears only on cameras whose recorder says
   they can. Hold an arrow to turn; the camera stops when you let go, or within about a second if the
   connection drops. The app asks each recorder once every 6 hours, one camera at a time.

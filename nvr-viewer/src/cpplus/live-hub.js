@@ -236,6 +236,7 @@ export function createLiveHub({
     /** Streams known now (running, starting, lingering or waiting), for diagnostics and tests. */
     status: () => [...entries.values()].map((e) => Object.freeze({
       key: e.key, group: e.group, readers: e.readers.size, running: Boolean(e.upstream),
+      hasPicture: e.gop.length > 0,
       waiting: groups.get(e.group)?.waiting.includes(e) ?? false,
     })),
 
