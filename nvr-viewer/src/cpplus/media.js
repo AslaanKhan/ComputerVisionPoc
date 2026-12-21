@@ -15,7 +15,7 @@ import tls from 'node:tls';
 import { EventEmitter } from 'node:events';
 import { PREAMBLE, preTlsConsumed } from './protocol.js';
 import {
-  ackSubChannel, addPassiveConnection, buildF4, isAckSubChannelReply, isOk, keepaliveFrame, monitor,
+  ackSubChannel, addPassiveConnection, buildF4, deleteConnection, isAckSubChannelReply, isOk, keepaliveFrame, monitor,
 } from './f4.js';
 import { createSubChannelParser } from './cpav.js';
 import { logger as defaultLogger } from '../logger.js';
@@ -106,17 +106,37 @@ export function directSubChannel({ host, port, secure = false, timeoutMs = STEP_
 
 /**
  * Direct mode's media link: AddObject ControlConnection.Passive, then a media connection from
- * `subChannel`. Nothing to release afterwards (as KVMS Pro does it).
- * @param {SubChannelProvider} subChannel
+ * `subChannel`. Live video releases nothing afterwards (as KVMS Pro does it); recorded video
+ * (`release: true`) gives the connection back with DeleteObject after PlayBack.Stop, as KVMS
+ * did after every playback and download in the capture of 21 Dec 2026.
+ * @param {SubChannelProvider} subChannel @param {{ release?: boolean }} [opts]
  * @returns {MediaLink}
  */
-export const passiveLink = (subChannel) => Object.freeze({
+export const passiveLink = (subChannel, { release = false } = {}) => Object.freeze({
   async open(session) {
     const add = await session.f4(addPassiveConnection());
     if (!isOk(add) || !add.ConnectionID) throw new Error(`The recorder refused a media connection (${add.FaultCode ?? 'no code'}).`);
     return Object.freeze({ connectionId: add.ConnectionID, socket: await subChannel() });
   },
-  release: null,
+  release: release ? (session, connectionId) => session.f4(deleteConnection(connectionId)) : null,
+});
+
+/**
+ * What a media stream asks the recorder to start and stop, on the main session. Live video
+ * (default) uses Monitor.General; recorded video (playback.js) its PlayBack.* requests.
+ * @typedef {{ start: (session: import('./session.js').CpplusSession, request: StreamRequest) => Promise<void>,
+ *   stop: (session: import('./session.js').CpplusSession, request: StreamRequest) => Promise<unknown>,
+ *   mediaCmd?: number }} StreamControl
+ * @typedef {{ channel: number, stream: number, connectionId: string }} StreamRequest
+ */
+
+/** @type {StreamControl} */
+export const liveControl = Object.freeze({
+  async start(session, request) {
+    const started = await session.f4(monitor({ ...request, start: true }));
+    if (!isOk(started)) throw new Error(`The recorder did not start channel ${request.channel + 1} (${started.FaultCode ?? 'no code'}).`);
+  },
+  stop: (session, request) => session.f4(monitor({ ...request, start: false })),
 });
 
 /**
@@ -124,14 +144,15 @@ export const passiveLink = (subChannel) => Object.freeze({
  * (with an Error when it ended by itself).
  */
 class LiveStream extends EventEmitter {
-  #session; #socket; #sockets = []; #request; #release; #timer = null; #closed = false; #started = false; #sessionGone = false; #logger;
+  #session; #socket; #sockets = []; #request; #release; #control; #timer = null; #closed = false; #started = false; #sessionGone = false; #logger;
   #settle = () => {};
 
-  constructor(session, socket, request, release, logger) {
+  constructor(session, socket, request, release, logger, control = liveControl) {
     super();
     this.#session = session;
     this.#request = request;
     this.#release = release;
+    this.#control = control;
     this.#logger = logger;
     /** Resolves once the stream is fully over: stopped on the recorder and its connection closed. */
     this.finished = new Promise((resolve) => { this.#settle = resolve; });
@@ -153,6 +174,12 @@ class LiveStream extends EventEmitter {
   #destroySockets() { this.#sockets.forEach((s) => s.destroy()); }
 
   get closed() { return this.#closed; }
+
+  /** The main session this stream is controlled on. */
+  get session() { return this.#session; }
+
+  /** { channel (0-based), stream, connectionId } of this stream. */
+  get request() { return this.#request; }
 
   /** Marks the stream as started and arms keepalives and the silence watchdog. */
   armed(keepaliveMs, silenceMs) {
@@ -198,7 +225,7 @@ class LiveStream extends EventEmitter {
   /** What to tell the recorder on the way out: stop the video (if started), release the link. */
   #closingSteps() {
     const steps = [];
-    if (this.#started) steps.push(['stop', () => this.#session.f4(monitor({ ...this.#request, start: false }))]);
+    if (this.#started) steps.push(['stop', () => this.#control.stop(this.#session, this.#request)]);
     if (this.#release) steps.push(['release', () => this.#release(this.#session, this.#request.connectionId)]);
     return steps;
   }
@@ -224,18 +251,24 @@ class LiveStream extends EventEmitter {
 export function openLiveStream({
   session, channel, stream, subChannel, link = subChannel ? passiveLink(subChannel) : null,
   timeoutMs = STEP_TIMEOUT_MS, keepaliveMs = KEEPALIVE_MS, silenceMs = SILENCE_MS, logger = defaultLogger,
+  control = liveControl,
 }) {
   if (!link) return Promise.reject(new TypeError('openLiveStream needs a media link or sub-channel.'));
   return serially(session, () => startStream({
-    session, channel, stream, link, timeoutMs, keepaliveMs, silenceMs, logger,
+    session, channel, stream, link, timeoutMs, keepaliveMs, silenceMs, logger, control,
   }));
 }
 
-/** Feeds a media socket's bytes to the CPAV parser; lost framing ends the stream. */
-function readMedia(live, socket, onAck = () => {}) {
+/**
+ * Feeds a media socket's bytes to the CPAV parser; lost framing ends the stream. Recorded video
+ * (control.mediaCmd 0xbb) ends cleanly at the recorder's end-of-range mark.
+ */
+function readMedia(live, socket, onAck = () => {}, control = liveControl) {
   const parser = createSubChannelParser({
     onF4: (fields) => { if (isAckSubChannelReply(fields)) onAck(fields); },
     onPacket: (packet) => { if (!live.closed) live.emit('packet', packet); },
+    mediaCmd: control.mediaCmd,
+    onEndOfData: () => { live.emit('endOfData'); live.end(); },
   });
   socket.on('data', (chunk) => {
     try { parser.push(chunk); } catch (err) { live.end(err); }
@@ -244,9 +277,9 @@ function readMedia(live, socket, onAck = () => {}) {
 }
 
 /** Plaintext bind (direct mode, and Auto Connect with NVR_APP_CPPLUS_SUBLINK_TLS=0): AckSubChannel Encrypt:0. */
-function bindPlain(live, socket, { session, connectionId, timeoutMs }) {
+function bindPlain(live, socket, { session, connectionId, timeoutMs, control }) {
   let onAck = () => {};
-  readMedia(live, socket, (reply) => onAck(reply));
+  readMedia(live, socket, (reply) => onAck(reply), control);
   // A media connection that dies meanwhile fails at once.
   return withTimeout(new Promise((resolve, reject) => {
     onAck = (reply) => (isOk(reply) ? resolve() : reject(new Error(`The recorder refused the media connection (${reply.FaultCode ?? 'no code'}).`)));
@@ -256,26 +289,25 @@ function bindPlain(live, socket, { session, connectionId, timeoutMs }) {
 }
 
 /** The link's own bind (encrypted sub-link): the video then runs on the socket it returns. */
-async function bindByLink(live, socket, { session, connectionId, bind }) {
+async function bindByLink(live, socket, { session, connectionId, bind, control }) {
   const closed = new Promise((_, reject) => live.once('close', (err) => reject(err ?? new Error('Media connection closed.'))));
   closed.catch(() => {});
   const media = await Promise.race([bind({ session, connectionId, socket }), closed]);
   if (live.closed) { media.destroy(); throw new Error('Media connection closed.'); }
   live.attach(media);
-  readMedia(live, media);
+  readMedia(live, media, () => {}, control);
 }
 
 /** The start steps of openLiveStream (run in turn with other control steps on the session). */
-async function startStream({ session, channel, stream, link, timeoutMs, keepaliveMs, silenceMs, logger }) {
+async function startStream({ session, channel, stream, link, timeoutMs, keepaliveMs, silenceMs, logger, control }) {
   const { connectionId, socket } = await link.open(session);
   const request = Object.freeze({ channel, stream, connectionId });
-  const live = new LiveStream(session, socket, request, link.release, logger);
+  const live = new LiveStream(session, socket, request, link.release, logger, control);
   live.watch();
   try {
-    if (link.bind) await bindByLink(live, socket, { session, connectionId, bind: link.bind });
-    else await bindPlain(live, socket, { session, connectionId, timeoutMs });
-    const started = await session.f4(monitor({ ...request, start: true }));
-    if (!isOk(started)) throw new Error(`The recorder did not start channel ${channel + 1} (${started.FaultCode ?? 'no code'}).`);
+    if (link.bind) await bindByLink(live, socket, { session, connectionId, bind: link.bind, control });
+    else await bindPlain(live, socket, { session, connectionId, timeoutMs, control });
+    await control.start(session, request);
     if (live.closed) throw new Error('Media connection closed.');
   } catch (err) {
     live.end(err);

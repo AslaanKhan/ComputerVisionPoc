@@ -49,11 +49,37 @@ test('the search goes through the gateway tunnel as an ISAPI POST', async () => 
   assert.match(gateway.posted[0].xml, /<trackID>501<\/trackID>/);
 });
 
-test('a CP Plus recorder has no recordings here yet', async () => {
+test('a CP Plus recorder can search; playback stays off without its switch and private video', async () => {
   const service = createNvrService({ clientFactory: noDirect, cpplus: noCpplus, isup: fakeGateway() });
-  assert.deepEqual(await service.recordingSupport(CPPLUS), { search: false, playback: false });
-  assert.equal(await service.playbackSource(CPPLUS, SPAN), null);
-  await assert.rejects(service.searchRecordings(CPPLUS, { cameraNos: [1], from: START, to: START + 60 }), /aren't available/);
+  assert.deepEqual(await service.recordingSupport(CPPLUS), { search: true, playback: false, controls: false });
+  assert.equal(await service.playbackSource(CPPLUS, { ...SPAN, name: 'nvr_3c4d5e6f_pb_5_1766312100_abcdef' }), null);
+  assert.equal(service.controlPlayback(CPPLUS, 'nvr_3c4d5e6f_pb_5_1766312100_abcdef', { rate: 2 }), null);
+});
+
+test('a CP Plus search runs mediaFileFind on the recorder session, camera by camera', async () => {
+  const methods = [];
+  const session = {
+    rpc: async (method, params, extra) => {
+      methods.push([method, params?.condition?.Channel, extra?.object]);
+      if (method === 'mediaFileFind.factory.create') return { result: 77 };
+      if (method === 'mediaFileFind.findFile') return params.condition.Channel === 0 ? { result: true } : { result: false, error: { code: 285409284 } };
+      if (method === 'mediaFileFind.findNextFile') {
+        return { result: true, params: { found: 1, infos: [{ Channel: 0, StartTime: '2026-12-21 10:00:00', EndTime: '2026-12-21 11:00:00', Flags: ['Timing'], Disk: 0, Cluster: 9 }] } };
+      }
+      return { result: true };
+    },
+  };
+  const cpplus = { ...noCpplus, acquire: async () => session };
+  const service = createNvrService({ clientFactory: noDirect, cpplus, isup: fakeGateway() });
+  const found = await service.searchRecordings(CPPLUS, { cameraNos: [1, 2], from: START, to: START + 1800 });
+  assert.deepEqual(found, [
+    { cameraNo: 1, segments: [{ start: START, end: START + 1800, type: 'continuous' }], truncated: false },
+    { cameraNo: 2, segments: [], truncated: false },
+  ]);
+  assert.deepEqual(methods.map((m) => m[0]), [
+    'mediaFileFind.factory.create', 'mediaFileFind.findFile', 'mediaFileFind.findNextFile', 'mediaFileFind.close', 'mediaFileFind.destroy',
+    'mediaFileFind.factory.create', 'mediaFileFind.findFile', 'mediaFileFind.destroy',
+  ]);
 });
 
 test('a directly reached Hikvision recorder plays back over RTSP with its login', async () => {

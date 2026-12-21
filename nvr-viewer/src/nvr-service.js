@@ -15,6 +15,7 @@ import { compactClock } from './recordings/clock.js';
 import { cpplusEvents, hikvisionEvents } from './events/search.js';
 import { readHikvisionCameraSettings, readHikvisionHealth } from './drivers/hikvision-health.js';
 import { COMING_AFTER_CAPTURE, readCpplusHealth } from './drivers/cpplus-health.js';
+import { searchCpplusRecordings } from './cpplus/media-find.js';
 
 /** HTTP platforms tried in order when the brand is "auto". */
 export const DRIVERS = Object.freeze({ hikvision: hikvisionDriver, dahua: dahuaDriver });
@@ -54,14 +55,18 @@ export function buildRtspUrl(nvr, streamId, driver = hikvisionDriver) {
  *   cpplus/probe/fingerprint/isup are injectable for tests; `isup` is the ISUP gateway (off when not configured)
  * @param {ReturnType<typeof import('./cpplus/live-video.js').createCpplusVideo>|null} [options.cpplusVideo]
  *   CP Plus live video over the private protocol; null (the default) keeps RTSP
+ * @param {ReturnType<typeof import('./cpplus/playback-sessions.js').createPlaybackSessions>|null} [options.cpplusPlayback]
+ *   CP Plus recordings played back over the private protocol (NVR_APP_CPPLUS_PLAYBACK=1); null = off
  */
 export function createNvrService({
   clientFactory = createIsapiClient, timeoutMs = DEFAULT_TIMEOUT_MS,
   cpplus = createCpplusManager({ timeoutMs }), probe = probePort, fingerprint = fingerprintWeb,
-  isup = createIsupGateway(), cpplusVideo = null,
+  isup = createIsupGateway(), cpplusVideo = null, cpplusPlayback = null,
 } = {}) {
   /** CP Plus video over the private protocol (NVR_APP_CPPLUS_VIDEO), for recorders it serves. */
   const privateVideo = (nvr) => Boolean(cpplusVideo?.ready && cpplusVideo.servesRecorder(nvr));
+  /** CP Plus recordings can be played (and saved) only over the private protocol's video. */
+  const privatePlayback = (nvr) => Boolean(cpplusPlayback && privateVideo(nvr));
   const clients = new Map();
   const detected = new Map(); // nvr id -> driver, for recorders saved with brand "auto"
   const isupClients = new Map(); // nvr id -> { version, client }
@@ -313,11 +318,15 @@ export function createNvrService({
 
     /**
      * What this app can do with a recorder's recordings: search them, and play them back.
-     * @param {object} nvr @returns {Promise<{ search: boolean, playback: boolean }>}
+     * `controls`: the speed and pause of a play session act on the recorder (CP Plus).
+     * @param {object} nvr @returns {Promise<{ search: boolean, playback: boolean, controls?: boolean }>}
      */
     recordingSupport: async (nvr) => {
       const route = routeOf(nvr);
-      if (route === 'cpplus') return { search: false, playback: false };
+      if (route === 'cpplus') {
+        const playback = privatePlayback(nvr);
+        return { search: true, playback, controls: playback };
+      }
       if (route === 'isup') return { search: true, playback: await isup.playbackReady() };
       const driver = await driverOnly(nvr).catch(() => null);
       const hik = driver?.id === hikvisionDriver.id;
@@ -330,9 +339,9 @@ export function createNvrService({
      */
     searchRecordings: (nvr, query) => {
       const unavailable = () => new IsapiError('NOT_FOUND', "Recordings for this recorder aren't available yet.");
-      // A CP Plus session is never opened just to find out it cannot search.
-      if (routeOf(nvr) === 'cpplus') return Promise.reject(unavailable());
       return withDriver(nvr, (driver, client) => {
+        // CP Plus: mediaFileFind on its session, the sequence KVMS uses (cpplus/media-find.js).
+        if (driver.id === cpplusDriver.id) return searchCpplusRecordings(client, query);
         if (driver.id !== hikvisionDriver.id) throw unavailable();
         return searchRecordings(client, query);
       });
@@ -341,12 +350,19 @@ export function createNvrService({
     /**
      * go2rtc source that plays a camera's recording from `start` to `end` (clock seconds):
      * through the ISUP gateway, or straight from the recorder over RTSP. Null when unsupported.
-     * @param {object} nvr @param {{ cameraNo: number, start: number, end: number }} span
+     * A CP Plus recording is read over the private protocol: `name` (the play stream) is needed,
+     * and `kind: 'download'` asks for the range as fast as the recorder sends it (saving).
+     * @param {object} nvr
+     * @param {{ cameraNo: number, start: number, end: number, quality?: string, name?: string, kind?: 'play'|'download' }} span
      * @returns {Promise<string|null>}
      */
-    playbackSource: async (nvr, { cameraNo, start, end, quality = 'main' }) => {
+    playbackSource: async (nvr, { cameraNo, start, end, quality = 'main', name, kind = 'play' }) => {
       const route = routeOf(nvr);
-      if (route === 'cpplus') return null;
+      if (route === 'cpplus') {
+        if (!privatePlayback(nvr) || !name) return null;
+        const audio = audioStreams.get(`${nvr.id}:${cameraNo}01`) === true;
+        return cpplusPlayback.create({ nvr, name, cameraNo, start, end, kind, audio });
+      }
       if (route === 'isup') {
         if (!(await isup.playbackReady())) return null;
         return isup.playbackSource(nvr.registrationId, cameraNo, compactClock(start), compactClock(end));
@@ -374,6 +390,15 @@ export function createNvrService({
       subRecordings.set(key, { at: Date.now(), found });
       return found;
     },
+
+    /**
+     * Speed or pause of a CP Plus play session (on the recorder); null when it has none.
+     * @param {object} nvr @param {string} name @param {{ rate?: number, paused?: boolean }} change
+     */
+    controlPlayback: (nvr, name, change) => (cpplusPlayback ? cpplusPlayback.control(name, nvr.id, change) : null),
+
+    /** A play session's end (the page closed it): a CP Plus recording stops on the recorder. */
+    endPlayback: (name) => cpplusPlayback?.close(name) ?? false,
 
     /**
      * What the recorder logged between two clock times (events/search.js), read only: a CP Plus
@@ -412,7 +437,7 @@ export function createNvrService({
 
     /** Drops the cached client/session for a removed recorder. */
     forget: (id) => {
-      clients.delete(id); detected.delete(id); isupClients.delete(id); cpplus.release(id);
+      clients.delete(id); detected.delete(id); isupClients.delete(id); cpplus.release(id); cpplusPlayback?.closeRecorder(id);
       for (const key of [...audioStreams.keys()]) if (key.startsWith(`${id}:`)) audioStreams.delete(key);
     },
 

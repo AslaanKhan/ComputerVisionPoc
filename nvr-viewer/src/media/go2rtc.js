@@ -55,6 +55,14 @@ export const ISUP_PLAYBACK_INPUT = '-re -f mpeg -probesize 1000000 -analyzedurat
 export const CPPLUS_INPUT = '-fflags nobuffer -flags low_delay -f dhav -probesize 500000 -analyzeduration 500000 -i {input}';
 
 /**
+ * ffmpeg input for a CP Plus recording played back over the private protocol
+ * (src/cpplus/playback-sessions.js). `-re` reads it at the pace of its packet times, as for
+ * ISUP playback; at another speed the app retimes the packets (src/cpplus/retime.js), so the
+ * picture moves at that speed.
+ */
+export const CPPLUS_PLAYBACK_INPUT = '-re -f dhav -probesize 500000 -analyzeduration 1000000 -i {input}';
+
+/**
  * NVR_APP_FAST_PROBE=1: the same inputs with a shorter first look (64 KB, 0.3 s / 0.2 s), which
  * saves part of a second per start when the recorder sends a keyframe at once. Not tried on a
  * real recorder yet: a stream whose first keyframe comes later may start without its size known.
@@ -88,6 +96,7 @@ export function buildGo2rtcConfig(listen, { username, password }, { fastProbe = 
     `  isup: "${fastProbe ? ISUP_INPUT_FAST : ISUP_INPUT}"`,
     `  isuppb: "${ISUP_PLAYBACK_INPUT}"`,
     `  cpplus: "${fastProbe ? CPPLUS_INPUT_FAST : CPPLUS_INPUT}"`,
+    `  cpplusrec: "${CPPLUS_PLAYBACK_INPUT}"`,
     'log:',
     '  level: warn',
     '',

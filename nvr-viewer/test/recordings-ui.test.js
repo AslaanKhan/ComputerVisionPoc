@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { layoutSpans, playableFrom } from '../public/js/recordings/timeline.js';
-import { playerUrl, positionOf, redactToken } from '../public/js/recordings/player.js';
+import { playerUrl, positionAt, positionOf, redactToken } from '../public/js/recordings/player.js';
 import { inBatches } from '../public/js/recordings/overview.js';
 import { dateOf, dayStart, formatClock, parseClock, timeOfDay, today } from '../public/js/recordings/clock.js';
 
@@ -42,6 +42,15 @@ test('playback position follows the video from its first frame; the player page 
   assert.equal(positionOf(DAY, 5, 1), DAY, 'never before the start');
   assert.equal(playerUrl('/media', 'nvr_0a1b2c3d_pb_5_1797811200_abc123'), 'media/stream.html?src=nvr_0a1b2c3d_pb_5_1797811200_abc123&mode=mse');
   assert.equal(playerUrl(undefined, 'a b'), 'media/stream.html?src=a%20b&mode=mse');
+});
+
+test('a steered session (CP Plus) moves through the recording at the speed asked of the recorder', () => {
+  assert.equal(positionAt({ pos: DAY, time: null, rate: 1 }, 10), DAY, 'no frame yet');
+  assert.equal(positionAt({ pos: DAY, time: 2, rate: 1 }, 12), DAY + 10);
+  assert.equal(positionAt({ pos: DAY, time: 2, rate: 4 }, 12), DAY + 40, '4x: 10 s of video is 40 s of recording');
+  assert.equal(positionAt({ pos: DAY + 100, time: 20, rate: 0.125 }, 36), DAY + 102, '1/8x');
+  assert.equal(positionAt({ pos: DAY, time: 5, rate: 2 }, 1), DAY, 'never before the anchor');
+  assert.equal(positionAt({ pos: DAY, time: 5, rate: 2 }, Number.NaN), DAY);
 });
 
 test('a player error never shows the gateway token', () => {

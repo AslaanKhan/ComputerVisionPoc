@@ -100,12 +100,14 @@ export function clipRoutes({ store, service, clips, ensureStream, playback = nul
     const ffmpeg = await clips.available();
     if (!ffmpeg.available) return fail(res, 503, ffmpeg.reason, { code: 'UNAVAILABLE' });
     const { cameraNo, start, end, stamp } = request.value;
-    const source = await service.playbackSource(nvr, { cameraNo, start, end });
-    if (!playback || !isExportSource(source)) return fail(res, 409, NO_EXPORT, { code: 'NOT_SUPPORTED' });
     // go2rtc holds the recorder's login / the gateway token; ffmpeg only sees the loopback name.
     const name = playbackStreamName(nvr.id, cameraNo, start);
-    if (!(await playback.open(name, [source]))) return fail(res, 503, NO_PLAY_STREAM, { code: 'UNAVAILABLE' });
-    const closeStream = () => playback.close(name);
+    // A CP Plus recording is downloaded (PlayBack.download, faster than real time).
+    const source = await service.playbackSource(nvr, { cameraNo, start, end, name, kind: 'download' });
+    const endSession = () => service.endPlayback?.(name);
+    if (!playback || !isExportSource(source)) { endSession(); return fail(res, 409, NO_EXPORT, { code: 'NOT_SUPPORTED' }); }
+    if (!(await playback.open(name, [source]))) { endSession(); return fail(res, 503, NO_PLAY_STREAM, { code: 'UNAVAILABLE' }); }
+    const closeStream = () => { endSession(); return playback.close(name); };
     try {
       const clip = await clips.start({
         kind: 'rec', nvrId: nvr.id, source: cameraNo, stamp, inputArgs: recordingInputArgs(name), maxSecs: end - start,

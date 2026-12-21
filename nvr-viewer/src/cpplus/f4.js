@@ -19,6 +19,14 @@ const SAFE_VALUE_RE = /^[^\r\n]{0,1024}$/;
 const SAFE_KEY_RE = /^[A-Za-z][A-Za-z0-9_.]{0,63}$/;
 
 /**
+ * Requests that the recorder's own client sends WITHOUT the closing blank line (seen byte for
+ * byte in the KVMS capture of 21 Dec 2026): the playback and download starts.
+ */
+export const BARE_ENDING = Object.freeze(new Set([
+  'Dahua.Device.Network.PlayBack.General', 'Dahua.Device.Network.PlayBack.download',
+]));
+
+/**
  * Builds one f4 frame from ordered fields.
  * @param {Record<string, string|number>} fields
  * @returns {Buffer}
@@ -29,7 +37,8 @@ export function buildF4(fields) {
     if (!SAFE_KEY_RE.test(key) || !SAFE_VALUE_RE.test(text)) throw new TypeError(`Invalid f4 field ${key}`);
     return `${key}:${text}\r\n`;
   });
-  const body = Buffer.from(`${lines.join('')}\r\n`, 'latin1');
+  const ending = BARE_ENDING.has(String(fields.ParameterName ?? '')) ? '' : '\r\n';
+  const body = Buffer.from(`${lines.join('')}${ending}`, 'latin1');
   const header = Buffer.alloc(HEADER_SIZE);
   header[0] = F4_CMD;
   header.writeUInt32LE(body.length, 4);

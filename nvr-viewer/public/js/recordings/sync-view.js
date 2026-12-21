@@ -1,4 +1,4 @@
-// Several cameras played together (2 to 4, Hikvision): one clock and one day bar; seek, pause
+// Several cameras played together (2 to 4; Hikvision, or CP Plus with recorder-side pause): one clock and one day bar; seek, pause
 // and the jumps act on every camera. Streamed from the recorder the speed is the video's own
 // (the recorder sends at that pace); "Save and play at any speed" saves the same minutes of each
 // camera on this server, then plays them in step at 1/8× to 8×. See sync-clock.js.
@@ -130,6 +130,7 @@ export function createSyncView({ api, getContext }) {
       cam.player = createPlayer(stages[i], {
         open: (start) => { cam.openedAt = Date.now(); return api.play(ctx().nvrId, cameraNo, formatClock(start), 'sub'); },
         close: (stream) => api.stop(stream.split('_')[1], stream),
+        control: (stream, change) => api.control(stream.split('_')[1], stream, change),
         onState: (s, m) => onCamState(cam, s, m),
         onPosition: (secs) => { cam.position = secs; },
       });

@@ -56,3 +56,26 @@ export function validatePlaybackRequest(body) {
   if (quality !== 'main' && quality !== 'sub') return { error: 'quality must be main or sub.' };
   return { value: Object.freeze({ cameraNo, start, end: start + PLAYBACK_WINDOW_SECS, quality }) };
 }
+
+/** Speeds a play session can take (CP Plus: what the recorder's own client offers). */
+export const CONTROL_RATES = Object.freeze([0.125, 0.25, 0.5, 1, 2, 4, 8]);
+
+/**
+ * POST /playback/<stream>/control body: { speed?, paused? } (at least one).
+ * @param {unknown} body
+ * @returns {{ value?: { rate?: number, paused?: boolean }, error?: string }}
+ */
+export function validatePlaybackControl(body) {
+  const value = {};
+  if (body?.speed !== undefined) {
+    const rate = Number(body.speed);
+    if (typeof body.speed === 'boolean' || !CONTROL_RATES.includes(rate)) return { error: 'speed must be 1/8, 1/4, 1/2, 1, 2, 4 or 8.' };
+    value.rate = rate;
+  }
+  if (body?.paused !== undefined) {
+    if (typeof body.paused !== 'boolean') return { error: 'paused must be true or false.' };
+    value.paused = body.paused;
+  }
+  if (!Object.keys(value).length) return { error: 'Give a speed or paused.' };
+  return { value: Object.freeze(value) };
+}

@@ -154,6 +154,13 @@ export const CONFIG = Object.freeze({
    * recorders on this network. Off unless NVR_APP_CPPLUS_VIDEO=1.
    */
   cpplusVideo: process.env.NVR_APP_CPPLUS_VIDEO === '1',
+  /**
+   * CP Plus recordings played back and saved over the private protocol (needs cpplusVideo).
+   * Off unless NVR_APP_CPPLUS_PLAYBACK=1: PlayBack.General is sent without the cipher/salt
+   * KVMS sends, a variant not yet tried on a real recorder (its first test needs approval).
+   * Searching recordings does not need it.
+   */
+  cpplusPlayback: process.env.NVR_APP_CPPLUS_PLAYBACK === '1',
   /** Most CP Plus videos at once from one recorder (NVR_APP_CPPLUS_MAX_STREAMS, 1–16). */
   cpplusMaxStreams: readCpplusMaxStreams(process.env.NVR_APP_CPPLUS_MAX_STREAMS),
   /**

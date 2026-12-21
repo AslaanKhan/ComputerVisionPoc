@@ -3,7 +3,7 @@
 import { fail, ok, readJson } from './http-utils.js';
 import { formatClock } from '../recordings/clock.js';
 import { parsePlaybackName, playbackStreamName } from '../recordings/playback-streams.js';
-import { validatePlaybackRequest, validateSearchQuery } from '../recordings/validate.js';
+import { validatePlaybackControl, validatePlaybackRequest, validateSearchQuery } from '../recordings/validate.js';
 
 const ID = '(?<id>[a-f0-9]{8})';
 export const NOT_AVAILABLE = "Recordings for this recorder aren't available yet.";
@@ -55,14 +55,16 @@ export function recordingRoutes({ findNvr, service, media, playback, sendIsapiEr
       const { cameraNo, start, end } = request.value;
       // The sub stream (sync view of several cameras) only where the recorder kept it.
       const quality = request.value.quality === 'sub' && await service.playbackSubAvailable?.(nvr, cameraNo, start) ? 'sub' : 'main';
-      const source = await service.playbackSource(nvr, { ...request.value, quality });
-      if (!source) return fail(res, 409, NO_PLAYBACK, { code: 'NOT_SUPPORTED' });
       const name = playbackStreamName(nvr.id, cameraNo, start);
+      const source = await service.playbackSource(nvr, { ...request.value, quality, name });
+      if (!source) return fail(res, 409, NO_PLAYBACK, { code: 'NOT_SUPPORTED' });
       // The H.264 copy is only started for a browser that cannot play the recorder's H.265.
       if (!(await playback.open(name, [source, `ffmpeg:${name}#video=h264`]))) {
+        service.endPlayback?.(name);
         return fail(res, 503, 'The video player server did not take this recording. Try again in a moment.', { code: 'MEDIA_DOWN' });
       }
-      return ok(res, { stream: name, cameraNo, start: formatClock(start), end: formatClock(end), quality, media: media.status() }, 201);
+      const controls = Boolean((await service.recordingSupport(nvr)).controls);
+      return ok(res, { stream: name, cameraNo, start: formatClock(start), end: formatClock(end), quality, controls, media: media.status() }, 201);
     } catch (err) {
       return sendIsapiError(res, err);
     }
@@ -71,7 +73,21 @@ export function recordingRoutes({ findNvr, service, media, playback, sendIsapiEr
   async function stopPlayback({ res, params }) {
     const parts = parsePlaybackName(params.stream);
     if (!parts || parts.nvrId !== params.id) return fail(res, 404, 'That play session does not exist.', { code: 'NOT_FOUND' });
+    service.endPlayback?.(params.stream);
     return ok(res, { stream: params.stream, stopped: await playback.close(params.stream) });
+  }
+
+  /** Speed and pause of a play session that the recorder controls (CP Plus). */
+  async function controlPlayback({ req, res, params }) {
+    const nvr = findNvr(res, params.id);
+    if (!nvr) return undefined;
+    const parts = parsePlaybackName(params.stream);
+    if (!parts || parts.nvrId !== params.id) return fail(res, 404, 'That play session does not exist.', { code: 'NOT_FOUND' });
+    const change = validatePlaybackControl(await readJson(req));
+    if (change.error) return fail(res, 400, change.error, { code: 'VALIDATION' });
+    const state = service.controlPlayback?.(nvr, params.stream, change.value) ?? null;
+    if (!state) return fail(res, 409, "This recording's speed and pause are set in the player.", { code: 'NOT_SUPPORTED' });
+    return ok(res, { stream: params.stream, ...state });
   }
 
   async function support({ res, params }) {
@@ -86,5 +102,6 @@ export function recordingRoutes({ findNvr, service, media, playback, sendIsapiEr
     { method: 'GET', pattern: new RegExp(`^/api/nvrs/${ID}/recordings$`), handler: search },
     { method: 'POST', pattern: new RegExp(`^/api/nvrs/${ID}/playback$`), handler: startPlayback },
     { method: 'DELETE', pattern: new RegExp(`^/api/nvrs/${ID}/playback/(?<stream>[A-Za-z0-9_]{1,64})$`), handler: stopPlayback },
+    { method: 'POST', pattern: new RegExp(`^/api/nvrs/${ID}/playback/(?<stream>[A-Za-z0-9_]{1,64})/control$`), handler: controlPlayback },
   ];
 }

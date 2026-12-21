@@ -127,6 +127,7 @@ with the same settings.
 | `NVR_APP_AUTOCONNECT_PORT` | `7000` | CP Plus Auto Connect listener (recorders dial in here). `0` turns it off. |
 | `NVR_APP_CPPLUS_VIDEO` | off | `1` plays CP Plus cameras over the recorder's private protocol instead of RTSP (also recorders at other sites over Auto Connect) |
 | `NVR_APP_CPPLUS_MAX_STREAMS` | `2` | Most CP Plus videos at once from one recorder (1 to 16) |
+| `NVR_APP_CPPLUS_PLAYBACK` | off | `1` plays and saves CP Plus recordings over the private protocol (needs `NVR_APP_CPPLUS_VIDEO`). Searching recordings works without it. **Not yet tried on a real recorder: the first real test needs the owner's approval** (see "CP Plus recordings") |
 | `NVR_APP_CPPLUS_SUBLINK_TLS` | on | Auto Connect video connections are encrypted (TLS, checked against the recorder's pinned certificate). `0` sends them in plaintext instead (fallback). |
 | `NVR_APP_BASE_PATH` | (none) | Serve the app under a sub-path behind a reverse proxy, e.g. `/nvr` |
 | `NVR_APP_ISUP_GATEWAY_URL` | (none) | ISUP gateway API, e.g. `http://isup-gateway:8081`. Off unless URL and token are set. |
@@ -254,9 +255,38 @@ when the page asks; nothing is subscribed to on the recorder and nothing is chan
   `{ from, to, type, playback, truncated, notes, events: [{ time, end, category, label, cameraNo,
   detail, source }] }` with times on the recorder's clock; `source` is `log` or `recording`.
 
+## CP Plus recordings
+
+**Recordings** works for CP Plus recorders over the private protocol, directly or over Auto
+Connect, with the same day bar, player, Save part of a recording and Several cameras tabs as
+Hikvision. Every request below is one the recorder's own app (KVMS) was seen sending.
+
+- **Search** (always on): `mediaFileFind.factory.create`, `findFile` (main stream, `dav` files,
+  0-based channel), `findNextFile` in pages of 32 (at most 40 pages), `close`, `destroy`. A
+  "nothing recorded" answer (`285409284`) is an empty day, not an error.
+- **Play** (`NVR_APP_CPPLUS_PLAYBACK=1`): one more video connection, as for live (TLS over Auto
+  Connect while `NVR_APP_CPPLUS_SUBLINK_TLS` is on), then `PlayBack.Stop` and `PlayBack.General`
+  with the file found at that time. Nothing is asked of the recorder until go2rtc reads the stream.
+  A file plays to its end, then the player carries on with the next part of the day bar. Seeking
+  starts a new session from the new time.
+- **Speed and pause:** 1/8× to 8× (`CtlSpeed`), pause and resume (`Pause`) are sent to the
+  recorder; the app rewrites the video's time stamps so the browser plays at the speed the
+  recorder sends.
+- **Save part of a recording:** `PlayBack.download` from the chosen start to its end, saved as MP4
+  as for Hikvision. The recorder sends this faster than real time.
+- Play and save share the recorder's video places (`NVR_APP_CPPLUS_MAX_STREAMS`) and the gentle
+  start gap with live video.
+- **Not sent:** KVMS adds `cipher` and `salt` lines to `PlayBack.General`; this app leaves them
+  out, as its live video already does with `Monitor.General`. **Whether the recorder accepts
+  that has not been tried. The first test on a real recorder needs the owner's approval**; until
+  then the flag stays off.
+- `POST /api/nvrs/<id>/playback/<stream>/control` with `{ speed?, paused? }` (speed one of
+  0.125, 0.25, 0.5, 1, 2, 4, 8): 409 `NOT_SUPPORTED` for recorders whose speed is not controlled
+  by the server. `GET /api/nvrs/<id>/recordings/support` says `controls: true` when it is.
+
 ## Several cameras together
 
-**Recordings › Several cameras** plays 2 to 4 cameras of a Hikvision recorder on one clock: one
+**Recordings › Several cameras** plays 2 to 4 cameras of a Hikvision (or, with `NVR_APP_CPPLUS_PLAYBACK`, CP Plus) recorder on one clock: one
 day bar (the recordings of every chosen camera), and seek, pause and the jump buttons act on all
 of them.
 

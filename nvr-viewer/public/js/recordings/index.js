@@ -11,6 +11,7 @@ import { createSavedVideos } from './saved-videos.js';
 import { createPreviewSource } from './previews.js';
 import { createEventsPanel } from './events.js';
 import { createSyncView } from './sync-view.js';
+import { SPEEDS, speedLabel } from './clip-viewer.js';
 import { DAY_SECS, dateOf, dayStart, formatClock, longDate, timeOfDay, today } from './clock.js';
 
 const ALL = 'all';
@@ -35,8 +36,18 @@ const cameraLabel = (c) => `${c.name || `Camera ${c.cameraNo}`}${c.online === fa
 export const ZOOM_MEDIA = '.rec-frame, .rec-video';
 const ZOOM_STEP = 1.25;
 
-/** The controls row: play/pause, jumps, zoom and the clock. */
-function buildControls(onToggle, onJump, onZoom) {
+/** The speed picker of recordings the recorder plays at any speed (CP Plus); hidden otherwise. */
+function buildSpeed(onSpeed) {
+  const select = el('select', {
+    className: 'rec-select rec-speed', attrs: { 'aria-label': 'Playback speed', title: 'Playback speed (the recorder sends at this speed)', hidden: '' },
+    on: { change: (e) => onSpeed(Number(e.target.value)) },
+  }, SPEEDS.map((s) => el('option', { text: speedLabel(s), attrs: { value: String(s) } })));
+  select.value = '1';
+  return select;
+}
+
+/** The controls row: play/pause, jumps, speed, zoom and the clock. */
+function buildControls(onToggle, onJump, onZoom, onSpeed) {
   const toggle = el('button', { className: 'rec-btn rec-btn-main', text: 'Play', attrs: { type: 'button' }, on: { click: onToggle } });
   const jumps = JUMPS.map(([secs, label]) => el('button', {
     className: 'rec-btn', text: label, attrs: { type: 'button', title: `Jump ${label}` }, on: { click: () => onJump(secs) },
@@ -48,8 +59,9 @@ function buildControls(onToggle, onJump, onZoom) {
     zoomButton(1 / ZOOM_STEP, '−', 'Zoom out'), zoomButton(ZOOM_STEP, '+', 'Zoom in (or scroll on the picture)'),
   ]);
   const clock = el('div', { className: 'rec-clock', attrs: { 'aria-live': 'off' } });
-  const row = el('div', { className: 'rec-controls' }, [jumps[0], jumps[1], toggle, jumps[2], jumps[3], zoom, clock]);
-  return { row, toggle, jumps, clock };
+  const speed = buildSpeed(onSpeed);
+  const row = el('div', { className: 'rec-controls' }, [jumps[0], jumps[1], toggle, jumps[2], jumps[3], speed, zoom, clock]);
+  return { row, toggle, jumps, clock, speed };
 }
 
 /** The legend under the day bar. */
@@ -93,7 +105,7 @@ export function mountRecordings(container, { api: appApi = {}, nvrs = [], onClos
   const stage = el('div', { className: 'rec-stage' }, [status]);
   // Zoom into the recording like a live tile: scroll, drag, or the buttons; the badge resets it.
   const zoom = attachPictureZoom(stage, { media: ZOOM_MEDIA });
-  const controls = buildControls(() => togglePlay(), (secs) => player.jump(secs), (factor) => zoom.zoomBy(factor));
+  const controls = buildControls(() => togglePlay(), (secs) => player.jump(secs), (factor) => zoom.zoomBy(factor), (rate) => player.setSpeed(rate));
   const timeline = createTimeline({ onPick: (secs) => pick(secs, timeline.spans()) });
   // Hover pictures on the day bars, when the server keeps them (NVR_APP_PREVIEWS=1).
   let previewSource = createPreviewSource();
@@ -150,7 +162,8 @@ export function mountRecordings(container, { api: appApi = {}, nvrs = [], onClos
     open: (start) => api.play(state.nvrId, state.cameraNo, formatClock(start)),
     // The recorder is read from the stream name: the picker may already show another one.
     close: (stream) => api.stop(stream.split('_')[1], stream),
-    onState: showState,
+    control: (stream, change) => api.control(stream.split('_')[1], stream, change),
+    onState: (s, message) => { showState(s, message); if (s === 'ended') carryOn(); },
     onPosition: (secs) => {
       controls.clock.textContent = `${timeOfDay(secs)} · ${longDate(dateOf(secs))}`;
       if (dateOf(secs) === state.date) timeline.setPlayhead(secs);
@@ -173,10 +186,27 @@ export function mountRecordings(container, { api: appApi = {}, nvrs = [], onClos
 
   function setPlayable(on) {
     [controls.toggle, ...controls.jumps].forEach((b) => { b.disabled = !on; });
+    // The speed is the recorder's to set: only where it plays recordings at any speed (CP Plus).
+    controls.speed.hidden = !state.support?.controls;
+    controls.speed.disabled = !on;
+  }
+
+  /**
+   * A CP Plus recording plays to the end of its file (as the recorder's own app does): the next
+   * recorded part then starts by itself, as long as playback moved on since the last time.
+   */
+  let carriedFrom = null;
+  function carryOn() {
+    if (!state.support?.controls || state.view !== 'timeline') return;
+    const at = player.position();
+    const next = at === null ? null : playableFrom(timeline.spans(), at + 1);
+    if (next === null || (carriedFrom !== null && next <= carriedFrom + 5)) return;
+    carriedFrom = next;
+    player.play(next);
   }
 
   function togglePlay() {
-    if (player.isActive()) { player.pause(); return; }
+    if (player.isActive() && !player.isPaused()) { player.pause(); return; }
     if (player.position() !== null) { player.resume(); return; }
     const first = timeline.spans()[0];
     if (first) pick(first.start, timeline.spans());
@@ -186,6 +216,7 @@ export function mountRecordings(container, { api: appApi = {}, nvrs = [], onClos
     if (!state.support?.playback) { showNotice(state.support?.message || NOT_AVAILABLE); return; }
     const from = playableFrom(spans, secs);
     if (from === null) { showState('error', `Nothing was recorded after ${timeOfDay(secs)} on this day.`); return; }
+    carriedFrom = null;
     player.play(from);
   }
 

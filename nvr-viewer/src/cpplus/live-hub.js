@@ -196,17 +196,20 @@ export function createLiveHub({
      * @param {string} key  one per recorder stream
      * @param {() => Promise<Upstream>} open  starts the stream on the recorder
      * @param {Reader} reader
-     * @param {{ group?: string, brief?: boolean }} [opts]  group: one per recorder;
-     *   brief: a still picture (waits for a place instead of being refused, stops soon after)
+     * @param {{ group?: string, brief?: boolean, lingerMs?: number }} [opts]  group: one per recorder;
+     *   brief: a still picture (waits for a place instead of being refused, stops soon after);
+     *   lingerMs: how long the stream runs on after its last reader left (a recording played
+     *   back: briefly), instead of the usual idle time
      * @returns {() => void} leave
      */
-    join(key, open, reader, { group: groupName = key, brief = false } = {}) {
+    join(key, open, reader, { group: groupName = key, brief = false, lingerMs } = {}) {
       let entry = entries.get(key);
       const group = groupOf(entry?.group ?? groupName);
       if (!entry) {
         entry = {
           key, group: group.name, open, readers: new Set(), upstream: null, gop: [], gopBytes: 0,
           idle: null, idleSince: null, deadline: null, started: null, opening: null, ended: false, watched: false,
+          lingerMs: Number.isFinite(lingerMs) ? Math.max(0, lingerMs) : null,
         };
         entries.set(key, entry);
         if (group.slots.size >= maxPerGroup) evictIdle(group);
@@ -229,7 +232,8 @@ export function createLiveHub({
         if (!joined.readers.delete(member) || joined.readers.size || joined.ended) return;
         if (groupOf(joined.group).waiting.includes(joined)) { finish(joined); return; }
         joined.idleSince = Date.now();
-        joined.idle = setTimeout(() => finish(joined), joined.watched ? idleMs : Math.min(idleMs, briefIdleMs));
+        const linger = joined.lingerMs ?? (joined.watched ? idleMs : Math.min(idleMs, briefIdleMs));
+        joined.idle = setTimeout(() => finish(joined), linger);
         joined.idle.unref?.();
       };
     },

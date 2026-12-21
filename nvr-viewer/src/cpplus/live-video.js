@@ -16,6 +16,8 @@ import { splitStreamId } from '../drivers/shared.js';
 import { logger as defaultLogger } from '../logger.js';
 
 const PATH_RE = /^\/cpplus-live\/([a-f0-9]{8})\/(\d{3,5})$/;
+/** A recording played back or downloaded (playback-sessions.js), named like its play stream. */
+const RECORDED_PATH_RE = /^\/cpplus-playback\/([a-f0-9]{8})\/(nvr_[a-f0-9]{8}_pb_\d{1,3}_\d{9,11}_[a-f0-9]{6})$/;
 /** A reader this far behind (go2rtc stalled) is dropped rather than buffered without end. */
 const MAX_BUFFERED_BYTES = 8 * 1024 * 1024;
 const SNAPSHOT_WAIT_MS = 12_000;
@@ -141,12 +143,14 @@ export function createCpplusVideo({
    * How a stream's video connection is made: a dial-back sub-link (Auto Connect; over TLS with
    * subLinkTls, checked against the record's pin as it is when the link binds) or a direct dial.
    */
-  const linkFor = (nvr) => (nvr.registrationId
+  const linkFor = (nvr, { recorded = false } = {}) => (nvr.registrationId
     ? autoConnectLink({
       registry: subLinks, registrationId: nvr.registrationId, logger,
       encryption: subLinkTls ? { pinned: () => store.get(nvr.id)?.tlsPin ?? '' } : null,
     })
-    : passiveLink(subChannelFor(nvr)));
+    : passiveLink(subChannelFor(nvr), { release: recorded }));
+  /** Serves recorded video on the loopback (playback-sessions.js attaches it); null = none. */
+  let recordedHandler = null;
   /** "nvrId:streamId" -> { message, at }: why a live stream was refused, for the tile. */
   const problems = new Map();
   /** Streams opened and not yet fully over (their stop may still be on its way). */
@@ -206,8 +210,17 @@ export function createCpplusVideo({
     leave = join(nvr, streamId, reader);
   }
 
+  function handleRecorded(req, res, url, match) {
+    if (!sameToken(url.searchParams.get('token'), token)) { res.writeHead(403).end(); return; }
+    const nvr = store.get(match[1]);
+    if (!recordedHandler || !serves(nvr)) { res.writeHead(404).end(); return; }
+    recordedHandler(req, res, nvr, match[2]);
+  }
+
   function handle(req, res) {
     const url = new URL(req.url ?? '/', 'http://local');
+    const recorded = req.method === 'GET' ? RECORDED_PATH_RE.exec(url.pathname) : null;
+    if (recorded) { handleRecorded(req, res, url, recorded); return; }
     const match = req.method === 'GET' ? PATH_RE.exec(url.pathname) : null;
     if (!match) { res.writeHead(404).end(); return; }
     if (!sameToken(url.searchParams.get('token'), token)) { res.writeHead(403).end(); return; }
@@ -303,6 +316,45 @@ export function createCpplusVideo({
 
     /** Streams running now, for diagnostics. */
     status: () => hub.status(),
+
+    /**
+     * The media link a recorded stream of this recorder uses: the same as live video, except
+     * that on this network its connection is given back (DeleteObject) after the stop.
+     * @param {object} nvr @returns {import('./media.js').MediaLink}
+     */
+    recordedLink: (nvr) => linkFor(nvr, { recorded: true }),
+
+    /**
+     * Runs a recorded stream (playback-sessions.js) under the recorder's own stream limit and
+     * gentle start, like a live one. Same contract as live-hub.js join().
+     * @param {object} nvr @param {string} key @param {() => Promise<object>} open @param {object} reader
+     * @param {{ lingerMs?: number }} [opts]
+     */
+    joinRecorded(nvr, key, open, reader, { lingerMs } = {}) {
+      const tracked = async () => {
+        const live = await open();
+        opened.add(live);
+        Promise.resolve(live.finished).finally(() => opened.delete(live));
+        return live;
+      };
+      return hub.join(`recorded:${key}`, tracked, reader, { group: limitGroupOf(nvr), lingerMs });
+    },
+
+    /** @param {(req: object, res: object, nvr: object, name: string) => void} handler */
+    attachRecorded(handler) { recordedHandler = handler; },
+
+    /**
+     * go2rtc source for a recorded stream: played back (`#input=cpplusrec`, read at the pace
+     * of its packet times) or downloaded for saving (`#input=cpplus`, as fast as it comes).
+     * @param {string} nvrId @param {string} name  the play stream's name
+     * @param {{ download?: boolean, audio?: boolean }} [opts] @returns {string}
+     */
+    recordedSource(nvrId, name, { download = false, audio = false } = {}) {
+      const { port: bound } = server.address();
+      const path = `/cpplus-playback/${encodeURIComponent(nvrId)}/${encodeURIComponent(name)}`;
+      const input = download ? 'cpplus' : 'cpplusrec';
+      return `ffmpeg:http://${host}:${bound}${path}?token=${encodeURIComponent(token)}#input=${input}#video=copy${audio ? '#audio=aac' : ''}`;
+    },
 
     /**
      * Why a recorder's live stream was refused lately (the recorder already sends its most

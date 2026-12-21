@@ -183,6 +183,9 @@ function describeRoutes() {
       subKept: false,
       playbackSubAvailable: async () => service.subKept,
       forget() {},
+      ended: [],
+      endPlayback: (name) => service.ended.push(name),
+      controlPlayback: (nvr, name, change) => (service.support.controls ? { rate: change.rate ?? 1, paused: Boolean(change.paused) } : null),
     };
     const store = await createStore(path.join(await mkdtemp(path.join(tmpdir(), 'nvr-rec-')), 'nvrs.json'));
     nvrId = (await store.add({ name: 'Office', vendor: 'hikvision', host: '', registrationId: 'J1', httpPort: 80, rtspPort: 554, useHttps: false, username: '', password: '' })).id;
@@ -265,6 +268,27 @@ function describeRoutes() {
     service.support = { search: true, playback: true };
     assert.equal(r.status, 409);
     assert.equal(r.body.code, 'NOT_SUPPORTED');
+  });
+
+  test('a play session the recorder steers takes speed and pause; others are refused', async () => {
+    service.support = { search: true, playback: true, controls: true };
+    const { body } = await call('POST', `/api/nvrs/${nvrId}/playback`, { camera: 5, start: '2026-12-21T10:15:00' });
+    const name = body.data.stream;
+    assert.equal(body.data.controls, true);
+    const url = `/api/nvrs/${nvrId}/playback/${name}/control`;
+    assert.deepEqual((await call('POST', url, { speed: 4 })).body.data, { stream: name, rate: 4, paused: false });
+    assert.deepEqual((await call('POST', url, { paused: true })).body.data, { stream: name, rate: 1, paused: true });
+    for (const bad of [{ speed: 3 }, { speed: true }, { paused: 'yes' }, {}]) {
+      assert.equal((await call('POST', url, bad)).status, 400, JSON.stringify(bad));
+    }
+    assert.equal((await call('POST', `/api/nvrs/ffffffff/playback/${name}/control`, { speed: 2 })).status, 404);
+    assert.equal((await call('POST', `/api/nvrs/${nvrId}/playback/nvr_${nvrId}_102/control`, { speed: 2 })).status, 404);
+    service.support = { search: true, playback: true };
+    const refused = await call('POST', url, { speed: 2 });
+    assert.equal(refused.status, 409);
+    assert.equal(refused.body.code, 'NOT_SUPPORTED');
+    await call('DELETE', `/api/nvrs/${nvrId}/playback/${name}`);
+    assert.ok(service.ended.includes(name), 'ending a session also ends it at the recorder');
   });
 
   test('the player proxy refuses a play session that is not open', async () => {

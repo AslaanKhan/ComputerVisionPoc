@@ -212,14 +212,26 @@ export class CpplusSession extends EventEmitter {
     }
   }
 
-  /** An f4 reply carries the TransactionID of its request; anything else is a notification. */
+  /**
+   * An f4 reply carries the TransactionID of its request; anything else is a notification.
+   * A group of requests sent under one TransactionID (f4Group) is answered by ParameterName.
+   */
   #dispatchF4(fields) {
-    const waiter = this.#pendingF4.get(Number(fields.TransactionID));
+    const id = Number(fields.TransactionID);
+    const waiter = this.#pendingF4.get(id);
     if (!waiter || !String(fields.Method ?? '').endsWith('Response')) {
       this.emit('f4', fields);
       return;
     }
-    this.#pendingF4.delete(Number(fields.TransactionID));
+    if (waiter.byName) {
+      const named = waiter.byName.get(fields.ParameterName);
+      if (!named) { this.emit('f4', fields); return; }
+      waiter.byName.delete(fields.ParameterName);
+      if (!waiter.byName.size) this.#pendingF4.delete(id);
+      named(fields);
+      return;
+    }
+    this.#pendingF4.delete(id);
     waiter.resolve(fields);
   }
 
@@ -293,6 +305,49 @@ export class CpplusSession extends EventEmitter {
       this.#pendingF4.set(id, { resolve: (m) => { clearTimeout(timer); resolve(m); }, reject: (e) => { clearTimeout(timer); reject(e); } });
       this.#tls.write(buildF4({ TransactionID: id, ...fields }));
     });
+  }
+
+  /**
+   * Several f4 requests sent back to back under ONE TransactionID, the way the recorder's own
+   * client starts a playback (PlayBack.Stop + PlayBack.General share it). Resolves with the
+   * replies in request order, matched by ParameterName; a request with no answer in time
+   * resolves as null (the recorder's client never waits for these answers either).
+   * @param {Record<string, string|number>[]} list  each needs a distinct ParameterName
+   * @returns {Promise<(Record<string, string>|null)[]>}
+   */
+  f4Group(list) {
+    if (!this.#tls || this.#closed) return Promise.reject(new IsapiError('UNREACHABLE', 'Session is closed.'));
+    const names = list.map((fields) => String(fields.ParameterName ?? ''));
+    if (!names.length || new Set(names).size !== names.length || names.some((n) => !n)) {
+      return Promise.reject(new TypeError('f4Group needs requests with distinct ParameterNames.'));
+    }
+    const id = this.#nextTransaction;
+    this.#nextTransaction += 1;
+    const byName = new Map();
+    const replies = names.map((name) => new Promise((resolve) => byName.set(name, resolve)));
+    const timer = setTimeout(() => {
+      if (this.#pendingF4.get(id)?.byName !== byName) return;
+      this.#pendingF4.delete(id);
+      for (const resolve of byName.values()) resolve(null);
+    }, this.#timeoutMs);
+    timer.unref?.();
+    this.#pendingF4.set(id, {
+      byName,
+      reject: () => { clearTimeout(timer); for (const resolve of byName.values()) resolve(null); },
+    });
+    this.#tls.write(Buffer.concat(list.map((fields) => buildF4({ TransactionID: id, ...fields }))));
+    return Promise.all(replies).finally(() => clearTimeout(timer));
+  }
+
+  /**
+   * Sends one f4 request without waiting for its answer, with the TransactionID the caller
+   * gives (playback controls use 0, as the recorder's own client does). Its answer, if any,
+   * arrives as an 'f4' notification.
+   * @param {Record<string, string|number>} fields  must include TransactionID
+   */
+  f4Send(fields) {
+    if (!this.#tls || this.#closed) throw new IsapiError('UNREACHABLE', 'Session is closed.');
+    this.#tls.write(buildF4(fields));
   }
 
   /** Starts the keepAlive loop that holds the session open. Safe to call once after login. */

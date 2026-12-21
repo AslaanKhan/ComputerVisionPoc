@@ -60,12 +60,15 @@ export const liveWallLimitMs = (maxSecs) => maxSecs * 1000 + START_SLACK_MS;
 
 /**
  * Whether a source from nvr-service.playbackSource may be exported: "ffmpeg:<gateway url>#input=isuppb…"
- * (the gateway's MPEG-PS) or "rtsp://…" (the recorder's own playback). Nothing else is registered.
+ * (the gateway's MPEG-PS), "rtsp://…" (the recorder's own playback), or a CP Plus download from
+ * this app's loopback server ("ffmpeg:http://127.0.0.1:<port>/cpplus-playback/…#input=cpplus…").
+ * Nothing else is registered.
  * @param {string|null} source @returns {boolean}
  */
 export function isExportSource(source) {
   const text = String(source ?? '');
-  return text.startsWith('rtsp://') || /^ffmpeg:https?:\/\/[^#\s]+#input=isuppb(?:#|$)/.test(text);
+  return text.startsWith('rtsp://') || /^ffmpeg:https?:\/\/[^#\s]+#input=isuppb(?:#|$)/.test(text)
+    || /^ffmpeg:http:\/\/127\.0\.0\.1:\d{1,5}\/cpplus-playback\/[^#\s]+#input=cpplus(?:#|$)/.test(text);
 }
 
 /**

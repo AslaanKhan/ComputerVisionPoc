@@ -9,6 +9,7 @@ import { createIsupGateway } from './isup/gateway.js';
 import { createCpplusManager } from './cpplus/manager.js';
 import { createCpplusVideo } from './cpplus/live-video.js';
 import { createSubLinkRegistry } from './cpplus/sub-links.js';
+import { createPlaybackSessions } from './cpplus/playback-sessions.js';
 import { createIsupKeySync, notifyOnChange } from './isup/key-sync.js';
 import { createSoundRelay } from './isup/sound-relay.js';
 import { logger } from './logger.js';
@@ -51,7 +52,11 @@ async function main() {
   if (cpplusVideo && (await cpplusVideo.start())) {
     logger.info(`CP Plus recorders${subLinks ? ' (on this network and over Auto Connect)' : ' on this network'}: live video over their private protocol.`);
   }
-  const service = createNvrService({ timeoutMs: CONFIG.isapiTimeoutMs, isup, cpplus, cpplusVideo });
+  // CP Plus recordings over the private protocol, off unless NVR_APP_CPPLUS_PLAYBACK=1 (needs the video above).
+  const cpplusPlayback = cpplusVideo?.ready && CONFIG.cpplusPlayback
+    ? createPlaybackSessions({ cpplus, video: cpplusVideo, logger }) : null;
+  if (cpplusPlayback) logger.info('CP Plus recordings: playback and saving over the private protocol (NVR_APP_CPPLUS_PLAYBACK=1).');
+  const service = createNvrService({ timeoutMs: CONFIG.isapiTimeoutMs, isup, cpplus, cpplusVideo, cpplusPlayback });
   const media = createMediaServer({
     binPath: CONFIG.go2rtcBin,
     apiUrl: CONFIG.go2rtcApi,

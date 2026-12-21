@@ -101,8 +101,10 @@ function upgrade(socket, rest) {
 /**
  * @param {{ refuseAck?: boolean, refuseStart?: boolean }} [opts]
  */
-export async function startMockRecorder({ refuseAck = false, refuseStart = false, replyDelayMs = 0 } = {}) {
+export async function startMockRecorder({ refuseAck = false, refuseStart = false, replyDelayMs = 0, rpcReply = null } = {}) {
   const calls = [];
+  /** Every f4 body the main session received, as text (field order and endings). */
+  const rawF4 = [];
   const subs = new Map(); // connectionId -> media socket
   const mains = new Set();
   let nextConnection = 500;
@@ -141,8 +143,9 @@ export async function startMockRecorder({ refuseAck = false, refuseStart = false
       }
       if (cmd === 0xf6) {
         const msg = JSON.parse(payload.toString('latin1'));
-        calls.push({ rpc: msg.method });
-        const body = Buffer.from(JSON.stringify({ id: msg.id, result: true, session: SESSION_ID }), 'latin1');
+        calls.push({ rpc: msg.method, params: msg.params, object: msg.object });
+        const answer = rpcReply?.(msg) ?? { result: true };
+        const body = Buffer.from(JSON.stringify({ id: msg.id, ...answer, session: SESSION_ID }), 'latin1');
         const h = header32(0xf6); h.writeUInt32LE(body.length, 4);
         secure.write(Buffer.concat([h, body]));
         return;
@@ -150,6 +153,7 @@ export async function startMockRecorder({ refuseAck = false, refuseStart = false
       if (cmd !== 0xf4) return;
       const req = parseF4(payload);
       calls.push(req);
+      rawF4.push(payload.toString('latin1'));
       const base = { TransactionID: req.TransactionID, Method: `${req.Method}Response`, ParameterName: req.ParameterName };
       if (req.Method === 'AddObject') {
         nextConnection += 1;
@@ -197,6 +201,7 @@ export async function startMockRecorder({ refuseAck = false, refuseStart = false
   return {
     port: server.address().port,
     calls,
+    rawF4,
     keepalives: () => keepalives,
     logins: () => loginCount,
     /** Sends bytes on a bound media connection. */

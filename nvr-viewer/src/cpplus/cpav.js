@@ -160,12 +160,21 @@ export function createAvDemuxer() {
 }
 
 /**
+ * Recorded video (playback and download) comes in 0xbb transport frames: the same CPAV packets,
+ * cut the same way (header byte 8 = the 1-based channel). A 0xbb frame with NO payload marks the
+ * end of the asked range (seen at the end of a completed download, KVMS capture of 21 Dec 2026).
+ */
+export const PLAYBACK_MEDIA_CMD = 0xbb;
+
+/**
  * Parser for everything a media connection receives: f4 text replies, media and keepalive
  * answers. Throws from push() when the framing is lost (the connection must then be dropped).
- * @param {{ onF4?: (fields: Record<string, string>) => void, onPacket?: (p: AvPacket) => void }} handlers
+ * @param {{ onF4?: (fields: Record<string, string>) => void, onPacket?: (p: AvPacket) => void,
+ *   mediaCmd?: number, onEndOfData?: () => void }} handlers  mediaCmd: 0xbc live (default) or
+ *   0xbb recorded; onEndOfData: an empty recorded-media frame (end of the asked range)
  * @returns {{ push: (chunk: Buffer) => void }}
  */
-export function createSubChannelParser({ onF4 = () => {}, onPacket = () => {} } = {}) {
+export function createSubChannelParser({ onF4 = () => {}, onPacket = () => {}, mediaCmd = MEDIA_CMD, onEndOfData = () => {} } = {}) {
   // Chunks are joined once per frame, and a header claiming more than 1 MB fails at once.
   const reader = createFrameReader({ maxPayload: MAX_TRANSPORT_PAYLOAD });
   const demux = createAvDemuxer();
@@ -178,8 +187,10 @@ export function createSubChannelParser({ onF4 = () => {}, onPacket = () => {} } 
         throw new Error('Lost the media framing from the recorder.');
       }
       for (const { header, payload } of frames) {
-        if (header[0] === MEDIA_CMD) demux.push(payload).forEach(onPacket);
-        else if (header[0] === F4_CMD) onF4(parseF4(payload));
+        if (header[0] === mediaCmd) {
+          if (!payload.length && mediaCmd === PLAYBACK_MEDIA_CMD) onEndOfData();
+          else demux.push(payload).forEach(onPacket);
+        } else if (header[0] === F4_CMD) onF4(parseF4(payload));
       }
     },
   };
