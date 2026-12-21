@@ -109,8 +109,11 @@ export function recordingRoutes({ findNvr, service, media, playback, sendIsapiEr
     const change = validatePlaybackControl(await readJson(req));
     if (change.error) return fail(res, 400, change.error, { code: 'VALIDATION' });
     const state = service.controlPlayback?.(nvr, params.stream, change.value) ?? null;
-    if (!state) return fail(res, 409, "This recording's speed and pause are set in the player.", { code: 'NOT_SUPPORTED' });
-    return ok(res, { stream: params.stream, ...state });
+    if (state) return ok(res, { stream: params.stream, ...state });
+    // No session to steer: closed already on a recorder that steers its playback, else the player does it.
+    const steered = Boolean((await service.recordingSupport(nvr).catch(() => ({}))).controls);
+    if (steered) return fail(res, 404, 'That play session has ended. Play the recording again.', { code: 'NOT_FOUND' });
+    return fail(res, 409, "This recording's speed and pause are set in the player.", { code: 'NOT_SUPPORTED' });
   }
 
   async function support({ res, params }) {

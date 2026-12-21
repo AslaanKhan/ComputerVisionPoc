@@ -135,13 +135,17 @@ test('a play session asks nothing until go2rtc reads it, then plays from the mom
   assert.deepEqual(calls.find[0], { channel: 0, from: start, to: start + 3 * 3600 });
   assert.deepEqual([calls.open[0].start, calls.open[0].end, calls.open[0].kind, calls.open[0].file.cluster], [start, FILE.end, 'play', 7117]);
   assert.equal(video.joined[0].opts.lingerMs, 3000);
-  // Speed: the recorder is told, and the packets from now on are retimed.
+  // Speed and pause: noted until the recorder sends video, then the recorder is told; the
+  // packets are retimed at once.
   const state = sessions.control(NAME, NVR.id, { rate: 8 });
   assert.deepEqual(state, { rate: 8, paused: false, running: true });
-  assert.deepEqual([upstream.sent[0].ParameterName.split('.').at(-1), upstream.sent[0].speed, upstream.sent[0].TransactionID], ['CtlSpeed', 8, 0]);
   sessions.control(NAME, NVR.id, { paused: true });
-  assert.equal(upstream.sent[1].Pause, 0);
+  assert.equal(upstream.sent.length, 0, 'nothing sent before the first packet');
   upstream.emit('packet', { video: true, audio: false, dhav: dhavAt(start, 100) });
+  assert.deepEqual([upstream.sent[0].ParameterName.split('.').at(-1), upstream.sent[0].speed, upstream.sent[0].TransactionID], ['CtlSpeed', 8, 0]);
+  assert.equal(upstream.sent[1].Pause, 0);
+  sessions.control(NAME, NVR.id, { rate: 2 });
+  assert.equal(upstream.sent[2].speed, 2, 'sent at once while running');
   assert.equal(res.status, 200);
   assert.equal(res.chunks.length, 1);
   assert.throws(() => sessions.control(NAME, NVR.id, { rate: 3 }), /Unsupported/);
@@ -204,4 +208,18 @@ test('closing a session stops its recording on the recorder; closing a recorder 
   sessions.closeRecorder(NVR.id);
   assert.equal(sessions.size(), 0);
   assert.throws(() => sessions.create({ nvr: NVR, name: 'bad', cameraNo: 1, start: 1, end: 2 }), /Not a play stream name/);
+});
+
+test('speed or pause on a closed session is refused and sends nothing to the recorder', async () => {
+  const { video, upstream, sessions } = setup();
+  sessions.create({ nvr: NVR, name: NAME, cameraNo: 1, start: FILE.start, end: FILE.start + 600 });
+  video.serve({}, fakeRes(), NVR, NAME);
+  await settle();
+  upstream.emit('packet', { video: true, audio: false, dhav: dhavAt(FILE.start, 0) });
+  const sentBefore = upstream.sent.length;
+  sessions.close(NAME);
+  assert.equal(sessions.control(NAME, NVR.id, { rate: 4 }), null);
+  assert.equal(sessions.control(NAME, NVR.id, { paused: true }), null);
+  assert.equal(upstream.sent.filter((f) => /CtlSpeed|Pause/.test(f.ParameterName ?? '')).length, 0);
+  assert.ok(upstream.sent.length >= sentBefore);
 });

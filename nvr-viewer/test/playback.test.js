@@ -185,7 +185,8 @@ function describeRoutes() {
       forget() {},
       ended: [],
       endPlayback: (name) => service.ended.push(name),
-      controlPlayback: (nvr, name, change) => (service.support.controls ? { rate: change.rate ?? 1, paused: Boolean(change.paused) } : null),
+      // Like the CP Plus sessions: null once the session is closed (or when the player steers it).
+      controlPlayback: (nvr, name, change) => (service.support.controls && !service.ended.includes(name) ? { rate: change.rate ?? 1, paused: Boolean(change.paused) } : null),
     };
     const store = await createStore(path.join(await mkdtemp(path.join(tmpdir(), 'nvr-rec-')), 'nvrs.json'));
     nvrId = (await store.add({ name: 'Office', vendor: 'hikvision', host: '', registrationId: 'J1', httpPort: 80, rtspPort: 554, useHttps: false, username: '', password: '' })).id;
@@ -289,6 +290,10 @@ function describeRoutes() {
     assert.equal(refused.body.code, 'NOT_SUPPORTED');
     await call('DELETE', `/api/nvrs/${nvrId}/playback/${name}`);
     assert.ok(service.ended.includes(name), 'ending a session also ends it at the recorder');
+    service.support = { search: true, playback: true, controls: true };
+    const closed = await call('POST', url, { speed: 2 });
+    assert.deepEqual([closed.status, closed.body.code], [404, 'NOT_FOUND'], 'a closed session says it has ended');
+    assert.match(closed.body.error, /has ended/);
   });
 
   test('the player proxy refuses a play session that is not open', async () => {

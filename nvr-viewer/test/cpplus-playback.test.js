@@ -169,12 +169,15 @@ test('a playback binds its media connection, starts with Stop+General under one 
   stream.on('packet', (p) => got.push(p.frameNo));
   const general = mock.calls.find((c) => c.ParameterName?.endsWith('PlayBack.General'));
   const firstStop = mock.calls.find((c) => c.ParameterName?.endsWith('PlayBack.Stop'));
+  const controls = playbackControls(stream);
+  assert.equal(controls.setRate(4), false, 'noted, not sent: no video yet');
+  assert.equal(controls.setPaused(true), false);
+  await new Promise((r) => setTimeout(r, 50));
+  assert.ok(!mock.calls.some((c) => /PlayBack\.(CtlSpeed|Pause)$/.test(c.ParameterName ?? '')), 'KVMS never steers a playback before its video');
   mock.push(general.ConnectionID, bbFrame(cpavPacket({ frameNo: 7 })));
   await waitFor(() => got.length === 1);
-  const controls = playbackControls(stream);
-  controls.setRate(4);
-  controls.setPaused(true);
   await waitFor(() => mock.calls.some((c) => c.ParameterName?.endsWith('PlayBack.Pause')));
+  assert.equal(controls.isRunning(), true);
   mock.push(general.ConnectionID, bbFrame(Buffer.alloc(0)));
   await waitFor(() => mock.calls.some((c) => c.Method === 'DeleteObject'));
   // Assert

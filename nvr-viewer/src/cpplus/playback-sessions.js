@@ -62,11 +62,12 @@ export function createPlaybackSessions({
     const start = Math.max(entry.start, file.start);
     const end = entry.kind === 'download' ? entry.end : file.end;
     const live = await open({
-      session, link: video.recordedLink(nvr), channel, file, start, end, kind: entry.kind, rate: entry.rate, logger,
+      session, link: video.recordedLink(nvr), channel, file, start, end, kind: entry.kind, logger,
     });
     entry.live = live;
     entry.playing = { start, end };
-    entry.controls = playbackControls(live);
+    entry.controls = playbackControls(live); // speed and pause go out once video arrives
+    if (entry.kind === 'play' && entry.rate !== 1) entry.controls.setRate(entry.rate);
     if (entry.paused) entry.controls.setPaused(true);
     live.once('endOfData', () => { entry.ended = true; });
     live.once('close', () => { if (entry.live === live) { entry.live = null; entry.controls = null; } });
