@@ -9,6 +9,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { randomBytes } from 'node:crypto';
 import { redactUrls } from '../media/go2rtc.js';
+import { PROGRESS_ARGS, createExportWatch } from './export-watch.js';
 
 /** <kind>_<recorder id>_<stream id or camera no>_<YYYYMMDDTHHMMSS>_<6 hex>. */
 export const CLIP_ID_RE = /^(?<kind>live|rec)_(?<nvrId>[a-f0-9]{8})_(?<source>\d{1,5})_(?<stamp>\d{8}T\d{6})_(?<tag>[a-f0-9]{6})$/;
@@ -21,6 +22,12 @@ export const MAX_KEPT_BYTES = 20 * GB;
 export const MIN_FREE_BYTES = GB;
 /** After "q", ffmpeg gets this long to finish the file before it is stopped hard. */
 export const STOP_GRACE_MS = 8_000;
+/**
+ * A recording that is over (export-watch.js) gets this long to finish after "q". ffmpeg 5.1 reads
+ * "q" only between packets, so while the source is silent it waits for the next packet or for its
+ * input's 30 s socket timeout (clip-sources.js); either way it then ends cleanly.
+ */
+export const END_GRACE_MS = 40_000;
 const PROBE_TIMEOUT_MS = 10_000;
 /** A failed ffmpeg check is tried again after this long (it may have been installed since). */
 const PROBE_RETRY_MS = 60_000;
@@ -72,14 +79,14 @@ const gbText = (bytes) => `${Math.round((bytes / GB) * 10) / 10} GB`;
 /**
  * @param {{ dir: string, ffmpegBin: string, spawnFn?: typeof nodeSpawn, maxActive?: number,
  *   maxKept?: number, maxBytes?: number, minFreeBytes?: number, statfsFn?: typeof fs.statfs,
- *   graceMs?: number, logger?: { warn: Function, info?: Function },
+ *   graceMs?: number, endGraceMs?: number, logger?: { warn: Function, info?: Function },
  *   now?: () => number, setTimer?: typeof setTimeout, clearTimer?: typeof clearTimeout }} deps
  *   Half-written files left by a crash ("<id>.mp4.part") are removed when it is created.
  */
 export function createMp4Jobs({
   dir, ffmpegBin, spawnFn = nodeSpawn, maxActive = MAX_ACTIVE_JOBS, maxKept = MAX_KEPT_FILES,
   maxBytes = MAX_KEPT_BYTES, minFreeBytes = MIN_FREE_BYTES, statfsFn = fs.statfs,
-  graceMs = STOP_GRACE_MS, logger = { warn() {} }, now = Date.now, setTimer = setTimeout, clearTimer = clearTimeout,
+  graceMs = STOP_GRACE_MS, endGraceMs = END_GRACE_MS, logger = { warn() {} }, now = Date.now, setTimer = setTimeout, clearTimer = clearTimeout,
 }) {
   /** id -> running (or just finished) job */
   const jobs = new Map();
@@ -138,6 +145,7 @@ export function createMp4Jobs({
   async function finish(job, code, stderrTail) {
     clearTimer(job.wallTimer);
     clearTimer(job.killTimer);
+    job.watch?.close();
     const size = await fileSize(partPath(job.id));
     job.endedAt = now();
     if (code === 0 && size > 0) {
@@ -200,8 +208,10 @@ export function createMp4Jobs({
    * Starts one ffmpeg run. Its place among the jobs at once is held from the first moment (before
    * any await) and given back if it is refused later.
    * @param {{ kind: 'live'|'rec', nvrId: string, source: number|string, stamp: string, inputArgs: string[],
-   *   maxSecs: number, wallLimitMs: number, meta?: object, onEnd?: () => unknown }} spec
+   *   maxSecs: number, wallLimitMs: number, meta?: object, onEnd?: () => unknown, watchEnd?: boolean }} spec
    *   onEnd: called once ffmpeg has ended and the file is kept or thrown away (e.g. closes a play stream)
+   *   watchEnd: the source is a recording with an end; the file is finished once it is over, even
+   *   if go2rtc opens the source again (see export-watch.js)
    */
   function start(spec) {
     if (jobs.size + reserved >= maxActive) {
@@ -213,18 +223,20 @@ export function createMp4Jobs({
     return launch(spec, release).finally(release);
   }
 
-  async function launch({ kind, nvrId, source, stamp, inputArgs, maxSecs, wallLimitMs, meta = {}, onEnd }, release) {
+  async function launch({ kind, nvrId, source, stamp, inputArgs, maxSecs, wallLimitMs, meta = {}, onEnd, watchEnd = false }, release) {
     const ffmpeg = await available();
     if (!ffmpeg.available) throw new ClipError('UNAVAILABLE', ffmpeg.reason);
     await checkRoom();
     const id = makeClipId(kind, nvrId, source, stamp);
-    const args = ['-hide_banner', '-loglevel', 'error', ...inputArgs, ...mp4OutputArgs(maxSecs, partPath(id))];
-    const child = spawnFn(ffmpegBin, args, { stdio: ['pipe', 'ignore', 'pipe'], windowsHide: true });
+    const progress = watchEnd ? PROGRESS_ARGS : [];
+    const args = ['-hide_banner', '-loglevel', 'error', ...progress, ...inputArgs, ...mp4OutputArgs(maxSecs, partPath(id))];
+    const child = spawnFn(ffmpegBin, args, { stdio: ['pipe', watchEnd ? 'pipe' : 'ignore', 'pipe'], windowsHide: true });
     const job = {
       id, kind, nvrId, source: Number(source), state: 'recording', startedAt: now(), maxSecs, meta: Object.freeze({ ...meta }), child, onEnd,
     };
     release(); // the held place becomes this job, in the same step
     jobs.set(id, job);
+    if (watchEnd) watchForEnd(job);
     let tail = '';
     // Each piece is redacted before it is added, so cutting the tail never splits a login out of reach.
     child.stderr?.on('data', (d) => { tail = (tail + redactUrls(String(d))).slice(-ERROR_TAIL_CHARS); });
@@ -240,15 +252,32 @@ export function createMp4Jobs({
     return view(job);
   }
 
+  /** Asks a recording ffmpeg to finish the file ("q"); stops it hard if it has not after `grace` ms. */
+  function askToFinish(job, grace) {
+    if (job.state !== 'recording') return;
+    job.state = 'stopping';
+    try { job.child.stdin?.write('q'); } catch { /* already gone */ }
+    job.killTimer = setTimer(() => job.child.kill?.('SIGKILL'), grace);
+  }
+
+  /** Reads an export's -progress reports and finishes the file once the recording is over. */
+  function watchForEnd(job) {
+    job.watch = createExportWatch({
+      maxSecs: job.maxSecs, setTimer, clearTimer,
+      onOver: (reason) => {
+        const why = reason === 'restarted' ? 'the source started over' : 'the source ended';
+        logger.info?.(`Saving ${job.id}: the recording is over (${why}); finishing the file.`);
+        askToFinish(job, endGraceMs);
+      },
+    });
+    job.child.stdout?.on('data', (d) => job.watch.feed(d));
+  }
+
   /** Asks ffmpeg to finish ("q"), then stops it hard if it does not. Resolves when it has ended. */
   async function stop(id) {
     const job = jobs.get(id);
     if (!job) return status(id);
-    if (job.state === 'recording') {
-      job.state = 'stopping';
-      try { job.child.stdin?.write('q'); } catch { /* already gone */ }
-      job.killTimer = setTimer(() => job.child.kill?.('SIGKILL'), graceMs);
-    }
+    askToFinish(job, graceMs);
     await job.done;
     return view(job);
   }

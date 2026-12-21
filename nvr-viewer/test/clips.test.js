@@ -129,6 +129,7 @@ test('a live clip records until stopped, then is kept as <id>.mp4', async () => 
   assert.equal(ffmpeg.runs[0].bin, 'ffmpeg-test');
   assert.ok(ffmpeg.runs[0].args.includes(`rtsp://127.0.0.1:8554/nvr_${NVR_ID}_101`));
   assert.equal(ffmpeg.runs[0].output, path.join(dir, `${clip.id}.mp4.part`));
+  assert.ok(!ffmpeg.runs[0].args.includes('-progress'), 'a live clip has no end to watch for');
   assert.equal(await jobs.file(clip.id), null, 'not downloadable while recording');
 
   const done = await jobs.stop(clip.id);

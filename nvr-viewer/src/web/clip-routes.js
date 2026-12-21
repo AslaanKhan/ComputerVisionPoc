@@ -113,6 +113,8 @@ export function clipRoutes({ store, service, clips, ensureStream, playback = nul
         kind: 'rec', nvrId: nvr.id, source: cameraNo, stamp, inputArgs: recordingInputArgs(name), maxSecs: end - start,
         wallLimitMs: exportWallLimitMs(end - start), meta: { cameraNo, start: formatClock(start), end: formatClock(end) },
         onEnd: closeStream,
+        // go2rtc opens a finished playback again while ffmpeg still reads it: end the file there.
+        watchEnd: true,
       });
       return ok(res, clip, 201);
     } catch (err) {

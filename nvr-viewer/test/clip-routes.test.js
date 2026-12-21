@@ -154,6 +154,7 @@ test('export a Hikvision recording: the gateway playback goes to go2rtc, ffmpeg 
   assert.equal(args[args.indexOf('-i') + 1], `rtsp://127.0.0.1:8554/${name}`);
   assert.ok(!args.some((a) => /token=|gw-token|@/.test(a)), 'no token or login on ffmpeg\'s command line');
   assert.equal(args[args.indexOf('-t') + 1], '300');
+  assert.equal(args[args.indexOf('-progress') + 1], 'pipe:1', 'the export is watched for the end of the recording');
 
   const done = await call('POST', `/api/clips/${clip.id}/stop`, {});
   assert.equal(done.body.data.state, 'done');
