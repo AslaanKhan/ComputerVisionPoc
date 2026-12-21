@@ -12,6 +12,7 @@ import { createAutoTester, detectWeb, testWith } from './detect/auto.js';
 import { fingerprintWeb, probePort } from './detect/probe.js';
 import { playbackRtspPath, searchRecordings } from './drivers/hikvision-recordings.js';
 import { compactClock } from './recordings/clock.js';
+import { cpplusEvents, hikvisionEvents } from './events/search.js';
 
 /** HTTP platforms tried in order when the brand is "auto". */
 export const DRIVERS = Object.freeze({ hikvision: hikvisionDriver, dahua: dahuaDriver });
@@ -349,6 +350,17 @@ export function createNvrService({
       const auth = `${encodeURIComponent(nvr.username)}:${encodeURIComponent(nvr.password)}`;
       return `rtsp://${auth}@${formatHost(nvr.host)}:${nvr.rtspPort}${playbackRtspPath(cameraNo, start, end)}`;
     },
+
+    /**
+     * What the recorder logged between two clock times (events/search.js), read only: a CP Plus
+     * log over its session, a Hikvision log (and event recordings) over ISAPI or ISUP.
+     * @param {object} nvr @param {import('./events/search.js').EventQuery} query
+     */
+    searchEvents: (nvr, query) => withDriver(nvr, (driver, client) => {
+      if (driver.id === cpplusDriver.id) return cpplusEvents(client, query);
+      if (driver.id === hikvisionDriver.id) return hikvisionEvents(client, query);
+      throw new IsapiError('NOT_FOUND', "Events for this recorder aren't available yet.");
+    }),
 
     /** Drops the cached client/session for a removed recorder. */
     forget: (id) => {

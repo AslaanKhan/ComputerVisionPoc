@@ -9,6 +9,7 @@ import { createOverview } from './overview.js';
 import { attachPictureZoom } from '../tile-tools.js';
 import { createSavedVideos } from './saved-videos.js';
 import { createPreviewSource } from './previews.js';
+import { createEventsPanel } from './events.js';
 import { DAY_SECS, dateOf, dayStart, formatClock, longDate, timeOfDay, today } from './clock.js';
 
 const ALL = 'all';
@@ -22,6 +23,8 @@ const STATE_TEXT = Object.freeze({
   paused: 'Paused. Press Play to carry on from here.',
   ended: 'The recording stopped here. Click the bar to play another moment.',
 });
+/** An event is played from a little before it, so its start is seen. */
+const EVENT_LEAD_SECS = 5;
 const JUMPS = Object.freeze([[-300, '−5 min'], [-30, '−30 s'], [30, '+30 s'], [300, '+5 min']]);
 
 const option = (value, label) => el('option', { text: label, attrs: { value: String(value) } });
@@ -53,13 +56,30 @@ const legend = () => el('div', { className: 'rec-legend' }, ['continuous', 'moti
   el('span', {}, [el('i', { className: `rec-swatch rec-type-${t}` }), TYPE_LABELS[t]]))));
 
 /**
+ * The two views of the section: the day timeline and the events list.
+ * @param {(view: 'timeline'|'events') => void} onPick
+ */
+function createTabs(onPick) {
+  const tab = (view, label) => el('button', {
+    className: 'rec-tab', text: label, attrs: { type: 'button', role: 'tab', 'aria-selected': String(view === 'timeline') },
+    on: { click: () => onPick(view) },
+  });
+  const buttons = { timeline: tab('timeline', 'Timeline'), events: tab('events', 'Events') };
+  const element = el('div', { className: 'rec-tabs', attrs: { role: 'tablist', 'aria-label': 'Recordings view' } }, Object.values(buttons));
+  const select = (view) => Object.entries(buttons).forEach(([v, b]) => b.setAttribute('aria-selected', String(v === view)));
+  return { element, select };
+}
+
+/**
  * @param {HTMLElement} container
  * @param {{ api?: object, nvrs?: { id: string, name?: string }[], onClose?: () => void }} [options]
  * @returns {{ destroy: () => void }}
  */
 export function mountRecordings(container, { api: appApi = {}, nvrs = [], onClose } = {}) {
   const api = createRecordingsApi(appApi);
-  const state = { nvrId: nvrs[0]?.id ?? '', cameras: [], cameraNo: null, date: today(), support: null, overview: null, load: 0 };
+  const state = {
+    nvrId: nvrs[0]?.id ?? '', cameras: [], cameraNo: null, date: today(), support: null, overview: null, load: 0, view: 'timeline',
+  };
 
   const recorderSelect = el('select', { className: 'rec-select', attrs: { 'aria-label': 'Recorder' } }, nvrs.map((n) => option(n.id, n.name || n.id)));
   const cameraSelect = el('select', { className: 'rec-select', attrs: { 'aria-label': 'Camera' } });
@@ -95,9 +115,19 @@ export function mountRecordings(container, { api: appApi = {}, nvrs = [], onClos
   const single = el('section', { className: 'rec-single' }, [stage, controls.row, timeline.element, legend(), saved.exportRow]);
   const many = el('section', { className: 'rec-many', attrs: { hidden: '' } });
   const body = el('div', { className: 'rec-body' }, [single, many]);
+  // Events: the recorder's own log for the chosen day and camera.
+  const events = createEventsPanel({
+    getContext: () => ({
+      nvrId: state.nvrId, date: state.date, cameras: state.cameras, cameraNo: state.cameraNo === ALL ? null : state.cameraNo,
+    }),
+    onJump: (cameraNo, secs) => jumpTo(cameraNo, secs),
+  });
+  events.element.hidden = true;
+  const tabs = createTabs((view) => showView(view));
 
   const header = el('header', { className: 'rec-head' }, [
     el('h2', { className: 'rec-title', text: 'Recordings' }),
+    tabs.element,
     el('div', { className: 'rec-pickers' }, [
       el('label', { className: 'rec-field' }, [el('span', { text: 'Recorder' }), recorderSelect]),
       el('label', { className: 'rec-field' }, [el('span', { text: 'Camera' }), cameraSelect]),
@@ -105,7 +135,8 @@ export function mountRecordings(container, { api: appApi = {}, nvrs = [], onClos
     ]),
     onClose ? el('button', { className: 'rec-btn rec-close', text: 'Close', attrs: { type: 'button' }, on: { click: () => onClose() } }) : null,
   ]);
-  const root = el('div', { className: 'rec-root' }, [header, notice, body, saved.savedSection]);
+  const recordingsView = el('div', { className: 'rec-view' }, [notice, body, saved.savedSection]);
+  const root = el('div', { className: 'rec-root' }, [header, recordingsView, events.element]);
   container.append(root);
 
   const player = createPlayer(stage, {
@@ -151,6 +182,31 @@ export function mountRecordings(container, { api: appApi = {}, nvrs = [], onClos
     player.play(from);
   }
 
+  /** Shows the timeline or the events list. @param {'timeline'|'events'} view */
+  function showView(view) {
+    state.view = view;
+    recordingsView.hidden = view !== 'timeline';
+    events.element.hidden = view !== 'events';
+    tabs.select(view);
+    if (view === 'events') { player.stop(); events.load(); }
+  }
+
+  /** From an event: the timeline of its camera and day, playing from just before it. */
+  function jumpTo(cameraNo, secs) {
+    showView('timeline');
+    state.cameraNo = cameraNo;
+    cameraSelect.value = String(cameraNo);
+    state.date = dateOf(secs);
+    dateInput.value = state.date;
+    const from = Math.max(dayStart(state.date), secs - EVENT_LEAD_SECS);
+    loadDay().then((current) => { if (current) pick(from, timeline.spans()); });
+  }
+
+  /** What the page shows changed (recorder, camera or day): the events list follows. */
+  function refreshEvents() {
+    if (state.view === 'events') events.load();
+  }
+
   function shiftDay(delta) {
     const start = dayStart(state.date);
     if (start === null) return;
@@ -159,6 +215,7 @@ export function mountRecordings(container, { api: appApi = {}, nvrs = [], onClos
     dateInput.value = next;
     state.date = next;
     loadDay();
+    refreshEvents();
   }
 
   /** Loads the chosen day; resolves true when it is still what the page shows. */
@@ -224,14 +281,16 @@ export function mountRecordings(container, { api: appApi = {}, nvrs = [], onClos
       const support = await api.support(state.nvrId);
       if (mine !== state.load) return;
       state.support = support;
-      if (!support.search) { showNotice(support.message || NOT_AVAILABLE); return; }
-      if (!support.playback) showNotice(support.message);
-      state.cameras = (await api.cameras(state.nvrId)).map((c) => ({ cameraNo: c.cameraNo, name: c.name, online: c.online }));
+      // The camera list is needed by the events list too, even where recordings are not.
+      state.cameras = (await api.cameras(state.nvrId).catch(() => [])).map((c) => ({ cameraNo: c.cameraNo, name: c.name, online: c.online }));
       if (mine !== state.load) return;
       cameraSelect.replaceChildren(option(ALL, 'All cameras'), ...state.cameras.map((c) => option(c.cameraNo, cameraLabel(c))));
       const first = state.cameras.find((c) => c.online !== false) ?? state.cameras[0];
-      state.cameraNo = first ? first.cameraNo : ALL;
+      state.cameraNo = support.search && first ? first.cameraNo : ALL;
       cameraSelect.value = String(state.cameraNo);
+      refreshEvents();
+      if (!support.search) { showNotice(`${support.message || NOT_AVAILABLE} Its events are under Events.`); return; }
+      if (!support.playback) showNotice(support.message);
       body.hidden = false;
       setPlayable(false);
       loadDay();
@@ -257,11 +316,13 @@ export function mountRecordings(container, { api: appApi = {}, nvrs = [], onClos
   cameraSelect.addEventListener('change', () => {
     state.cameraNo = cameraSelect.value === ALL ? ALL : Number(cameraSelect.value);
     loadDay();
+    refreshEvents();
   });
   dateInput.addEventListener('change', () => {
     if (dayStart(dateInput.value) === null) return;
     state.date = dateInput.value;
     loadDay();
+    refreshEvents();
   });
   const onPageHide = () => player.stop();
   window.addEventListener('pagehide', onPageHide);

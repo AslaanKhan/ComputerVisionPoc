@@ -187,3 +187,36 @@
   border-radius: calc(var(--radius-chip, 4px) - 1px); background: #000;
 }
 .rec-hover-img[hidden] { display: none; }
+
+/* Views: the day timeline and the events list (recordings/events.js). */
+.rec-tabs { display: inline-flex; gap: 2px; padding: 2px; border: 1px solid var(--line-2, #c4c6c0); border-radius: var(--radius, 6px); align-self: center; }
+.rec-tab { min-height: 28px; padding: 2px 12px; border: 0; border-radius: calc(var(--radius, 6px) - 2px); background: transparent; color: var(--text-2, #4d5055); font: inherit; cursor: pointer; }
+.rec-tab[aria-selected="true"] { background: var(--accent, #c2410c); color: var(--accent-ink, #fff); font-weight: 600; }
+.rec-tab:focus-visible { outline: 2px solid var(--accent, #c2410c); outline-offset: 2px; }
+.rec-view, .rec-events { display: flex; flex-direction: column; gap: 12px; min-height: 0; }
+.rec-ev-filters { display: flex; flex-wrap: wrap; gap: 12px; align-items: flex-end; }
+.rec-ev-status { margin: 0; color: var(--text-2, #4d5055); }
+.rec-ev-list { display: flex; flex-direction: column; gap: 2px; margin: 0; padding: 0; list-style: none; }
+.rec-ev {
+  display: grid;
+  grid-template-columns: minmax(150px, auto) 130px minmax(90px, 160px) minmax(120px, 1fr) 2fr;
+  gap: 4px 12px;
+  align-items: baseline;
+  width: 100%;
+  padding: 6px 8px;
+  border: 1px solid transparent;
+  border-radius: var(--radius, 6px);
+  background: var(--raised, #fff);
+  color: inherit;
+  font: inherit;
+  text-align: left;
+}
+.rec-ev-play { cursor: pointer; }
+.rec-ev-play:hover { border-color: var(--accent-line, #e9b597); }
+.rec-ev-play:focus-visible { outline: 2px solid var(--accent, #c2410c); outline-offset: 2px; }
+.rec-ev-time { font-variant-numeric: tabular-nums; }
+.rec-ev-kind { justify-self: start; padding: 0 8px; border-radius: 999px; background: var(--sunken, #e3e3df); font-size: 12px; }
+.rec-ev-motion { background: var(--warn-soft, #f5e6cc); }
+.rec-ev-alarm, .rec-ev-smart, .rec-ev-temperature, .rec-ev-disk, .rec-ev-video-loss { background: var(--bad-soft, #f6dcd8); }
+.rec-ev-detail { color: var(--text-2, #4d5055); overflow-wrap: anywhere; }
+@media (max-width: 720px) { .rec-ev { grid-template-columns: 1fr 1fr; } }

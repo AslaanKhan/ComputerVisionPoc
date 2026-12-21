@@ -232,6 +232,28 @@ turned on; the recorder's own recordings are not read for them.
 - `GET /api/nvrs/<id>/previews/<camera>/times?from=<ms>&to=<ms>` (at most two days): the times
   that have a picture.
 
+## Events
+
+**Recordings › Events** lists what a recorder logged on the chosen day: motion, alarms and smart
+events, camera and network problems, disk and temperature warnings, and (when asked for) logins
+and setting changes. A start and its end become one line with how long it lasted. The log is read
+when the page asks; nothing is subscribed to on the recorder and nothing is changed.
+
+- **Hikvision:** `POST /ISAPI/ContentMgmt/logSearch` (also over ISUP), only the log types the
+  filter needs (Alarm and Exception for "All events"; the Operation log, which also lists every
+  remote request, only for logins and setting changes). Firmware that refuses a typed search gets
+  the whole log, filtered here. With one camera chosen (up to 4 through the API) its motion, alarm
+  and event recordings are added from the recording search. Clicking an event with a camera plays
+  its recording from 5 s before it.
+- **CP Plus:** the recorder's log over its private-protocol session, with exactly the sequence
+  proven on the link: `log.startFind` (`Translate`, `Order: Ascent`), `log.doSeekFind` in pages of
+  100, `log.stopFind`. No recordings to jump to yet.
+- At most 2000 entries per search; more is marked as cut short.
+- `GET /api/nvrs/<id>/events?from=<clock>&to=<clock>[&type=<kind>][&camera=<n[,n]>]` (one day at
+  most; `type` is `all`, `motion`, `alarm`, `problems`, `recorder` or `access`):
+  `{ from, to, type, playback, truncated, notes, events: [{ time, end, category, label, cameraNo,
+  detail, source }] }` with times on the recorder's clock; `source` is `log` or `recording`.
+
 ## Security notes
 
 - The server listens on `127.0.0.1` only (in Docker: published to the host's localhost only).
