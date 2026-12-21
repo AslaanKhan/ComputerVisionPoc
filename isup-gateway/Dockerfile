@@ -7,8 +7,9 @@ COPY sdk/lib /opt/isup/lib
 COPY third_party ./third_party
 COPY src ./src
 RUN g++ -O2 -std=c++17 -Wall -pthread src/main.cpp src/registry.cpp src/live.cpp src/playback.cpp src/snapshot.cpp \
+      src/isapi.cpp src/events.cpp src/events_api.cpp src/alarm.cpp src/g711.cpp src/ws.cpp src/talk_core.cpp src/talk.cpp \
       -I third_party -I /opt/isup/include/hikvision \
-      -L /opt/isup/lib -lHCISUPCMS -lHCISUPStream \
+      -L /opt/isup/lib -lHCISUPCMS -lHCISUPStream -lHCISUPAlarm \
       -Wl,-rpath,/opt/isup/lib -Wl,--allow-shlib-undefined \
       -static-libstdc++ -static-libgcc -o /src/isup-gateway
 
@@ -25,5 +26,6 @@ ENV LD_LIBRARY_PATH=/opt/isup/lib:/opt/isup/lib/HCAapSDKCom
 USER isup
 # The SDK loads ./HCAapSDKCom/*.so relative to the working directory.
 WORKDIR /opt/isup/lib
-EXPOSE 7660/tcp 7660/udp 7661/tcp 7662/tcp
+# 7663 (alarms) and 7664 (talk) are used only when ISUP_ALARM_ENABLE / ISUP_TALK_ENABLE are set.
+EXPOSE 7660/tcp 7660/udp 7661/tcp 7662/tcp 7663/tcp 7663/udp 7664/tcp
 CMD ["/opt/isup/isup-gateway"]

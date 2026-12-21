@@ -8,6 +8,9 @@
 //   GET  /snapshot/<deviceId>/<streamId>  JPEG decoded from the live stream
 //   GET  /playback/<deviceId>/<channel>?start=&end=   a recording, MPEG-PS (times on the
 //                                          device clock, YYYYMMDDTHHMMSS); seek = new request
+//   GET  /events?since=, /events/stream   live events (ISUP alarm server, ISUP_ALARM_ENABLE=1)
+//   GET  /talk/<deviceId>/channels        two-way audio channels (read-only ISAPI)
+//   WS   :8082 /talk/<deviceId>/<channel> two-way talk, G.711 (ISUP_TALK_ENABLE=1)
 // ISAPI picture requests are answered from /snapshot: sending them to the device makes
 // it drop its ISUP session (seen on DS-7632NI-K2, firmware V4.31.105).
 #include <atomic>
@@ -20,16 +23,18 @@
 #include "httplib.h"
 #include "HCISUPPublic.h"
 #include "HCISUPCMS.h"
+#include "alarm.h"
 #include "config.h"
+#include "events_api.h"
+#include "isapi.h"
 #include "live.h"
 #include "playback.h"
 #include "registry.h"
 #include "snapshot.h"
+#include "talk.h"
 
 namespace {
 
-const size_t ISAPI_OUT_BYTES = 4 * 1024 * 1024;
-const DWORD ISAPI_TIMEOUT_MS = 10000;
 const int LINK_WAIT_MS = 15000;     // device must start uploading within this
 const int CHUNK_WAIT_MS = 1000;
 const int IDLE_LIMIT_MS = 20000;    // no video for this long ends the response
@@ -43,9 +48,13 @@ const size_t MAX_KEYED_DEVICES = 1024;
 const size_t MAX_KEYS_BODY = 128 * 1024;  // 1024 lines of up to 98 bytes
 const size_t API_THREADS = 96;
 const char* DEVICE_RE = "([A-Za-z0-9_-]{1,64})";
+const size_t MAX_EVENT_STREAMS = 8;
+const size_t MAX_TALK_SESSIONS = 4;
 
 std::atomic<bool> g_stop{false};
 std::atomic<bool> g_playbackReady{false};
+std::atomic<bool> g_eventsReady{false};
+std::atomic<bool> g_talkReady{false};
 httplib::Server* g_server = nullptr;
 
 std::string jsonEscape(const std::string& s) {
@@ -61,24 +70,6 @@ std::string jsonEscape(const std::string& s) {
 void sendError(httplib::Response& res, int status, const std::string& msg) {
     res.status = status;
     res.set_content("{\"error\":\"" + jsonEscape(msg) + "\"}", "application/json");
-}
-
-// Maps the device's ISAPI ResponseStatus (always sent in a success reply) to an HTTP
-// status, so callers can treat the tunnel like a direct ISAPI connection.
-int statusFromBody(const std::string& body) {
-    if (body.find("<ResponseStatus") == std::string::npos) return 200;
-    size_t at = body.find("<statusCode>");
-    if (at == std::string::npos) return 200;
-    int code = std::atoi(body.c_str() + at + 12);
-    switch (code) {
-        case 0: case 1: case 7: return 200;            // OK, or OK and rebooting
-        case 2: return 429;                             // device busy
-        case 3: return 500;                             // device error
-        case 4:                                         // invalid operation
-            return body.find("notSupport") != std::string::npos ? 404 : 403;
-        case 5: case 6: return 400;                     // invalid XML
-        default: return 502;
-    }
 }
 
 bool tokenMatches(const std::string& given, const std::string& want) {
@@ -131,26 +122,8 @@ void handleIsapi(const Config& cfg, const Registry& registry, const httplib::Req
         return sendSnapshot(cfg, req.matches[1], userId, std::stoi(pm[2]), res);
     }
 
-    std::string line = req.method + " " + path + query;
-    std::unique_ptr<char[]> out(new char[ISAPI_OUT_BYTES]());
-    NET_EHOME_PTXML_PARAM p;
-    memset(&p, 0, sizeof(p));
-    p.pRequestUrl = (void*)line.c_str();
-    p.dwRequestUrlLen = (DWORD)line.size();
-    if (!req.body.empty()) {
-        p.pInBuffer = (void*)req.body.data();
-        p.dwInSize = (DWORD)req.body.size();
-    }
-    p.pOutBuffer = out.get();
-    p.dwOutSize = (DWORD)ISAPI_OUT_BYTES;
-    p.dwRecvTimeOut = ISAPI_TIMEOUT_MS;
-    if (!NET_ECMS_ISAPIPassThrough(userId, &p)) {
-        return sendError(res, 502, "device request failed, error " + std::to_string(NET_ECMS_GetLastError()));
-    }
-    // Some SDK builds leave dwReturnedXMLLen at 0 for text answers; measure the buffer then.
-    size_t n = p.dwReturnedXMLLen ? p.dwReturnedXMLLen : strnlen(out.get(), ISAPI_OUT_BYTES);
-    if (n > ISAPI_OUT_BYTES) n = ISAPI_OUT_BYTES;
-    std::string body(out.get(), n);
+    std::string body, error;
+    if (!isapiRequest(userId, req.method, path + query, req.body, body, error)) return sendError(res, 502, error);
     res.status = statusFromBody(body);
     res.set_content(body, "application/xml");
 }
@@ -269,7 +242,24 @@ void handleKeys(KeyStore& keys, const httplib::Request& req, httplib::Response& 
     res.set_content("{\"devices\":" + std::to_string(count) + "}", "application/json");
 }
 
-void routes(httplib::Server& srv, const Config& cfg, Registry& registry, KeyStore& keys) {
+// Read-only: which channels of a recorder can talk (GET /ISAPI/System/TwoWayAudio/channels).
+void handleTalkChannels(TalkBackend& talk, const httplib::Request& req, httplib::Response& res) {
+    std::vector<TalkChannelInfo> channels;
+    std::string error;
+    if (!talk.readChannels(req.matches[1], channels, error)) {
+        return sendError(res, error == "device not connected" ? 503 : 502, error);
+    }
+    res.set_content(talkChannelsJson(channels), "application/json");
+}
+
+std::string healthJson() {
+    auto flag = [](bool b) { return b ? "true" : "false"; };
+    return std::string("{\"ok\":true,\"playback\":") + flag(g_playbackReady) + ",\"events\":" + flag(g_eventsReady) +
+           ",\"talk\":" + flag(g_talkReady) + "}";
+}
+
+void routes(httplib::Server& srv, const Config& cfg, Registry& registry, KeyStore& keys, EventRing& ring,
+            TalkBackend& talk) {
     srv.set_pre_routing_handler([&cfg](const httplib::Request& req, httplib::Response& res) {
         if (req.path == "/health") return httplib::Server::HandlerResponse::Unhandled;
         std::string auth = req.get_header_value("Authorization");
@@ -282,10 +272,16 @@ void routes(httplib::Server& srv, const Config& cfg, Registry& registry, KeyStor
         return httplib::Server::HandlerResponse::Handled;
     });
     srv.Get("/health", [](const httplib::Request&, httplib::Response& res) {
-        // NVR Viewer reads "playback" to know whether recordings can be played through here.
-        res.set_content(std::string("{\"ok\":true,\"playback\":") + (g_playbackReady ? "true" : "false") + "}",
-                        "application/json");
+        // NVR Viewer reads "playback", "events" and "talk" to know what this gateway offers.
+        res.set_content(healthJson(), "application/json");
     });
+    EventApiOptions eventOpts;
+    eventOpts.enabled = g_eventsReady;
+    eventOpts.maxStreams = MAX_EVENT_STREAMS;
+    eventOpts.stop = &g_stop;
+    registerEventRoutes(srv, ring, eventOpts);
+    srv.Get(std::string("/talk/") + DEVICE_RE + "/channels",
+            [&talk](const httplib::Request& req, httplib::Response& res) { handleTalkChannels(talk, req, res); });
     srv.Get("/devices", [&registry](const httplib::Request&, httplib::Response& res) {
         res.set_content(devicesJson(registry), "application/json");
     });
@@ -315,6 +311,30 @@ void onSignal(int) {
 
 }  // namespace
 
+// The talk WebSocket API (internal port, like 8081). Off unless ISUP_TALK_ENABLE=1.
+bool startTalkApi(ws::Server& wsServer, const Config& cfg, const Registry& registry, TalkBackend& talk) {
+    TalkPolicy policy;
+    policy.token = cfg.token;
+    policy.enabled = true;
+    policy.allowedDevices = cfg.talkDevices;
+    policy.isOnline = [&registry](const std::string& id) { return registry.userIdOf(id) >= 0; };
+    return wsServer.start(
+        "0.0.0.0", cfg.wsPort,
+        [policy](const ws::UpgradeRequest& req, std::string& error) {
+            TalkRequest r;
+            return checkTalkRequest(req, policy, r, error);
+        },
+        [policy, &talk](ws::Connection& conn) {
+            TalkRequest r;
+            std::string error;
+            if (checkTalkRequest(conn.request(), policy, r, error) != 0) return conn.close(1008, error);
+            TalkLimits limits;
+            limits.stop = &g_stop;
+            runTalkSession(conn, talk, r.deviceId, r.channel, r.codec, limits);
+        },
+        MAX_TALK_SESSIONS);
+}
+
 int main() {
     setvbuf(stdout, nullptr, _IOLBF, 0);
     Config cfg = loadConfig();
@@ -326,27 +346,48 @@ int main() {
         printf("ISUP_KEY, when set, must be 8 to 32 characters\n");
         return 1;
     }
+    if (cfg.alarmMode != "mqtt" && cfg.alarmMode != "tcp" && cfg.alarmMode != "udp") {
+        printf("ISUP_ALARM_MODE must be mqtt, tcp or udp\n");
+        return 1;
+    }
     Registry registry;
     KeyStore keys;  // filled by NVR Viewer; the shared ISUP_KEY (optional) covers the rest
+    EventRing ring((size_t)cfg.eventsBuffer);
+    // The alarm server starts before registrations so every session key reaches it.
+    if (cfg.alarmEnabled) {
+        g_eventsReady = startAlarm(cfg, &ring, [&registry](const std::string& serial) { return registry.idOfSerial(serial); });
+        // Recorders are only told about an alarm server that is actually listening.
+        cfg.alarmEnabled = g_eventsReady;
+    }
     long cms = startCms(cfg, &registry, &keys);
     if (cms < 0) return 1;
     if (!startSms(cfg)) { stopCms(cms); return 1; }
     // Without the playback listener live video still works; /playback then answers 503.
     g_playbackReady = startPlaybackListen(cfg);
+    IsupTalkBackend talk(cfg, registry);
+    ws::Server wsServer;
+    if (cfg.talkEnabled) g_talkReady = startTalkListen(cfg) && startTalkApi(wsServer, cfg, registry, talk);
     printf("ISUP gateway: registration :%d, video :%d, playback :%d%s, API :%d, public address %s\n",
            cfg.cmsPort, cfg.smsPort, cfg.playbackPort, g_playbackReady ? "" : " (off)", cfg.httpPort, cfg.publicIp.c_str());
+    printf("events: %s (alarm server :%d %s), talk: %s (voice :%d, WebSocket API :%d, %s)\n",
+           g_eventsReady ? "on" : "off", cfg.alarmPort, cfg.alarmMode.c_str(), g_talkReady ? "on" : "off", cfg.talkPort,
+           cfg.wsPort, cfg.talkDevices.empty() ? "no device allowed" : "allowed devices set");
 
     httplib::Server srv;
     g_server = &srv;
     srv.new_task_queue = [] { return new httplib::ThreadPool(API_THREADS); };
-    routes(srv, cfg, registry, keys);
+    routes(srv, cfg, registry, keys, ring, talk);
     signal(SIGTERM, onSignal);
     signal(SIGINT, onSignal);
     signal(SIGPIPE, SIG_IGN);  // a viewer or ffmpeg going away must not end the process
     srv.listen("0.0.0.0", cfg.httpPort);
 
+    ring.stop();
+    wsServer.stop();
+    stopTalkListen();
     stopPlaybackListen();
     stopSms();
     stopCms(cms);
+    if (cfg.alarmEnabled) stopAlarm();
     return 0;
 }

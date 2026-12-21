@@ -179,3 +179,20 @@ Then outside the server: point the recorders elsewhere (or off), and remove the 
 - **Side effect:** the first export created the empty directory `/data/clips` inside volume V1 (`nvr-viewer-data`), which did not exist before. Every exported MP4 is deleted from it after it is copied to the PC. Removal: it goes with V1 (section 7), or `sudo rm -rf /var/lib/docker/volumes/nvr-viewer-data/_data/clips` when empty.
 - VM disk before: 24 GB free of 28 GB (4.5 GB used).
 - Scripts: `nvr-ai-service/eval/collect/` on the PC; footage only in `nvr-lab-testset/collect/` on the PC.
+
+## 11. Pending deploy (not applied): gateway live events and two-way talk
+
+Built and unit-tested on the dev PC on 2026-12-21 (`isup-gateway`, see its README "Live events" and "Two-way talk"). **Nothing below has been done on the VM.** A deploy would change exactly this:
+
+| # | What | Change | Effect while the features stay off |
+|---|------|--------|-------------------------------------|
+| PD1 | Image I2 `isup-gateway` | Rebuilt on the VM from the new source (new files `src/isapi.cpp events.cpp events_api.cpp alarm.cpp g711.cpp ws.cpp talk_core.cpp talk.cpp`; links `libHCISUPAlarm.so`, already in the SDK). Tag `isup-gateway:vm-<date>`, `:latest` moved; keep `vm-20261221` for rollback. Upload context as in section 4 (`Dockerfile .dockerignore sdk src third_party`). | Same behaviour as today. `/health` gains `"events":false,"talk":false`. |
+| PD2 | `/opt/nvr-platform/compose.yaml` | Replaced by `deploy/nvr-platform/compose.yaml`: isup-gateway gets 4 environment lines (`ISUP_ALARM_ENABLE`, `ISUP_ALARM_MODE`, `ISUP_TALK_ENABLE`, `ISUP_TALK_DEVICES`, all from `.env`, default off) and 3 published ports `7663/tcp`, `7663/udp`, `7664/tcp`. Keep the old file as `compose.yaml.bak-<UTC>`. | Docker binds the 3 host ports (docker-proxy / DNAT, like P1); nothing listens inside the container, so a connection is refused. If no new host binding is wanted before approval, drop those 3 lines and add them when turning the features on. |
+| PD3 | Container C2 | Recreated by `docker compose up -d isup-gateway`. | The Hikvision recorder drops and re-registers (about 10-60 s without its live video). nvr-viewer and Caddy are untouched. |
+| PD4 | `/opt/nvr-platform/.env` | Nothing, until a feature is turned on. Then e.g. `ISUP_ALARM_ENABLE=1` (events) or `ISUP_TALK_ENABLE=1` + `ISUP_TALK_DEVICES=<recorder id>` (talk), and `docker compose up -d isup-gateway`. | – |
+| PD5 | AWS security group (X1, the user's) | Only when turning on: events → inbound TCP 7663 (also UDP 7663 if `ISUP_ALARM_MODE=tcp` or `udp`); talk → inbound TCP 7664. **Never** 8081 or 8082 (internal APIs on the `nvr-platform` network). ufw stays inactive. | – |
+| PD6 | Recorder (writes, need the user's approval) | Events: tick "Notify surveillance center" per event type = `PUT /ISAPI/Event/triggers/<id>` (read first with `GET /ISAPI/Event/triggers`). Talk: the first audio sent is itself the approval step; `PUT /ISAPI/System/TwoWayAudio/channels/<id>` only if the codec is not G.711. Exact bodies in the gateway README. | – |
+
+Nothing else changes: no volume, no nvr-viewer image or settings, no Caddy change, no host package. Memory/CPU: the alarm and talk listeners are idle threads; the event ring is at most ~1000 small JSON records.
+
+Rollback: `sudo docker tag isup-gateway:vm-20261221 isup-gateway:latest`, restore `compose.yaml.bak-<UTC>`, `sudo docker compose up -d isup-gateway`; close any security-group rules opened for PD5.

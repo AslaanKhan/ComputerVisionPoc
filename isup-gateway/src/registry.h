@@ -11,14 +11,17 @@ struct DeviceEntry {
     long userId;
     std::string remoteIp;
     long long onlineSince;   // unix seconds
+    std::string serial;      // the device's serial number, as sent at registration (may be "")
 };
 
 class Registry {
 public:
-    void online(const std::string& id, long userId, const std::string& ip);
+    void online(const std::string& id, long userId, const std::string& ip, const std::string& serial = "");
     void offline(long userId);
     // userId for a device, or -1 when it is not connected.
     long userIdOf(const std::string& id) const;
+    // Device ID of the connected device with this serial, or "" (alarms carry only the serial).
+    std::string idOfSerial(const std::string& serial) const;
     std::vector<DeviceEntry> list() const;
 
 private:

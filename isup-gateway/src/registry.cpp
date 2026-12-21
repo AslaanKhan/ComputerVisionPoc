@@ -6,12 +6,14 @@
 #include <ctime>
 #include "HCISUPPublic.h"
 #include "HCISUPCMS.h"
+#include "alarm.h"
 #include "live.h"
 #include "playback.h"
+#include "talk.h"
 
-void Registry::online(const std::string& id, long userId, const std::string& ip) {
+void Registry::online(const std::string& id, long userId, const std::string& ip, const std::string& serial) {
     std::lock_guard<std::mutex> lock(mu_);
-    byId_[id] = DeviceEntry{id, userId, ip, (long long)time(nullptr)};
+    byId_[id] = DeviceEntry{id, userId, ip, (long long)time(nullptr), serial};
 }
 
 void Registry::offline(long userId) {
@@ -25,6 +27,13 @@ long Registry::userIdOf(const std::string& id) const {
     std::lock_guard<std::mutex> lock(mu_);
     auto it = byId_.find(id);
     return it == byId_.end() ? -1 : it->second.userId;
+}
+
+std::string Registry::idOfSerial(const std::string& serial) const {
+    if (serial.empty()) return "";
+    std::lock_guard<std::mutex> lock(mu_);
+    for (const auto& kv : byId_) if (kv.second.serial == serial) return kv.first;
+    return "";
 }
 
 std::vector<DeviceEntry> Registry::list() const {
@@ -72,16 +81,7 @@ std::string fieldString(const BYTE* p, size_t max) {
 
 // Allowed when no list is configured, or the id is on it.
 bool allowedDevice(const std::string& id) {
-    const std::string& list = g_ctx->cfg.devices;
-    if (list.empty()) return true;
-    size_t start = 0;
-    while (start <= list.size()) {
-        size_t end = list.find(',', start);
-        if (end == std::string::npos) end = list.size();
-        if (list.compare(start, end - start, id) == 0) return true;
-        start = end + 1;
-    }
-    return false;
+    return g_ctx->cfg.devices.empty() || listHas(g_ctx->cfg.devices, id);
 }
 
 // The key a device must prove it knows: its own (from NVR Viewer), else the shared ISUP_KEY
@@ -106,6 +106,7 @@ void onSessionKey(void* out) {
     memcpy(key.sDeviceID, info->struRegInfo.byDeviceID, MAX_DEVICE_ID_LEN);
     memcpy(key.sSessionKey, info->struRegInfo.bySessionKey, MAX_MASTER_KEY_LEN);
     NET_ECMS_SetDeviceSessionKey(&key);
+    alarmSetSessionKey(&key);  // ISUP 5.0 alarms are sealed with the same session key
 }
 
 void onDasRequest(void* in) {
@@ -131,11 +132,16 @@ BOOL onOnline(LONG userId, void* out, void* in) {
         return FALSE;
     }
     std::string ip(info->struDevAdd.szIP);
-    g_ctx->registry->online(id, userId, ip);
+    g_ctx->registry->online(id, userId, ip, fieldString(info->sDeviceSerial, NET_EHOME_SERIAL_LEN));
     printf("device online: %s (userId %ld) from %s, protocol %02x%02x%02x\n", id.c_str(), (long)userId,
            ip.c_str(), v[0], v[1], v[2]);
     auto* srv = (NET_EHOME_SERVER_INFO*)in;
-    if (srv) { srv->dwKeepAliveSec = 15; srv->dwTimeOutCount = 6; }
+    if (srv) {
+        srv->dwKeepAliveSec = 15;
+        srv->dwTimeOutCount = 6;
+        // Tell the recorder where to report events (only when the alarm server is on).
+        if (g_ctx->cfg.alarmEnabled) fillAlarmServer(srv, g_ctx->cfg);
+    }
     return TRUE;
 }
 
@@ -180,6 +186,7 @@ BOOL CALLBACK onRegister(LONG userId, DWORD type, void* out, DWORD, void* in, DW
             g_ctx->registry->offline(userId);
             closeDeviceSessions(userId);
             closeDevicePlaybacks(userId);
+            closeDeviceTalks(userId);
             break;
         case ENUM_DEV_DAS_EHOMEKEY_ERROR:
             printf("device rejected: wrong ISUP key\n");

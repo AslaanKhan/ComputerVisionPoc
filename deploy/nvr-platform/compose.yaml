@@ -1,6 +1,8 @@
 # NVR platform on the VM: nvr-viewer (web app + CP Plus Auto Connect on 7000), the Hikvision
-# ISUP gateway (7660 tcp+udp, 7661, 7662) and Caddy (80/443, Basic Auth, TLS) on one private network.
-# Lives in /opt/nvr-platform. Settings: .env (PUBLIC_ADDRESS, DOMAIN, TLS_EMAIL).
+# ISUP gateway (7660 tcp+udp, 7661, 7662; 7663 tcp+udp and 7664 only when events/talk are turned on)
+# and Caddy (80/443, Basic Auth, TLS) on one private network.
+# Lives in /opt/nvr-platform. Settings: .env (PUBLIC_ADDRESS, DOMAIN, TLS_EMAIL; optional
+# ISUP_ALARM_ENABLE, ISUP_ALARM_MODE, ISUP_TALK_ENABLE, ISUP_TALK_DEVICES, all off by default).
 # Secrets (root, 600): secrets/gateway.env, secrets/isup.env, secrets/basicauth.caddy.
 #   start/update:  cd /opt/nvr-platform && sudo docker compose up -d
 #   stop:          cd /opt/nvr-platform && sudo docker compose down        (keeps the volumes)
@@ -46,11 +48,22 @@ services:
     environment:
       # The address recorders are told to send video to. Single source: PUBLIC_ADDRESS in .env.
       ISUP_PUBLIC_IP: ${PUBLIC_ADDRESS:?set PUBLIC_ADDRESS in .env}
+      # Live events and two-way talk: off unless set to 1 in .env. Talk also needs the
+      # recorder's device ID in ISUP_TALK_DEVICES (empty = no recorder may receive audio).
+      ISUP_ALARM_ENABLE: ${ISUP_ALARM_ENABLE:-0}
+      ISUP_ALARM_MODE: ${ISUP_ALARM_MODE:-mqtt}
+      ISUP_TALK_ENABLE: ${ISUP_TALK_ENABLE:-0}
+      ISUP_TALK_DEVICES: ${ISUP_TALK_DEVICES:-}
     ports:
       - "7660:7660/tcp"          # ISUP registration
       - "7660:7660/udp"
       - "7661:7661/tcp"          # live video
       - "7662:7662/tcp"          # recordings being played back
+      - "7663:7663/tcp"          # events: ISUP alarm server (nothing listens unless ISUP_ALARM_ENABLE=1)
+      - "7663:7663/udp"
+      - "7664:7664/tcp"          # two-way talk voice link (nothing listens unless ISUP_TALK_ENABLE=1)
+      # 8081 (API) and 8082 (talk WebSocket) stay on the private network: nvr-viewer reaches
+      # isup-gateway:8081 and isup-gateway:8082.
     networks:
       nvr:
         aliases: [isup-gateway]
