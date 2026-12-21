@@ -143,3 +143,10 @@
 @media (prefers-reduced-motion: reduce) {
   .diagnostics, .diag-backdrop, .diag-switch-track, .diag-switch-track::after, .diag-console > summary::before { transition: none; }
 }
+
+/* ---------- Live video start times (technical tools) ---------- */
+.diag-table-wrap { overflow-x: auto; }
+.diag-table { width: 100%; border-collapse: collapse; font-size: 12px; font-variant-numeric: tabular-nums; }
+.diag-table th { text-align: left; font-weight: 600; color: var(--text-2); padding: 4px 8px 4px 0; border-bottom: 1px solid var(--line); white-space: nowrap; }
+.diag-table td { padding: 4px 8px 4px 0; border-bottom: 1px solid var(--line); color: var(--text); }
+.diag-clock { font-size: 20px; font-weight: 650; letter-spacing: .02em; }

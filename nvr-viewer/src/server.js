@@ -55,6 +55,7 @@ async function main() {
     binPath: CONFIG.go2rtcBin,
     apiUrl: CONFIG.go2rtcApi,
     configPath: CONFIG.go2rtcConfigFile,
+    fastProbe: CONFIG.fastProbe,
   });
 
   const mediaStatus = await media.start();
@@ -69,7 +70,7 @@ async function main() {
     store, service, media, views, autoConnectPort: CONFIG.autoConnectPort, publicDir: CONFIG.publicDir,
     isupPort: isup.enabled ? CONFIG.isupPort : 0,
     allowedHosts: CONFIG.allowedHosts, basePath: CONFIG.basePath,
-    clips, clipMaxSecs: CONFIG.clipMaxSecs, rpcConsole: CONFIG.rpcConsole,
+    clips, clipMaxSecs: CONFIG.clipMaxSecs, rpcConsole: CONFIG.rpcConsole, warmSecs: CONFIG.warmSecs,
     // For "Show QR" on a page opened at localhost: addresses a phone on this network could open,
     // worked out per request (adapters come and go). Off unless NVR_APP_PHONE_LINKS=1.
     phoneLinks: () => phoneLinks({

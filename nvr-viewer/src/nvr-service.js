@@ -253,6 +253,14 @@ export function createNvrService({
      */
     liveProblem: (nvr, streamId) => (privateVideo(nvr) ? cpplusVideo.liveProblem(nvr.id, streamId) : null),
 
+    /**
+     * Whether an unwatched sub stream of this recorder may be kept running in go2rtc for a while
+     * (media/warm-keeper.js). Not for CP Plus private-protocol video: its own hub already keeps
+     * streams a while, and each held stream would take one of the recorder's places.
+     * @param {object} nvr @returns {boolean}
+     */
+    keepsWarm: (nvr) => !privateVideo(nvr) && !(routeOf(nvr) === 'cpplus' && nvr.registrationId),
+
     getSnapshot: (nvr, streamId, opts = {}) => (privateVideo(nvr)
       ? cpplusVideo.snapshot(nvr, streamId, opts)
       : withDriver(nvr, (driver, client) => driver.getSnapshot(client, streamId, opts))),

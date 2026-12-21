@@ -60,5 +60,9 @@ export const api = Object.freeze({
   saveViews: (views) => call('PUT', 'api/views', { views }),
   /** Why a live tile got no video, when the server knows; { problem: string|null }. */
   liveProblem: (id, streamId) => call('GET', `api/nvrs/${encodeURIComponent(id)}/live-problem/${encodeURIComponent(streamId)}`),
+  /** Live start times per stream (technical tools). */
+  liveStats: () => call('GET', 'api/live-stats'),
+  /** A tile's own timing: { stream, firstFrameMs } or { stream, bufferMs }. */
+  reportLive: (body) => call('POST', 'api/live-stats', body),
   snapshotUrl: (id, streamId) => `api/nvrs/${encodeURIComponent(id)}/snapshot/${encodeURIComponent(streamId)}`,
 });

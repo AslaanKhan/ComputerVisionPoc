@@ -2,6 +2,8 @@ import http from 'node:http';
 import net from 'node:net';
 import { fail } from './http-utils.js';
 import { MEDIA_PUBLIC_PATH } from '../media/go2rtc.js';
+import { LIVE_STREAM_RE } from '../media/live-stats.js';
+import { createFrameWatcher } from '../media/ws-frames.js';
 
 /** Only the player page and its scripts are exposed; the rest of go2rtc's API stays private. */
 const PLAYER_FILES = new Set(['stream.html', 'video-stream.js', 'video-rtc.js']);
@@ -41,10 +43,30 @@ const upgradeRequest = (target, src, authorization, headers) => [
  * Proxies the go2rtc player and its WebSocket under /media, adding go2rtc's
  * password so the browser never needs it.
  * @param {{ target: () => ({ apiUrl: string, authorization: string } | null) }} media
- * @param {{ ensureStream?: (name: string) => Promise<boolean> }} [options]  re-registers a
- *   stream go2rtc forgot (it restarted while the page stayed open)
+ * @param {{ ensureStream?: (name: string) => Promise<boolean>,
+ *   stats?: ReturnType<typeof import('../media/live-stats.js').createLiveStats>|null,
+ *   keeper?: { viewerJoined: (n: string) => void, viewerLeft: (n: string) => void, isWarm: (n: string) => boolean }|null }} [options]
+ *   ensureStream re-registers a stream go2rtc forgot (it restarted while the page stayed open);
+ *   stats times each live start; keeper hears when live players come and go (media/warm-keeper.js)
  */
-export function createMediaProxy(media, { ensureStream = async () => true } = {}) {
+export function createMediaProxy(media, { ensureStream = async () => true, stats = null, keeper = null } = {}) {
+  /**
+   * Times a live start from the browser's request to go2rtc's first video segment, and tells
+   * the keeper about the player. Recordings are left alone.
+   */
+  function watchLive(src, startedAt, upstream, socket) {
+    if (!LIVE_STREAM_RE.test(src)) return;
+    const timing = stats?.begin(src, { warm: keeper?.isWarm(src) ?? false, startedAt }) ?? null;
+    keeper?.viewerJoined(src);
+    socket.on('close', () => { timing?.close(); keeper?.viewerLeft(src); });
+    if (!timing) return;
+    const feed = createFrameWatcher({
+      onStatus: (status) => { timing.onStatus(status); if (timing.done) upstream.removeListener('data', feed); },
+      onFrame: (opcode) => { timing.onFrame(opcode); if (timing.done) upstream.removeListener('data', feed); },
+    });
+    upstream.on('data', feed);
+  }
+
   /**
    * @param {import('node:http').IncomingMessage} req
    * @param {import('node:http').ServerResponse} res
@@ -89,6 +111,7 @@ export function createMediaProxy(media, { ensureStream = async () => true } = {}
   async function handleUpgrade(req, socket, head, url) {
     const src = url.searchParams.get('src') ?? '';
     if (url.pathname !== WS_PATH || !STREAM_NAME_RE.test(src)) return refuseUpgrade(socket, '404 Not Found');
+    const startedAt = Date.now();
     let gone = false;
     socket.on('close', () => { gone = true; });
     const known = await ensureStream(src).catch(() => false);
@@ -100,6 +123,7 @@ export function createMediaProxy(media, { ensureStream = async () => true } = {}
 
     const api = new URL(target.apiUrl);
     const upstream = net.connect(Number(api.port) || 80, api.hostname, () => {
+      watchLive(src, startedAt, upstream, socket);
       upstream.write(upgradeRequest(api, src, target.authorization, req.headers));
       if (head?.length) upstream.write(head);
       upstream.pipe(socket);

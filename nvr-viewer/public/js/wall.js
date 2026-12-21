@@ -23,6 +23,23 @@ export const sameRef = (a, b) => Boolean(a && b && a.nvrId === b.nvrId && a.came
 /** @param {TileRef|null} ref @returns {string} e.g. "1a2b3c4d:3", or '' for an empty tile */
 export const refKey = (ref) => (ref ? `${ref.nvrId}:${ref.cameraNo}` : '');
 
+/** With High quality, grids up to this many tiles play every camera's main stream. */
+export const HIGH_QUALITY_MAX_TILES = 4;
+
+/**
+ * Which stream a tile plays. Standard: the sub stream everywhere. High: the main stream on a
+ * single camera, on grids of up to four tiles, and on the big tile of a "one big + small"
+ * layout; small tiles stay on the sub stream, which starts sooner and needs far less upload.
+ * @param {'main'|'sub'} quality  the wall's choice
+ * @param {{ layout: number, slot: number, mainSlot: number }} where  mainSlot: the big tile, or -1
+ * @returns {'main'|'sub'}
+ */
+export function tileQuality(quality, { layout, slot, mainSlot }) {
+  if (quality !== 'main') return 'sub';
+  if (mainSlot >= 0) return slot === mainSlot ? 'main' : 'sub';
+  return layout <= HIGH_QUALITY_MAX_TILES ? 'main' : 'sub';
+}
+
 /**
  * How a tile shows its stream: live video when the media server runs and the server could
  * register this stream, otherwise pictures (e.g. a CP Plus at another site).

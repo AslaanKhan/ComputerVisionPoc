@@ -1,0 +1,46 @@
+import { fail, ok, readJson } from './http-utils.js';
+import { validateLiveReport } from '../media/live-stats.js';
+
+const NAME_PARTS_RE = /^nvr_(?<id>[a-f0-9]{8})_(?<cameraNo>\d{1,3})(?<type>\d{2})$/;
+const QUALITY = Object.freeze({ '01': 'main', '02': 'sub' });
+
+/** A stream name in words: which recorder, camera and quality. */
+function describe(store, stream) {
+  const parts = NAME_PARTS_RE.exec(stream)?.groups;
+  if (!parts) return {};
+  return {
+    recorder: store.get(parts.id)?.name ?? null,
+    cameraNo: Number(parts.cameraNo),
+    quality: QUALITY[parts.type] ?? `stream ${Number(parts.type)}`,
+  };
+}
+
+/**
+ * Live start times (technical tools): GET reads them, POST takes a browser's own numbers.
+ * @param {{ store: { get: (id: string) => object|null },
+ *   stats: ReturnType<typeof import('../media/live-stats.js').createLiveStats>,
+ *   keeper?: { status: () => { stream: string }[] }|null, warmSecs?: number }} deps
+ * @returns {import('./http-utils.js').Route[]}
+ */
+export function liveRoutes({ store, stats, keeper = null, warmSecs = 0 }) {
+  return [
+    {
+      method: 'GET', pattern: /^\/api\/live-stats$/,
+      handler: async ({ res }) => ok(res, {
+        streams: stats.summary().map((row) => ({ ...row, ...describe(store, row.stream) })),
+        warm: { holdSecs: warmSecs, held: keeper ? keeper.status().map((h) => h.stream) : [] },
+      }),
+    },
+    {
+      method: 'POST', pattern: /^\/api\/live-stats$/,
+      handler: async ({ req, res }) => {
+        const result = validateLiveReport(await readJson(req));
+        if (result.error) return fail(res, 400, result.error, { code: 'VALIDATION' });
+        const id = NAME_PARTS_RE.exec(result.value.stream)?.groups.id;
+        if (!id || !store.get(id)) return fail(res, 404, 'Recorder not found.', { code: 'NOT_FOUND' });
+        stats.report(result.value.stream, result.value);
+        return ok(res, { recorded: true });
+      },
+    },
+  ];
+}

@@ -53,15 +53,25 @@ export const ISUP_PLAYBACK_INPUT = '-re -f mpeg -probesize 1000000 -analyzedurat
 export const CPPLUS_INPUT = '-fflags nobuffer -flags low_delay -f dhav -probesize 500000 -analyzeduration 500000 -i {input}';
 
 /**
+ * NVR_APP_FAST_PROBE=1: the same inputs with a shorter first look (64 KB, 0.3 s / 0.2 s), which
+ * saves part of a second per start when the recorder sends a keyframe at once. Not tried on a
+ * real recorder yet: a stream whose first keyframe comes later may start without its size known.
+ * (`-analyzeduration 0` is not used: ffmpeg reads 0 as "its default", 5 s.)
+ */
+export const ISUP_INPUT_FAST = '-fflags nobuffer -flags low_delay -f mpeg -probesize 65536 -analyzeduration 300000 -i {input}';
+export const CPPLUS_INPUT_FAST = '-fflags nobuffer -flags low_delay -f dhav -probesize 65536 -analyzeduration 200000 -i {input}';
+
+/**
  * go2rtc config: API on localhost only and password protected (also for localhost
  * callers: local_auth), WebRTC off. RTSP listens on the container's loopback only: the
  * H.264 fallback (for browsers that cannot play H.265) reads the stream back from it.
  * Browsers play streams over the API's WebSocket (MSE), proxied by this app.
  * @param {string} listen  host:port
  * @param {Credentials} credentials
+ * @param {{ fastProbe?: boolean }} [opts]  fastProbe: NVR_APP_FAST_PROBE
  * @returns {string}
  */
-export function buildGo2rtcConfig(listen, { username, password }) {
+export function buildGo2rtcConfig(listen, { username, password }, { fastProbe = false } = {}) {
   return [
     'api:',
     `  listen: "${listen}"`,
@@ -73,9 +83,9 @@ export function buildGo2rtcConfig(listen, { username, password }) {
     'webrtc:',
     '  listen: ""',
     'ffmpeg:',
-    `  isup: "${ISUP_INPUT}"`,
+    `  isup: "${fastProbe ? ISUP_INPUT_FAST : ISUP_INPUT}"`,
     `  isuppb: "${ISUP_PLAYBACK_INPUT}"`,
-    `  cpplus: "${CPPLUS_INPUT}"`,
+    `  cpplus: "${fastProbe ? CPPLUS_INPUT_FAST : CPPLUS_INPUT}"`,
     'log:',
     '  level: warn',
     '',
@@ -85,11 +95,11 @@ export function buildGo2rtcConfig(listen, { username, password }) {
 /**
  * Starts (or attaches to) a local go2rtc and registers camera streams with it.
  * @param {{ binPath: string, apiUrl: string, configPath: string, credentials?: Credentials,
- *           request?: typeof httpRequest, spawnFn?: typeof spawn, logger?: typeof defaultLogger }} options
+ *           request?: typeof httpRequest, spawnFn?: typeof spawn, logger?: typeof defaultLogger, fastProbe?: boolean }} options
  */
 export function createMediaServer({
   binPath, apiUrl, configPath, credentials = randomCredentials(),
-  request = httpRequest, spawnFn = spawn, logger = defaultLogger,
+  request = httpRequest, spawnFn = spawn, logger = defaultLogger, fastProbe = false,
 }) {
   let child = null;
   let running = false;
@@ -141,7 +151,7 @@ export function createMediaServer({
         return status();
       }
       await fs.mkdir(path.dirname(configPath), { recursive: true });
-      await fs.writeFile(configPath, buildGo2rtcConfig(new URL(apiUrl).host, credentials), { mode: 0o600 });
+      await fs.writeFile(configPath, buildGo2rtcConfig(new URL(apiUrl).host, credentials, { fastProbe }), { mode: 0o600 });
       child = spawnFn(binPath, ['-config', configPath], { stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
       child.stdout?.on('data', (d) => logger.info(`[go2rtc] ${redactUrls(String(d).trim())}`));
       child.stderr?.on('data', (d) => logger.warn(`[go2rtc] ${redactUrls(String(d).trim())}`));

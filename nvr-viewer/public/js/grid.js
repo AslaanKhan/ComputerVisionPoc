@@ -3,7 +3,8 @@ import { el } from './dom.js';
 import { icon } from './icons.js';
 import { onlineState, pad2, streamSummary } from './format.js';
 import { watchLivePlayer } from './live-player.js';
-import { refKey, tileMode } from './wall.js';
+import { refKey, tileMode, tileQuality } from './wall.js';
+import { createLiveTiming } from './live-timing.js';
 import { isPaused } from './paused.js';
 import { startDrag, currentDrag, endDrag } from './drag.js';
 import { mainSlot, resolveShape } from './shapes.js';
@@ -99,6 +100,8 @@ export function createGrid(container, {
   const zooms = new WeakMap();
   /** Last frame of each paused camera, by camera key, kept while it stays paused. */
   const frozenFrames = new Map();
+  /** Time to the first picture of each live start, reported for the technical tools. */
+  const timing = createLiveTiming();
 
   /** Wires a tile as a drop target, and (when it holds a camera) as a drag source for reordering. */
   function wireDragAndDrop(tile, slot, hasCamera) {
@@ -158,7 +161,11 @@ export function createGrid(container, {
    */
   function liveHandlers(tile, frame, loaded, source) {
     return {
-      onFirstFrame: () => { loaded(); applySound(container, soundKey); },
+      onFirstFrame: () => {
+        loaded();
+        applySound(container, soundKey);
+        timing.firstFrame(frame, source.name, () => frame.contentDocument?.querySelector('video') ?? null);
+      },
       onError: (message) => {
         // Removed rather than blanked: a blank frame paints a white page over the dark tile.
         loaded();
@@ -195,7 +202,7 @@ export function createGrid(container, {
   function buildMedia(tile, { camera, stream, mode, nvrId, media }) {
     const loaded = () => tile.classList.remove('loading');
     if (mode === 'live') {
-      return el('iframe', {
+      const frame = el('iframe', {
         className: 'tile-video',
         // draggable=false so dragging the tile (to rearrange) is not hijacked by the media.
         // While nobody sees the wall the player waits, stopped, until the wall is shown again.
@@ -206,12 +213,14 @@ export function createGrid(container, {
         // The tile keeps "Starting video…" until the first frame: a black tile saying "Live" looked broken.
         on: {
           load: (e) => {
-            const handlers = liveHandlers(tile, e.target, loaded, { nvrId, streamId: stream.id });
+            const handlers = liveHandlers(tile, e.target, loaded, { nvrId, streamId: stream.id, name: stream.stream });
             if (!watchLivePlayer(e.target, handlers)) { loaded(); return; }
             setTimeout(() => markSlow(tile), SLOW_START_MS);
           },
         },
       });
+      if (!away) timing.started(frame);
+      return frame;
     }
     const base = api.snapshotUrl(nvrId, stream.id);
     return el('img', {
@@ -365,7 +374,7 @@ export function createGrid(container, {
 
   function tileView(slot, ref, source, wall) {
     const camera = source.status === 'missing' ? null : source.camera;
-    const stream = camera ? camera[wall.quality] : null;
+    const stream = camera ? camera[tileQuality(wall.quality, { layout: wall.layout, slot, mainSlot: wall.main })] : null;
     const mode = tileMode(wall.media, stream);
     const isSingle = wall.layout === 1;
     const showRecorder = wall.mixed && Boolean(camera);
@@ -401,7 +410,7 @@ export function createGrid(container, {
     container.style.setProperty('--rows', String(shape?.rows ?? 1));
     while (container.children.length > wall.layout) container.lastElementChild.remove();
     for (let slot = 0; slot < wall.layout; slot += 1) {
-      const view = tileView(slot, wall.tiles[slot] ?? null, sources[slot], { ...wall, firstEmpty });
+      const view = tileView(slot, wall.tiles[slot] ?? null, sources[slot], { ...wall, firstEmpty, main });
       const existing = container.children[slot];
       if (existing && existing.dataset.key !== view.key) keepFrame(existing, view);
       const tile = existing?.dataset.key === view.key ? existing : buildTile(slot, view);
@@ -487,6 +496,7 @@ export function createGrid(container, {
     container.querySelectorAll('iframe.tile-video[data-paused-src]').forEach((frame) => {
       frame.closest('.tile')?.classList.add('loading');
       frame.dataset.liveSrc = frame.dataset.pausedSrc;
+      timing.started(frame);
       navigateFrame(frame, frame.dataset.pausedSrc);
       delete frame.dataset.pausedSrc;
     });

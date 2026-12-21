@@ -48,6 +48,24 @@ export function readCpplusMaxStreams(raw) {
  */
 export const readSubLinkTls = (raw) => String(raw ?? '').trim() !== '0';
 
+/** Seconds a sub stream nobody watches is kept running in go2rtc (media/warm-keeper.js). */
+export const DEFAULT_WARM_SECS = 30;
+const MAX_WARM_SECS = 300;
+
+/**
+ * Reads NVR_APP_WARM_SECS: a whole number of seconds from 0 (off) to 300; anything else gives 30.
+ * @param {string|undefined} raw @returns {number}
+ */
+export function readWarmSecs(raw) {
+  const text = String(raw ?? '').trim();
+  if (!/^\d+$/.test(text)) return DEFAULT_WARM_SECS;
+  const n = Number(text);
+  return n <= MAX_WARM_SECS ? n : DEFAULT_WARM_SECS;
+}
+
+/** NVR_APP_FAST_PROBE=1: ffmpeg takes a shorter first look at ISUP and CP Plus video (see go2rtc.js). */
+export const readFastProbe = (raw) => String(raw ?? '').trim() === '1';
+
 const DEFAULT_AUTOCONNECT_PORT = 7000;
 
 /**
@@ -136,4 +154,8 @@ export const CONFIG = Object.freeze({
    * own port, which has no login). Off unless NVR_APP_PHONE_LINKS=1; see src/web/phone-links.js.
    */
   phoneLinks: process.env.NVR_APP_PHONE_LINKS === '1',
+  /** Seconds an unwatched sub stream stays running so a returning tile starts at once (NVR_APP_WARM_SECS, 0 = off). */
+  warmSecs: readWarmSecs(process.env.NVR_APP_WARM_SECS),
+  /** Shorter ffmpeg probing for ISUP and CP Plus live video (NVR_APP_FAST_PROBE=1); off by default. */
+  fastProbe: readFastProbe(process.env.NVR_APP_FAST_PROBE),
 });

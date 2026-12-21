@@ -17,8 +17,14 @@ What the wall does:
   Every view pages when it has more cameras than tiles (arrows in the toolbar, or the arrow keys).
 - **Full screen** (or **F**) shows only the video and fills the screen; **Esc** leaves it.
 - Views: "All cameras", a hand-made arrangement, and named saved views.
-- Standard (sub-stream) or High (main stream) quality. Double-click a tile, or press **Enlarge**,
-  for one camera in high quality; the other tiles stop streaming meanwhile.
+- Standard (sub-stream) or High (main stream) quality. High plays the main stream on a single
+  camera, on grids of up to 4 tiles and on the big tile of a "one big + small" layout; smaller tiles
+  stay on the sub stream, which starts sooner and needs far less upload. Double-click a tile, or
+  press **Enlarge**, for one camera in high quality; the other tiles stop streaming meanwhile.
+- **Quick starts:** a sub stream nobody watches any more keeps running for 30 s
+  (`NVR_APP_WARM_SECS`), so paging back, switching sections or changing the layout restarts its
+  tiles at once. Not for CP Plus private-protocol video (it keeps its own streams 30 s), and a
+  recorder's held streams stop as soon as one of its main streams is watched.
 - **Pause** a camera, or **Pause all / Play all** from the toolbar. A paused camera sends no video
   at all. The choice is kept in the browser. A tab hidden for 30 s disconnects its live video.
 - Live video through [go2rtc](https://github.com/AlexxIT/go2rtc). Without it, tiles refresh a
@@ -118,6 +124,8 @@ with the same settings.
 | `NVR_APP_ISUP_GATEWAY_URL` | (none) | ISUP gateway API, e.g. `http://isup-gateway:8081`. Off unless URL and token are set. |
 | `NVR_APP_ISUP_GATEWAY_TOKEN` | (none) | The gateway's `GATEWAY_TOKEN` |
 | `NVR_APP_ISUP_PORT` | `7660` | Only shown in the "add recorder" instructions |
+| `NVR_APP_WARM_SECS` | `30` | Seconds an unwatched sub stream keeps running so a tile that comes back starts at once (0 to 300; `0` turns it off) |
+| `NVR_APP_FAST_PROBE` | off | `1` gives ffmpeg a shorter first look (64 KB, 0.2–0.3 s) at ISUP and CP Plus live video. Saves part of a second per start; not yet tried on a real recorder |
 | `GO2RTC_BIN` | `./bin/go2rtc(.exe)` | go2rtc binary |
 | `GO2RTC_API` | `http://127.0.0.1:1984` | go2rtc API address |
 | `GO2RTC_VERSION` | latest | Release tag for `npm run setup` (the Docker image pins v1.11.0) |
@@ -165,6 +173,23 @@ Chrome, Edge and Brave play H.265 directly, which costs the server almost nothin
 cannot play H.265 gets an H.264 copy that ffmpeg makes on the fly, at about half a CPU core per
 camera. If a main stream stays black in such a browser, use **Standard** quality, or set the
 camera's main stream to H.264 on the recorder.
+
+## Live start times
+
+**Status & help › Show technical tools › Live video start times** lists, per stream, how long the
+server waited from the browser's request to go2rtc's first video segment, how long the browser
+waited for its first picture, and how far behind the live edge it plays (sampled 10 s after the
+start). Each start is also logged (`Live start nvr_…: first video after … ms`). The numbers are
+kept in memory only.
+
+- `GET /api/live-stats`: per stream `{ stream, recorder, cameraNo, quality, starts, failed,
+  warmStarts, serverMs, browserMs, bufferMs }` (each `{ last, median, p90 }` in ms), plus
+  `warm: { holdSecs, held }`.
+- `POST /api/live-stats`: a tile's own numbers, `{ stream, firstFrameMs }` or `{ stream, bufferMs }`.
+- `node scripts/measure-live-start.js <app url> <stream> [times] [gap s]` times starts from the
+  command line, the way a tile asks (read only). A gap over `NVR_APP_WARM_SECS` measures cold starts.
+- The full camera-to-screen delay: **Show a clock** in the same panel, put a camera tile beside it
+  and take one screenshot; the camera's time stamp minus the clock is the delay.
 
 ## Security notes
 

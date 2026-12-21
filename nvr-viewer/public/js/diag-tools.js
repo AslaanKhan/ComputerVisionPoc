@@ -1,5 +1,6 @@
 import { el } from './dom.js';
 import { api } from './api.js';
+import { createLiveStarts } from './diag-live.js';
 
 const LEVELS = Object.freeze(['all', 'INFO', 'WARN', 'ERROR']);
 const LOG_LIMIT = 300;
@@ -34,7 +35,7 @@ const sectionHead = (id, text) => el('h3', { className: 'diag-subhead', text, at
 export const rpcConsoleEnabled = (status) => status?.rpcConsole?.enabled === true;
 
 /**
- * Technical tools for installers (admin mode only): overview numbers, filterable logs,
+ * Technical tools for installers (admin mode only): overview numbers, live start times, filterable logs,
  * reconnect, and the raw command (RPC) console.
  * @returns {{ node: HTMLElement, setRecorders: (nvrs: Array<{ id: string, name: string, vendor: string }>) => void,
  *   refresh: () => Promise<void> }}
@@ -43,11 +44,12 @@ export function createTools() {
   const overview = createOverview();
   const logs = createLogs(() => refresh());
   const control = createControl();
-  const node = el('div', { className: 'diag-tools' }, [overview.node, logs.node, control.node, control.consoleNode]);
+  const liveStarts = createLiveStarts();
+  const node = el('div', { className: 'diag-tools' }, [overview.node, liveStarts.node, logs.node, control.node, control.consoleNode]);
   control.consoleNode.hidden = true; // shown once the server says the console is on
 
   async function refresh() {
-    const [diag, entries, status] = await Promise.allSettled([api.diagnostics(), logs.fetch(), api.status()]);
+    const [diag, entries, status] = await Promise.allSettled([api.diagnostics(), logs.fetch(), api.status(), liveStarts.refresh()]);
     control.consoleNode.hidden = !(status.status === 'fulfilled' && rpcConsoleEnabled(status.value));
     if (diag.status === 'fulfilled') overview.render(diag.value);
     if (entries.status === 'fulfilled') logs.render(entries.value);

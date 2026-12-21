@@ -19,7 +19,7 @@ import { createViewStore, viewLabel } from './views.js';
 import { createViewActions } from './view-actions.js';
 import { openPhoneLink } from './qr-share.js';
 import { createWallLinks } from './link-opener.js';
-import { ALL_VIEW_ID, allCameraRefs, isMixed, refKey, sameRef } from './wall.js';
+import { ALL_VIEW_ID, allCameraRefs, isMixed, refKey, sameRef, tileQuality } from './wall.js';
 import {
   shownWall, wallPrefsOf, withExpand, withLayout, withOnly, withPage, withPlaced, withShape, withSwap, withView,
 } from './wall-state.js';
@@ -28,7 +28,7 @@ import {
 } from './prefs.js';
 import { layoutFigure, layoutMenuItems } from './layout-menu.js';
 import { openLayoutEditor } from './layout-editor.js';
-import { choiceLabel } from './shapes.js';
+import { choiceLabel, mainSlot } from './shapes.js';
 import { cameraAbilities } from './abilities.js';
 import { pauseSummary, togglePaused, withAllPaused } from './paused.js';
 import { wireFullScreen } from './wall-mode.js';
@@ -292,7 +292,9 @@ function renderCameraDrawer(d, nvr) {
   const now = shown();
   const slot = now.tiles.findIndex((t) => sameRef(t, ref));
   renderCamera($('inspector-body'), $('inspector-meta'), {
-    nvr, camera: cameraOf(ref), quality: now.quality, isSingle: Boolean(state.wall.enlarged),
+    nvr, camera: cameraOf(ref), isSingle: Boolean(state.wall.enlarged),
+    // The stream this tile really plays: small tiles stay on the sub stream even with High quality.
+    quality: slot >= 0 ? tileQuality(now.quality, { layout: now.layout, slot, mainSlot: mainSlot(now.shape) }) : now.quality,
     onExpand: slot >= 0 ? () => setWall(withExpand(state.wall, allRefs(), slot)) : undefined,
     canEdit: canConfigure(nvr), editReason: cameraEditReason(nvr), isAdmin: state.admin, isStandalone: isStandaloneCamera(d.nvrId), abilities: abilitiesOf(ref),
     onShare: () => shareCamera(ref),

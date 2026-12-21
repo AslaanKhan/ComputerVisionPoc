@@ -10,6 +10,27 @@ import { logger as defaultLogger } from './logger.js';
 import { createReachabilityLog } from './reachability.js';
 import { createPlaybackStreams } from './recordings/playback-streams.js';
 import { clipRoutes } from './web/clip-routes.js';
+import { liveRoutes } from './web/live-routes.js';
+import { createLiveStats } from './media/live-stats.js';
+import { createWarmKeeper } from './media/warm-keeper.js';
+
+const LIVE_NAME_RE = /^nvr_(?<id>[a-f0-9]{8})_\d{3,5}$/;
+
+/**
+ * Live start timing and the warm keeper (holding unwatched sub streams for warmSecs).
+ * Only recorders whose service says so are held (not CP Plus private video: it keeps its own).
+ */
+function createLiveTools({ store, service, media, logger, liveStats, warmSecs }) {
+  const stats = liveStats ?? createLiveStats({ logger });
+  const canKeep = (name) => {
+    const nvr = store.get(LIVE_NAME_RE.exec(name)?.groups.id ?? '');
+    return Boolean(nvr && service.keepsWarm?.(nvr));
+  };
+  const keeper = warmSecs > 0
+    ? createWarmKeeper({ target: () => media.target(), holdMs: warmSecs * 1000, canKeep, logger })
+    : null;
+  return { stats, keeper };
+}
 
 /**
  * Removes the base path prefix from a URL's pathname in place.
@@ -34,12 +55,15 @@ function stripBase(url, basePath) {
  *   `rpcConsole` (NVR_APP_RPC_CONSOLE) turns on the installer's command console; off by default.
  *   `phoneLinks`: () => this app's network addresses for phones (web/phone-links.js), worked out per
  *   request and shown by /api/status to a local, direct page only.
+ *   `liveStats` times live starts (a new one by default); `warmSecs` (NVR_APP_WARM_SECS, 0 = off)
+ *   keeps unwatched sub streams running that long.
  * @returns {import('node:http').Server}
  */
 export function createApp({
   store, service, media, views, autoConnectPort = 0, isupPort = 0, publicDir, allowedHosts = [], basePath = '', logger = defaultLogger,
-  clips = null, clipMaxSecs, rpcConsole = false, phoneLinks = () => [],
+  clips = null, clipMaxSecs, rpcConsole = false, phoneLinks = () => [], liveStats = null, warmSecs = 0,
 }) {
+  const live = createLiveTools({ store, service, media, logger, liveStats, warmSecs });
   // Recordings' play sessions: shared by the routes that open them and the player proxy.
   const playback = createPlaybackStreams({ media });
   const ensureStream = createStreamEnsurer({ store, service, media, playback });
@@ -48,9 +72,10 @@ export function createApp({
       store, service, media, views, autoConnectPort, isupPort, reachability: createReachabilityLog({ logger }), playback, rpcConsole, phoneLinks,
     }),
     ...clipRoutes({ store, service, clips, ensureStream, playback, clipMaxSecs }),
+    ...liveRoutes({ store, stats: live.stats, keeper: live.keeper, warmSecs: live.keeper ? warmSecs : 0 }),
   ]);
   const serveStatic = createStaticHandler(publicDir);
-  const proxy = createMediaProxy(media, { ensureStream });
+  const proxy = createMediaProxy(media, { ensureStream, stats: live.stats, keeper: live.keeper });
   // index.html with its <base href> set so a sub-path deployment loads assets/API correctly.
   const indexHtml = readFileSync(path.join(publicDir, 'index.html'), 'utf8')
     .replace('<base href="/">', `<base href="${basePath}/">`);
@@ -98,6 +123,6 @@ export function createApp({
   });
 
   playback.start();
-  server.on('close', () => { playback.stop(); clips?.stopAll(); });
+  server.on('close', () => { playback.stop(); clips?.stopAll(); live.keeper?.stop(); });
   return server;
 }
