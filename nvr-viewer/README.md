@@ -314,9 +314,18 @@ A recorder's **⋯ › Health and settings** window shows, without changing anyt
   camera its streams, motion detection, picture (`/ISAPI/Image/channels/<n>`) and on-screen text.
   A part the recorder does not offer says "Not available on this recorder"; if the recorder stops
   answering, the rest is not asked.
-- **CP Plus:** camera states (the camera-list reads) and the last day's temperature, disk and
-  restart entries from its log (`log.*`, as for Events). Disks, recording state and settings say
-  "Coming after the KVMS capture": this app sends a CP Plus only commands seen from its own app.
+- **CP Plus** (private-protocol session, also over Auto Connect), one read at a time, each with
+  exactly the method and parameters the recorder's own web page sends: camera states (the
+  camera-list reads); disks (`StorageDeviceManager.getDeviceInfos`); name, model, firmware and
+  clock (device info, `General`, `global.getCurrentTime`); the last day's temperature, disk and
+  restart entries from its log (`log.*`, as for Events); and as settings the record plan
+  (`Record`, `RecordMode`), storage rules (`StorageGroup`, `HardDisk`), user groups (names and
+  descriptions only, `userManager.getGroupInfoAll`), network (`Network`) and remote access
+  (`DVRIP`, `DVRIP.getAutoRegisterState`, `DDNS`, `Email`; ports, servers and on/off only, never
+  a user name or password). For a chosen camera: streams (`Encode`), picture (`VideoColor`,
+  `VideoInOptions`), motion detection (`MotionDetect`) and text on the picture (`VideoWidget`).
+  Several of these answers were only seen encrypted, so they are read as Dahua documents them and
+  anything unexpected is left blank. Nothing is written (`setConfig` is never sent).
 - `GET /api/nvrs/<id>/recorder-health`: `{ vendor, sections: { <part>: { available, data } or
   { available: false, reason } } }`.
 - `GET /api/nvrs/<id>/camera-settings/<camera>`: `{ vendor, cameraNo, sections, message? }`.

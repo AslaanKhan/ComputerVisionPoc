@@ -1,5 +1,5 @@
 // Recorder health and camera settings, read only: Hikvision ISAPI GETs (fixtures from the public
-// ISAPI docs), CP Plus from proven reads, the service and the routes. Fakes only.
+// ISAPI docs), CP Plus in cpplus-health.test.js; the service and the routes. Fakes only.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp } from 'node:fs/promises';
@@ -10,8 +10,6 @@ import {
   parseRecordTracks, parseUsers, parseWorkingStatus,
 } from '../src/isapi/health-parsers.js';
 import { NOT_AVAILABLE, readHikvisionCameraSettings, readHikvisionHealth, readSections } from '../src/drivers/hikvision-health.js';
-import { clockNow, COMING_AFTER_CAPTURE, readCpplusHealth } from '../src/drivers/cpplus-health.js';
-import { createNvrService } from '../src/nvr-service.js';
 import { IsapiError } from '../src/isapi/client.js';
 import { createApp } from '../src/app.js';
 import { createStore } from '../src/store.js';
@@ -126,42 +124,6 @@ test('HK camera settings: that camera\'s motion, picture, text and two streams',
   assert.equal(s.sections.motion.data.sensitivity, 60);
   assert.deepEqual(s.sections.image, { available: false, reason: NOT_AVAILABLE });
   assert.equal(s.sections.overlays.data.dateTime, true);
-});
-
-test('CP health: camera states and the last day\'s recorder log, the rest after the KVMS capture', async () => {
-  // Arrange: a session answering the camera-list reads and the proven log sequence
-  const calls = [];
-  const session = {
-    rpc: async (method, params) => {
-      calls.push(method);
-      if (method === 'configManager.getConfig') return { result: true, params: { table: params.name === 'RemoteChannel' ? [{}, {}] : [{ Name: 'Gate' }, { Name: 'Yard' }] } };
-      if (method === 'LogicDeviceManager.getCameraState') return { result: true, params: { states: [{ channel: 0, connectionState: 'Connected' }, { channel: 1, connectionState: 'Disconnected' }] } };
-      if (method === 'log.startFind') return { result: true, params: { token: 1 } };
-      if (method === 'log.doSeekFind') {
-        return { result: true, params: { items: [{ Time: '2026-12-21 11:37:53', Type: 'Over Temperature', Detail: 'Location:CPU\nTemperature:80.00 ℃\n' }] } };
-      }
-      if (method === 'log.stopFind') return { result: true };
-      throw new Error(`unexpected ${method}`);
-    },
-  };
-  // Act
-  const health = await readCpplusHealth(session, { now: new Date(2026, 11, 21, 12, 0, 0) });
-  // Assert
-  assert.deepEqual(health.sections.cameras.data, [{ cameraNo: 1, name: 'Gate', online: true }, { cameraNo: 2, name: 'Yard', online: false }]);
-  assert.equal(health.sections.recorderLog.data.events[0].category, 'temperature');
-  assert.match(health.sections.recorderLog.data.events[0].detail, /80\.00 °C/);
-  assert.deepEqual(health.sections.disks, { available: false, reason: COMING_AFTER_CAPTURE });
-  assert.ok(calls.every((m) => /^(configManager\.getConfig|LogicDeviceManager\.getCameraState|log\.(startFind|doSeekFind|stopFind))$/.test(m)), calls.join());
-  assert.equal(clockNow(new Date(2026, 11, 21, 12, 0, 0)), Date.UTC(2026, 11, 21, 12, 0, 0) / 1000);
-});
-
-test('service: CP camera settings answer without opening a session', async () => {
-  const service = createNvrService({
-    cpplus: { acquire: async () => { throw new Error('no session may be opened'); }, registeredSession: () => null, release() {} },
-    isup: { enabled: false, playbackReady: async () => false },
-  });
-  const s = await service.getCameraSettings({ id: 'c0ffee01', vendor: 'cpplus', host: '192.0.2.10' }, 2);
-  assert.equal(s.message, COMING_AFTER_CAPTURE);
 });
 
 let app; let base; let nvrId; let service;

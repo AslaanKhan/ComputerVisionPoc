@@ -1,6 +1,6 @@
 // "Health and settings" window of a recorder, read only: recording on/off per camera, disks,
 // CPU and temperature, record schedules, users and network ports, and one chosen camera's
-// settings. Nothing here changes the recorder. Server side: src/web/health-routes.js.
+// settings (Hikvision; CP Plus shows its own record plan, storage, user groups and remote access). Nothing here changes the recorder. Server side: src/web/health-routes.js.
 import { el, facts } from './dom.js';
 import { contentDialog } from './ui-kit.js';
 
@@ -61,6 +61,37 @@ const logList = (data) => (data.events.length
   ? table(['When', 'What', 'Detail'], data.events.map((e) => [e.time ? clockText(e.time) : '', e.label, e.detail]))
   : nothing('No temperature, disk or restart entries in the last day.'));
 
+const cpSchedulesTable = (names) => (plan) => (plan.length
+  ? table(['Camera', 'Recording', 'Records when', 'Overwrites oldest'],
+    plan.map((p) => [names(p.cameraNo), p.mode, p.modes.join(', '), yesNo(p.loop)]))
+  : nothing('The recorder listed no record plan.'));
+
+const cpSystemFacts = (s) => facts([['Name', s.name], ['Model', s.model], ['Serial number', s.serialNumber], ['Firmware', s.firmware], ['Recorder clock', s.clock]]);
+
+const cpStorageFacts = (s) => facts([
+  ['When the disk is full', s.overwrite === true ? 'Overwrites the oldest recordings' : s.overwrite === false ? 'Stops recording' : ''],
+  ['Recordings kept for', s.keepDays ? `${s.keepDays} days at most` : ''],
+  ['Disk sleep', yesNo(s.diskSleep, 'On', 'Off')],
+]);
+
+const groupsTable = (groups) => (groups.length ? table(['User group', 'Description'], groups.map((g) => [g.name, g.memo])) : nothing('No user groups listed.'));
+
+const hostPort = (s) => `${s.address}${s.port ? `:${s.port}` : ''}`;
+
+function cpRemoteFacts(r) {
+  const online = r.autoConnect.online.map((s) => `${hostPort(s)} ${yesNo(s.online, 'connected', 'not connected')}`.trim());
+  const ddns = r.ddns.filter((p) => p.enabled).map((p) => [p.protocol, p.host].filter(Boolean).join(' '));
+  const mail = r.email;
+  return facts([
+    ['Recorder port (TCP)', r.tcpPort === null ? '' : String(r.tcpPort)],
+    ['Auto Connect', [yesNo(r.autoConnect.enabled, 'On', 'Off'), r.autoConnect.servers.map(hostPort).join(', ')].filter(Boolean).join(' · ')],
+    ['Auto Connect now', online.join(', ')],
+    ['DDNS', r.ddns.length ? (ddns.join(', ') || 'Off') : ''],
+    ['E-mail alerts', mail ? [yesNo(mail.enabled, 'On', 'Off'), mail.server && `${mail.server}${mail.port ? `:${mail.port}` : ''} (${mail.security})`,
+      mail.receivers ? `${mail.receivers} receiver${mail.receivers === 1 ? '' : 's'}` : ''].filter(Boolean).join(' · ') : ''],
+  ]);
+}
+
 /** Clock seconds (server) or a clock string, as "2026-12-21 11:37". */
 function clockText(time) {
   const d = typeof time === 'number' ? new Date(time * 1000).toISOString() : String(time);
@@ -76,8 +107,9 @@ export function renderHealth(health, names) {
   const parts = health.vendor === 'cpplus'
     ? [
       sectionBlock('Cameras', s.cameras, (list) => table(['Camera', 'State'], list.map((c) => [c.name, yesNo(c.online, 'Online', 'Offline')]))),
+      sectionBlock('Disks', s.disks, disksTable),
+      sectionBlock('Recorder', s.system, cpSystemFacts),
       sectionBlock('Recorder log, last day (temperature, disks, restarts)', s.recorderLog, logList),
-      sectionBlock('Recording and disks', s.disks, () => el('div')),
     ]
     : [
       sectionBlock('Recording', s.recording, recordingTable(names)),
@@ -85,7 +117,13 @@ export function renderHealth(health, names) {
       sectionBlock('Recorder', s.system, systemFacts),
     ];
   const settings = health.vendor === 'cpplus'
-    ? [sectionBlock('Recorder settings', s.recordSchedules, () => el('div'))]
+    ? [
+      sectionBlock('Record plan', s.recordSchedules, cpSchedulesTable(names)),
+      sectionBlock('Storage', s.storage, cpStorageFacts),
+      sectionBlock('Users', s.users, groupsTable),
+      sectionBlock('Network', s.network, networkTable),
+      sectionBlock('Remote access', s.remoteAccess, cpRemoteFacts),
+    ]
     : [
       sectionBlock('Record schedules', s.recordSchedules, schedulesTable(names)),
       sectionBlock('Users', s.users, usersTable),

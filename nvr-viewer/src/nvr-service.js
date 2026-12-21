@@ -14,7 +14,7 @@ import { hasSubRecording, playbackRtspPath, searchRecordings } from './drivers/h
 import { compactClock } from './recordings/clock.js';
 import { cpplusEvents, hikvisionEvents } from './events/search.js';
 import { readHikvisionCameraSettings, readHikvisionHealth } from './drivers/hikvision-health.js';
-import { COMING_AFTER_CAPTURE, readCpplusHealth } from './drivers/cpplus-health.js';
+import { readCpplusCameraSettings, readCpplusHealth } from './drivers/cpplus-health.js';
 import { searchCpplusRecordings } from './cpplus/media-find.js';
 
 /** HTTP platforms tried in order when the brand is "auto". */
@@ -413,7 +413,7 @@ export function createNvrService({
 
     /**
      * Recorder health and recorder-wide settings, read only (Hikvision ISAPI GETs; for CP Plus
-     * only what is proven: camera states and its log).
+     * the reads its own web page sends, see drivers/cpplus-health.js).
      * @param {object} nvr @param {{ signal?: AbortSignal }} [opts]
      */
     getRecorderHealth: (nvr, opts = {}) => withDriver(nvr, (driver, client) => {
@@ -423,17 +423,14 @@ export function createNvrService({
     }),
 
     /**
-     * One camera's settings, read only (Hikvision). A CP Plus answers without being asked: its
-     * settings commands come with the KVMS capture.
+     * One camera's settings, read only (Hikvision ISAPI GETs, CP Plus configManager reads).
      * @param {object} nvr @param {number} cameraNo @param {{ signal?: AbortSignal }} [opts]
      */
-    getCameraSettings: (nvr, cameraNo, opts = {}) => {
-      if (routeOf(nvr) === 'cpplus') return Promise.resolve({ vendor: 'cpplus', cameraNo, sections: {}, message: COMING_AFTER_CAPTURE });
-      return withDriver(nvr, (driver, client) => {
-        if (driver.id !== hikvisionDriver.id) throw new IsapiError('NOT_FOUND', "Camera settings for this recorder aren't available yet.");
-        return readHikvisionCameraSettings(client, cameraNo, opts);
-      });
-    },
+    getCameraSettings: (nvr, cameraNo, opts = {}) => withDriver(nvr, (driver, client) => {
+      if (driver.id === cpplusDriver.id) return readCpplusCameraSettings(client, cameraNo);
+      if (driver.id !== hikvisionDriver.id) throw new IsapiError('NOT_FOUND', "Camera settings for this recorder aren't available yet.");
+      return readHikvisionCameraSettings(client, cameraNo, opts);
+    }),
 
     /** Drops the cached client/session for a removed recorder. */
     forget: (id) => {

@@ -49,23 +49,29 @@ test('Hikvision health shows recording per camera by name, disks and the recorde
   }
 });
 
-test('CP Plus health shows camera states and the log; settings wait for the capture', () => {
+test('CP Plus health shows disks, the recorder, the log, the record plan, user groups and remote access', () => {
   const restore = installFakeDom();
   try {
-    const later = { available: false, reason: 'Coming after the KVMS capture.' };
     const health = {
       vendor: 'cpplus',
       sections: {
         cameras: { available: true, data: [{ cameraNo: 1, name: 'Gate', online: false }] },
+        disks: { available: true, data: [{ id: '/dev/sda', name: '/dev/sda · WD', status: 'Running', healthy: true, capacityBytes: 2000 * 1024 ** 3, freeBytes: 500 * 1024 ** 3 }] },
+        system: { available: true, data: { name: 'Office NVR', model: 'CP-UNR-4K2041-V4', serialNumber: 'SN-1', firmware: '4.001', clock: '2026-12-21 21:45:11' } },
         recorderLog: { available: true, data: { events: [{ time: Date.UTC(2026, 11, 21, 11, 37) / 1000, label: 'Over Temperature', detail: 'Temperature: 80.00 °C' }] } },
-        disks: later, recordSchedules: later,
+        storage: { available: true, data: { overwrite: true, keepDays: null, diskSleep: true } },
+        recordSchedules: { available: true, data: [{ cameraNo: 1, mode: 'By schedule', modes: ['Continuous', 'Motion'], loop: true }] },
+        users: { available: true, data: [{ name: 'admin', memo: 'administrator group' }] },
+        network: { available: false, reason: 'Not available on this recorder.' },
+        remoteAccess: { available: true, data: { tcpPort: 25001, autoConnect: { enabled: true, servers: [{ address: '203.0.113.7', port: 7000 }], online: [{ address: '203.0.113.7', port: 7000, online: true }] },
+          ddns: [{ protocol: 'CP Plus DDNS', enabled: false, host: '' }], email: { enabled: true, server: 'smtp.example', port: 587, security: 'TLS', receivers: 2 } } },
       },
     };
-    const text = textOf(renderHealth(health, String));
-    assert.match(text, /Offline/);
-    assert.match(text, /2026-12-21 11:37/);
-    assert.match(text, /Coming after the KVMS capture/);
-    assert.match(textOf(renderCameraSettings({ message: 'Coming after the KVMS capture.', sections: {} })), /KVMS/);
+    const text = textOf(renderHealth(health, (n) => `Cam ${n}`));
+    for (const want of [/Offline/, /2026-12-21 11:37/, /2000 GB/, /CP-UNR-4K2041-V4/, /By schedule/, /Continuous, Motion/, /Overwrites the oldest/,
+      /administrator group/, /Not available on this recorder/, /203\.0\.113\.7:7000 connected/, /DDNS/, /smtp\.example:587 \(TLS\)/, /2 receivers/]) {
+      assert.match(text, want);
+    }
   } finally {
     restore();
   }
