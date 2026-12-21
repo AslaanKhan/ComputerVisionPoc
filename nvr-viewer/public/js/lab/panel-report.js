@@ -104,7 +104,8 @@ export function statsRows(info, settings, now) {
     ['Naming moving things', namingRow(info, settings, now)],
     ['People', `${people.filter((p) => p.confirmed).length} followed now (${info.people.issued()} numbered on this camera); each keeps their number by place, speed and clothes colours`],
     ['Faces', facesRow(info, settings)],
-    ['Quick looks at people', `${info.quick.looks.perSecond(now).toFixed(1)} a second, ${ms(info.quick.ms)} each for up to 4 people at 320 × 320`],
+    ['Quick looks at people', `${info.quick.looks.perSecond(now).toFixed(1)} a second, ${ms(info.quick.ms)} each for up to 4 people (D-FINE at 320 × 320, RF-DETR at 640 × 640)`],
+    ['Detector', `${info.vision.detector?.model ?? 'loading'} on ${info.vision.detector?.engine ?? '…'}`],
     ['Analysed a second', `${info.quick.crops.perSecond(now).toFixed(1)} person close-ups and ${info.heads.perSecond(now).toFixed(1)} heads`],
     ['Page time per frame', `${ms(info.cost.frameMs)} (cutting pictures ${ms(info.cost.syncMs)}, layer 1 and the rest ${ms(info.cost.pixelsMs)}); pixels read in a worker in ${ms(info.cost.grabMs)}`],
     ['Sharpest frames', `${info.sharp.scored} person frames scored (${ms(info.sharp.scoreMs)} each, in the worker), ${info.sharp.held} kept for use; `

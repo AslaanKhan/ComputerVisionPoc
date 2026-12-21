@@ -49,7 +49,7 @@ test('readFrame gives each output as a Float32Array view with its dims', () => {
 });
 
 /** A fake service behind a fake WebSocket; `answer(msg, sock)` replies to each request. */
-function harness({ sessionStatus = 200, welcome = true, answer } = {}) {
+function harness({ sessionStatus = 200, welcome = true, answer, pipeline } = {}) {
   const sockets = [];
   const timers = [];
   let clock = 0;
@@ -70,7 +70,8 @@ function harness({ sessionStatus = 200, welcome = true, answer } = {}) {
           queueMicrotask(() => {
             if (!welcome || msg.token !== 'tok') { this.close(); return; }
             this.onmessage?.({ data: JSON.stringify({ type: 'welcome', v: 1, progress: { ready: 10, total: 10 },
-              ops: { dfine: { batches: { 320: [1, 2, 4], 640: [1] } }, sface: { batches: { 112: [1] } } } }) });
+              ops: { dfine: { batches: { 320: [1, 2, 4], 640: [1] } }, sface: { batches: { 112: [1] } },
+                rfdetr: { batches: { 640: [1, 2, 4, 8] } } } }) });
           });
         }
         return;
@@ -91,7 +92,7 @@ function harness({ sessionStatus = 200, welcome = true, answer } = {}) {
     return { ok: sessionStatus === 200, json: async () => ({ url: 'ws://127.0.0.1:8797/v1', token: 'tok' }) };
   };
   const client = createNativeClient({
-    WebSocketImpl: FakeSocket, fetchImpl, now: () => clock,
+    WebSocketImpl: FakeSocket, fetchImpl, now: () => clock, ...(pipeline ? { pipeline } : {}),
     setTimer: (fn, ms) => { const t = { fn, ms }; timers.push(t); return t; },
     clearTimer: (t) => { const i = timers.indexOf(t); if (i >= 0) timers.splice(i, 1); },
   });
@@ -113,7 +114,9 @@ test('connects with the token from the lab server and runs what an engine exists
   assert.equal(await h.client.connect(), true);
   assert.equal(JSON.parse(h.sockets[0].sent[0]).token, 'tok');
   assert.equal(h.client.has('sface', 112, 1), true);
-  assert.equal(h.client.has('dfine', 320, 3), false); // no engine for that batch
+  assert.equal(h.client.has('dfine', 320, 3), true); // no engine of its own: runs padded on the 4-picture one
+  assert.equal(h.client.has('dfine', 320, 5), false); // more than the largest engine
+  assert.equal(h.client.has('dfine', 640, 2), false);
   assert.equal(h.client.has('dfine', 480, 1), false);
   const { header, out } = await h.client.run('sface', 112, 1, [new Uint8ClampedArray(112 * 112 * 4)]);
   assert.equal(header.ok, true);
@@ -185,4 +188,77 @@ test('a wrong token (the service closes) counts as no service', async () => {
   const h = harness({ welcome: false });
   assert.equal(await h.client.connect(), false);
   assert.equal(h.client.has('sface', 112, 1), false);
+});
+
+/** Answers each rfdetr request later (when `release` is called), with each picture's first byte as its "box". */
+function heldRfdetr() {
+  const held = [];
+  const sent = [];
+  const answer = (header, sock) => {
+    sent.push(header);
+    held.push(() => sock.onmessage({ data: serviceFrame({ id: header.id, ok: true }, [
+      { meta: { name: 'pred_boxes', shape: [header.batch, 1, 4] }, data: new Float32Array(header.batch * 4).fill(header.batch) },
+    ]) }));
+  };
+  return { held, sent, answer, release: async () => { held.splice(0).forEach((f) => f()); await new Promise((r) => { setTimeout(r, 0); }); } };
+}
+
+test('pictures asked for together go as one batch, the largest engine they fill', async () => {
+  const s = heldRfdetr();
+  const h = harness({ answer: s.answer });
+  await h.client.connect();
+  const looks = [1, 2, 3, 4, 5, 6].map(() => h.client.look('rfdetr', 640, new Uint8Array(4), { compact: true }));
+  await new Promise((r) => { setTimeout(r, 0); });
+  assert.deepEqual(s.sent.map((x) => x.batch), [4, 2]); // 6 pictures: a batch of 4 and one of 2, no padding
+  assert.equal(s.sent[0].outputs, 'compact');
+  await s.release();
+  const got = await Promise.all(looks);
+  assert.deepEqual(got.map((g) => g.index), [0, 1, 2, 3, 0, 1]);
+  assert.deepEqual(got.map((g) => g.header.id), [2, 2, 2, 2, 3, 3].map((v) => v - 1));
+});
+
+test('one batch out while the next fills: pictures asked meanwhile wait and go together', async () => {
+  const s = heldRfdetr();
+  const h = harness({ answer: s.answer, pipeline: 1 });
+  await h.client.connect();
+  const first = h.client.look('rfdetr', 640, new Uint8Array(4));
+  await new Promise((r) => { setTimeout(r, 0); });
+  const later = [1, 2, 3].map(() => h.client.look('rfdetr', 640, new Uint8Array(4)));
+  await new Promise((r) => { setTimeout(r, 0); });
+  assert.deepEqual(s.sent.map((x) => x.batch), [1]); // the next batch waits for the first
+  await s.release();
+  assert.deepEqual(s.sent.map((x) => x.batch), [1, 2]); // then the 3 waiting: 2 now, 1 after
+  await s.release();
+  await s.release();
+  assert.deepEqual(s.sent.map((x) => x.batch), [1, 2, 1]);
+  await Promise.all([first, ...later]);
+});
+
+test('with two batches out (the default) the next one is already queued at the service', async () => {
+  const s = heldRfdetr();
+  const h = harness({ answer: s.answer });
+  await h.client.connect();
+  h.client.look('rfdetr', 640, new Uint8Array(4));
+  await new Promise((r) => { setTimeout(r, 0); });
+  h.client.look('rfdetr', 640, new Uint8Array(4));
+  h.client.look('rfdetr', 640, new Uint8Array(4));
+  h.client.look('rfdetr', 640, new Uint8Array(4));
+  await new Promise((r) => { setTimeout(r, 0); });
+  assert.deepEqual(s.sent.map((x) => x.batch), [1, 2]);
+  await s.release();
+  assert.deepEqual(s.sent.map((x) => x.batch), [1, 2, 1]);
+});
+
+test('a refused batch fails each of its pictures, so each falls back to WebGPU', async () => {
+  const h = harness({
+    answer: (header, sock) => sock.onmessage({ data: JSON.stringify({ type: 'error', id: header.id, code: 'busy', retryAfterMs: 50 }) }),
+  });
+  await h.client.connect();
+  const looks = [1, 2].map(() => h.client.look('rfdetr', 640, new Uint8Array(4)));
+  for (const l of looks) await assert.rejects(l, (err) => err instanceof NativeUnavailable && err.code === 'busy');
+  assert.equal(h.client.has('rfdetr', 640, 2), false); // that batch size rests for retryAfterMs
+  assert.equal(h.client.has('rfdetr', 640, 1), true); // the others do not
+  assert.equal(h.client.has('rfdetr', 640, 3), true);
+  assert.equal(h.client.has('rfdetr', 480, 1), false);
+  await assert.rejects(h.client.look('rfdetr', 480, new Uint8Array(4)), (err) => err.code === 'unavailable');
 });

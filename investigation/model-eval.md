@@ -391,6 +391,39 @@ Bring back only checkpoints and ONNX files.
 4. **Collect more footage before training:** more days, night/IR, all lab cameras. Then pseudo-label, review the disagreements, and train on the 96 GB card per §7.
 5. **If the AGPL route is acceptable (Enterprise licence),** YOLO26m @ 960 × 544 fp16 (6.2 ms, AP50 0.84, fp16-safe) is the simplest high-accuracy option and the easiest to fine-tune.
 
+## 9. Integrated (service and lab, 21 Dec 2026)
+
+RF-DETR Nano is now the AI service's default detector, and the lab's default whole-picture look (details,
+settings and full tables: `nvr-ai-service\README.md`).
+
+- **Models in the service:** RF-DETR N @ 640 (batch 1/2/4/8, default), RF-DETR N @ 960 (batch 1, "accurate";
+  bigger 960 batches do not fit the 6 GB card), D-FINE S @ 320/640 (fallback). The lab's "Detector" list
+  picks one; WebGPU still works without the service (D-FINE stands in if RF-DETR cannot load there).
+- **Precision: fp32.** The fp16 engines failed the parity gate (mean IoU ≥ 0.99 against ONNX Runtime CPU
+  fp32 on the 30 parity frames, AP50 drop ≤ 0.5 point on the 440 frames). AP50 held, a few boxes moved:
+
+  | engine | mean IoU | AP50 CPU → fp16 |
+  |---|---|---|
+  | N 640×1 (2 builds) | 0.9872 / 0.9872 | 0.831 → 0.832 |
+  | N 640×8 | 0.9873 | 0.831 → 0.832 |
+  | N 960×1 | 0.9869 | 0.860 → 0.860 |
+
+  §5's fp16 build of N @ 640 measured 0.9887 with the same check; its ✓ was for AP50 only, so "came out exact"
+  above overstates it. Keeping parts in fp32 (layer norms, attention, exp, box head) reached at most 0.9897.
+- **GridSample:** RF-DETR's graph has 2 GridSample nodes; they run on CUDA, TF32 off, as for D-FINE. fp32
+  parity through the service: mean IoU ≥ 0.9988 per picture, lowest box 0.995, at 640 ×1/2/3/4/8 and 960×1.
+- **Speed (service, fp32):** RF-DETR 640 about 23 ms a picture, 41–42 pictures/s at batch 1, 4 or 8 (the card
+  is full already at batch 1, so batching does not add throughput); 960: 74 ms, 13 pictures/s. D-FINE 640 for
+  reference: 12 ms, 67 pictures/s. Faces on costs about 2 %.
+- **Cameras at about 70 % card busy (RF-DETR 640 fp32, through the lab's client):** **16 cameras at 2 looks/s,
+  8 at 4 looks/s** (asked → answered p50 35 ms). At 960: about 4 and 2. This agrees with §5's estimate (about 9 cameras
+  at 4 looks/s with faces at 80 % busy, from 19.5 ms): measured under load it is about 23 ms a picture.
+- **Correction to §1:** the lab code as found had no 320 whole-frame look; whole-picture looks (crowd look,
+  room scan) already ran D-FINE S at 640. 320 was used only for the quick close-ups of people already
+  followed. The 320 numbers in §1 therefore describe the close-ups' model size, not the whole-frame look.
+- **Engines:** first builds 18–35 s each (fp32); warm start of all 9 default engines 14 s; the service uses
+  about 3.8 GB of GPU memory.
+
 ## Files
 
 - **Scripts** (`nvr-ai-service\eval\`):

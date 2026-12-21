@@ -30,7 +30,7 @@ async function cut(bitmap, area) {
 /**
  * @param {ImageBitmap} bitmap the picture
  * @param {(picture: ImageBitmap, evenLight: boolean) => Promise<{ boxes: object[], lightMs: number }>} look
- *   the detector (engine-dfine.js or engine-mediapipe.js)
+ *   the detector (engine-detr.js or engine-mediapipe.js)
  * @param {{ evenLight?: boolean, grid?: number }} [options] grid 2: whole + 4 quarters; 1: whole only
  * @returns {Promise<{ detections: object[], pictures: number, lightMs: number }>}
  */

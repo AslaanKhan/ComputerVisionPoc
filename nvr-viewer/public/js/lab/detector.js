@@ -1,5 +1,6 @@
-// Object detection for the Motion lab: names what is in the picture (person, chair, phone, fan… 366
-// kinds) with D-FINE, or where that cannot run Google MediaPipe EfficientDet, all served from this app
+// Object detection for the Motion lab: names what is in the picture (person, chair, phone, laptop…) with
+// RF-DETR Nano (80 kinds; the default) or D-FINE S (366 kinds), chosen in the lab, or where neither can run
+// Google MediaPipe EfficientDet, all served from this app
 // (public/vendor/vision, installed by `npm run vision`). The model runs in a background worker
 // (detect-worker.js); this side cuts the pictures out of the video and hands them over.
 
@@ -9,7 +10,9 @@ const FACE_CROP_WIDTH = 1280; // face close-ups keep their full size up to this:
 /**
  * @typedef {{ x: number, y: number, w: number, h: number }} Rect 0..1 of the whole picture
  * @typedef {Rect & { label: string, score: number }} Detection
- * @typedef {{ engine: string, model: string, note: string,
+ * @typedef {{ model: 'rfdetr' | 'dfine', size: number }} Choice the detector and its whole-picture size
+ * @typedef {{ engine: string, model: string, note: string, choice: Choice | null,
+ *   choose: (choice: Choice) => Promise<void>,
  *   detect: (video: HTMLVideoElement, options: { width?: number, crops: Rect[], cropWidth: number, evenLight: boolean, whole?: boolean })
  *     => Promise<{ detections: Detection[], ms: number, lightMs: number }>,
  *   scan: (bitmap: ImageBitmap, options: { evenLight: boolean, grid: number })
@@ -21,9 +24,11 @@ const FACE_CROP_WIDTH = 1280; // face close-ups keep their full size up to this:
 
 /**
  * Starts the worker and waits until the model is loaded.
+ * @param {{ choice?: Choice, onBackend?: (backend: string) => void }} [options] onBackend: told where each
+ *   look ran ('tensorrt', 'webgpu', 'mixed'), so the lab can let several cameras look at once on the service
  * @returns {Promise<Detector>} rejects with a plain message when it cannot run here
  */
-export function createDetector() {
+export function createDetector({ choice, onBackend = () => {} } = {}) {
   const worker = new Worker(new URL('./detect-worker.js', import.meta.url), { type: 'module' });
   const pending = new Map();
   let nextId = 1;
@@ -47,11 +52,18 @@ export function createDetector() {
     });
   }
 
-  function api(engine, model, note) {
+  function api(ready) {
+    let info = ready;
     return Object.freeze({
-      engine,
-      model,
-      note: note || '',
+      get engine() { return info.engine; },
+      get model() { return info.model; },
+      get note() { return info.note || ''; },
+      get choice() { return info.choice ?? null; },
+      /** Loads another detector (or size) in the worker; looks already asked for finish with the old one. */
+      async choose(next) {
+        const { ready: now } = await ask({ type: 'choose', choice: next }, []);
+        info = now;
+      },
       /** The whole picture (unless `whole` is false) and close-ups, as one merged list. */
       async detect(video, { width, crops, cropWidth, evenLight, whole = true, size }) {
         const cuts = await Promise.all(crops.map((c) => closeUp(video, c, cropWidth)));
@@ -91,22 +103,25 @@ export function createDetector() {
       if (data.type === 'ready') {
         clearTimeout(timer);
         worker.onerror = (e) => { e.preventDefault(); settleAll(new Error(e.message || 'worker error')); };
-        resolve(api(data.engine, data.model, data.note));
+        resolve(api(data));
       } else if (data.type === 'failed') {
         fail(data.message);
       } else {
         const job = pending.get(data.id);
         pending.delete(data.id);
         if (!job) return;
-        if (data.type === 'result') job.resolve(data);
+        if (data.type === 'result') {
+          if (data.backend) onBackend(data.backend);
+          job.resolve(data);
+        }
         else job.reject(new Error(data.message));
       }
     };
-    worker.postMessage({ type: 'init' });
+    worker.postMessage({ type: 'init', choice });
   });
 }
 
-/** The whole frame, scaled down to `width` (the model looks at 320 × 320 anyway). */
+/** The whole frame, scaled down to `width` (the detector then stretches it to the chosen size, 640 by default). */
 async function wholePicture(video, width) {
   const scale = Math.min(1, width / video.videoWidth);
   const bitmap = await createImageBitmap(video, {

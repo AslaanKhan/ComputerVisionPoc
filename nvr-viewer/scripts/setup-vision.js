@@ -3,7 +3,11 @@
 //   and ONNX Runtime Web to run it on the graphics card (MIT, from node_modules). The lab's main model.
 // - vision/: Google MediaPipe Tasks Vision (Apache-2.0, from node_modules) and the EfficientDet-Lite0
 //   and -Lite2 models (Apache-2.0, 80 kinds), used where the graphics card cannot run D-FINE.
-// Downloads are checked against pinned SHA-256s. Run with `npm run vision` after `npm install`.
+// - rfdetr/: RF-DETR Nano at 640 and 960 (COCO's 80 kinds; Apache-2.0), the lab's default detector, for the
+//   WebGPU fallback. There is no published ONNX of it: it is copied from the AI service's models folder
+//   (../nvr-ai-service/models, exported by its eval/export_rfdetr_batch.py) when that is there; without it the
+//   lab runs RF-DETR only on the TensorRT service and D-FINE stands in on WebGPU.
+// Downloads and copies are checked against pinned SHA-256s. Run with `npm run vision` after `npm install`.
 // The lab works without any of it, minus object labels.
 import { createHash } from 'node:crypto';
 import { copyFile, mkdir, readFile, writeFile } from 'node:fs/promises';
@@ -72,7 +76,35 @@ const MODELS = Object.freeze([{
   sha256: '0ba9fbfa01b5270c96627c4ef784da859931e02f04419c829e83484087c34e79',
 }]);
 
+/** RF-DETR Nano from the AI service's folder (same files, same sha256 as nvr_ai/models.py pins). */
+const AI_MODELS = path.join(ROOT_DIR, '..', 'nvr-ai-service', 'models');
+const LOCAL_MODELS = Object.freeze([
+  { file: 'rfdetr/rfdetr_n_640.onnx', from: 'rfdetr_n_640.onnx', sha256: 'da6d5d15071f2114a292caccf1a2a5616547ca8e6402ae6259372bb2af003cad' },
+  { file: 'rfdetr/rfdetr_n_960.onnx', from: 'rfdetr_n_960.onnx', sha256: '9106cc78072e26b033f234ad978e0b6a24111e19344bb22ccc055597f76c7e65' },
+]);
+const RFDETR_NOTICE = `RF-DETR Nano (Roboflow, https://github.com/roboflow/rf-detr), code and weights Apache License 2.0.
+COCO-trained; whether its pretraining used Objects365 is not stated per checkpoint (treat as the same open
+question as D-FINE's Objects365 weights). ONNX exported locally with a dynamic batch (nvr-ai-service/eval).\n`;
+
 const sha256 = (buf) => createHash('sha256').update(buf).digest('hex');
+
+async function copyLocalModels() {
+  for (const { file, from, sha256: expected } of LOCAL_MODELS) {
+    const source = path.join(AI_MODELS, from);
+    const target = path.join(VENDOR_DIR, file);
+    if (existsSync(target) && sha256(await readFile(target)) === expected) continue;
+    if (!existsSync(source)) {
+      logger.info(`${from} not found in ${AI_MODELS}: RF-DETR will run on the TensorRT service only.`);
+      continue;
+    }
+    const body = await readFile(source);
+    if (sha256(body) !== expected) throw new Error(`${from}: checksum mismatch; not installed.`);
+    await mkdir(path.dirname(target), { recursive: true });
+    await writeFile(target, body);
+  }
+  await mkdir(path.join(VENDOR_DIR, 'rfdetr'), { recursive: true });
+  await writeFile(path.join(VENDOR_DIR, 'rfdetr', 'NOTICE.txt'), RFDETR_NOTICE);
+}
 
 async function copyPackages() {
   for (const [pkg, from, to] of PACKAGE_FILES) {
@@ -102,6 +134,7 @@ async function main() {
   for (const model of MODELS) await mkdir(path.dirname(path.join(VENDOR_DIR, model.file)), { recursive: true });
   await copyPackages();
   for (const model of MODELS) await fetchModel(model);
+  await copyLocalModels();
   logger.info(`Motion lab object detection installed in ${VENDOR_DIR}`);
 }
 

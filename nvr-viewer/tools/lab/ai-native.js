@@ -6,7 +6,11 @@
 //
 //   const native = createNativeClient();   // fetches { url, token } from the dev server, then connects
 //   if (native.has('dfine', 640, 2)) { const { out } = await native.run('dfine', 640, 2, [rgbaA, rgbaB], { compact: true }); }
+//   const { out, index } = await native.look('rfdetr', 640, rgba, { compact: true }); // one picture, batched
 // It reconnects by itself (the service may start after the lab, or restart with a new token).
+// look() is how many cameras share the card: pictures asked for in the same moment, or while an earlier
+// batch is still out, go together as one batch (up to the largest engine the service offers, 8 for RF-DETR),
+// and up to `pipeline` batches are out at once, so the next batch is ready the moment the card is free.
 
 const MAGIC = [0x4e, 0x56, 0x41, 0x31]; // "NVA1"
 const OPEN = 1;
@@ -14,6 +18,7 @@ const RETRY_MIN_MS = 2000;
 const RETRY_MAX_MS = 30000;
 const REQUEST_TIMEOUT_MS = 3000; // longer than any run (four 640 pictures take about 0.1 s)
 const MAX_TIMEOUTS = 2; // this many in a row: the connection is dropped and made again
+const PIPELINE = 2; // batches out at once per model and size: one on the card, the next waiting behind it
 const enc = new TextEncoder();
 const dec = new TextDecoder();
 
@@ -64,6 +69,7 @@ const keyOf = (op, size, batch) => `${op}_${size}x${batch}`;
 export function createNativeClient({
   sessionUrl = '/lab-ai/session', WebSocketImpl = globalThis.WebSocket, fetchImpl = globalThis.fetch?.bind(globalThis),
   now = () => performance.now(), setTimer = setTimeout, clearTimer = clearTimeout, timeoutMs = REQUEST_TIMEOUT_MS,
+  pipeline = PIPELINE, defer = queueMicrotask,
 } = {}) {
   let ws = null;
   let offer = null; // the welcome: which sizes and batches have engines
@@ -75,6 +81,7 @@ export function createNativeClient({
   let timeouts = 0;
   const pending = new Map(); // id → { resolve, reject, timer }
   const coolUntil = new Map(); // shape key → time it may be asked again (warming up, busy)
+  const lanes = new Map(); // "op|size|compact" → { queue: [{ picture, resolve, reject }], out: number, due: boolean }
 
   function failAll(code) {
     for (const [id, p] of pending) {
@@ -162,12 +169,22 @@ export function createNativeClient({
     return connecting;
   }
 
-  /** Whether a request of this shape would be taken now (connected, an engine exists, not cooling down). */
+  const cool = (op, size, batch) => (coolUntil.get(keyOf(op, size, batch)) ?? 0) > now();
+
+  /** The engine batches the service offers for this shape and that are not cooling down. */
+  function batchesOf(op, size) {
+    if (!offer || ws?.readyState !== OPEN) return [];
+    const batches = offer.ops?.[op]?.batches?.[String(size)] ?? [];
+    return batches.filter((b) => !cool(op, size, b));
+  }
+
+  /**
+   * Whether a request of this shape would be taken now: connected, an engine holds that many pictures (a
+   * batch without its own engine runs padded on the next bigger one), and neither is cooling down.
+   */
   function has(op, size, batch) {
-    if (!offer || ws?.readyState !== OPEN) return false;
-    const batches = offer.ops?.[op]?.batches?.[String(size)];
-    if (!batches?.includes(batch)) return false;
-    return (coolUntil.get(keyOf(op, size, batch)) ?? 0) <= now();
+    if (cool(op, size, batch)) return false;
+    return batchesOf(op, size).some((b) => b >= batch);
   }
 
   /**
@@ -197,10 +214,53 @@ export function createNativeClient({
     });
   }
 
+  /** Sends what waits in a lane: the largest offered batch it fills, while fewer than `pipeline` are out. */
+  function flush(lane, op, size, compact) {
+    lane.due = false;
+    while (lane.queue.length && lane.out < pipeline) {
+      const fits = batchesOf(op, size).filter((b) => b <= lane.queue.length);
+      if (!fits.length) {
+        lane.queue.splice(0).forEach((p) => p.reject(new NativeUnavailable('unavailable')));
+        return;
+      }
+      const part = lane.queue.splice(0, Math.max(...fits));
+      lane.out += 1;
+      run(op, size, part.length, part.map((p) => p.picture), { compact }).then(
+        (result) => part.forEach((p, index) => p.resolve({ ...result, index })),
+        (err) => part.forEach((p) => p.reject(err)),
+      ).finally(() => {
+        lane.out -= 1;
+        flush(lane, op, size, compact);
+      });
+    }
+  }
+
+  /**
+   * One picture (RGBA bytes, size × size), run together with the others asked for now or while the lane's
+   * batches are out. Resolves with the batch's { header, out } and this picture's `index` in it; rejects
+   * with NativeUnavailable (use WebGPU) when the service cannot take it.
+   */
+  function look(op, size, picture, { compact = false } = {}) {
+    if (!has(op, size, 1)) return Promise.reject(new NativeUnavailable('unavailable'));
+    const key = `${op}|${size}|${compact}`;
+    if (!lanes.has(key)) lanes.set(key, { queue: [], out: 0, due: false });
+    const lane = lanes.get(key);
+    return new Promise((resolve, reject) => {
+      lane.queue.push({ picture, resolve, reject });
+      if (!lane.due) {
+        lane.due = true; // pictures asked for in this same moment join one batch
+        defer(() => flush(lane, op, size, compact));
+      }
+    });
+  }
+
   return Object.freeze({
     connect,
     has,
     run,
+    look,
+    /** The service's offer for a model: { sizes, batches, maxBatch, precision } or null. */
+    offerOf: (op) => (offer?.ops?.[op] ?? null),
     /** Connected and how many of its engines are ready. */
     state: () => ({ connected: Boolean(offer && ws?.readyState === OPEN), progress: offer?.progress ?? null }),
     close() {

@@ -3,6 +3,7 @@
 import { el } from '../dom.js';
 import { icon } from '../icons.js';
 import { COLORS } from './draw.js';
+import { CHOICES, choiceKey, loadChoice } from './detector-choice.js';
 
 export const STAGES = Object.freeze([
   { key: 'difference', title: '1 · Change', text: 'Frame differencing: white where this frame differs from the last one. A still person disappears.' },
@@ -38,11 +39,36 @@ function slider({ label, min, max, step, value, format, onInput }) {
 }
 
 /**
+ * The detector picker: which model and whole-picture size every lab on this page uses.
+ * @param {(choice: { model: string, size: number }) => Promise<unknown>} onChoose
+ */
+function detectorPicker(onChoose) {
+  const note = el('p', { className: 'lab-hint', attrs: { role: 'status' } });
+  const select = el('select', {
+    attrs: { 'aria-label': 'Object detector' },
+    on: {
+      change: () => {
+        const choice = CHOICES.find((c) => choiceKey(c) === select.value);
+        select.disabled = true;
+        note.textContent = 'Loading…';
+        onChoose(choice).then(
+          () => { note.textContent = ''; },
+          (err) => { note.textContent = `Could not switch: ${err?.message || err}`; },
+        ).finally(() => { select.disabled = false; });
+      },
+    },
+  }, CHOICES.map((c) => el('option', { text: c.label, attrs: { value: choiceKey(c) } })));
+  select.value = choiceKey(loadChoice());
+  return el('label', { className: 'lab-range' }, [el('span', { text: 'Detector' }), select, note]);
+}
+
+/**
  * @param {{ settings: { sensitivity: number, showScore: number, expectedOnly: boolean, evenLight: boolean,
  *   everyFrame: boolean, layers: Record<string, boolean> }, onChange: (settings: object) => void, onClose: () => void,
- *   onScan: () => void, onSave: () => void, onNameFace: (id: number, name: string) => void }} options
+ *   onScan: () => void, onSave: () => void, onNameFace: (id: number, name: string) => void,
+ *   onDetector?: (choice: { model: string, size: number }) => Promise<unknown> }} options
  */
-export function createLabPanel({ settings, onChange, onClose, onScan, onSave, onNameFace }) {
+export function createLabPanel({ settings, onChange, onClose, onScan, onSave, onNameFace, onDetector = async () => {} }) {
   let current = settings;
   const update = (patch) => { current = { ...current, ...patch }; onChange(current); };
 
@@ -140,6 +166,7 @@ export function createLabPanel({ settings, onChange, onClose, onScan, onSave, on
     room,
     el('div', { className: 'lab-stages' }, stages.map((s) => s.node)),
     el('fieldset', { className: 'lab-layers' }, [el('legend', { text: 'Draw on the camera' }), ...layerInputs]),
+    detectorPicker(onDetector),
     expected,
     even,
     every,

@@ -1,22 +1,23 @@
 // Object identification in a background worker, so the camera picture and the page never wait for it.
 // The lab sends pictures (the whole frame and close-ups); this worker runs the detector on each and
-// answers with one merged list of boxes in 0..1 of the whole frame. One request at a time: the lab
-// sends the next when this one is answered.
-// Detector: D-FINE (366 kinds, engine-dfine.js) where the graphics card can run it; otherwise
-// MediaPipe EfficientDet (80 kinds, engine-mediapipe.js).
+// answers with one merged list of boxes in 0..1 of the whole frame. Several labs may have requests open
+// at once (turns.js slots): with the TensorRT service their pictures go to the card together.
+// Detector: RF-DETR Nano (80 kinds; the default) or D-FINE S (366 kinds), engine-detr.js, where the
+// graphics card can run it; otherwise MediaPipe EfficientDet (80 kinds, engine-mediapipe.js).
 //
-// Messages in:  { type: 'init' }
+// Messages in:  { type: 'init', choice?: { model: 'rfdetr' | 'dfine', size: number } }
+//               { type: 'choose', id, choice } (loads that detector; answers { type: 'result', id, ready })
 //               { type: 'detect', id, evenLight: boolean, size?: number, jobs: [{ bitmap: ImageBitmap, crop: Rect | null }] }
-//                 (D-FINE takes the pictures in batches of up to 4, each stretched to size × size, 640 by default)
+//                 (each picture stretched to the look's size: the chosen whole-picture size, or `size` for close-ups)
 //               { type: 'scan', id, evenLight: boolean, grid: number, bitmap: ImageBitmap } (room-scan.js)
 //               { type: 'faces', id, minFaceSide, frameWidth, frameHeight, jobs: [{ bitmap, crop: Rect }] }
 //                 (engine-faces.js, loaded on first use)
-// Messages out: { type: 'ready', engine, model, note } | { type: 'failed', message }
+// Messages out: { type: 'ready', engine, model, choice, note } | { type: 'failed', message }
 //               { type: 'result', id, detections, ms, lightMs, backend? } | { type: 'error', id, message }
-// On the lab dev server, D-FINE and the face models run on this PC's TensorRT service when it is up
+// On the lab dev server, the detector and the face models run on this PC's TensorRT service when it is up
 // (tools/lab/ai-native.js, served only there); WebGPU here whenever it is not. `backend` says which.
 import { dropLookalikes, mapCropDetections, mergeDetections } from './objects.js';
-import { loadDfine, MAX_BATCH } from './engine-dfine.js';
+import { DEFAULT_CHOICE, loadDetr } from './engine-detr.js';
 import { loadMediaPipe } from './engine-mediapipe.js';
 import { scanPicture } from './room-scan.js';
 import { loadFaces } from './engine-faces.js';
@@ -47,17 +48,25 @@ async function startNative() {
   }
 }
 
-/** D-FINE first; if it cannot run here, the fallback, with a note saying why. */
-async function load() {
+/** The chosen transformer detector; if it cannot run here, the fallback, with a note saying why. */
+async function load(choice = DEFAULT_CHOICE) {
   native ??= await startNative();
+  let next;
+  let note;
   try {
-    detector = await loadDfine({ native });
-    return { note: '' };
+    next = await loadDetr({ native, choice });
+    note = next.note;
   } catch (err) {
-    detector = await loadMediaPipe();
-    return { note: `D-FINE could not run here (${err?.message || err}), so the smaller fallback model is used.` };
+    next = await loadMediaPipe();
+    note = `The transformer detector could not run here (${err?.message || err}), so the smaller fallback model is used.`;
   }
+  const old = detector;
+  detector = next;
+  if (old && old !== next) old.close?.();
+  return { note };
 }
+
+const readyMessage = (note) => ({ type: 'ready', engine: detector.engine, model: detector.model, choice: detector.choice ?? null, note });
 
 function colorsOf(bitmap, b) {
   const sw = b.w * bitmap.width;
@@ -84,16 +93,8 @@ async function boxesOf(jobs, evenLight, size) {
     }
     return { boxes: out, lightMs };
   }
-  const boxes = [];
-  let lightMs = 0;
-  let backend;
-  for (let i = 0; i < jobs.length; i += MAX_BATCH) {
-    const look = await detector.lookMany(jobs.slice(i, i + MAX_BATCH).map((j) => j.bitmap), evenLight, size);
-    boxes.push(...look.boxes);
-    lightMs += look.lightMs;
-    backend = backend && backend !== look.backend ? 'mixed' : look.backend;
-  }
-  return { boxes, lightMs, backend };
+  // All at once: the engine batches them (the service up to 8 together, WebGPU a few at a time).
+  return detector.lookMany(jobs.map((j) => j.bitmap), evenLight, size);
 }
 
 async function detect({ id, jobs, evenLight, keepCutPeople = false, size }) {
@@ -145,9 +146,14 @@ async function findFaces({ id, jobs, minFaceSide, frameWidth, frameHeight }) {
 
 self.onmessage = ({ data }) => {
   if (data?.type === 'init') {
-    load().then(
-      ({ note }) => self.postMessage({ type: 'ready', engine: detector.engine, model: detector.model, note }),
+    load(data.choice).then(
+      ({ note }) => self.postMessage(readyMessage(note)),
       (err) => self.postMessage({ type: 'failed', message: err?.message || String(err) }),
+    );
+  } else if (data?.type === 'choose') {
+    load(data.choice).then(
+      ({ note }) => self.postMessage({ type: 'result', id: data.id, ready: readyMessage(note) }),
+      (err) => self.postMessage({ type: 'error', id: data.id, message: err?.message || String(err) }),
     );
   } else if (data?.type === 'detect') {
     if (detector) detect(data);

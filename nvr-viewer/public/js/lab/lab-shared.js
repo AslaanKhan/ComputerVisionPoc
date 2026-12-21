@@ -1,10 +1,12 @@
-// What every lab on one page shares: one detection worker with its models, fair turns at it, one
+// What every lab on one page shares: one detection worker with its models (the detector chosen in the
+// panel, detector-choice.js), fair turns at it, one
 // face book (a person met on one camera is known on the next), the group pictures, and one
 // connection to the findings database. Made when the first lab joins and closed when the last leaves.
 // The face book is read from the database at start, and again every minute and when the tab gains
 // focus, so faces named, moved, merged or forgotten on another page (or the Findings page) count here.
 import { createDetector } from './detector.js';
 import { createTurns } from './turns.js';
+import { loadChoice, saveChoice } from './detector-choice.js';
 import { createFaceBook } from './face-book.js';
 import { createFindingsStore } from './findings-store.js';
 
@@ -12,6 +14,9 @@ const LABELS_AFTER_MS = 3000; // after new groups are saved, the database's labe
 const REFRESH_MS = 60 * 1000; // the face book is read again from the database this often
 const MIN_REFRESH_GAP_MS = 5000; // and on focus, but not more often than this
 const TURN_GAP_MS = 30; // rest between detection turns (was 80; the frame work now runs in the frame worker)
+// Labs (cameras) that may look at once while the TensorRT service answers: their pictures meet in its client
+// and go to the card as one batch. On WebGPU one at a time, as before.
+export const NATIVE_TURN_SLOTS = 8;
 
 let shared = null;
 let users = 0;
@@ -22,9 +27,11 @@ function makeShared() {
   const store = createFindingsStore({ onNote: (text) => { notes.add(text); } });
   const thumbs = new Map(); // group id → { bitmap, px }: the largest face seen this session
   let labelsDue = false;
+  const turns = createTurns({ gapMs: TURN_GAP_MS });
+  const onBackend = (backend) => turns.setSlots(backend === 'tensorrt' ? NATIVE_TURN_SLOTS : 1);
   const self = {
-    detector: createDetector(),
-    turns: createTurns({ gapMs: TURN_GAP_MS }),
+    detector: createDetector({ choice: loadChoice(), onBackend }),
+    turns,
     book,
     store,
     thumbs,
@@ -46,6 +53,14 @@ function makeShared() {
       }));
     }, LABELS_AFTER_MS);
   }
+
+  /** Another detector for every lab on this page (kept in this browser); resolves once it is loaded. */
+  self.chooseDetector = async (choice) => {
+    const chosen = saveChoice(choice);
+    const detector = await self.detector;
+    await detector.choose(chosen);
+    return detector;
+  };
 
   /** The face book group as the store sees it: its database id, and how to record a new one. */
   self.groupRef = (id) => ({

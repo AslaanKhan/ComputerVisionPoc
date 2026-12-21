@@ -67,6 +67,7 @@ function createLab(onClose) {
   const panel = createLabPanel({
     settings, onClose, onChange: changeSettings, onScan: () => core?.scanNow(), onSave: save,
     onNameFace: (id, name) => { shared.book.rename(id, name); shared.store.rename(shared.groupRef(id), name); },
+    onDetector: (choice) => shared.chooseDetector(choice),
   });
   const overlay = document.createElement('canvas');
   overlay.className = 'lab-overlay';

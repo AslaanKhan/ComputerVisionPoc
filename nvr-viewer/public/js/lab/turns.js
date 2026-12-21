@@ -1,29 +1,37 @@
 // Fair turns at the one detection worker. Several labs on one page (the panel lab, unattended
-// runners) share one worker and its models; the worker must never get two jobs at once. Each lab
+// runners) share one worker and its models; on WebGPU the worker must never get two jobs at once. Each lab
 // asks for a turn when it has something to look at, plans its look when the turn comes (so the look
 // uses the newest frame), and gives the turn back. Turns are handed out first come, first served;
 // since a lab holds at most one ticket and asks again only after its turn, that is round-robin.
 // A short rest between turns leaves the graphics card time to decode and show the video.
+// With the TensorRT service, several labs may hold a turn at once (`setSlots`): their pictures then meet in
+// the service client and go to the card as one batch (several cameras in one run).
 
 /**
  * @param {{ gapMs?: number, now?: () => number, setTimer?: (fn: () => void, ms: number) => unknown }} [options]
  */
-export function createTurns({ gapMs = 80, now = () => performance.now(), setTimer = (fn, ms) => setTimeout(fn, ms) } = {}) {
+export function createTurns({
+  gapMs = 80, slots = 1, now = () => performance.now(), setTimer = (fn, ms) => setTimeout(fn, ms),
+} = {}) {
   let queue = [];
-  let holder = null;
+  let holders = [];
+  let most = slots;
   let freeAt = 0;
   let timer = false;
 
   function grantNext() {
-    if (holder || !queue.length || timer) return;
+    if (holders.length >= most || !queue.length || timer) return;
     const wait = freeAt - now();
     if (wait > 0) {
       timer = true;
       setTimer(() => { timer = false; grantNext(); }, wait);
       return;
     }
-    [holder, ...queue] = queue;
-    holder.grant();
+    const [next, ...rest] = queue;
+    queue = rest;
+    holders = [...holders, next];
+    next.grant();
+    grantNext();
   }
 
   /**
@@ -39,8 +47,8 @@ export function createTurns({ gapMs = 80, now = () => performance.now(), setTime
     const release = () => {
       if (ticket.done) return;
       ticket.done = true;
-      if (holder === ticket) {
-        holder = null;
+      if (holders.includes(ticket)) {
+        holders = holders.filter((t) => t !== ticket);
         freeAt = now() + gapMs;
       } else {
         queue = queue.filter((t) => t !== ticket);
@@ -51,5 +59,13 @@ export function createTurns({ gapMs = 80, now = () => performance.now(), setTime
     return { granted, release };
   }
 
-  return Object.freeze({ request, waiting: () => queue.length, busy: () => Boolean(holder) });
+  /** How many labs may hold a turn at once (1 on WebGPU; more when the TensorRT service batches them). */
+  function setSlots(n) {
+    most = Math.max(1, Math.floor(n));
+    grantNext();
+  }
+
+  return Object.freeze({
+    request, setSlots, waiting: () => queue.length, busy: () => holders.length > 0, holding: () => holders.length,
+  });
 }
