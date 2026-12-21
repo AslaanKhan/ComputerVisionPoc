@@ -192,3 +192,20 @@ Changes already expected at the next deploys, to be recorded when they happen:
 4. **Deploy log permissions.** 8 of the 10 deploy logs in `/opt/nvr-viewer` are mode 644, where 600 was intended. They contain go2rtc stream URLs with a per-process `token=` value (not the gateway token) and recorder IDs. They are removed with D1, but if the platform stays, `chmod 600 /opt/nvr-viewer/container-before-*.log` is advisable. That is a write to test8 and needs approval.
 5. **The nvr-viewer run command is not saved on the server.** nvr-viewer was started with plain `docker run`, and no compose file or run script for it exists in /opt/nvr-viewer. The flags here were reconstructed from `docker inspect`: `--name nvr-viewer --restart unless-stopped --network nvr-isup --env-file /opt/nvr-viewer/isup.env -p 7000:7000 -p 127.0.0.1:8787:8787 -v nvr-viewer-data:/data` plus `-e` for NVR_APP_BASE_PATH and NVR_APP_ALLOWED_HOSTS. This does not affect removal.
 6. **Apache logs** contain requests to /nvr/, including usernames in Basic Auth lines, if the log format records them. They are shared logs and are left to rotate out.
+
+### 2026-12-21 11:37–11:40 UTC: everything of ours REMOVED from test8 (the user's go-ahead)
+- **Backup:** `/root/nvr-removal-20261221T113717Z` was copied to `deploy-backup/test8-removal-20261221T113717Z/` on the PC (checksums matched, ACL limited to the user), then deleted from test8.
+- **Removed:**
+  - containers nvr-viewer and isup-gateway;
+  - 4 tagged images, plus 31 untagged ones (re-checked by Dockerfile signature);
+  - network nvr-isup and volume nvr-viewer-data;
+  - /opt/nvr-viewer, /opt/isup-gateway and /opt/isup-capture;
+  - the nvr-viewer Apache conf (a2disconf -p, configtest OK, reload) and nvr-viewer.htpasswd.
+- **Checked afterwards:**
+  - no listeners on 7000/7660/7661/7662/8787;
+  - the other containers are unchanged and Up;
+  - Apache vhosts unchanged;
+  - node base images kept;
+  - no iptables leftovers.
+- **Note:** test8's root site (Django "logiport") was already returning 500 before the removal ("No module named django", since 2026-12-20). That's unrelated to us, and /nvr now falls through to it.
+- The platform now lives on the AWS VM (see vm-footprint.md).
