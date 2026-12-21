@@ -1,0 +1,40 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Camera map · Motion lab</title>
+  <link rel="stylesheet" href="tools.css">
+  <link rel="stylesheet" href="map.css">
+</head>
+<body>
+  <header>
+    <h1>Camera map</h1>
+    <p>Drag the cameras into place like a puzzle. Pick one to say where each side of its picture leads. Saved on this computer as you go.</p>
+    <nav class="lab-nav" aria-label="Lab pages"><a href="findings.html">Findings</a> <a href="replay.html">Replay</a> <a href="frames.html">Every frame</a> <a href="map.html" aria-current="page">Camera map</a></nav>
+  </header>
+  <div class="map">
+    <div class="board-wrap">
+      <div class="board" id="board">
+        <svg class="links" id="links" aria-hidden="true"></svg>
+      </div>
+    </div>
+    <aside class="side">
+      <div class="row">
+        <label><input type="checkbox" id="offline"> Show offline cameras</label>
+        <button type="button" id="reload">Reload pictures</button>
+      </div>
+      <p class="status" id="status" role="status"></p>
+      <section id="detail" hidden>
+        <h2 id="detail-title"></h2>
+        <img id="detail-picture" alt="" class="detail-picture">
+        <p class="note">Where does a person who leaves this picture this way appear next? Add every camera they could appear on.</p>
+        <div id="edges"></div>
+        <p class="note" id="returns"></p>
+      </section>
+      <p class="note" id="empty-detail">Click a camera to set where it leads.</p>
+    </aside>
+  </div>
+  <script type="module" src="map.js"></script>
+</body>
+</html>

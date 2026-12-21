@@ -1,0 +1,28 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Every frame · Motion lab</title>
+  <link rel="stylesheet" href="tools.css">
+  <link rel="stylesheet" href="frames.css">
+</head>
+<body>
+  <header>
+    <h1>Every frame</h1>
+    <p>Each person's picture on every analysed frame, sharpest first, with the frames the lab picked marked. Kept on this computer until you delete them.</p>
+    <nav class="lab-nav" aria-label="Lab pages"><a href="findings.html">Findings</a> <a href="replay.html">Replay</a> <a href="frames.html" aria-current="page">Every frame</a> <a href="bench.html">Model speed</a></nav>
+  </header>
+  <main class="every">
+    <section class="sessions" aria-labelledby="sessions-title">
+      <h2 id="sessions-title">Test sessions</h2>
+      <p class="note" id="sessions-note"></p>
+      <ul id="sessions"></ul>
+    </section>
+    <section class="session" aria-live="polite">
+      <div id="session"><p class="note">Pick a test session. To make one, tick "Keep every frame of each person (test)" in the lab panel, on the Replay page or for a camera under Watch cameras.</p></div>
+    </section>
+  </main>
+  <script type="module" src="frames.js"></script>
+</body>
+</html>

@@ -1,0 +1,21 @@
+# Mirrors the test8.logimeter.com deployment. Build and run: docker compose up -d --build
+# (If a container named "nvr-viewer" was started with plain `docker run`, remove it first:
+#  docker rm -f nvr-viewer — the saved recorders live in the named volume and are kept.)
+services:
+  nvr-viewer:
+    build: .
+    image: nvr-viewer:latest
+    container_name: nvr-viewer
+    restart: unless-stopped
+    ports:
+      - "7000:7000"            # CP Plus Auto Connect (raw TCP): recorders dial in here; must be reachable
+      - "127.0.0.1:8787:8787"  # web UI/API: localhost only; publish via a reverse proxy with a login
+    environment:
+      NVR_APP_BASE_PATH: /nvr                     # served at https://<host>/nvr/ behind Apache
+      NVR_APP_ALLOWED_HOSTS: test8.logimeter.com  # host name the proxy forwards (ProxyPreserveHost)
+    volumes:
+      - nvr-viewer-data:/data
+
+volumes:
+  nvr-viewer-data:
+    name: nvr-viewer-data

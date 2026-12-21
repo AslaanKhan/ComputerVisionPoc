@@ -1,0 +1,13 @@
+# Adds the ISUP gateway connection (Hikvision recorders at other sites) to docker-compose.yml.
+# Needs: the isup-gateway service running on the "nvr-isup" network, and deploy/isup.env
+# (copy deploy/isup.env.example). Run:
+#   docker compose -f docker-compose.yml -f docker-compose.isup.yml up -d --build
+services:
+  nvr-viewer:
+    env_file: deploy/isup.env
+    networks: [default, nvr-isup]
+
+networks:
+  nvr-isup:
+    name: nvr-isup
+    external: true

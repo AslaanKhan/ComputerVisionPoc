@@ -1,0 +1,3 @@
+# Keep every file byte-for-byte as it is on disk: no CRLF/LF conversion.
+# Several tests and fixtures depend on their exact line endings.
+* -text

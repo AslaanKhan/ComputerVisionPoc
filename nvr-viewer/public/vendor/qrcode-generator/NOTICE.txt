@@ -1,0 +1,13 @@
+qrcode-generator 2.0.4 - QR Code Generator for JavaScript, MIT License, (c) 2009 Kazuhiko Arase.
+Used by "Show QR" (open a recorder, camera or saved view on a phone). It draws the code in this
+browser only: nothing is sent anywhere.
+
+Source:    https://registry.npmjs.org/qrcode-generator/-/qrcode-generator-2.0.4.tgz
+           (repo https://github.com/kazuhikoarase/qrcode-generator)
+npm integrity (tarball): sha512-mZSiP6RnbHl4xL2Ap5HfkjLnmxfKcPWpWe/c+5XxCuetEenqmNFf1FH/ftXPCtFG5/TDobjsjz6sSNL0Sr8Z9g==
+File copied unchanged from the package:
+  dist/qrcode.mjs -> qrcode.mjs   sha256 ea91d7118a5395289170da848b7c6758b996163bfbccf312591ab65a4911b7c0
+LICENSE: the package ships no separate license file; package.json says "MIT" and qrcode.mjs carries
+the copyright and MIT notice in its header. LICENSE here is the standard MIT text with that copyright.
+Fetched 2026-12-21. To update: download the new tarball, check its integrity against
+`npm view qrcode-generator dist.integrity`, copy dist/qrcode.mjs and update this note.

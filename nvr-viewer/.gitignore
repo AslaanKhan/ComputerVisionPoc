@@ -1,0 +1,11 @@
+node_modules/
+data/
+bin/
+coverage/
+*.env
+.playwright-mcp/
+# Installed by `npm run vision` (models and runtimes, checked against pinned SHA-256s).
+# jsQR and qrcode-generator are vendored by hand and kept in git with their licences.
+public/vendor/*
+!public/vendor/jsqr/
+!public/vendor/qrcode-generator/

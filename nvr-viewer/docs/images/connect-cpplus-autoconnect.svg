@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 900 200" width="900" height="200" font-family="Segoe UI, Helvetica, Arial, sans-serif">
+<rect x="-10" y="-10" width="920" height="220" fill="#ffffff"/>
+<defs><marker id="ah3" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#111111"/></marker></defs>
+<g fill="none" stroke="#111111" stroke-width="1.5" font-size="13">
+<text x="0" y="22" stroke="none" fill="#111111" font-weight="600">Same network</text>
+<rect x="150" y="34" width="150" height="44" rx="3" fill="#ffffff"/><text x="225" y="61" stroke="none" fill="#111111" text-anchor="middle">NVR Viewer</text>
+<rect x="600" y="34" width="150" height="44" rx="3" fill="#ffffff"/><text x="675" y="61" stroke="none" fill="#111111" text-anchor="middle">CP Plus recorder</text>
+<line x1="300" y1="50" x2="598" y2="50" marker-end="url(#ah3)"/><text x="450" y="44" stroke="none" fill="#111111" text-anchor="middle">connects to 25001</text>
+<line x1="300" y1="66" x2="598" y2="66" stroke-dasharray="2 4"/><text x="450" y="84" stroke="none" fill="#111111" text-anchor="middle" opacity=".75">then logs in, asks questions</text>
+<text x="0" y="122" stroke="none" fill="#111111" font-weight="600">Auto Connect</text>
+<rect x="150" y="134" width="150" height="44" rx="3" fill="#ffffff"/><text x="225" y="161" stroke="none" fill="#111111" text-anchor="middle">NVR Viewer</text>
+<rect x="600" y="134" width="150" height="44" rx="3" fill="#ffffff"/><text x="675" y="161" stroke="none" fill="#111111" text-anchor="middle">CP Plus recorder</text>
+<line stroke-dasharray="6 6" x1="598" y1="150" x2="302" y2="150" marker-end="url(#ah3)"/><text x="450" y="144" stroke="none" fill="#111111" text-anchor="middle">connects to 7000, sends its ID</text>
+<line x1="300" y1="166" x2="598" y2="166" stroke-dasharray="2 4"/><text x="450" y="192" stroke="none" fill="#111111" text-anchor="middle" opacity=".75">same login, same questions, other direction</text>
+</g>
+</svg>

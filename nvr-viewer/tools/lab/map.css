@@ -1,0 +1,37 @@
+/* The camera map page: a big board of camera cards, and a side panel for the selected camera's links. */
+.map { display: grid; grid-template-columns: 1fr 340px; height: calc(100vh - 45px); }
+.board-wrap { overflow: auto; background: #0b0c0d; background-image: radial-gradient(#26282d 1px, transparent 1px); background-size: 24px 24px; }
+.board { position: relative; width: 3200px; height: 2200px; }
+.links { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+.links text { font: 600 12px system-ui, sans-serif; paint-order: stroke; stroke: #0b0c0d; stroke-width: 4px; }
+
+.card {
+  position: absolute; width: 240px; display: grid; gap: 0; border: 2px solid var(--line); border-radius: 8px;
+  background: var(--raised); cursor: grab; user-select: none; touch-action: none; box-shadow: 0 6px 18px rgb(0 0 0 / .35);
+}
+.card.dragging { cursor: grabbing; z-index: 5; }
+.card[aria-selected=true] { border-color: var(--picked); }
+.card.offline { opacity: .55; }
+.card img { display: block; width: 100%; aspect-ratio: 16 / 9; object-fit: cover; border-radius: 6px 6px 0 0; background: #000; pointer-events: none; }
+.card .label { display: flex; gap: 6px; align-items: baseline; padding: 5px 8px; font-size: 12px; }
+.card .no { flex: none; padding: 0 6px; border-radius: 4px; background: #f2783a; color: #0b0b0c; font-weight: 700; }
+.card .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.card .off { margin-left: auto; color: var(--text-2); }
+
+.detail-picture { width: 100%; aspect-ratio: 16 / 9; object-fit: cover; border-radius: 6px; background: #000; }
+#detail { display: grid; gap: 8px; }
+#detail[hidden], #empty-detail[hidden] { display: none; }
+#detail h2 { margin: 0; font-size: 14px; text-transform: none; letter-spacing: 0; color: var(--text); }
+.edge { display: grid; gap: 4px; padding: 8px; border: 1px solid var(--line); border-radius: 6px; }
+.edge strong { font-size: 12px; }
+.chips { display: flex; flex-wrap: wrap; gap: 4px; }
+.chip { display: inline-flex; gap: 4px; align-items: center; padding: 1px 4px 1px 8px; border-radius: 999px; background: var(--sunken); font-size: 12px; }
+.chip button { padding: 0 6px; border: 0; background: none; color: var(--text-2); }
+.edge select { padding: 4px; border: 1px solid var(--line); border-radius: 6px; background: var(--sunken); color: var(--text); font: inherit; }
+
+/* Picture states while the live pictures come in one at a time. */
+.card[data-state] .label::after { margin-left: auto; color: var(--text-2); font-size: 11px; }
+.card[data-state=waiting] .label::after { content: 'waiting'; }
+.card[data-state=loading] .label::after { content: 'loading…'; color: #fbbf24; }
+.card[data-state=failed] .label::after { content: 'no picture'; color: #f87171; }
+.card[data-state=loading] { border-color: #fbbf24; }

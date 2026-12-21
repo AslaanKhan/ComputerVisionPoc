@@ -1,0 +1,8 @@
+Hikvision ISUP SDK — Linux x86_64 native libraries
+Source : NuGet package quicknv.hikvisionisupsdk.native 1.0.3
+URL    : https://api.nuget.org/v3-flatcontainer/quicknv.hikvisionisupsdk.native/1.0.3/quicknv.hikvisionisupsdk.native.1.0.3.nupkg
+SHA-256: 66dbd585f5eb5eb925f24b02e51abd681a43a20b76b8d09d492d59992cb95681 (verified OK)
+Fetched: 2026-12-19T09:51Z
+ISUP5.0: confirmed (EHOME50 + SessionKey symbols present in libHCISUPCMS.so)
+Note   : Hikvision's property, unofficial mirror. Used only as a one-time reference for a
+         handshake capture inside a throwaway Docker container. Do NOT ship these in the product.

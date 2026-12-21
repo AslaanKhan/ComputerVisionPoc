@@ -1,0 +1,515 @@
+import { IsapiError } from '../isapi/client.js';
+import { toPublic } from '../store.js';
+import { validateNvrInput } from '../validation.js';
+import { streamName } from '../nvr-service.js';
+import { healthFromError } from '../health.js';
+import { logStore } from '../logger.js';
+import { validateCameraPatch } from './validate-camera.js';
+import { validateViews } from '../views.js';
+import { createReachabilityLog } from '../reachability.js';
+import { createCameraTally } from '../camera-tally.js';
+import { fail, ok, readJson } from './http-utils.js';
+import { createPtzControl } from '../ptz-control.js';
+import { recordingRoutes } from './recording-routes.js';
+import { rpcRoute } from './rpc-route.js';
+import { createPlaybackStreams, PLAYBACK_NAME_RE } from '../recordings/playback-streams.js';
+import { isLocalDirectRequest } from './phone-links.js';
+
+const LOG_LIMIT_MAX = 500;
+
+const STATUS_BY_CODE = Object.freeze({
+  UNREACHABLE: 504, TIMEOUT: 504, AUTH_FAILED: 502, FORBIDDEN: 502, NOT_FOUND: 502, HTTP_ERROR: 502, BAD_RESPONSE: 502,
+  CANCELLED: 499, BAD_REQUEST: 400, NOT_APPLIED: 409, BUSY: 503,
+  NOT_SUPPORTED: 409, // built, but switched off for this recorder (drivers/observed-commands.js)
+});
+
+/** Sends an ISAPI failure as a JSON error; rethrows anything else. */
+function sendIsapiError(res, err) {
+  if (!(err instanceof IsapiError)) throw err;
+  if (res.destroyed || res.writableEnded) return; // browser already gone (e.g. CANCELLED)
+  fail(res, STATUS_BY_CODE[err.code] ?? 502, err.message, { code: err.code });
+}
+
+/** An AbortSignal that fires when the browser closes the connection before we answer. */
+function abortOnDisconnect(res) {
+  const controller = new AbortController();
+  res.on('close', () => {
+    if (!res.writableFinished) controller.abort();
+  });
+  return controller.signal;
+}
+
+/** Validates a recorder-settings patch (device name, time/NTP). @returns {{ value?: object, error?: string }} */
+function validateSettings(body) {
+  const patch = {};
+  if (body?.deviceName !== undefined) {
+    const name = String(body.deviceName).trim();
+    if (!name || name.length > 63 || /[\x00-\x1f"\\<>]/.test(name)) return { error: 'Device name: up to 63 characters, no quotes, backslashes or angle brackets.' };
+    patch.deviceName = name;
+  }
+  if (body?.ntp && typeof body.ntp === 'object') {
+    const ntp = {};
+    const n = body.ntp;
+    if (n.enable !== undefined) ntp.enable = Boolean(n.enable);
+    if (n.address !== undefined) {
+      const addr = String(n.address).trim();
+      if (addr.length > 128 || /[\x00-\x1f"\\<>\s]/.test(addr)) return { error: 'NTP server must be a host name or IP, with no spaces.' };
+      ntp.address = addr;
+    }
+    if (n.port !== undefined) { const p = Number(n.port); if (!Number.isInteger(p) || p < 1 || p > 65535) return { error: 'NTP port must be 1–65535.' }; ntp.port = p; }
+    if (n.updatePeriod !== undefined) { const u = Number(n.updatePeriod); if (!Number.isInteger(u) || u < 1 || u > 65535) return { error: 'Update period must be 1–65535 minutes.' }; ntp.updatePeriod = u; }
+    patch.ntp = ntp;
+  }
+  if (!Object.keys(patch).length) return { error: 'Nothing to change.' };
+  return { value: patch };
+}
+
+/**
+ * Reads and validates a recorder body. For an edit (`existing` given) an empty or missing
+ * password or ISUP key keeps the stored one, because the page can never read them back; a
+ * missing deviceKind keeps the stored one too.
+ */
+async function readValidNvr(req, res, existing = null) {
+  const body = await readJson(req);
+  const isEmpty = (v) => v === undefined || v === null || v === '';
+  const keepPassword = existing && isEmpty(body?.password);
+  // A key belongs to one Recorder ID: a changed ID needs its own key (or the shared one).
+  const sameId = String(body?.registrationId ?? '').trim() === existing?.registrationId;
+  const keepKey = existing?.isupKey && isEmpty(body?.isupKey) && sameId;
+  const keepKind = existing?.deviceKind && body?.deviceKind === undefined;
+  const result = validateNvrInput({
+    ...body,
+    ...(keepPassword ? { password: existing.password } : {}),
+    ...(keepKey ? { isupKey: existing.isupKey } : {}),
+    ...(keepKind ? { deviceKind: existing.deviceKind } : {}),
+  });
+  if (!result.ok) {
+    fail(res, 400, 'Please check the highlighted recorder details.', { code: 'VALIDATION', details: result.errors });
+    return null;
+  }
+  return result.value;
+}
+
+/**
+ * A recorder at another site is found by its Recorder ID alone, so two saved recorders must
+ * not share one. Answers the validation error and returns true when the ID is taken.
+ */
+function registrationIdTaken(res, input, recorders, selfId = null) {
+  if (!input.registrationId || input.host) return false;
+  const other = recorders.find((n) => n.id !== selfId && !n.host && n.registrationId === input.registrationId);
+  if (!other) return false;
+  fail(res, 400, 'Please check the highlighted recorder details.', {
+    code: 'VALIDATION', details: ['registrationId: already used by another recorder'],
+  });
+  return true;
+}
+
+/**
+ * Registers one stream with the media server: the camera's own video first, then an H.264
+ * copy that go2rtc only starts for a browser that cannot play the original (e.g. H.265).
+ * @returns {Promise<{ name: string, path: string|null, live: boolean }>}
+ */
+export async function registerNvrStream(service, media, nvr, streamId) {
+  const name = streamName(nvr.id, streamId);
+  const address = await service.streamAddress(nvr, streamId);
+  if (!address) return { name, path: null, live: false, sound: false };
+  // Sound from an RTSP camera is G.711 most of the time, which browsers do not play here: a third
+  // source adds it as AAC (go2rtc takes each track from the first source that has it).
+  const sound = address.audio && !address.audioInSource ? [`ffmpeg:${name}#audio=aac`] : [];
+  const live = await media.registerStream(name, [address.url, `ffmpeg:${name}#video=h264`, ...sound]);
+  return { name, path: address.path, live, sound: Boolean(address.audio) };
+}
+
+/**
+ * Registers one stream; returns it with its player name, RTSP path (no password) and
+ * `live`: whether the wall can play it (otherwise it shows pictures).
+ */
+async function prepareStream(service, media, nvr, stream) {
+  const { name, path, live, sound } = await registerNvrStream(service, media, nvr, stream.id);
+  // The browser is told about sound only where the live video really carries it.
+  const audio = sound && live ? stream.audio : '';
+  return path === null
+    ? { ...stream, audio, stream: null, rtspPath: null, live: false }
+    : { ...stream, audio, stream: name, rtspPath: path, live };
+}
+
+const STREAM_NAME_PARTS_RE = /^nvr_(?<id>[a-f0-9]{8})_(?<streamId>\d{3,5})$/;
+
+/**
+ * For the media proxy: makes sure go2rtc knows a stream before a player connects (go2rtc
+ * forgets every stream when it restarts, e.g. after an update, while pages stay open).
+ * @returns {(name: string) => Promise<boolean>}
+ */
+export function createStreamEnsurer({ store, service, media, playback = null }) {
+  return async (name) => {
+    // A recording's play session is only ever registered again if it is still open.
+    const session = PLAYBACK_NAME_RE.exec(name)?.groups;
+    if (session) return Boolean(playback && store.get(session.nvrId) && (await playback.ensure(name)));
+    const parts = STREAM_NAME_PARTS_RE.exec(name)?.groups;
+    const nvr = parts ? store.get(parts.id) : null;
+    if (!nvr) return false;
+    if (await media.hasStream(name)) return true;
+    return (await registerNvrStream(service, media, nvr, parts.streamId)).live;
+  };
+}
+
+/**
+ * Auto Connect listener state for /api/status.
+ * @param {number|null|undefined} port  0 / missing = off
+ * @returns {{ enabled: boolean, port: number|null }}
+ */
+export function autoConnectStatus(port) {
+  const on = Number.isInteger(port) && port > 0;
+  return Object.freeze({ enabled: on, port: on ? port : null });
+}
+
+const MAX_PTZ_CAMERAS = 256;
+
+/** A move from the browser: pan, tilt and zoom, each -1, 0 or 1 (or in between). */
+export function validatePtzVector(body) {
+  const keys = ['pan', 'tilt', 'zoom'];
+  if (!body || typeof body !== 'object') return { error: 'Send pan, tilt and zoom.' };
+  const value = {};
+  for (const key of keys) {
+    const n = body[key] === undefined ? 0 : body[key];
+    if (typeof n !== 'number' || !Number.isFinite(n) || n < -1 || n > 1) return { error: `${key} must be a number from -1 to 1.` };
+    value[key] = n;
+  }
+  return { value: Object.freeze(value) };
+}
+
+/**
+ * Camera move/zoom: what each camera can do, and moves (which stop by themselves unless repeated).
+ * @returns {import('./http-utils.js').Route[]}
+ */
+function ptzRoutes(findNvr, ptz) {
+  return [
+    {
+      method: 'GET', pattern: /^\/api\/nvrs\/(?<id>[a-f0-9]{8})\/ptz$/,
+      handler: async ({ res, params, url }) => {
+        const nvr = findNvr(res, params.id);
+        if (!nvr) return;
+        const cameraNos = [...new Set(String(url.searchParams.get('cameras') ?? '').split(',').map(Number))]
+          .filter((n) => Number.isInteger(n) && n >= 1 && n <= MAX_PTZ_CAMERAS);
+        try { return ok(res, { cameras: await ptz.capabilities(nvr, cameraNos) }); }
+        catch (err) { return sendIsapiError(res, err); }
+      },
+    },
+    {
+      method: 'POST', pattern: /^\/api\/nvrs\/(?<id>[a-f0-9]{8})\/cameras\/(?<no>\d{1,3})\/ptz$/,
+      handler: async ({ req, res, params }) => {
+        const nvr = findNvr(res, params.id);
+        if (!nvr) return;
+        const cameraNo = Number(params.no);
+        if (cameraNo < 1 || cameraNo > MAX_PTZ_CAMERAS) return fail(res, 404, 'That camera does not exist.', { code: 'NOT_FOUND' });
+        const result = validatePtzVector(await readJson(req));
+        if (result.error) return fail(res, 400, result.error, { code: 'VALIDATION' });
+        try {
+          if (!(await ptz.move(nvr, cameraNo, result.value))) {
+            return fail(res, 409, 'This camera cannot move or zoom by itself. You can still zoom into the picture.', { code: 'NOT_SUPPORTED' });
+          }
+          return ok(res, { moving: true });
+        } catch (err) {
+          return sendIsapiError(res, err);
+        }
+      },
+    },
+  ];
+}
+
+/**
+ * Saved-views routes: GET reads the list, PUT replaces it as a whole.
+ * @param {Awaited<ReturnType<typeof import('../views.js').createViewStore>>} views
+ * @returns {import('./http-utils.js').Route[]}
+ */
+function viewRoutes(views) {
+  return [
+    {
+      method: 'GET', pattern: /^\/api\/views$/,
+      handler: async ({ res }) => ok(res, { views: views.list() }),
+    },
+    {
+      method: 'PUT', pattern: /^\/api\/views$/,
+      handler: async ({ req, res }) => {
+        const result = validateViews(await readJson(req));
+        if (!result.ok) {
+          return fail(res, 400, "These views couldn't be saved. Please check them and try again.", { code: 'VALIDATION', details: result.errors });
+        }
+        return ok(res, { views: await views.replace(result.value) });
+      },
+    },
+  ];
+}
+
+/**
+ * @param {{ store: Awaited<ReturnType<typeof import('../store.js').createStore>>,
+ *   service: ReturnType<typeof import('../nvr-service.js').createNvrService>,
+ *   media: ReturnType<typeof import('../media/go2rtc.js').createMediaServer>,
+ *   views?: Awaited<ReturnType<typeof import('../views.js').createViewStore>>,
+ *   autoConnectPort?: number, isupPort?: number,
+ *   reachability?: ReturnType<typeof createReachabilityLog>,
+ *   cameraTally?: ReturnType<typeof createCameraTally>, ptz?: ReturnType<typeof createPtzControl>,
+ *   playback?: ReturnType<typeof createPlaybackStreams>, rpcConsole?: boolean }} deps
+ *   without `views` the /api/views routes are not offered; `rpcConsole` turns on the command console
+ * @returns {import('./http-utils.js').Route[]}
+ */
+export function buildRoutes({
+  store, service, media, views, autoConnectPort = 0, isupPort = 0,
+  reachability = createReachabilityLog(), cameraTally = createCameraTally(), ptz = createPtzControl({ service }),
+  playback = createPlaybackStreams({ media }), rpcConsole = false, phoneLinks = () => [],
+}) {
+  // Recorders at another site are logged by the Auto Connect listener (connect/disconnect) instead.
+  const noteReachable = (nvr, answering) => { if (!nvr.registrationId) reachability.record(nvr, answering); };
+
+  const findNvr = (res, id) => {
+    const nvr = store.get(id);
+    if (!nvr) fail(res, 404, 'Recorder not found.', { code: 'NOT_FOUND' });
+    return nvr;
+  };
+
+  return [
+    {
+      method: 'GET', pattern: /^\/api\/status$/,
+      handler: async ({ res, req }) => ok(res, {
+        media: media.status(), autoConnect: autoConnectStatus(autoConnectPort), isup: autoConnectStatus(isupPort),
+        rpcConsole: Object.freeze({ enabled: rpcConsole === true }),
+        // This computer's network addresses, for "Show QR" on a localhost page only (see phone-links.js).
+        phoneLinks: isLocalDirectRequest(req?.headers) ? phoneLinks() : [],
+      }),
+    },
+    ...(views ? viewRoutes(views) : []),
+    {
+      // Recent server logs, newest first, filterable by level and text.
+      method: 'GET', pattern: /^\/api\/logs$/,
+      handler: async ({ res, url }) => {
+        const level = url.searchParams.get('level') ?? undefined;
+        const q = url.searchParams.get('q') ?? undefined;
+        const limit = Math.min(LOG_LIMIT_MAX, Math.max(1, Number(url.searchParams.get('limit')) || 200));
+        ok(res, { entries: logStore.recent({ level, q, limit }) });
+      },
+    },
+    {
+      // Diagnostics: log insights plus live counts (recorders and private-protocol sessions).
+      method: 'GET', pattern: /^\/api\/diagnostics$/,
+      handler: async ({ res }) => ok(res, {
+        ...logStore.stats(),
+        recorders: store.list().length,
+        // Only from camera lists already fetched for the page; left out until there is one.
+        ...(cameraTally.summary() ? { cameras: cameraTally.summary() } : {}),
+        sessions: service.sessions?.status?.() ?? null,
+        media: media.status(),
+        checkedAt: Date.now(),
+      }),
+    },
+    {
+      method: 'GET', pattern: /^\/api\/nvrs$/,
+      handler: async ({ res }) => ok(res, store.list().map(toPublic)),
+    },
+    {
+      method: 'POST', pattern: /^\/api\/nvrs\/test$/,
+      handler: async ({ req, res }) => {
+        const input = await readValidNvr(req, res);
+        if (!input) return;
+        try {
+          ok(res, await service.testConnection(input));
+        } catch (err) {
+          sendIsapiError(res, err);
+        }
+      },
+    },
+    {
+      method: 'POST', pattern: /^\/api\/nvrs$/,
+      handler: async ({ req, res }) => {
+        const input = await readValidNvr(req, res);
+        if (!input || registrationIdTaken(res, input, store.list())) return;
+        ok(res, toPublic(await store.add(input)), 201);
+      },
+    },
+    {
+      // Edit a saved recorder; drops its cached connection so the next request uses the new settings.
+      method: 'PUT', pattern: /^\/api\/nvrs\/(?<id>[a-f0-9]{8})$/,
+      handler: async ({ req, res, params }) => {
+        const existing = findNvr(res, params.id);
+        if (!existing) return;
+        const input = await readValidNvr(req, res, existing);
+        if (!input || registrationIdTaken(res, input, store.list(), params.id)) return;
+        const updated = await store.update(params.id, input);
+        if (!updated) return fail(res, 404, 'Recorder not found.', { code: 'NOT_FOUND' });
+        service.forget(params.id);
+        reachability.forget(params.id);
+        cameraTally.forget(params.id);
+        ptz.forget(params.id);
+        await playback.closeRecorder(params.id);
+        return ok(res, toPublic(updated));
+      },
+    },
+    {
+      method: 'DELETE', pattern: /^\/api\/nvrs\/(?<id>[a-f0-9]{8})$/,
+      handler: async ({ res, params }) => {
+        if (!(await store.remove(params.id))) return fail(res, 404, 'Recorder not found.', { code: 'NOT_FOUND' });
+        service.forget(params.id);
+        reachability.forget(params.id);
+        cameraTally.forget(params.id);
+        ptz.forget(params.id);
+        await playback.closeRecorder(params.id);
+        return ok(res, { id: params.id });
+      },
+    },
+    {
+      method: 'GET', pattern: /^\/api\/nvrs\/(?<id>[a-f0-9]{8})\/cameras$/,
+      handler: async ({ res, params }) => {
+        const nvr = findNvr(res, params.id);
+        if (!nvr) return;
+        try {
+          const cameras = await service.listCameras(nvr);
+          service.noteAudio?.(nvr, cameras);
+          const prepared = await Promise.all(cameras.map(async (c) => ({
+            ...c,
+            main: await prepareStream(service, media, nvr, c.main),
+            sub: await prepareStream(service, media, nvr, c.sub),
+          })));
+          cameraTally.record(nvr.id, prepared);
+          ok(res, { cameras: prepared, media: media.status() });
+        } catch (err) {
+          sendIsapiError(res, err);
+        }
+      },
+    },
+    {
+      method: 'GET', pattern: /^\/api\/nvrs\/(?<id>[a-f0-9]{8})\/overview$/,
+      handler: async ({ res, params }) => {
+        const nvr = findNvr(res, params.id);
+        if (!nvr) return;
+        try {
+          const overview = await service.getOverview(nvr);
+          ok(res, { ...overview, checkedAt: Date.now() });
+        } catch (err) {
+          sendIsapiError(res, err);
+        }
+      },
+    },
+    {
+      method: 'GET', pattern: /^\/api\/nvrs\/(?<id>[a-f0-9]{8})\/settings$/,
+      handler: async ({ res, params }) => {
+        const nvr = findNvr(res, params.id);
+        if (!nvr) return;
+        try { return ok(res, await service.getSettings(nvr)); }
+        catch (err) { return sendIsapiError(res, err); }
+      },
+    },
+    {
+      method: 'PUT', pattern: /^\/api\/nvrs\/(?<id>[a-f0-9]{8})\/settings$/,
+      handler: async ({ req, res, params }) => {
+        const nvr = findNvr(res, params.id);
+        if (!nvr) return;
+        const result = validateSettings(await readJson(req));
+        if (result.error) return fail(res, 400, result.error, { code: 'VALIDATION' });
+        try { return ok(res, await service.setSettings(nvr, result.value)); }
+        catch (err) { return sendIsapiError(res, err); }
+      },
+    },
+    {
+      method: 'GET', pattern: /^\/api\/nvrs\/(?<id>[a-f0-9]{8})\/camera-config$/,
+      handler: async ({ res, params }) => {
+        const nvr = findNvr(res, params.id);
+        if (!nvr) return;
+        try { return ok(res, await service.getCameraConfigs(nvr)); }
+        catch (err) { return sendIsapiError(res, err); }
+      },
+    },
+    {
+      // The recorder searches its own LAN for IP cameras (takes several seconds).
+      method: 'POST', pattern: /^\/api\/nvrs\/(?<id>[a-f0-9]{8})\/camera-search$/,
+      handler: async ({ res, params }) => {
+        const nvr = findNvr(res, params.id);
+        if (!nvr) return;
+        try { return ok(res, await service.searchCameras(nvr)); }
+        catch (err) { return sendIsapiError(res, err); }
+      },
+    },
+    {
+      method: 'PUT', pattern: /^\/api\/nvrs\/(?<id>[a-f0-9]{8})\/camera-config\/(?<channel>\d{1,3})$/,
+      handler: async ({ req, res, params }) => {
+        const nvr = findNvr(res, params.id);
+        if (!nvr) return;
+        const result = validateCameraPatch(await readJson(req));
+        if (result.error) return fail(res, 400, result.error, { code: 'VALIDATION' });
+        try { return ok(res, await service.setCameraConfig(nvr, Number(params.channel), result.value)); }
+        catch (err) { return sendIsapiError(res, err); }
+      },
+    },
+    ...ptzRoutes(findNvr, ptz),
+    ...recordingRoutes({ findNvr, service, media, playback, sendIsapiError }),
+    {
+      // Drop the recorder's session so it reconnects / re-registers.
+      method: 'POST', pattern: /^\/api\/nvrs\/(?<id>[a-f0-9]{8})\/reconnect$/,
+      handler: async ({ res, params }) => {
+        const nvr = findNvr(res, params.id);
+        if (!nvr) return;
+        try { return ok(res, service.reconnect(nvr)); }
+        catch (err) { return sendIsapiError(res, err); }
+      },
+    },
+    // Debug console (off unless NVR_APP_RPC_CONSOLE=1; reads only on CP Plus).
+    rpcRoute({ findNvr, service, sendIsapiError, enabled: rpcConsole }),
+    {
+      method: 'PUT', pattern: /^\/api\/nvrs\/(?<id>[a-f0-9]{8})\/cameras\/(?<cameraNo>\d{1,3})\/name$/,
+      handler: async ({ req, res, params }) => {
+        const nvr = findNvr(res, params.id);
+        if (!nvr) return;
+        const body = await readJson(req);
+        const name = typeof body?.name === 'string' ? body.name.trim() : '';
+        if (!name || name.length > 63 || /[\x00-\x1f"\\<>]/.test(name)) {
+          return fail(res, 400, 'Enter a name up to 63 characters, without quotes, backslashes or angle brackets.', { code: 'VALIDATION' });
+        }
+        try {
+          await service.renameCamera(nvr, Number(params.cameraNo), name);
+          return ok(res, { cameraNo: Number(params.cameraNo), name });
+        } catch (err) {
+          return sendIsapiError(res, err);
+        }
+      },
+    },
+    {
+      // Always 200: the answer is a state report, and "not responding" is a valid state.
+      method: 'GET', pattern: /^\/api\/nvrs\/(?<id>[a-f0-9]{8})\/health$/,
+      handler: async ({ res, params }) => {
+        const nvr = findNvr(res, params.id);
+        if (!nvr) return;
+        const started = Date.now();
+        try {
+          await service.checkHealth(nvr);
+          noteReachable(nvr, true);
+          ok(res, { status: 'online', latencyMs: Date.now() - started, checkedAt: Date.now() });
+        } catch (err) {
+          const health = healthFromError(err);
+          noteReachable(nvr, health.status !== 'offline');
+          ok(res, { ...health, checkedAt: Date.now() });
+        }
+      },
+    },
+    {
+      // Why a live tile got no video, when the server knows (e.g. the recorder is busy).
+      method: 'GET', pattern: /^\/api\/nvrs\/(?<id>[a-f0-9]{8})\/live-problem\/(?<streamId>\d{3,5})$/,
+      handler: ({ res, params }) => {
+        const nvr = findNvr(res, params.id);
+        if (!nvr) return;
+        ok(res, { problem: service.liveProblem?.(nvr, params.streamId) ?? null });
+      },
+    },
+    {
+      method: 'GET', pattern: /^\/api\/nvrs\/(?<id>[a-f0-9]{8})\/snapshot\/(?<streamId>\d{3,5})$/,
+      handler: async ({ res, params }) => {
+        const nvr = findNvr(res, params.id);
+        if (!nvr) return;
+        try {
+          const jpeg = await service.getSnapshot(nvr, params.streamId, { signal: abortOnDisconnect(res) });
+          res.writeHead(200, { 'Content-Type': 'image/jpeg', 'Content-Length': jpeg.length, 'Cache-Control': 'no-store' });
+          res.end(jpeg);
+        } catch (err) {
+          sendIsapiError(res, err);
+        }
+      },
+    },
+  ];
+}

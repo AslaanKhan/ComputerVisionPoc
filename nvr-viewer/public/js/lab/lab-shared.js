@@ -1,0 +1,126 @@
+// What every lab on one page shares: one detection worker with its models, fair turns at it, one
+// face book (a person met on one camera is known on the next), the group pictures, and one
+// connection to the findings database. Made when the first lab joins and closed when the last leaves.
+// The face book is read from the database at start, and again every minute and when the tab gains
+// focus, so faces named, moved, merged or forgotten on another page (or the Findings page) count here.
+import { createDetector } from './detector.js';
+import { createTurns } from './turns.js';
+import { createFaceBook } from './face-book.js';
+import { createFindingsStore } from './findings-store.js';
+
+const LABELS_AFTER_MS = 3000; // after new groups are saved, the database's labels are fetched this much later
+const REFRESH_MS = 60 * 1000; // the face book is read again from the database this often
+const MIN_REFRESH_GAP_MS = 5000; // and on focus, but not more often than this
+const TURN_GAP_MS = 30; // rest between detection turns (was 80; the frame work now runs in the frame worker)
+
+let shared = null;
+let users = 0;
+
+function makeShared() {
+  const notes = new Set();
+  const book = createFaceBook();
+  const store = createFindingsStore({ onNote: (text) => { notes.add(text); } });
+  const thumbs = new Map(); // group id → { bitmap, px }: the largest face seen this session
+  let labelsDue = false;
+  const self = {
+    detector: createDetector(),
+    turns: createTurns({ gapMs: TURN_GAP_MS }),
+    book,
+    store,
+    thumbs,
+    notes,
+    ready: null,
+    closed: false,
+  };
+
+  /** The database's own labels for groups made here ("Face N" counts across all sessions). */
+  function refreshLabels() {
+    if (labelsDue) return;
+    labelsDue = true;
+    setTimeout(() => {
+      labelsDue = false;
+      if (self.closed) return;
+      store.labels().then((list) => list.forEach((g) => {
+        const id = book.idOfDb(g.id);
+        if (id !== null) book.bind(id, g.id, g.label);
+      }));
+    }, LABELS_AFTER_MS);
+  }
+
+  /** The face book group as the store sees it: its database id, and how to record a new one. */
+  self.groupRef = (id) => ({
+    dbId: () => book.dbIdOf(id),
+    bind: (dbId) => { book.bind(id, dbId); refreshLabels(); },
+  });
+
+  // Saved groups (with names) are loaded into the face book once, before any face is read.
+  self.ready = store.loadGroups().then((saved) => {
+    if (self.closed || !saved.length) return;
+    const now = performance.now();
+    book.load(saved, { now, toLocal: (wall) => now - (Date.now() - wall) });
+  });
+  self.stopRefresh = startRefresh(self);
+  return self;
+}
+
+/** Reads the face book again from the database every REFRESH_MS and on focus; returns a stop function. */
+function startRefresh(self) {
+  let busy = false;
+  let lastAt = performance.now();
+  async function refresh() {
+    if (busy || self.closed || !self.store.isOn() || performance.now() - lastAt < MIN_REFRESH_GAP_MS) return;
+    busy = true;
+    lastAt = performance.now();
+    try {
+      await self.ready;
+      const saved = await self.store.groupsNow();
+      if (self.closed || saved === null) return; // not answered: try again next time, change nothing
+      const now = performance.now();
+      const { removed } = self.book.refresh(saved, { now, toLocal: (wall) => now - (Date.now() - wall) });
+      for (const id of removed) {
+        self.thumbs.get(id)?.bitmap.close();
+        self.thumbs.delete(id);
+      }
+    } finally {
+      busy = false;
+    }
+  }
+  const timer = setInterval(refresh, REFRESH_MS);
+  const onFocus = () => { refresh(); };
+  const onVisible = () => { if (document.visibilityState === 'visible') refresh(); };
+  globalThis.addEventListener?.('focus', onFocus);
+  globalThis.document?.addEventListener('visibilitychange', onVisible);
+  return () => {
+    clearInterval(timer);
+    globalThis.removeEventListener?.('focus', onFocus);
+    globalThis.document?.removeEventListener('visibilitychange', onVisible);
+  };
+}
+
+/**
+ * Joins the page's shared lab parts (making them if this is the first lab).
+ * @returns {{ detector: Promise<object>, turns: object, book: object, store: object, thumbs: Map<number, object>,
+ *   notes: Set<string>, ready: Promise<void>, groupRef: (id: number) => object, leave: () => void }}
+ */
+export function joinShared() {
+  shared ??= makeShared();
+  users += 1;
+  const mine = shared;
+  let left = false;
+  return Object.freeze({
+    ...mine,
+    leave() {
+      if (left) return;
+      left = true;
+      users -= 1;
+      if (users > 0 || shared !== mine) return;
+      shared = null;
+      mine.closed = true;
+      mine.stopRefresh();
+      mine.detector.then((d) => d.close(), () => {});
+      mine.thumbs.forEach((t) => t.bitmap.close());
+      mine.thumbs.clear();
+      mine.store.flush();
+    },
+  });
+}

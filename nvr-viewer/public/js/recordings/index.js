@@ -1,0 +1,272 @@
+// Recordings: pick a recorder, a camera and a day, see what was recorded on a 24-hour bar,
+// and click it to play from that moment. The video stays on the recorder and is streamed on
+// demand. Mounted by the app shell:  mountRecordings(container, { api, nvrs, onClose })
+import { el } from '../dom.js';
+import { createRecordingsApi } from './rec-api.js';
+import { createTimeline, playableFrom, TYPE_LABELS } from './timeline.js';
+import { createPlayer } from './player.js';
+import { createOverview } from './overview.js';
+import { attachPictureZoom } from '../tile-tools.js';
+import { createSavedVideos } from './saved-videos.js';
+import { DAY_SECS, dateOf, dayStart, formatClock, longDate, timeOfDay, today } from './clock.js';
+
+const ALL = 'all';
+const NOT_AVAILABLE = "Recordings for this recorder aren't available yet.";
+const STATE_TEXT = Object.freeze({
+  idle: 'Click the bar below to play from that moment.',
+  searching: 'Looking up what was recorded…',
+  starting: 'Asking the recorder for the recording…',
+  slow: 'The recorder is slow to send this recording. Still trying…',
+  playing: '',
+  paused: 'Paused. Press Play to carry on from here.',
+  ended: 'The recording stopped here. Click the bar to play another moment.',
+});
+const JUMPS = Object.freeze([[-300, '−5 min'], [-30, '−30 s'], [30, '+30 s'], [300, '+5 min']]);
+
+const option = (value, label) => el('option', { text: label, attrs: { value: String(value) } });
+const cameraLabel = (c) => `${c.name || `Camera ${c.cameraNo}`}${c.online === false ? ' (offline)' : ''}`;
+
+/** The pictures inside the stage that zoom: the live-style player, or a downloaded clip. */
+export const ZOOM_MEDIA = '.rec-frame, .rec-video';
+const ZOOM_STEP = 1.25;
+
+/** The controls row: play/pause, jumps, zoom and the clock. */
+function buildControls(onToggle, onJump, onZoom) {
+  const toggle = el('button', { className: 'rec-btn rec-btn-main', text: 'Play', attrs: { type: 'button' }, on: { click: onToggle } });
+  const jumps = JUMPS.map(([secs, label]) => el('button', {
+    className: 'rec-btn', text: label, attrs: { type: 'button', title: `Jump ${label}` }, on: { click: () => onJump(secs) },
+  }));
+  const zoomButton = (factor, label, title) => el('button', {
+    className: 'rec-btn rec-btn-zoom', text: label, attrs: { type: 'button', title, 'aria-label': title }, on: { click: () => onZoom(factor) },
+  });
+  const zoom = el('div', { className: 'rec-zoom', attrs: { role: 'group', 'aria-label': 'Zoom into the picture' } }, [
+    zoomButton(1 / ZOOM_STEP, '−', 'Zoom out'), zoomButton(ZOOM_STEP, '+', 'Zoom in (or scroll on the picture)'),
+  ]);
+  const clock = el('div', { className: 'rec-clock', attrs: { 'aria-live': 'off' } });
+  const row = el('div', { className: 'rec-controls' }, [jumps[0], jumps[1], toggle, jumps[2], jumps[3], zoom, clock]);
+  return { row, toggle, jumps, clock };
+}
+
+/** The legend under the day bar. */
+const legend = () => el('div', { className: 'rec-legend' }, ['continuous', 'motion', 'event', 'alarm'].map((t) => (
+  el('span', {}, [el('i', { className: `rec-swatch rec-type-${t}` }), TYPE_LABELS[t]]))));
+
+/**
+ * @param {HTMLElement} container
+ * @param {{ api?: object, nvrs?: { id: string, name?: string }[], onClose?: () => void }} [options]
+ * @returns {{ destroy: () => void }}
+ */
+export function mountRecordings(container, { api: appApi = {}, nvrs = [], onClose } = {}) {
+  const api = createRecordingsApi(appApi);
+  const state = { nvrId: nvrs[0]?.id ?? '', cameras: [], cameraNo: null, date: today(), support: null, overview: null, load: 0 };
+
+  const recorderSelect = el('select', { className: 'rec-select', attrs: { 'aria-label': 'Recorder' } }, nvrs.map((n) => option(n.id, n.name || n.id)));
+  const cameraSelect = el('select', { className: 'rec-select', attrs: { 'aria-label': 'Camera' } });
+  const dateInput = el('input', { className: 'rec-date', attrs: { type: 'date', 'aria-label': 'Day', value: state.date, max: today() } });
+  const dayButton = (delta, label) => el('button', {
+    className: 'rec-btn', text: label, attrs: { type: 'button', title: delta < 0 ? 'Day before' : 'Day after' }, on: { click: () => shiftDay(delta) },
+  });
+  const notice = el('div', { className: 'rec-notice', attrs: { role: 'status', hidden: '' } });
+  const status = el('div', { className: 'rec-status', attrs: { role: 'status' } });
+  const stage = el('div', { className: 'rec-stage' }, [status]);
+  // Zoom into the recording like a live tile: scroll, drag, or the buttons; the badge resets it.
+  const zoom = attachPictureZoom(stage, { media: ZOOM_MEDIA });
+  const controls = buildControls(() => togglePlay(), (secs) => player.jump(secs), (factor) => zoom.zoomBy(factor));
+  const timeline = createTimeline({ onPick: (secs) => pick(secs, timeline.spans()) });
+  // Saving part of a recording as MP4, and every video saved on the server (live clips too).
+  const saved = createSavedVideos({
+    getContext: () => ({
+      nvrId: state.nvrId, cameraNo: state.cameraNo, date: state.date, position: player.position(), playback: Boolean(state.support?.playback),
+    }),
+    recorderName: (id) => [...recorderSelect.options].find((o) => o.value === id)?.textContent ?? '',
+  });
+  const single = el('section', { className: 'rec-single' }, [stage, controls.row, timeline.element, legend(), saved.exportRow]);
+  const many = el('section', { className: 'rec-many', attrs: { hidden: '' } });
+  const body = el('div', { className: 'rec-body' }, [single, many]);
+
+  const header = el('header', { className: 'rec-head' }, [
+    el('h2', { className: 'rec-title', text: 'Recordings' }),
+    el('div', { className: 'rec-pickers' }, [
+      el('label', { className: 'rec-field' }, [el('span', { text: 'Recorder' }), recorderSelect]),
+      el('label', { className: 'rec-field' }, [el('span', { text: 'Camera' }), cameraSelect]),
+      el('div', { className: 'rec-field' }, [el('span', { text: 'Day' }), el('div', { className: 'rec-day' }, [dayButton(-1, '‹'), dateInput, dayButton(1, '›')])]),
+    ]),
+    onClose ? el('button', { className: 'rec-btn rec-close', text: 'Close', attrs: { type: 'button' }, on: { click: () => onClose() } }) : null,
+  ]);
+  const root = el('div', { className: 'rec-root' }, [header, notice, body, saved.savedSection]);
+  container.append(root);
+
+  const player = createPlayer(stage, {
+    open: (start) => api.play(state.nvrId, state.cameraNo, formatClock(start)),
+    // The recorder is read from the stream name: the picker may already show another one.
+    close: (stream) => api.stop(stream.split('_')[1], stream),
+    onState: showState,
+    onPosition: (secs) => {
+      controls.clock.textContent = `${timeOfDay(secs)} · ${longDate(dateOf(secs))}`;
+      if (dateOf(secs) === state.date) timeline.setPlayhead(secs);
+    },
+  });
+
+  function showState(s, message) {
+    status.textContent = s === 'error' ? message || 'This recording could not be played.' : STATE_TEXT[s] ?? '';
+    status.hidden = s === 'playing';
+    status.classList.toggle('rec-status-error', s === 'error');
+    stage.classList.toggle('rec-stage-playing', s === 'playing');
+    if (s === 'starting') zoom.reset(); // a new picture starts whole
+    controls.toggle.textContent = s === 'playing' || s === 'starting' || s === 'slow' ? 'Pause' : 'Play';
+  }
+
+  function showNotice(text) {
+    notice.textContent = text;
+    notice.hidden = !text;
+  }
+
+  function setPlayable(on) {
+    [controls.toggle, ...controls.jumps].forEach((b) => { b.disabled = !on; });
+  }
+
+  function togglePlay() {
+    if (player.isActive()) { player.pause(); return; }
+    if (player.position() !== null) { player.resume(); return; }
+    const first = timeline.spans()[0];
+    if (first) pick(first.start, timeline.spans());
+  }
+
+  function pick(secs, spans) {
+    if (!state.support?.playback) { showNotice(state.support?.message || NOT_AVAILABLE); return; }
+    const from = playableFrom(spans, secs);
+    if (from === null) { showState('error', `Nothing was recorded after ${timeOfDay(secs)} on this day.`); return; }
+    player.play(from);
+  }
+
+  function shiftDay(delta) {
+    const start = dayStart(state.date);
+    if (start === null) return;
+    const next = dateOf(start + delta * DAY_SECS);
+    if (next > today()) return;
+    dateInput.value = next;
+    state.date = next;
+    loadDay();
+  }
+
+  /** Loads the chosen day; resolves true when it is still what the page shows. */
+  async function loadDay() {
+    const mine = ++state.load;
+    player.stop();
+    timeline.setPlayhead(null);
+    state.overview?.cancel();
+    const start = dayStart(state.date);
+    if (start === null || !state.nvrId || !state.support?.search) return false;
+    const from = formatClock(start);
+    const to = formatClock(start + DAY_SECS - 1);
+    const all = state.cameraNo === ALL;
+    single.hidden = all;
+    saved.update();
+    many.hidden = !all;
+    if (all) { loadOverview(start, from, to, mine); return true; }
+    timeline.setDay(start, []);
+    setPlayable(false);
+    showState('searching');
+    try {
+      const found = await api.search(state.nvrId, [state.cameraNo], from, to);
+      if (mine !== state.load) return false;
+      const segments = found.cameras[0]?.segments ?? [];
+      timeline.setDay(start, segments);
+      showState('idle');
+      if (!segments.length) status.textContent = `Nothing was recorded on ${longDate(state.date)}.`;
+      setPlayable(Boolean(segments.length && state.support.playback));
+    } catch (err) {
+      if (mine === state.load) showState('error', err.message);
+    }
+    return mine === state.load;
+  }
+
+  function loadOverview(start, from, to, mine) {
+    const progress = el('div', { className: 'rec-progress', attrs: { role: 'status' } });
+    const overview = createOverview({
+      cameras: state.cameras,
+      dayStart: start,
+      search: (cameraNos) => api.search(state.nvrId, cameraNos, from, to),
+      onProgress: (done, total) => { if (mine === state.load) progress.textContent = done < total ? `Searched ${done} of ${total} cameras…` : ''; },
+      onPick: (cameraNo, secs, spans) => {
+        state.cameraNo = cameraNo;
+        cameraSelect.value = String(cameraNo);
+        loadDay().then((current) => { if (current) pick(secs, spans); });
+      },
+    });
+    state.overview = overview;
+    many.replaceChildren(progress, overview.element, legend());
+    overview.load();
+  }
+
+  async function loadRecorder() {
+    const mine = ++state.load;
+    player.stop();
+    showNotice('');
+    state.support = null;
+    cameraSelect.replaceChildren();
+    body.hidden = true;
+    if (!state.nvrId) { showNotice('Add a recorder first.'); return; }
+    try {
+      const support = await api.support(state.nvrId);
+      if (mine !== state.load) return;
+      state.support = support;
+      if (!support.search) { showNotice(support.message || NOT_AVAILABLE); return; }
+      if (!support.playback) showNotice(support.message);
+      state.cameras = (await api.cameras(state.nvrId)).map((c) => ({ cameraNo: c.cameraNo, name: c.name, online: c.online }));
+      if (mine !== state.load) return;
+      cameraSelect.replaceChildren(option(ALL, 'All cameras'), ...state.cameras.map((c) => option(c.cameraNo, cameraLabel(c))));
+      const first = state.cameras.find((c) => c.online !== false) ?? state.cameras[0];
+      state.cameraNo = first ? first.cameraNo : ALL;
+      cameraSelect.value = String(state.cameraNo);
+      body.hidden = false;
+      setPlayable(false);
+      loadDay();
+    } catch (err) {
+      if (mine === state.load) showNotice(err.message);
+    }
+  }
+
+  /** Without a recorder list from the shell, asks the server for it. */
+  async function loadRecorderList() {
+    try {
+      const list = await api.recorders();
+      recorderSelect.replaceChildren(...list.map((n) => option(n.id, n.name || n.id)));
+      state.nvrId = list[0]?.id ?? '';
+    } catch (err) {
+      showNotice(err.message);
+      return;
+    }
+    loadRecorder();
+  }
+
+  recorderSelect.addEventListener('change', () => { state.nvrId = recorderSelect.value; loadRecorder(); });
+  cameraSelect.addEventListener('change', () => {
+    state.cameraNo = cameraSelect.value === ALL ? ALL : Number(cameraSelect.value);
+    loadDay();
+  });
+  dateInput.addEventListener('change', () => {
+    if (dayStart(dateInput.value) === null) return;
+    state.date = dateInput.value;
+    loadDay();
+  });
+  const onPageHide = () => player.stop();
+  window.addEventListener('pagehide', onPageHide);
+
+  showState('idle');
+  controls.clock.textContent = '--:--:--';
+  if (nvrs.length) loadRecorder();
+  else loadRecorderList();
+  saved.refresh();
+
+  return Object.freeze({
+    destroy() {
+      state.load += 1;
+      state.overview?.cancel();
+      player.stop();
+      saved.destroy();
+      window.removeEventListener('pagehide', onPageHide);
+      root.remove();
+    },
+  });
+}

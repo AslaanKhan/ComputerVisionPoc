@@ -1,0 +1,353 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <base href="/">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark light">
+  <title>NVR Viewer</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' rx='3' fill='%23c2410c'/%3E%3Crect x='3' y='5' width='7' height='6' rx='1' fill='%23fff8f3'/%3E%3Cpath d='M10.5 7.2 13 5.8v4.4l-2.5-1.4z' fill='%23fff8f3'/%3E%3C/svg%3E">
+  <script>
+    // Apply the theme before first paint so the page never flashes. Nothing saved yet: dark.
+    try {
+      const t = localStorage.getItem('nvr-theme');
+      if (t === 'light' || t === 'dark') document.documentElement.dataset.theme = t;
+      else if (t !== 'auto') document.documentElement.dataset.theme = 'dark';
+    } catch { document.documentElement.dataset.theme = 'dark'; }
+  </script>
+  <link rel="stylesheet" href="css/styles.css">
+  <link rel="stylesheet" href="css/add-recorder.css">
+  <link rel="stylesheet" href="css/admin.css">
+  <link rel="stylesheet" href="css/lab.css">
+  <link rel="stylesheet" href="css/shell.css">
+  <link rel="stylesheet" href="css/qr.css">
+</head>
+<body data-section="home">
+  <a class="skip-link" href="#main">Skip to content</a>
+  <nav class="app-nav" aria-label="Sections">
+    <span class="brand-mark" title="NVR Viewer"><i data-icon="video-camera" data-size="16"></i><span class="visually-hidden">NVR Viewer</span></span>
+    <ul class="app-nav-list">
+      <li><a class="app-nav-link" href="#/home" data-nav="home"><i data-icon="house" data-size="20"></i><span>Home</span></a></li>
+      <li><a class="app-nav-link" href="#/live" data-nav="live"><i data-icon="video-camera" data-size="20"></i><span>Live</span></a></li>
+      <li><a class="app-nav-link" href="#/recordings" data-nav="recordings"><i data-icon="film-strip" data-size="20"></i><span>Recordings</span></a></li>
+      <li id="nav-lab" hidden><a class="app-nav-link" href="#/lab" data-nav="lab"><i data-icon="flask" data-size="20"></i><span>AI Lab</span></a></li>
+    </ul>
+    <ul class="app-nav-list app-nav-end">
+      <li><a class="app-nav-link" href="#/settings" data-nav="settings"><i data-icon="gear-six" data-size="20"></i><span>Settings</span></a></li>
+      <li><button id="diagnostics-btn" class="app-nav-link" type="button" title="How the recorders are doing, recent problems and help" aria-haspopup="dialog"><i data-icon="lifebuoy" data-size="20"></i><span>Status &amp; help</span></button></li>
+    </ul>
+  </nav>
+  <header class="topbar">
+    <button id="rail-btn" class="icon-btn live-only" type="button" title="Show or hide the camera list" aria-label="Show or hide the camera list" aria-controls="rail" aria-pressed="true"><i data-icon="sidebar-simple"></i></button>
+    <h1 id="section-title" class="section-title" tabindex="-1">Home</h1>
+    <div class="wall-controls live-only" id="wall-controls" role="group" aria-label="Wall controls">
+      <button id="view-btn" class="btn btn-sm view-btn" type="button" aria-haspopup="menu" aria-expanded="false" title="Choose what the wall shows">
+        <i data-icon="squares-four"></i><span id="view-btn-label">All cameras</span><i data-icon="caret-down" data-size="12"></i>
+      </button>
+      <button id="layout-btn" class="btn btn-sm layout-btn" type="button" aria-haspopup="menu" aria-expanded="false" title="Layout: how many cameras and where each one sits">
+        <span id="layout-btn-figure"></span><span id="layout-btn-label" class="btn-label">2 × 2</span><i data-icon="caret-down" data-size="12"></i>
+      </button>
+      <div class="seg" role="group" aria-label="Quality">
+        <button type="button" data-quality="sub" title="Standard quality: lighter, best for many cameras">Standard</button>
+        <button type="button" data-quality="main" title="High quality: full detail, uses more network">High</button>
+      </div>
+      <div class="seg pause-seg" role="group" aria-label="Pause or play cameras">
+        <button id="pause-all-btn" type="button" title="Pause every camera: each keeps its last picture and sends no video until you press Play"><i data-icon="pause" data-size="14"></i><span class="btn-label">Pause all</span></button>
+        <button id="play-all-btn" type="button" title="Play every paused camera again"><i data-icon="play" data-size="14"></i><span class="btn-label">Play all</span><span id="paused-count" class="seg-count" hidden></span></button>
+      </div>
+      <div class="pager" id="pager" role="group" aria-label="Pages" hidden>
+        <button id="page-prev" class="icon-btn" type="button" title="Previous cameras" aria-label="Previous page"><i data-icon="caret-left"></i></button>
+        <span id="page-label" class="pager-label" aria-live="polite">1 / 1</span>
+        <button id="page-next" class="icon-btn" type="button" title="Next cameras" aria-label="Next page"><i data-icon="caret-right"></i></button>
+      </div>
+      <button id="back-btn" class="btn btn-sm" type="button" hidden title="Return to the grid"><i data-icon="corners-in"></i>Back to grid</button>
+    </div>
+    <div class="topbar-context" id="context" aria-live="polite">
+      <span class="context-empty">Loading…</span>
+    </div>
+    <div class="topbar-tools">
+      <span id="media-status" class="chip quiet live-only" title="Checking the live video server">Checking video</span>
+      <time id="clock" class="clock mono" title="This computer's time"></time>
+      <button id="reload-btn" class="btn btn-quiet btn-sm live-only" type="button" title="Ask the recorders on the wall for their cameras again" aria-label="Reload"><i data-icon="arrows-clockwise"></i><span class="btn-label">Reload</span></button>
+      <button id="fullscreen-btn" class="btn btn-quiet btn-sm live-only" type="button" aria-pressed="false" title="Full screen: show only the video (F or Esc to leave)"><i data-icon="corners-out"></i><span class="btn-label">Full screen</span></button>
+      <button id="theme-btn" class="icon-btn" type="button" title="Theme" aria-label="Theme"><i data-icon="moon"></i></button>
+    </div>
+  </header>
+
+  <main id="main" class="sections" tabindex="-1">
+  <section id="section-home" class="section" data-section-panel="home" aria-label="Home" hidden></section>
+
+  <div class="workspace" id="workspace" data-section-panel="live" role="region" aria-label="Live" hidden>
+    <aside class="rail" id="rail" aria-label="Recorders and cameras">
+      <div class="rail-head">
+        <h2>Recorders &amp; cameras</h2>
+        <button id="add-nvr-btn" class="btn btn-quiet btn-sm" type="button" title="Add a recorder or camera"><i data-icon="plus"></i>Add</button>
+      </div>
+      <label class="search">
+        <i data-icon="magnifying-glass"></i>
+        <input id="camera-filter" type="search" placeholder="Find a camera" aria-label="Find a camera by name or number">
+      </label>
+      <ul id="nvr-list" class="nvr-tree" aria-busy="true"></ul>
+      <p class="rail-hint">Drag a camera onto a tile, or select a tile and click a camera. Double-click a tile to enlarge it. Layout › Customise to draw your own layout. Press ? for keyboard shortcuts.</p>
+    </aside>
+
+    <div class="wall-area" id="wall-area">
+
+      <div id="message" class="notice" role="status" hidden></div>
+
+      <div id="wall" class="wall">
+        <div id="grid" class="grid"></div>
+        <button id="wall-exit" class="wall-exit btn btn-sm" type="button" title="Show the menus again (Esc)"><i data-icon="corners-in"></i>Exit full screen</button>
+      </div>
+
+      <div id="empty" class="empty" hidden>
+        <div class="empty-body">
+          <h2>Connect your first recorder</h2>
+          <p>Add the recorder your cameras are connected to. You need its address on your network (for example 192.168.1.64) and a user name and password for the recorder itself.</p>
+          <button id="empty-add-btn" class="btn btn-primary" type="button"><i data-icon="plus"></i>Add recorder</button>
+          <p class="empty-note">Use a login of the recorder, not the phone-app account. This computer has to reach the recorder: same network, or over a VPN.</p>
+        </div>
+      </div>
+    </div>
+
+    <aside class="inspector" id="inspector" role="dialog" aria-modal="false" aria-labelledby="inspector-title" aria-hidden="true" inert>
+      <div class="inspector-head">
+        <h2 id="inspector-title">Details</h2>
+        <span id="inspector-meta" class="panel-meta"></span>
+        <button id="inspector-close" class="icon-btn" type="button" title="Close details (Esc)" aria-label="Close details"><i data-icon="x"></i></button>
+      </div>
+      <div id="inspector-body" class="panel-body"></div>
+    </aside>
+  </div>
+
+  <section id="section-recordings" class="section" data-section-panel="recordings" aria-label="Recordings" hidden></section>
+  <section id="section-lab" class="section" data-section-panel="lab" aria-label="AI Lab" hidden></section>
+  <section id="section-settings" class="section" data-section-panel="settings" aria-label="Settings" hidden></section>
+  </main>
+
+  <dialog id="nvr-dialog" class="add-dialog" aria-labelledby="dialog-title" aria-describedby="add-step-label">
+    <form id="nvr-form" class="dialog-body" method="dialog" novalidate>
+      <div class="dialog-head">
+        <div class="add-head-text">
+          <h2 id="dialog-title">Add a recorder or camera</h2>
+          <p id="add-step-label" class="add-step-label">Step 1 of 2 · Connect</p>
+        </div>
+        <button type="button" id="close-btn" class="icon-btn" title="Close" aria-label="Close"><i data-icon="x"></i></button>
+      </div>
+
+      <section id="add-step-connect" class="add-step" aria-labelledby="add-where-legend">
+        <div class="add-scan" data-add-only>
+          <button type="button" id="add-scan-btn" class="btn" aria-describedby="add-scan-hint"><i data-icon="qr-code"></i>Scan QR code</button>
+          <small id="add-scan-hint" class="add-scan-hint">Have the code from the recorder's label or screen? Scan it with this device's camera, or upload a photo, to fill in the recorder's ID.</small>
+        </div>
+        <div id="add-scan-result" class="add-scan-result" role="status" aria-live="polite" hidden></div>
+        <fieldset class="add-where">
+          <legend id="add-where-legend">Where is the recorder?</legend>
+          <div class="add-where-options">
+            <label class="add-choice">
+              <input type="radio" name="where" value="local" checked>
+              <i data-icon="hard-drives" data-size="18"></i>
+              <span class="add-choice-text">
+                <strong>On this network</strong>
+                <small>Or reachable by its address</small>
+              </span>
+            </label>
+            <label class="add-choice">
+              <input type="radio" name="where" value="remote">
+              <i data-icon="broadcast" data-size="18"></i>
+              <span class="add-choice-text">
+                <strong>At another site</strong>
+                <small>It connects to this app</small>
+              </span>
+            </label>
+          </div>
+        </fieldset>
+
+        <fieldset id="add-brand" class="add-where add-brand" data-where="remote" hidden>
+          <legend>Which brand?</legend>
+          <div class="add-where-options">
+            <label class="add-choice">
+              <input type="radio" name="remoteBrand" value="cpplus" checked>
+              <span class="add-choice-text">
+                <strong>CP Plus or Dahua</strong>
+                <small>Connects with Auto Connect</small>
+              </span>
+            </label>
+            <label class="add-choice">
+              <input type="radio" name="remoteBrand" value="hikvision">
+              <span class="add-choice-text">
+                <strong>Hikvision, Prama or HiLook</strong>
+                <small>Connects with ISUP, using a key</small>
+              </span>
+            </label>
+          </div>
+          <small id="add-brand-help" class="add-brand-help" role="status" hidden>This recorder was saved without a brand. Pick its brand to continue.</small>
+        </fieldset>
+
+        <div class="form-grid">
+          <div class="field span-2" data-where="local">
+            <label for="f-host">Address</label>
+            <input id="f-host" name="host" autocomplete="off" inputmode="url" spellcheck="false" placeholder="192.168.1.238" aria-describedby="f-host-help f-host-error">
+            <small id="f-host-help">The IP address of your recorder, or of a single camera.</small>
+            <p id="f-host-error" class="field-error" hidden></p>
+          </div>
+          <div class="field span-2" data-where="remote" hidden>
+            <label for="f-reg">Recorder ID</label>
+            <input id="f-reg" name="registrationId" autocomplete="off" spellcheck="false" maxlength="64" placeholder="NVR001" aria-describedby="f-reg-help f-reg-error">
+            <small id="f-reg-help">The ID the recorder uses when it connects. You set it on the recorder, see below.</small>
+            <p id="f-reg-error" class="field-error" hidden></p>
+          </div>
+          <div class="field span-2" data-isup hidden>
+            <label for="f-isup-key">ISUP key</label>
+            <div class="add-key-row">
+              <input id="f-isup-key" name="isupKey" autocomplete="off" spellcheck="false" maxlength="32" aria-describedby="f-isup-key-help f-isup-key-error">
+              <button type="button" id="add-make-key" class="btn">Make a key</button>
+            </div>
+            <small id="f-isup-key-help">Works like a password for the recorder: 8 to 32 characters, no spaces. Type the same key on the recorder, see below.</small>
+            <p id="f-isup-key-error" class="field-error" hidden></p>
+          </div>
+          <div class="field" data-login>
+            <label for="f-user">User name</label>
+            <input id="f-user" name="username" autocomplete="off" spellcheck="false" maxlength="32" aria-describedby="f-user-error">
+            <p id="f-user-error" class="field-error" hidden></p>
+          </div>
+          <div class="field" data-login>
+            <label for="f-pass">Password</label>
+            <input id="f-pass" name="password" type="password" autocomplete="new-password" maxlength="64" aria-describedby="f-pass-help f-pass-error">
+            <small id="f-pass-help" hidden></small>
+            <p id="f-pass-error" class="field-error" hidden></p>
+          </div>
+        </div>
+        <p id="add-lock-note" class="dialog-note"><i data-icon="warning"></i>A wrong password several times in a row can lock this recorder's user for about 30 minutes.</p>
+
+        <div id="add-remote-setup" class="add-setup" data-where="remote" hidden>
+          <h3 class="add-setup-title">Set this on the recorder</h3>
+          <ol class="add-setup-steps" data-brand="cpplus">
+            <li>In the recorder's network settings, turn on the option that connects it to a platform or server. <span class="add-setup-hint">CP Plus calls it Auto Connect or platform access.</span></li>
+            <li>Server address: <span class="add-setup-value" data-setup="host"></span></li>
+            <li>Port: <span id="add-setup-port" class="add-setup-value">checking…</span></li>
+            <li>Device ID: the same Recorder ID you typed above.</li>
+          </ol>
+          <ol class="add-setup-steps" data-brand="hikvision" hidden>
+            <li>Go to Network, Advanced, Platform Access. Pick <strong>ISUP</strong>, version 5.0, and tick Enable.</li>
+            <li>Server address: <span class="add-setup-value" data-setup="host"></span></li>
+            <li>Port: <span id="add-setup-isup-port" class="add-setup-value">checking…</span></li>
+            <li>Device ID: the same Recorder ID you typed above.</li>
+            <li>ISUP key (some models call it encryption key): the same key you typed above.</li>
+          </ol>
+        </div>
+
+        <details id="add-advanced" class="add-advanced" data-where="local">
+          <summary>Advanced <span class="add-advanced-hint">brand and ports</span></summary>
+          <div class="form-grid">
+            <div class="field span-2">
+              <label for="f-vendor">Brand</label>
+              <select id="f-vendor" name="vendor" aria-describedby="f-vendor-help">
+                <option value="auto">Detect automatically</option>
+                <option value="hikvision">Hikvision, Prama, HiLook</option>
+                <option value="dahua">Dahua or CP Plus (web login)</option>
+                <option value="cpplus">CP Plus (recorder protocol)</option>
+              </select>
+              <small id="f-vendor-help">"Web login" uses Hikvision ISAPI or Dahua CGI. "Recorder protocol" is the CP Plus/Dahua private protocol, for recorders whose web login is blocked.</small>
+            </div>
+            <div class="field">
+              <label for="f-http">Web port</label>
+              <input id="f-http" name="httpPort" type="number" min="1" max="65535" value="80" aria-describedby="f-http-help f-http-error">
+              <small id="f-http-help">HTTP, usually 80</small>
+              <p id="f-http-error" class="field-error" hidden></p>
+            </div>
+            <div class="field">
+              <label for="f-rtsp">Video port</label>
+              <input id="f-rtsp" name="rtspPort" type="number" min="1" max="65535" value="554" aria-describedby="f-rtsp-help f-rtsp-error">
+              <small id="f-rtsp-help">Usually 554</small>
+              <p id="f-rtsp-error" class="field-error" hidden></p>
+            </div>
+            <div class="field">
+              <label for="f-sdk">Recorder protocol port</label>
+              <input id="f-sdk" name="sdkPort" type="number" min="1" max="65535" value="25001" aria-describedby="f-sdk-help f-sdk-error">
+              <small id="f-sdk-help">CP Plus/Dahua SDK, usually 25001</small>
+              <p id="f-sdk-error" class="field-error" hidden></p>
+            </div>
+            <label class="check add-https"><input id="f-https" name="useHttps" type="checkbox" aria-describedby="f-https-help"> <span>Use HTTPS <small id="f-https-help">when the recorder's web page opens with https://</small></span></label>
+          </div>
+        </details>
+      </section>
+
+      <section id="add-step-name" class="add-step" hidden>
+        <div id="add-found" class="add-found" hidden></div>
+        <div class="field">
+          <label for="f-name">Name</label>
+          <input id="f-name" name="name" maxlength="60" autocomplete="off" aria-describedby="f-name-help f-name-error">
+          <small id="f-name-help">How it appears in your list, for example "Shop front".</small>
+          <p id="f-name-error" class="field-error" hidden></p>
+        </div>
+      </section>
+
+      <section id="add-step-done" class="add-step add-done" hidden tabindex="-1" aria-live="polite">
+        <span class="add-done-mark"><i data-icon="check-circle" data-size="28"></i></span>
+        <p id="add-done-title" class="add-done-title">Recorder added</p>
+        <p id="add-done-text" class="add-done-text"></p>
+      </section>
+
+      <div id="test-result" class="test-result" role="status" aria-live="polite" hidden></div>
+
+      <div class="dialog-actions">
+        <button type="button" id="add-back" class="btn btn-quiet add-back" hidden>Back</button>
+        <span class="add-actions-gap"></span>
+        <button type="button" id="cancel-btn" class="btn btn-quiet">Cancel</button>
+        <button type="button" id="add-check" class="btn" hidden>Check connection</button>
+        <button type="button" id="add-skip" class="btn" hidden>Continue without checking</button>
+        <button type="submit" id="add-primary" class="btn btn-primary">Find it</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="settings-dialog" aria-labelledby="settings-title">
+    <div class="dialog-body">
+    <div class="dialog-head">
+      <h2 id="settings-title">Recorder settings</h2>
+      <button type="button" id="settings-close" class="icon-btn" title="Close" aria-label="Close"><i data-icon="x"></i></button>
+    </div>
+    <div id="settings-body" class="form-grid">
+      <div class="field span-2">
+        <label for="s-name">Recorder name (shown on the recorder)</label>
+        <input id="s-name" maxlength="63" autocomplete="off">
+      </div>
+      <label class="check span-2"><input id="s-ntp-enable" type="checkbox"> Set the clock automatically from an internet time server</label>
+      <div class="field span-2">
+        <label for="s-ntp-addr">Time server</label>
+        <input id="s-ntp-addr" autocomplete="off" placeholder="pool.ntp.org">
+      </div>
+      <div class="field">
+        <label for="s-ntp-port">Time server port</label>
+        <input id="s-ntp-port" type="number" min="1" max="65535" value="123">
+      </div>
+      <div class="field">
+        <label for="s-ntp-period">Update every (min)</label>
+        <input id="s-ntp-period" type="number" min="1" max="65535" value="60">
+      </div>
+      <p class="dialog-note info span-2"><i data-icon="info"></i>Time zone: <span id="s-tz" class="mono">—</span> (changed on the recorder itself).</p>
+    </div>
+    <div id="settings-result" class="test-result" hidden></div>
+    <div class="dialog-actions">
+      <button type="button" id="settings-cancel" class="btn btn-quiet">Cancel</button>
+      <button type="button" id="settings-save" class="btn btn-primary">Save settings</button>
+    </div>
+    </div>
+  </dialog>
+
+  <dialog id="cameras-dialog" class="wide" aria-labelledby="cameras-title">
+    <div class="dialog-body">
+      <div class="dialog-head">
+        <h2 id="cameras-title">Cameras</h2>
+        <button type="button" id="cameras-close" class="icon-btn" title="Close" aria-label="Close"><i data-icon="x"></i></button>
+      </div>
+      <p class="dialog-note info"><i data-icon="info"></i>Which camera is connected to each place on the recorder. The recorder never shows saved camera passwords, so type the camera's password each time you save.</p>
+      <div id="cameras-search" aria-live="polite"></div>
+      <div id="cameras-list" class="cam-list" aria-live="polite"></div>
+    </div>
+  </dialog>
+
+  <script type="module" src="js/app.js"></script>
+</body>
+</html>

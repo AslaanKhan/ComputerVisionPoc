@@ -1,0 +1,69 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Replay · Motion lab</title>
+  <link rel="stylesheet" href="tools.css">
+  <link rel="stylesheet" href="replay.css">
+</head>
+<body>
+  <header>
+    <h1>Replay</h1>
+    <p>Play back what a camera recorded, with what the lab noticed at the time.</p>
+    <nav class="lab-nav" aria-label="Lab pages"><a href="findings.html">Findings</a> <a href="replay.html" aria-current="page">Replay</a> <a href="frames.html">Every frame</a> <a href="map.html">Camera map</a></nav>
+  </header>
+  <main class="replay">
+    <form class="replay-controls" id="controls">
+      <label>Camera <select id="camera"></select></label>
+      <label>Day <input type="date" id="day"></label>
+      <label>Timeline shows <select id="zoom">
+        <option value="1440">the whole day</option>
+        <option value="120">2 hours</option>
+        <option value="20">20 minutes</option>
+      </select></label>
+      <button type="button" id="reload">Refresh</button>
+      <span class="status" id="message" role="status" aria-live="polite"></span>
+    </form>
+
+    <div class="timeline-wrap">
+      <div class="timeline-bar" id="bar" role="slider" tabindex="0" aria-label="Time of day" aria-valuemin="0" aria-valuemax="1440" aria-valuenow="0"></div>
+      <div class="timeline-scale" id="scale" aria-hidden="true"></div>
+      <p class="note legend">
+        <span class="key-box rec"></span>recorded
+        <span class="key-box kept"></span>kept
+        <span class="key-dot face"></span>face
+        <span class="key-dot named"></span>named person
+        <span class="key-dot sighting"></span>moving person or thing
+        · click anywhere on the bar to play that moment
+      </p>
+    </div>
+
+    <div class="replay-body">
+      <section class="player">
+        <video id="video" controls muted playsinline preload="metadata"></video>
+        <p class="clock"><strong id="clock">Nothing playing</strong> <span class="note" id="file"></span> <span class="kept-badge" id="kept-badge" hidden>kept</span></p>
+        <form class="keep-box" id="keep-form" hidden>
+          <label><input type="checkbox" id="keep"> Keep this recording</label>
+          <span class="note">Kept files are never deleted to make room.</span>
+          <label>Note <input type="text" id="keep-note" maxlength="200" placeholder="Why keep it?"></label>
+          <button type="submit">Save note</button>
+        </form>
+        <div class="lab-box">
+          <label><input type="checkbox" id="lab"> Run the lab on this video</label>
+          <p class="note">Checks how the current lab logic sees this recording. Replay runs do <strong>not</strong> save anything to the findings.</p>
+          <label><input type="checkbox" id="every-frame"> Keep every frame of each person (test)</label>
+          <p class="note">Saves each person's picture on every analysed frame (about 10–20 MB a minute for each person in view, for at most 15 minutes) so the <a href="frames.html">Every frame</a> page can show how sharp the lab's picks were.</p>
+          <p class="note mono" id="lab-status"></p>
+        </div>
+      </section>
+      <aside class="nearby">
+        <h2>Around this moment</h2>
+        <p class="note" id="nearby-note">What the lab saved within 5 minutes of the time playing.</p>
+        <ul id="nearby"></ul>
+      </aside>
+    </div>
+  </main>
+  <script type="module" src="replay.js"></script>
+</body>
+</html>

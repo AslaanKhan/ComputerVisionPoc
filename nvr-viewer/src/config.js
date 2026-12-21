@@ -1,0 +1,139 @@
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { readClipMaxSecs, readClipsMaxGb } from './clips/clip-sources.js';
+
+export const ROOT_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+
+const IS_WINDOWS = process.platform === 'win32';
+const DEFAULT_APP_PORT = 8787;
+const DEFAULT_GO2RTC_API = 'http://127.0.0.1:1984';
+/** How long to wait for an NVR answer. Some recorders take several seconds per request. */
+export const DEFAULT_TIMEOUT_MS = 15_000;
+const MIN_TIMEOUT_MS = 2_000;
+const MAX_TIMEOUT_MS = 60_000;
+
+/**
+ * Reads the NVR timeout from an environment value; anything that is not a whole number of
+ * milliseconds between 2 s and 60 s gives the default.
+ * @param {string|undefined} raw
+ * @returns {number}
+ */
+export function readTimeoutMs(raw) {
+  if (!/^\d+$/.test(raw ?? '')) return DEFAULT_TIMEOUT_MS;
+  const ms = Number(raw);
+  return ms >= MIN_TIMEOUT_MS && ms <= MAX_TIMEOUT_MS ? ms : DEFAULT_TIMEOUT_MS;
+}
+
+/** CP Plus: at most this many videos at once from one recorder (see live-video.js). */
+export const DEFAULT_CPPLUS_MAX_STREAMS = 2;
+const MAX_CPPLUS_MAX_STREAMS = 16;
+
+/**
+ * Reads the per-recorder limit on simultaneous CP Plus videos; anything that is not a whole
+ * number from 1 to 16 gives the default.
+ * @param {string|undefined} raw
+ * @returns {number}
+ */
+export function readCpplusMaxStreams(raw) {
+  if (!/^\d+$/.test(String(raw ?? '').trim())) return DEFAULT_CPPLUS_MAX_STREAMS;
+  const n = Number(String(raw).trim());
+  return n >= 1 && n <= MAX_CPPLUS_MAX_STREAMS ? n : DEFAULT_CPPLUS_MAX_STREAMS;
+}
+
+/**
+ * Whether CP Plus Auto Connect video sub-links are encrypted (TLS, as proven on the real
+ * recorder in E-V6). On unless the value is exactly "0", the plaintext fallback.
+ * @param {string|undefined} raw
+ * @returns {boolean}
+ */
+export const readSubLinkTls = (raw) => String(raw ?? '').trim() !== '0';
+
+const DEFAULT_AUTOCONNECT_PORT = 7000;
+
+/**
+ * Reads the Auto Connect listener port: unset gives the default (7000), "0" disables it,
+ * any other valid port is used.
+ * @param {string|undefined} raw
+ * @returns {number}
+ */
+export function readAutoConnectPort(raw) {
+  if (raw === undefined || raw === '') return DEFAULT_AUTOCONNECT_PORT;
+  const port = Number(raw);
+  return Number.isInteger(port) && port >= 0 && port <= 65535 ? port : DEFAULT_AUTOCONNECT_PORT;
+}
+
+/**
+ * Normalises a base URL path for serving under a sub-path (e.g. behind Apache at /nvr):
+ * "" when unset, otherwise a leading slash and no trailing slash ("/nvr").
+ * @param {string|undefined} raw
+ * @returns {string}
+ */
+export function readBasePath(raw) {
+  const trimmed = (raw ?? '').trim().replace(/\/+$/, '');
+  if (!trimmed) return '';
+  return trimmed.startsWith('/') ? trimmed : `/${trimmed}`;
+}
+
+const dataDir = process.env.NVR_APP_DATA || path.join(ROOT_DIR, 'data');
+
+export const CONFIG = Object.freeze({
+  host: process.env.NVR_APP_HOST || '127.0.0.1',
+  port: Number(process.env.NVR_APP_PORT || DEFAULT_APP_PORT),
+  dataDir,
+  storeFile: path.join(dataDir, 'nvrs.json'),
+  /** Saved camera views (layouts of tiles), next to the recorder list. */
+  viewsFile: path.join(dataDir, 'views.json'),
+  go2rtcConfigFile: path.join(dataDir, 'go2rtc.yaml'),
+  publicDir: path.join(ROOT_DIR, 'public'),
+  go2rtcBin: process.env.GO2RTC_BIN || path.join(ROOT_DIR, 'bin', IS_WINDOWS ? 'go2rtc.exe' : 'go2rtc'),
+  go2rtcApi: process.env.GO2RTC_API || DEFAULT_GO2RTC_API,
+  /** Per-request NVR timeout; override with NVR_APP_TIMEOUT_MS. */
+  isapiTimeoutMs: readTimeoutMs(process.env.NVR_APP_TIMEOUT_MS),
+  /**
+   * Auto Connect (active registration) listener port for CP Plus recorders. On by default
+   * at 7000 so remote recorders can dial in; set NVR_APP_AUTOCONNECT_PORT=0 to turn it off.
+   */
+  autoConnectPort: readAutoConnectPort(process.env.NVR_APP_AUTOCONNECT_PORT),
+  /**
+   * ISUP gateway (separate service) for Hikvision recorders at other sites. Off unless both
+   * the URL and its token are set. The port is only shown in the setup instructions.
+   */
+  isupGatewayUrl: (process.env.NVR_APP_ISUP_GATEWAY_URL || '').trim(),
+  isupGatewayToken: (process.env.NVR_APP_ISUP_GATEWAY_TOKEN || '').trim(),
+  isupPort: readAutoConnectPort(process.env.NVR_APP_ISUP_PORT || '7660'),
+  /** Extra host names (besides IPs and localhost) the app may be opened by. */
+  allowedHosts: Object.freeze((process.env.NVR_APP_ALLOWED_HOSTS || '')
+    .split(',').map((h) => h.trim().toLowerCase()).filter(Boolean)),
+  /** URL sub-path the app is served under (e.g. "/nvr" behind a reverse proxy); "" = root. */
+  basePath: readBasePath(process.env.NVR_APP_BASE_PATH),
+  /**
+   * CP Plus live video over the recorder's private protocol instead of RTSP, for CP Plus
+   * recorders on this network. Off unless NVR_APP_CPPLUS_VIDEO=1.
+   */
+  cpplusVideo: process.env.NVR_APP_CPPLUS_VIDEO === '1',
+  /** Most CP Plus videos at once from one recorder (NVR_APP_CPPLUS_MAX_STREAMS, 1–16). */
+  cpplusMaxStreams: readCpplusMaxStreams(process.env.NVR_APP_CPPLUS_MAX_STREAMS),
+  /**
+   * CP Plus Auto Connect video sub-links over TLS (checked against the recorder's pinned
+   * certificate). On by default; NVR_APP_CPPLUS_SUBLINK_TLS=0 sends them in plaintext instead.
+   */
+  cpplusSubLinkTls: readSubLinkTls(process.env.NVR_APP_CPPLUS_SUBLINK_TLS),
+  /** ffmpeg for CP Plus still pictures (with cpplusVideo); found on PATH unless set. */
+  ffmpegBin: (process.env.NVR_APP_FFMPEG || '').trim() || 'ffmpeg',
+  /** Clips recorded from live video and recordings saved as MP4 (NVR_APP_CLIPS_DIR). */
+  clipsDir: (process.env.NVR_APP_CLIPS_DIR || '').trim() || path.join(dataDir, 'clips'),
+  /** Longest clip recorded from live video, in seconds (NVR_APP_CLIP_MAX_SECS, 10–3600; default 600). */
+  clipMaxSecs: readClipMaxSecs(process.env.NVR_APP_CLIP_MAX_SECS),
+  /** Most bytes saved videos may use in all (NVR_APP_CLIPS_MAX_GB, default 20 GB). */
+  clipsMaxBytes: Math.round(readClipsMaxGb(process.env.NVR_APP_CLIPS_MAX_GB) * 1024 ** 3),
+  /**
+   * The installer's raw command (RPC) console in Diagnostics. Off unless NVR_APP_RPC_CONSOLE=1;
+   * even then CP Plus recorders only get read commands (get…/list…).
+   */
+  rpcConsole: process.env.NVR_APP_RPC_CONSOLE === '1',
+  /**
+   * "Show QR" on a page opened at localhost may offer this computer's network addresses (the app's
+   * own port, which has no login). Off unless NVR_APP_PHONE_LINKS=1; see src/web/phone-links.js.
+   */
+  phoneLinks: process.env.NVR_APP_PHONE_LINKS === '1',
+});

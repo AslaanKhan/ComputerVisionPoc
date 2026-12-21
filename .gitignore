@@ -1,0 +1,111 @@
+# Whitelist: ignore everything at the root, then allow only the project folders.
+/*
+!/.gitignore
+!/.gitattributes
+!/README.md
+!/MODELS.md
+!/nvr-viewer/
+!/isup-gateway/
+!/nvr-ai-service/
+!/investigation/
+!/deploy/
+
+# ---------------------------------------------------------------- everywhere
+# Keys, certificates, credentials
+*.pem
+*.key
+*.p12
+*.pfx
+*.crt
+id_rsa*
+id_ed25519*
+id_ecdsa*
+id_dsa*
+*.htpasswd
+.env
+.env.*
+!.env.example
+*.env
+!*.env.example
+secrets/
+# Databases
+*.db
+*.db-*
+*.sqlite*
+# Video, captures, pictures of people
+*.mp4
+*.mkv
+*.h264
+*.h265
+*.hevc
+*.dav
+*.pcap*
+*.jpg
+*.jpeg
+# Model weights and big binaries
+*.onnx
+*.tflite
+*.engine
+*.plan
+*.trt
+*.exe
+*.dll
+*.so
+*.so.*
+*.whl
+*.zip
+*.nupkg
+# Tooling and OS noise
+node_modules/
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+coverage/
+.nyc_output/
+*.log
+.DS_Store
+Thumbs.db
+.claude/
+.playwright-mcp/
+
+# ---------------------------------------------------------------- nvr-viewer
+/nvr-viewer/data/
+/nvr-viewer/bin/
+/nvr-viewer/clips/
+# Python bridge venv holds the Dahua NetSDK (proprietary DLLs)
+/nvr-viewer/bridge/
+# Dahua NetSDK distribution (proprietary)
+/nvr-viewer/vendor/
+# public/vendor is handled by nvr-viewer/.gitignore (only jsqr and qrcode-generator are kept)
+
+# ---------------------------------------------------------------- isup-gateway
+# Hikvision ISUP SDK: proprietary, never published. Only the provenance note is kept.
+/isup-gateway/sdk/*
+!/isup-gateway/sdk/PROVENANCE.txt
+/isup-gateway/gateway.env
+/isup-gateway/build/
+/isup-gateway/build-*/
+/isup-gateway/capture/
+
+# ---------------------------------------------------------------- nvr-ai-service
+/nvr-ai-service/cache/
+/nvr-ai-service/logs/
+/nvr-ai-service/run/
+/nvr-ai-service/bench/results-*.json
+
+# ---------------------------------------------------------------- investigation
+# Real video, recorder logs, session data and backups: keep only scripts and docs.
+/investigation/mitm/captures/
+/investigation/scratch-video/
+/investigation/backup-RegisterServer-*.json
+/investigation/**/*.out
+/investigation/**/*.bin
+/investigation/**/*.txt
+/investigation/**/sdk_log/
+/investigation/ev6/testcert/
+
+# ---------------------------------------------------------------- deploy
+/deploy/**/seed/
+/deploy/**/*.caddy

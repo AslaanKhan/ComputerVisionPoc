@@ -1,0 +1,27 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Score the lab · Motion lab</title>
+  <link rel="stylesheet" href="tools.css">
+</head>
+<body>
+  <header>
+    <h1>Score the room inventory</h1>
+    <p>Runs the room scan on every marked frame and counts what it found, missed and invented.</p>
+  </header>
+  <main class="score">
+    <div class="options">
+      <label><input type="checkbox" id="quarters" checked> Compare whole picture only with whole + quarters</label>
+      <label><input type="checkbox" id="light" checked> Compare light evened out with as it comes</label>
+      <label><input type="checkbox" id="expected" checked> Only things expected indoors</label>
+      <button type="button" class="primary" id="run" disabled>Score</button>
+    </div>
+    <p class="note">Scores the frames as saved. The live lab scans an averaged picture, which has less grain, so treat the best cut-off here as a starting point. A frame marked with no boxes but with kinds checked counts as "none of these here".</p>
+    <p class="status" id="status" role="status"></p>
+    <div id="results"></div>
+  </main>
+  <script type="module" src="score.js"></script>
+</body>
+</html>

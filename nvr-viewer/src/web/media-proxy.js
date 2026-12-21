@@ -1,0 +1,116 @@
+import http from 'node:http';
+import net from 'node:net';
+import { fail } from './http-utils.js';
+import { MEDIA_PUBLIC_PATH } from '../media/go2rtc.js';
+
+/** Only the player page and its scripts are exposed; the rest of go2rtc's API stays private. */
+const PLAYER_FILES = new Set(['stream.html', 'video-stream.js', 'video-rtc.js']);
+const WS_PATH = `${MEDIA_PUBLIC_PATH}/api/ws`;
+/**
+ * Stream names this app registers: live (nvr-service streamName) and recordings' play sessions
+ * (recordings/playback-streams.js). Anything else could make go2rtc open arbitrary sources.
+ */
+export const STREAM_NAME_RE = /^nvr_[a-f0-9]{8}_(?:\d{3,5}|pb_\d{1,3}_\d{9,11}_[a-f0-9]{6})$/;
+const FORWARDED_WS_HEADERS = Object.freeze([
+  'sec-websocket-key', 'sec-websocket-version', 'sec-websocket-extensions', 'sec-websocket-protocol',
+]);
+const UPSTREAM_TIMEOUT_MS = 5000;
+
+/** @param {import('node:stream').Duplex} socket @param {string} statusLine */
+const refuseUpgrade = (socket, statusLine) => {
+  socket.end(`HTTP/1.1 ${statusLine}\r\nConnection: close\r\nContent-Length: 0\r\n\r\n`);
+};
+
+/**
+ * Builds the raw upgrade request sent to go2rtc.
+ * @param {URL} target @param {string} src @param {string} authorization
+ * @param {import('node:http').IncomingHttpHeaders} headers
+ * @returns {string}
+ */
+const upgradeRequest = (target, src, authorization, headers) => [
+  `GET /api/ws?src=${encodeURIComponent(src)} HTTP/1.1`,
+  `Host: ${target.host}`,
+  'Connection: Upgrade',
+  'Upgrade: websocket',
+  `Authorization: ${authorization}`,
+  ...FORWARDED_WS_HEADERS.filter((h) => typeof headers[h] === 'string').map((h) => `${h}: ${headers[h]}`),
+  '', '',
+].join('\r\n');
+
+/**
+ * Proxies the go2rtc player and its WebSocket under /media, adding go2rtc's
+ * password so the browser never needs it.
+ * @param {{ target: () => ({ apiUrl: string, authorization: string } | null) }} media
+ * @param {{ ensureStream?: (name: string) => Promise<boolean> }} [options]  re-registers a
+ *   stream go2rtc forgot (it restarted while the page stayed open)
+ */
+export function createMediaProxy(media, { ensureStream = async () => true } = {}) {
+  /**
+   * @param {import('node:http').IncomingMessage} req
+   * @param {import('node:http').ServerResponse} res
+   * @param {URL} url
+   * @returns {boolean} whether the request was for /media
+   */
+  function handleRequest(req, res, url) {
+    if (!url.pathname.startsWith(`${MEDIA_PUBLIC_PATH}/`)) return false;
+    const file = url.pathname.slice(MEDIA_PUBLIC_PATH.length + 1);
+    if (req.method !== 'GET' || !PLAYER_FILES.has(file)) {
+      fail(res, 404, 'Not found.', { code: 'NOT_FOUND' });
+      return true;
+    }
+    const target = media.target();
+    if (!target) {
+      fail(res, 503, 'Live video is off.', { code: 'MEDIA_DOWN' });
+      return true;
+    }
+    const upstream = http.get(`${target.apiUrl}/${file}`, {
+      headers: { Authorization: target.authorization }, timeout: UPSTREAM_TIMEOUT_MS,
+    }, (up) => {
+      res.writeHead(up.statusCode ?? 502, {
+        'Content-Type': up.headers['content-type'] ?? 'application/octet-stream',
+        'Cache-Control': 'no-store',
+      });
+      up.pipe(res);
+    });
+    upstream.on('timeout', () => upstream.destroy(new Error('timeout')));
+    upstream.on('error', () => {
+      if (!res.headersSent) fail(res, 502, 'Live video server did not answer.', { code: 'MEDIA_DOWN' });
+      else res.destroy();
+    });
+    return true;
+  }
+
+  /**
+   * @param {import('node:http').IncomingMessage} req
+   * @param {import('node:stream').Duplex} socket
+   * @param {Buffer} head
+   * @param {URL} url
+   */
+  async function handleUpgrade(req, socket, head, url) {
+    const src = url.searchParams.get('src') ?? '';
+    if (url.pathname !== WS_PATH || !STREAM_NAME_RE.test(src)) return refuseUpgrade(socket, '404 Not Found');
+    let gone = false;
+    socket.on('close', () => { gone = true; });
+    const known = await ensureStream(src).catch(() => false);
+    if (gone) return undefined;
+    // A play session that is not open must not become a lasting stream entry in go2rtc.
+    if (!known && src.includes('_pb_')) return refuseUpgrade(socket, '404 Not Found');
+    const target = media.target();
+    if (!target) return refuseUpgrade(socket, '503 Service Unavailable');
+
+    const api = new URL(target.apiUrl);
+    const upstream = net.connect(Number(api.port) || 80, api.hostname, () => {
+      upstream.write(upgradeRequest(api, src, target.authorization, req.headers));
+      if (head?.length) upstream.write(head);
+      upstream.pipe(socket);
+      socket.pipe(upstream);
+    });
+    upstream.on('error', () => socket.destroy());
+    socket.on('error', () => upstream.destroy());
+    upstream.on('close', () => socket.destroy());
+    socket.on('close', () => upstream.destroy());
+    return undefined;
+  }
+
+  return Object.freeze({ handleRequest, handleUpgrade, refuseUpgrade });
+}

@@ -1,0 +1,76 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>What the lab saw · Motion lab</title>
+  <link rel="stylesheet" href="tools.css">
+  <link rel="stylesheet" href="findings.css">
+</head>
+<body>
+  <header>
+    <h1>What the lab saw</h1>
+    <p>The faces and moving people the lab noticed on the cameras. Kept on this computer only, with no time limit.</p>
+    <nav class="lab-nav" aria-label="Lab pages"><a href="findings.html" aria-current="page">Findings</a> <a href="replay.html">Replay</a> <a href="frames.html">Every frame</a> <a href="map.html">Camera map</a></nav>
+  </header>
+  <main class="findings">
+    <div class="summary">
+      <p class="note" id="stats">Loading…</p>
+      <p class="note warn" id="disk-note" hidden></p>
+      <p class="status" id="message" role="status" aria-live="polite"></p>
+    </div>
+
+    <section aria-labelledby="watch-title" class="watch-panel">
+      <h2 id="watch-title">Watch cameras</h2>
+      <p class="note">Pick up to 6 cameras. This computer records their video and runs the lab on them, even when this page is closed, so you can play it back later on the Replay page.</p>
+      <p class="note">For each camera choose the picture: full quality is needed to recognise faces; small is enough to follow movement and clothing and uses much less disk.</p>
+      <div class="watch-cameras" id="watch-cameras">Loading cameras…</div>
+      <p class="note" id="watch-count"></p>
+      <div class="row">
+        <label><input type="checkbox" id="watch-record" checked> Record video</label>
+        <label><input type="checkbox" id="watch-lab" checked> Run the lab</label>
+        <button type="button" class="primary" id="watch-start">Start watching</button>
+        <button type="button" id="watch-stop">Stop all</button>
+        <button type="button" id="watch-reload">Reload cameras</button>
+      </div>
+      <p class="status" id="watch-message" role="status" aria-live="polite"></p>
+      <table class="watch-table" id="watch-table" hidden>
+        <thead><tr><th scope="col">Camera</th><th scope="col">Video</th><th scope="col">Lab</th><th scope="col">Every frame</th></tr></thead>
+        <tbody id="watch-rows"></tbody>
+      </table>
+      <p class="note" id="watch-browser"></p>
+      <p class="note" id="watch-disk"></p>
+    </section>
+
+    <section aria-labelledby="people-title">
+      <div class="section-head">
+        <h2 id="people-title">People and faces</h2>
+        <button type="button" id="reload">Refresh</button>
+      </div>
+      <p class="note">Each card is one face the lab kept seeing. Give it a name, or say it is the same person as another card. Open a card to see all its pictures and clothes, and to fix mistakes.</p>
+      <div class="cards" id="people"></div>
+      <p class="note" id="no-people" hidden>No faces yet. Turn on face finding in the motion lab and they will show up here.</p>
+    </section>
+
+    <section aria-labelledby="timeline-title">
+      <h2 id="timeline-title">Timeline</h2>
+      <form class="filters" id="filters">
+        <label>Day <input type="date" id="day"></label>
+        <label>Camera <select id="camera"><option value="">All cameras</option></select></label>
+        <label>Person <select id="person"><option value="">Everyone</option></select></label>
+        <label>Face <select id="group"><option value="">All faces</option></select></label>
+        <button type="button" id="clear">Show everything</button>
+      </form>
+      <table class="timeline">
+        <caption class="note" id="timeline-note">Newest first.</caption>
+        <thead><tr><th scope="col">When</th><th scope="col">Camera</th><th scope="col">What</th><th scope="col">Picture</th><th scope="col">Who</th></tr></thead>
+        <tbody id="rows"></tbody>
+      </table>
+      <div class="row"><button type="button" id="more" hidden>Show more</button></div>
+    </section>
+  </main>
+  <dialog id="person-view" class="person-view"></dialog>
+  <dialog id="picker" class="picker"></dialog>
+  <script type="module" src="findings.js"></script>
+</body>
+</html>

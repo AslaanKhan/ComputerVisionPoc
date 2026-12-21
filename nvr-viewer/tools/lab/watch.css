@@ -1,0 +1,9 @@
+/* The unattended watch page: one small live player per camera with a status line under it. */
+.watch { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 10px; padding: 10px; }
+.watch-note { padding: 4px 16px; }
+.watch-tile { display: grid; gap: 4px; padding: 6px; border: 1px solid var(--line); border-radius: 8px; background: var(--raised); }
+.watch-tile h2 { margin: 0; font-size: 13px; }
+.watch-tile iframe { width: 100%; aspect-ratio: 16 / 9; border: 0; border-radius: 4px; background: #000; }
+.watch-tile p { margin: 0; color: var(--text-2); font-size: 12px; min-height: 2.8em; }
+.watch-tile[data-state=running] h2::before { content: '● '; color: var(--good); }
+.watch-tile[data-state=error] h2::before, .watch-tile[data-state=no-video] h2::before { content: '● '; color: var(--bad); }

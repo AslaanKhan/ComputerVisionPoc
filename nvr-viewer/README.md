@@ -1,0 +1,204 @@
+# NVR Viewer
+
+A self-hosted web app that connects to CCTV recorders (NVRs) directly and shows their cameras in
+the browser, without the manufacturer's software or cloud. It works with recorders on the same
+network and with recorders at other sites, including sites with no public IP.
+
+| Recorder | On the same network / VPN | At another site (recorder dials our server) |
+| --- | --- | --- |
+| Hikvision, Prama, HiLook | ISAPI over HTTP, video over RTSP | **ISUP 5.0** through the [ISUP gateway](../isup-gateway/README.md): control, pictures and live video |
+| CP Plus, Dahua, Amcrest | CGI over HTTP, or the CP Plus private protocol (port 25001); video over RTSP | **CP Plus Auto Connect** on port 7000: control and status; video only where RTSP is reachable |
+
+What the wall does:
+
+- **Layout** menu: 1, 2 × 2, 3 × 3, 4 × 4, or one big camera with 2, 3, 5 or 7 small ones.
+  **Customise layout…** draws your own: drag tiles to move them, pull a corner to resize, add or
+  remove tiles (up to 25). Drawn layouts are listed in the menu and kept with saved views.
+  Every view pages when it has more cameras than tiles (arrows in the toolbar, or the arrow keys).
+- **Full screen** (or **F**) shows only the video and fills the screen; **Esc** leaves it.
+- Views: "All cameras", a hand-made arrangement, and named saved views.
+- Standard (sub-stream) or High (main stream) quality. Double-click a tile, or press **Enlarge**,
+  for one camera in high quality; the other tiles stop streaming meanwhile.
+- **Pause** a camera, or **Pause all / Play all** from the toolbar. A paused camera sends no video
+  at all. The choice is kept in the browser. A tab hidden for 30 s disconnects its live video.
+- Live video through [go2rtc](https://github.com/AlexxIT/go2rtc). Without it, tiles refresh a
+  picture every 2 seconds.
+- **What each camera can do** is shown as small icons in the camera list and on each tile, and in
+  words under **What this camera can do** in the camera details: sound (speaker), turns by itself
+  (four arrows), zooms by itself (magnifier). No icon means the camera cannot do it.
+- **Sound**: cameras that send sound get a speaker button on their tile. Only one camera is heard at
+  a time; turning one on mutes the others. Sound is converted to AAC for the browser.
+- **Zoom into the picture** works on every camera: scroll on the picture (or use **+** and **−** on
+  the tile), drag to look around, click the **N.N×** badge to go back.
+- **Move** (pan, tilt and zoom of the camera itself) appears only on cameras whose recorder says
+  they can. Hold an arrow to turn; the camera stops when you let go, or within about a second if the
+  connection drops. The app asks each recorder once every 6 hours, one camera at a time.
+- **Recorder settings and camera setup** (rename, time, add or change cameras) work for both CP Plus
+  and Hikvision recorders. Finding new cameras on the network is CP Plus only.
+- Keyboard shortcuts: press **?** in the app.
+
+More documentation is in [docs/](docs/README.md): an overview, a setup guide with screenshots of the
+recorder settings, and a technical deep dive.
+
+## Requirements
+
+- Node.js 20 or newer (or just Docker).
+- For live video when running without Docker: go2rtc (`npm run setup` downloads it) and ffmpeg on
+  the PATH. ffmpeg is only needed for recorders reached through the ISUP gateway.
+- The machine must reach the recorder (same LAN, VPN), or the recorder must be able to dial the
+  machine (remote modes). Check a local Hikvision with
+  `curl http://<nvr-ip>/ISAPI/System/deviceInfo`: a `401 Unauthorized` reply means it is reachable.
+- On the recorder: a user for this app, with HTTP/ISAPI and RTSP enabled (default ports 80 and 554).
+
+## Run on your machine
+
+```bash
+npm install
+npm run setup     # once: downloads go2rtc into ./bin for live video (optional)
+npm start         # http://127.0.0.1:8787
+```
+
+Then click **+ Add**, enter the recorder details, press **Test connection**, then **Save**.
+
+To try the UI without a recorder: `node scripts/mock-nvr.js` prints a port; add `127.0.0.1` with
+that port, user `admin`, password `S3cret!pass`. `node scripts/mock-nvr.js dahua <folder with
+cam1.jpg...>` starts a fake CP Plus recorder instead.
+
+## Run on a server (Docker)
+
+This is how test8.logimeter.com runs it: the app in Docker, Apache in front at `https://<host>/nvr/`
+with a login, and (for Hikvision recorders at other sites) the ISUP gateway next to it.
+
+1. **App only** (local recorders and CP Plus Auto Connect):
+
+   ```bash
+   docker compose up -d --build
+   ```
+
+   Port 7000 (Auto Connect) is published to the internet; the web UI only to `127.0.0.1:8787`.
+   Edit `NVR_APP_ALLOWED_HOSTS` and `NVR_APP_BASE_PATH` in `docker-compose.yml` for your host.
+
+2. **Web server in front:** `deploy/apache-nvr-viewer.conf` serves the UI at `/nvr/` behind Basic
+   Auth and forwards the live-video WebSocket. The install steps are at the top of that file.
+   Keep a login in front: the app has none of its own and stores recorder passwords.
+
+3. **With the ISUP gateway** (Hikvision recorders at other sites):
+
+   ```bash
+   docker network create nvr-isup                 # once
+   # start the gateway first: see ../isup-gateway/README.md
+   cp deploy/isup.env.example deploy/isup.env      # set the token; chmod 600
+   docker compose -f docker-compose.yml -f docker-compose.isup.yml up -d --build
+   ```
+
+4. **Firewall:** open only 7000/tcp (CP Plus), 7660/tcp+udp, 7661/tcp and 7662/tcp (ISUP; 7662
+   carries recordings being played back) to the internet.
+   Note that ports published by Docker bypass `ufw` on Ubuntu.
+
+Saved recorders and views live in the `nvr-viewer-data` volume and survive rebuilds.
+
+**Updating:** `docker compose ... up -d --build` again. Before that, keep the running image as a
+rollback: `docker tag nvr-viewer:latest nvr-viewer:prev`. To roll back, start `nvr-viewer:prev`
+with the same settings.
+
+## Settings (environment variables)
+
+| Variable | Default | Purpose |
+| --- | --- | --- |
+| `NVR_APP_PORT` | `8787` | Web UI port |
+| `NVR_APP_HOST` | `127.0.0.1` | Listen address. Keep it local unless you add your own login in front. |
+| `NVR_APP_ALLOWED_HOSTS` | (none) | Comma-separated host names the UI may be opened by, besides IP addresses and `localhost` |
+| `NVR_APP_DATA` | `./data` | Where saved recorders, views and the go2rtc config are written |
+| `NVR_APP_TIMEOUT_MS` | `15000` | How long to wait for each recorder answer (2000 to 60000) |
+| `NVR_APP_AUTOCONNECT_PORT` | `7000` | CP Plus Auto Connect listener (recorders dial in here). `0` turns it off. |
+| `NVR_APP_CPPLUS_VIDEO` | off | `1` plays CP Plus cameras over the recorder's private protocol instead of RTSP (also recorders at other sites over Auto Connect) |
+| `NVR_APP_CPPLUS_MAX_STREAMS` | `2` | Most CP Plus videos at once from one recorder (1 to 16) |
+| `NVR_APP_CPPLUS_SUBLINK_TLS` | on | Auto Connect video connections are encrypted (TLS, checked against the recorder's pinned certificate). `0` sends them in plaintext instead (fallback). |
+| `NVR_APP_BASE_PATH` | (none) | Serve the app under a sub-path behind a reverse proxy, e.g. `/nvr` |
+| `NVR_APP_ISUP_GATEWAY_URL` | (none) | ISUP gateway API, e.g. `http://isup-gateway:8081`. Off unless URL and token are set. |
+| `NVR_APP_ISUP_GATEWAY_TOKEN` | (none) | The gateway's `GATEWAY_TOKEN` |
+| `NVR_APP_ISUP_PORT` | `7660` | Only shown in the "add recorder" instructions |
+| `GO2RTC_BIN` | `./bin/go2rtc(.exe)` | go2rtc binary |
+| `GO2RTC_API` | `http://127.0.0.1:1984` | go2rtc API address |
+| `GO2RTC_VERSION` | latest | Release tag for `npm run setup` (the Docker image pins v1.11.0) |
+
+## Adding a recorder
+
+- **Local recorder:** its IP address and ports, and a user that exists on the recorder (not your
+  cloud login). "Detect automatically" tries Hikvision first, then Dahua; a rejected login stops
+  there. If the recorder's web page opens with `https://`, tick **Use HTTPS**.
+- **Recorder at another site:** choose **At another site**, then the brand, and fill in the
+  **Recorder ID**. The app shows the server address and port to set on the recorder:
+  - CP Plus: user name and password as usual. On the recorder: Auto Connect, server `<host>`,
+    port 7000, Registration ID = Recorder ID.
+  - Hikvision: **no user name or password**. Type an **ISUP key** instead (8-32 characters, or
+    press "Make a key"). On the recorder: Network > Advanced > Platform Access, ISUP 5.0, server
+    `<host>`, port 7660, Device ID = Recorder ID, ISUP key = the same key. The app hands the keys
+    to the ISUP gateway, so no server file needs editing.
+
+Step-by-step with screenshots: [docs/setup-guide.md](docs/setup-guide.md).
+
+## How it talks to a Hikvision recorder
+
+| Feature | Recorder interface |
+| --- | --- |
+| Test connection | `GET /ISAPI/System/deviceInfo` (HTTP digest auth) |
+| Camera list and status | `/ISAPI/ContentMgmt/InputProxy/channels` and `/channels/status` |
+| Stream details | `/ISAPI/ContentMgmt/StreamingProxy/channels`, falling back to `/ISAPI/Streaming/channels` |
+| Snapshots | `/ISAPI/Streaming/channels/<id>/picture` |
+| Live video | `rtsp://<user>:<pass>@<nvr>:554/Streaming/Channels/<camera>01` (main) / `02` (sub) |
+
+Over ISUP the same ISAPI calls are tunnelled through the gateway, and video comes from the gateway's
+`/live` stream instead of RTSP.
+
+ISAPI requests to one recorder run one at a time, so digest login counters stay in order;
+Hikvision-platform recorders lock a user for about 30 minutes after several failed logins. To
+protect that user, the app backs off: 60 s after a rejected login, 5 s after a timeout, failed
+picture tiles are not retried automatically, and health checks stop after a rejected login until
+you press **Check now** or **Reload**.
+
+## Browser video
+
+go2rtc plays each stream in the browser over MSE (WebSocket through the app's `/media` proxy).
+Most recorders send **H.265** on the main stream, and ISUP recorders send it on both streams.
+Chrome, Edge and Brave play H.265 directly, which costs the server almost nothing. A browser that
+cannot play H.265 gets an H.264 copy that ffmpeg makes on the fly, at about half a CPU core per
+camera. If a main stream stays black in such a browser, use **Standard** quality, or set the
+camera's main stream to H.264 on the recorder.
+
+## Security notes
+
+- The server listens on `127.0.0.1` only (in Docker: published to the host's localhost only).
+- Other websites open in the same browser cannot use the app: requests that change something must
+  come from the app's own page and send JSON, and unknown host names are refused (DNS rebinding).
+- go2rtc listens on localhost only: its API, and an RTSP server on `127.0.0.1:8554` used only for
+  the H.264 fallback. Its API gets a new random username and password at every start. The browser
+  never talks to go2rtc directly; the app proxies only the player page and the live WebSocket under
+  `/media`, and only for streams the app registered.
+- Recorder passwords are stored in `data/nvrs.json` (file mode 600 where supported), are never sent
+  to the browser, and are removed from go2rtc's log lines.
+- The ISUP gateway token is kept in an env file (mode 600), never in the image, and is masked in
+  logs. ISUP keys are stored with the recorder in `data/nvrs.json`, never sent to the browser
+  (it only learns whether a key is saved), and never logged by the app or the gateway.
+- HTTPS to a recorder skips certificate checks, because recorders use self-signed certificates.
+  Use it only on a LAN or VPN.
+
+## Tests
+
+```bash
+npm test
+npm run test:coverage
+```
+
+The tests run against built-in mock recorders and need no hardware.
+
+## Project layout
+
+| Folder | What is in it |
+| --- | --- |
+| `src/` | Server: drivers per brand (`drivers/`), CP Plus protocol and Auto Connect (`cpplus/`), ISUP gateway client (`isup/`), go2rtc control (`media/`), web routes (`web/`) |
+| `public/` | The browser app (plain JavaScript modules and CSS, no build step) |
+| `test/` | Node test runner tests |
+| `scripts/` | go2rtc download, mock recorders, protocol probes, icon builder |
+| `deploy/` | Apache snippet and the ISUP settings template |
+| `docs/` | Overview, setup guide, technical deep dive |

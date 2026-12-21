@@ -1,0 +1,180 @@
+/* Recordings module (public/js/recordings/). Everything is scoped under .rec-root and uses the
+   app's colour tokens, with fallbacks so the module also looks right on its own. */
+.rec-root {
+  --rec-recorded: var(--accent-line, #e9b597);
+  --rec-motion: var(--warn, #9a5a00);
+  --rec-event: var(--accent, #c2410c);
+  --rec-alarm: var(--bad, #b4342a);
+  --rec-bar-bg: var(--sunken, #e3e3df);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-height: 0;
+  padding: 16px;
+  color: var(--text, #1d1e20);
+  font: 13px/1.45 var(--font-ui, system-ui, sans-serif);
+}
+.rec-root [hidden] { display: none !important; }
+
+.rec-head { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 12px 20px; }
+.rec-title { margin: 0 auto 0 0; font-size: 18px; font-weight: 600; align-self: center; }
+.rec-pickers { display: flex; flex-wrap: wrap; gap: 12px; align-items: flex-end; }
+.rec-field { display: flex; flex-direction: column; gap: 4px; color: var(--text-2, #4d5055); font-size: 12px; }
+.rec-day { display: flex; gap: 4px; }
+.rec-day > * { height: 32px; min-height: 32px; }
+.rec-select, .rec-date {
+  min-height: 32px;
+  padding: 4px 8px;
+  border: 1px solid var(--line-2, #c4c6c0);
+  border-radius: var(--radius, 6px);
+  background: var(--raised, #fff);
+  color: var(--text, #1d1e20);
+  font: inherit;
+}
+.rec-select { min-width: 180px; max-width: 280px; }
+
+.rec-btn {
+  min-height: 32px;
+  padding: 4px 12px;
+  border: 1px solid var(--line-2, #c4c6c0);
+  border-radius: var(--radius, 6px);
+  background: var(--raised, #fff);
+  color: var(--text, #1d1e20);
+  font: inherit;
+  cursor: pointer;
+}
+.rec-btn:hover:not(:disabled) { border-color: var(--accent-line, #e9b597); }
+.rec-btn:disabled { opacity: .45; cursor: default; }
+.rec-btn:focus-visible, .rec-bar:focus-visible, .rec-select:focus-visible, .rec-date:focus-visible {
+  outline: 2px solid var(--accent, #c2410c);
+  outline-offset: 2px;
+}
+.rec-btn-main { min-width: 88px; background: var(--accent, #c2410c); border-color: var(--accent, #c2410c); color: var(--accent-ink, #fff); font-weight: 600; }
+.rec-close { align-self: center; }
+
+.rec-notice {
+  padding: 10px 12px;
+  border: 1px solid var(--warn, #9a5a00);
+  border-radius: var(--radius, 6px);
+  background: var(--warn-soft, #f5e6cc);
+  font-size: 14px;
+}
+
+.rec-body, .rec-single, .rec-many { display: flex; flex-direction: column; gap: 12px; min-height: 0; }
+
+.rec-stage {
+  position: relative;
+  width: 100%;
+  max-height: 62vh;
+  aspect-ratio: 16 / 9;
+  border-radius: var(--radius, 6px);
+  background: var(--video-bg, #0d0e0f);
+  overflow: hidden;
+}
+.rec-frame { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; }
+/* Zoom into the recording (tile-tools.js attachPictureZoom): the stage takes the wheel and drags. */
+.rec-frame { transform-origin: 0 0; pointer-events: none; }
+.rec-stage.zoomed { cursor: grab; }
+.rec-stage.zoomed.panning { cursor: grabbing; }
+.rec-zoom { display: inline-flex; gap: 4px; margin-left: 8px; }
+.rec-btn-zoom { min-width: 32px; padding: 4px 8px; font-weight: 600; }
+.rec-status {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+  color: var(--video-ink, #f1f0ed);
+  font-size: 15px;
+  text-align: center;
+  pointer-events: none;
+}
+.rec-status-error { color: var(--bad, #f07167); }
+
+.rec-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.rec-clock { margin-left: auto; font: 600 15px var(--font-mono, ui-monospace, monospace); font-variant-numeric: tabular-nums; }
+
+.rec-timeline { display: flex; flex-direction: column; gap: 4px; }
+.rec-bar {
+  position: relative;
+  height: 40px;
+  border-radius: var(--radius, 6px);
+  background:
+    repeating-linear-gradient(to right, transparent 0, transparent calc(100% / 24 - 1px), var(--line, #d9dad5) calc(100% / 24 - 1px), var(--line, #d9dad5) calc(100% / 24)),
+    var(--rec-bar-bg);
+  cursor: pointer;
+  touch-action: manipulation;
+}
+.rec-timeline-compact .rec-bar { height: 22px; }
+.rec-spans { position: absolute; inset: 6px 0; }
+.rec-timeline-compact .rec-spans { inset: 3px 0; }
+.rec-span { position: absolute; top: 0; bottom: 0; border-radius: 2px; background: var(--rec-recorded); }
+.rec-span.rec-type-motion, .rec-swatch.rec-type-motion { background: var(--rec-motion); }
+.rec-span.rec-type-event, .rec-swatch.rec-type-event { background: var(--rec-event); }
+.rec-span.rec-type-alarm, .rec-swatch.rec-type-alarm { background: var(--rec-alarm); }
+.rec-span.rec-type-motion, .rec-span.rec-type-event, .rec-span.rec-type-alarm { top: 45%; }
+.rec-playhead { position: absolute; top: -3px; bottom: -3px; width: 2px; margin-left: -1px; background: var(--text, #1d1e20); pointer-events: none; }
+.rec-hover {
+  position: absolute;
+  bottom: calc(100% + 4px);
+  transform: translateX(-50%);
+  padding: 2px 6px;
+  border-radius: var(--radius-chip, 4px);
+  background: var(--text, #1d1e20);
+  color: var(--surface, #fff);
+  font: 12px var(--font-mono, ui-monospace, monospace);
+  white-space: nowrap;
+  pointer-events: none;
+}
+.rec-hours { position: relative; height: 16px; color: var(--text-3, #686b70); font-size: 11px; }
+.rec-hours span { position: absolute; transform: translateX(-50%); }
+.rec-hours span:first-child { transform: none; }
+.rec-hours span:last-child { transform: translateX(-100%); }
+
+.rec-legend { display: flex; flex-wrap: wrap; gap: 14px; color: var(--text-2, #4d5055); font-size: 12px; }
+.rec-legend span { display: inline-flex; align-items: center; gap: 6px; }
+.rec-swatch { display: inline-block; width: 14px; height: 10px; border-radius: 2px; background: var(--rec-recorded); }
+
+.rec-overview { display: flex; flex-direction: column; gap: 6px; }
+.rec-row-scale { margin-bottom: 2px; }
+.rec-row { display: grid; grid-template-columns: minmax(100px, 180px) minmax(0, 1fr) 120px; align-items: center; gap: 10px; }
+.rec-row-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rec-row-state, .rec-progress { color: var(--text-3, #686b70); font-size: 12px; }
+
+@media (max-width: 640px) {
+  .rec-root { padding: 10px; }
+  .rec-row { grid-template-columns: 1fr; gap: 2px; }
+  .rec-clock { width: 100%; margin-left: 0; }
+}
+
+/* ---------- Save part of a recording, and the saved videos (saved-videos.js, clip-viewer.js) ---------- */
+.rec-export { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 8px 10px; padding-top: 4px; }
+.rec-export-label { align-self: center; color: var(--text-2, #4d5055); font-weight: 600; }
+.rec-field-inline { flex-direction: row; align-items: center; gap: 6px; }
+.rec-time { min-width: 120px; }
+.rec-export-note { align-self: center; color: var(--text-2, #4d5055); font-size: 12px; }
+.rec-export-note.rec-status-error { color: var(--bad, #b4342a); }
+
+.rec-saved { display: flex; flex-direction: column; gap: 10px; padding-top: 8px; border-top: 1px solid var(--line, #d9dad5); }
+.rec-saved-title, .rec-clip-title { margin: 0; font-size: 15px; font-weight: 600; }
+.rec-saved-empty { margin: 0; color: var(--text-3, #686b70); }
+.rec-saved-list { display: flex; flex-direction: column; gap: 6px; margin: 0; padding: 0; list-style: none; }
+.rec-saved-item {
+  display: grid; grid-template-columns: minmax(0, 1fr) auto auto auto auto; align-items: center; gap: 8px;
+  padding: 6px 10px; border: 1px solid var(--line, #d9dad5); border-radius: var(--radius, 6px); background: var(--raised, #fff);
+}
+.rec-saved-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rec-saved-state { color: var(--text-3, #686b70); font-size: 12px; font-variant-numeric: tabular-nums; }
+.rec-saved-failed .rec-saved-state { color: var(--bad, #b4342a); }
+.rec-btn-small { min-height: 28px; padding: 2px 10px; }
+
+.rec-clip { display: flex; flex-direction: column; gap: 8px; }
+.rec-video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; transform-origin: 0 0; pointer-events: none; }
+.rec-seek { flex: 1 1 160px; min-width: 120px; accent-color: var(--accent, #c2410c); }
+.rec-speed { min-width: 80px; }
+.rec-clip-time { margin-left: 0; font-size: 13px; }
+
+@media (max-width: 640px) {
+  .rec-saved-item { grid-template-columns: minmax(0, 1fr) auto; }
+}

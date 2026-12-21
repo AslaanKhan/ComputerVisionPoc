@@ -1,0 +1,6 @@
+gateway.env
+*.env
+!gateway.env.example
+sdk/lib/
+sdk/include/
+capture/

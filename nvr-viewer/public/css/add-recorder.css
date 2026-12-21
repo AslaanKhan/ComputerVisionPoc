@@ -1,0 +1,136 @@
+/* Add-recorder dialog (owned by the add-recorder work). Loaded after styles.css. */
+
+#nvr-dialog { width: min(560px, calc(100vw - 32px)); max-height: calc(100dvh - 32px); }
+#nvr-dialog .dialog-body { gap: 18px; }
+#nvr-dialog select { font: inherit; color: inherit; }
+
+/* ---------- Head ---------- */
+.add-head-text { display: grid; gap: 2px; min-width: 0; }
+.add-step-label { color: var(--text-3); font-size: 12px; font-variant-numeric: tabular-nums; }
+
+/* ---------- Steps ---------- */
+.add-step { display: grid; gap: 16px; }
+@media (prefers-reduced-motion: no-preference) {
+  .add-step-in { animation: add-step-in .22s var(--ease); }
+}
+@keyframes add-step-in { from { opacity: 0; transform: translateY(4px); } }
+
+/* ---------- "Where is the recorder?" ---------- */
+.add-where { margin: 0; padding: 0; border: 0; min-width: 0; }
+.add-where legend { padding: 0; margin-bottom: 8px; font-weight: 600; font-size: 12.5px; }
+.add-where-options { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.add-choice {
+  position: relative;
+  display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 10px; align-items: start;
+  padding: 11px 12px;
+  border: 1px solid var(--line-2); border-radius: var(--radius);
+  background: var(--raised); cursor: pointer;
+  transition: border-color .16s var(--ease), background-color .16s var(--ease);
+}
+.add-choice:hover { border-color: var(--text-3); }
+.add-choice input { position: absolute; inset: 0; margin: 0; opacity: 0; cursor: pointer; }
+.add-choice .icon { margin-top: 1px; color: var(--text-3); transition: color .16s var(--ease); }
+.add-choice-text { display: grid; gap: 1px; }
+.add-choice-text strong { font-weight: 600; }
+.add-choice-text small { color: var(--text-3); font-size: 12px; }
+.add-choice:has(input:checked) { border-color: var(--accent-line); background: var(--accent-soft); }
+.add-choice:has(input:checked) .icon { color: var(--accent); }
+.add-choice:has(input:checked) small { color: var(--text-2); }
+.add-choice:has(input:focus-visible) { outline: 2px solid var(--accent); outline-offset: 2px; }
+.add-brand .add-choice { grid-template-columns: minmax(0, 1fr); }
+.add-brand[hidden] { display: none; }
+.add-brand-help { display: block; margin-top: 8px; color: var(--text-2); font-size: 12px; }
+.add-brand-help[hidden] { display: none; }
+.add-brand-help.field-error { color: var(--bad); }
+
+/* ---------- Fields ---------- */
+#nvr-dialog .field input::placeholder { color: var(--text-3); opacity: 1; }
+#nvr-dialog .field [aria-invalid="true"] { border-color: var(--bad); }
+.field-error { color: var(--bad); font-size: 12px; }
+#nvr-dialog .dialog-note { margin-top: -4px; }
+.add-key-row { display: flex; gap: 8px; }
+.add-key-row input { flex: 1; min-width: 0; font-family: var(--font-mono); }
+.add-key-row .btn { flex: none; }
+#nvr-dialog .field[hidden] { display: none; }
+
+/* ---------- "Set this on the recorder" ---------- */
+.add-setup {
+  display: grid; gap: 8px;
+  padding: 12px 14px;
+  border: 1px solid var(--line); border-radius: var(--radius); background: var(--sunken);
+}
+.add-setup-title { margin: 0; font-size: 13px; font-weight: 600; }
+.add-setup-steps[hidden] { display: none; }
+.add-setup-steps { margin: 0; padding-left: 18px; display: grid; gap: 6px; color: var(--text-2); }
+.add-setup-steps li::marker { color: var(--text-3); font-variant-numeric: tabular-nums; }
+.add-setup-hint { display: block; color: var(--text-3); font-size: 12px; }
+.add-setup-value {
+  padding: 1px 6px; border-radius: var(--radius-chip);
+  background: var(--raised); color: var(--text);
+  font-family: var(--font-mono); font-weight: 600; user-select: all; overflow-wrap: anywhere;
+}
+.add-setup-value.is-missing { padding: 0; background: none; color: var(--text-2); font-family: inherit; font-weight: 400; user-select: auto; }
+
+/* ---------- Advanced ---------- */
+.add-advanced { border-top: 1px solid var(--line); padding-top: 12px; }
+.add-advanced > summary {
+  display: inline-flex; align-items: center; gap: 8px;
+  color: var(--text-2); font-weight: 600; cursor: pointer; list-style: none;
+  border-radius: var(--radius-chip);
+}
+.add-advanced > summary::-webkit-details-marker { display: none; }
+.add-advanced > summary::before {
+  content: ""; width: 6px; height: 6px; margin: 0 2px;
+  border-right: 1.5px solid currentColor; border-bottom: 1.5px solid currentColor;
+  transform: rotate(-45deg); transition: transform .16s var(--ease);
+}
+.add-advanced[open] > summary::before { transform: rotate(45deg); }
+.add-advanced > summary:hover { color: var(--text); }
+.add-advanced-hint { color: var(--text-3); font-weight: 400; }
+.add-advanced > .form-grid { margin-top: 14px; }
+.add-https { grid-column: 1 / -1; align-items: flex-start; }
+.add-https input { margin-top: 2px; }
+.add-https small { color: var(--text-3); font-size: 12px; }
+
+/* ---------- Step 2: what was found ---------- */
+.add-found {
+  display: flex; gap: 10px; align-items: flex-start;
+  padding: 11px 12px; border-radius: var(--radius);
+  border: 1px solid color-mix(in srgb, var(--good) 45%, transparent); background: var(--good-soft);
+}
+.add-found .icon { color: var(--good); margin-top: 1px; }
+.add-found-text { display: grid; gap: 2px; min-width: 0; }
+.add-found-text strong { font-weight: 600; overflow-wrap: anywhere; }
+.add-found-text span { color: var(--text-2); font-size: 12.5px; font-variant-numeric: tabular-nums; }
+
+/* ---------- Done ---------- */
+.add-done { justify-items: center; gap: 6px; padding: 14px 0 6px; text-align: center; }
+.add-done:focus { outline: none; }
+.add-done-mark { color: var(--good); margin-bottom: 4px; }
+.add-done-title { font-size: 16px; font-weight: 600; letter-spacing: -.01em; text-wrap: balance; }
+.add-done-text { max-width: 44ch; color: var(--text-2); text-wrap: pretty; }
+
+/* ---------- Status box ---------- */
+.add-result.pending { color: var(--text-2); }
+.add-result.pending .test-result-head { font-weight: 600; color: var(--text); }
+.add-result ul { padding-left: 24px; }
+.add-spinner {
+  flex: none; width: 14px; height: 14px; border-radius: 50%;
+  border: 2px solid var(--line-2); border-top-color: var(--accent);
+  animation: add-spin .8s linear infinite;
+}
+@keyframes add-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) {
+  .add-spinner { animation: add-pulse 2.4s ease-in-out infinite; border-color: var(--accent); }
+}
+@keyframes add-pulse { 50% { opacity: .35; } }
+
+/* ---------- Actions ---------- */
+#nvr-dialog .dialog-actions { align-items: center; }
+.add-actions-gap { flex: 1; }
+#add-primary { min-width: 136px; justify-content: center; }
+
+@media (max-width: 560px) {
+  .add-where-options { grid-template-columns: 1fr; }
+  #nvr-dialog .dialog-actions { flex-wrap: wrap; }
+}

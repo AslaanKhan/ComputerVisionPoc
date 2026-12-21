@@ -1,0 +1,88 @@
+/* The findings page: cards for people and faces, then a timeline table. */
+main.findings { display: grid; gap: 20px; padding: 16px; max-width: 1200px; }
+main.findings section { display: grid; gap: 8px; }
+main.findings .summary { display: grid; gap: 2px; }
+main.findings .summary p { margin: 0; }
+main.findings h2 { margin: 0; font-size: 15px; }
+.section-head { display: flex; gap: 12px; align-items: center; }
+[hidden] { display: none !important; }
+:focus-visible { outline: 2px solid var(--picked); outline-offset: 2px; }
+
+.cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 12px; }
+.card { display: grid; gap: 8px; align-content: start; padding: 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--raised); }
+.card.named { border-color: #3b5bdb; }
+.card h3 { margin: 0; font-size: 15px; }
+.card .face { width: 100%; aspect-ratio: 1; object-fit: cover; border-radius: 6px; background: var(--sunken); }
+.card .face.empty { display: grid; place-items: center; color: var(--text-2); }
+.card .meta { margin: 0; color: var(--text-2); }
+.card form, .card .actions { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.card input[type=text] { flex: 1 1 120px; min-width: 0; }
+.card select { flex: 1 1 120px; min-width: 0; padding: 5px; border: 1px solid var(--line); border-radius: 6px; background: var(--sunken); color: var(--text); }
+button.danger { border-color: #7f1d1d; color: #fecaca; }
+.faces { margin: 0; padding: 0; list-style: none; display: grid; gap: 6px; }
+.faces li { display: grid; grid-template-columns: 40px 1fr; gap: 4px 8px; align-items: center; }
+.faces img, .faces .face-dot { grid-row: span 2; width: 40px; height: 40px; border-radius: 4px; object-fit: cover; background: var(--sunken); }
+.faces .actions button { padding: 2px 8px; font-size: 12px; }
+
+.filters { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; }
+.filters label { display: inline-flex; gap: 6px; align-items: center; }
+.filters select, .filters input { padding: 5px; border: 1px solid var(--line); border-radius: 6px; background: var(--sunken); color: var(--text); }
+table.timeline { width: 100%; }
+table.timeline caption { text-align: left; padding-bottom: 6px; }
+table.timeline td, table.timeline th { text-align: left; vertical-align: middle; }
+table.timeline img { display: block; width: 64px; height: 64px; object-fit: cover; border-radius: 4px; background: var(--sunken); }
+
+/* Watch cameras */
+.watch-cameras { display: grid; grid-template-columns: repeat(auto-fill, minmax(340px, 1fr)); gap: 6px 16px; }
+.watch-choice { display: grid; gap: 2px; }
+.watch-choice select { padding: 3px; border: 1px solid var(--line); border-radius: 6px; background: var(--sunken); color: var(--text); font-size: 12px; }
+table.watch-table { width: 100%; }
+table.watch-table td, table.watch-table th { text-align: left; vertical-align: top; }
+
+/* Card pictures open the person view */
+.face-open { padding: 0; border: 0; background: none; border-radius: 6px; }
+.face-open .face { display: block; }
+.note.warn { color: #fcd34d; }
+.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+
+/* Person view and picker (dialogs) */
+dialog { color: var(--text); background: var(--bg); border: 1px solid var(--line); border-radius: 10px; padding: 16px; }
+dialog::backdrop { background: rgb(0 0 0 / .6); }
+dialog.person-view { width: min(1100px, 96vw); max-height: 92vh; }
+dialog.picker { width: min(640px, 94vw); max-height: 86vh; }
+dialog h2 { margin: 0; font-size: 16px; }
+dialog h3 { margin: 16px 0 4px; font-size: 14px; }
+dialog h4 { margin: 12px 0 4px; font-size: 13px; }
+dialog .meta { margin: 0; color: var(--text-2); }
+.dialog-head { display: flex; gap: 12px; align-items: center; }
+.dialog-head > div { flex: 1; }
+.head-face { width: 56px; height: 56px; border-radius: 6px; object-fit: cover; }
+.angles span.yes { color: var(--good); }
+.angles span.no { color: var(--bad); }
+.samples { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 10px; }
+.sample, .sighting { display: grid; gap: 4px; margin: 0; padding: 6px; border: 1px solid var(--line); border-radius: 8px; background: var(--raised); align-content: start; }
+.sample.cover { border-color: var(--picked); }
+.sample img, .sample .face { width: 100%; aspect-ratio: 1; object-fit: cover; border-radius: 4px; background: var(--sunken); }
+.sample figcaption, .sighting figcaption { display: grid; gap: 2px; color: var(--text-2); font-size: 12px; }
+.sample figcaption strong { color: var(--picked); }
+.sample .actions, .sighting .actions { display: flex; flex-wrap: wrap; gap: 4px; }
+.sample .actions button, .sighting .actions button { padding: 2px 8px; font-size: 12px; }
+.sightings { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 10px; }
+.sighting img, .sighting .body { display: block; width: 100%; height: 200px; object-fit: contain; border-radius: 4px; background: var(--sunken); }
+.day { border-top: 1px solid var(--line); padding-top: 4px; }
+.outfit { display: flex; gap: 8px; align-items: center; margin: 4px 0; }
+.outfit-match { margin: 4px 0; padding: 6px 8px; border-left: 3px solid var(--guess); background: var(--raised); }
+.swatches { display: grid; gap: 2px; }
+.swatch-row { display: flex; gap: 3px; align-items: center; }
+.swatch-label { width: 46px; color: var(--text-2); font-size: 11px; }
+.swatch { display: inline-block; width: 18px; height: 14px; border: 1px solid var(--line); border-radius: 3px; }
+.pick-list { display: grid; gap: 6px; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); }
+button.pick { display: flex; gap: 8px; align-items: center; text-align: left; }
+button.pick img, .pick-empty { width: 40px; height: 40px; border-radius: 4px; object-fit: cover; background: var(--sunken); display: grid; place-items: center; flex: none; }
+button.pick span { display: grid; }
+button.pick small { color: var(--text-2); }
+.pictures { display: flex; flex-wrap: wrap; gap: 3px; margin-top: 3px; }
+.pictures a { display: block; border: 2px solid transparent; border-radius: 4px; }
+.pictures a.main { border-color: #f59e0b; }
+.sighting .pictures img, table.timeline .pictures img { display: block; width: auto; height: 64px; max-width: 64px; object-fit: contain; border-radius: 3px; background: var(--sunken); }
+table.timeline .pictures img { height: 48px; max-width: 40px; }

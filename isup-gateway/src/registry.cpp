@@ -1,0 +1,211 @@
+#include "registry.h"
+#include <algorithm>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <ctime>
+#include "HCISUPPublic.h"
+#include "HCISUPCMS.h"
+#include "live.h"
+#include "playback.h"
+
+void Registry::online(const std::string& id, long userId, const std::string& ip) {
+    std::lock_guard<std::mutex> lock(mu_);
+    byId_[id] = DeviceEntry{id, userId, ip, (long long)time(nullptr)};
+}
+
+void Registry::offline(long userId) {
+    std::lock_guard<std::mutex> lock(mu_);
+    for (auto it = byId_.begin(); it != byId_.end(); ++it) {
+        if (it->second.userId == userId) { byId_.erase(it); return; }
+    }
+}
+
+long Registry::userIdOf(const std::string& id) const {
+    std::lock_guard<std::mutex> lock(mu_);
+    auto it = byId_.find(id);
+    return it == byId_.end() ? -1 : it->second.userId;
+}
+
+std::vector<DeviceEntry> Registry::list() const {
+    std::lock_guard<std::mutex> lock(mu_);
+    std::vector<DeviceEntry> out;
+    for (const auto& kv : byId_) out.push_back(kv.second);
+    return out;
+}
+
+void KeyStore::replace(std::map<std::string, std::string> keys) {
+    std::lock_guard<std::mutex> lock(mu_);
+    keys_ = std::move(keys);
+}
+
+bool KeyStore::find(const std::string& id, std::string& key) const {
+    std::lock_guard<std::mutex> lock(mu_);
+    auto it = keys_.find(id);
+    if (it == keys_.end()) return false;
+    key = it->second;
+    return true;
+}
+
+size_t KeyStore::size() const {
+    std::lock_guard<std::mutex> lock(mu_);
+    return keys_.size();
+}
+
+namespace {
+
+struct CmsContext {
+    Config cfg;
+    Registry* registry;
+    const KeyStore* keys;
+};
+CmsContext* g_ctx = nullptr;
+
+// Copies a fixed-size, maybe unterminated byte field into a string.
+// The SDK's key buffer is 32 bytes; Hikvision keys are at most 32 characters.
+const size_t MAX_KEY_LEN = 32;
+
+std::string fieldString(const BYTE* p, size_t max) {
+    size_t n = strnlen((const char*)p, max);
+    return std::string((const char*)p, n);
+}
+
+// Allowed when no list is configured, or the id is on it.
+bool allowedDevice(const std::string& id) {
+    const std::string& list = g_ctx->cfg.devices;
+    if (list.empty()) return true;
+    size_t start = 0;
+    while (start <= list.size()) {
+        size_t end = list.find(',', start);
+        if (end == std::string::npos) end = list.size();
+        if (list.compare(start, end - start, id) == 0) return true;
+        start = end + 1;
+    }
+    return false;
+}
+
+// The key a device must prove it knows: its own (from NVR Viewer), else the shared ISUP_KEY
+// for a device allowed by ISUP_DEVICES. False when neither applies: the device is refused.
+bool keyFor(const std::string& id, std::string& key, bool& own) {
+    own = g_ctx->keys->find(id, key);
+    if (own) return true;
+    if (g_ctx->cfg.isupKey.empty() || !allowedDevice(id)) return false;
+    key = g_ctx->cfg.isupKey;
+    return true;
+}
+
+// Only ISUP 5.0 proves the device knows the key; older EHome versions carry none.
+bool isVersion5(const BYTE* v) {
+    return v[0] == '5' || v[0] == 5;
+}
+
+void onSessionKey(void* out) {
+    auto* info = (NET_EHOME_DEV_REG_INFO_V12*)out;
+    NET_EHOME_DEV_SESSIONKEY key;
+    memset(&key, 0, sizeof(key));
+    memcpy(key.sDeviceID, info->struRegInfo.byDeviceID, MAX_DEVICE_ID_LEN);
+    memcpy(key.sSessionKey, info->struRegInfo.bySessionKey, MAX_MASTER_KEY_LEN);
+    NET_ECMS_SetDeviceSessionKey(&key);
+}
+
+void onDasRequest(void* in) {
+    const Config& c = g_ctx->cfg;
+    // The device asks where the access server is; point it back at this gateway.
+    snprintf((char*)in, 1024,
+             "{\"Type\":\"DAS\",\"DasInfo\":{\"Address\":\"%s\",\"Domain\":\"%s\","
+             "\"ServerID\":\"das_%s_%d\",\"Port\":%d,\"UdpPort\":%d}}",
+             c.publicIp.c_str(), c.publicIp.c_str(), c.publicIp.c_str(), c.cmsPort, c.cmsPort, c.cmsPort);
+}
+
+BOOL onOnline(LONG userId, void* out, void* in) {
+    auto* info = (NET_EHOME_DEV_REG_INFO*)out;
+    if (!info) return FALSE;
+    std::string id = fieldString(info->byDeviceID, MAX_DEVICE_ID_LEN);
+    const BYTE* v = info->byDevProtocolVersion;
+    std::string key;
+    bool own = false;
+    bool known = keyFor(id, key, own);
+    if (!isVersion5(v) || !known) {
+        printf("registration refused: %s (protocol %02x%02x%02x, %s)\n", id.c_str(), v[0], v[1], v[2],
+               known ? "not ISUP 5.0" : "no ISUP key for this device");
+        return FALSE;
+    }
+    std::string ip(info->struDevAdd.szIP);
+    g_ctx->registry->online(id, userId, ip);
+    printf("device online: %s (userId %ld) from %s, protocol %02x%02x%02x\n", id.c_str(), (long)userId,
+           ip.c_str(), v[0], v[1], v[2]);
+    auto* srv = (NET_EHOME_SERVER_INFO*)in;
+    if (srv) { srv->dwKeepAliveSec = 15; srv->dwTimeOutCount = 6; }
+    return TRUE;
+}
+
+// Hands the key to the SDK. The SDK gives the in-buffer's size in inLen; the size is not
+// documented, so a key that does not fit with its terminating NUL is refused, not cut short.
+// inLen 0 (size not given): up to MAX_KEY_LEN bytes, as the SDK demos do.
+static bool giveKey(void* in, DWORD inLen, const std::string& key) {
+    static bool sizeLogged = false;
+    if (!sizeLogged) { printf("ISUP key buffer: %lu bytes\n", (unsigned long)inLen); sizeLogged = true; }
+    if (!in) return false;
+    if (inLen > 0 && key.size() >= inLen) return false;
+    size_t room = inLen > 0 ? inLen : MAX_KEY_LEN;
+    memset(in, 0, room);
+    memcpy(in, key.data(), std::min(key.size(), MAX_KEY_LEN));
+    return true;
+}
+
+BOOL CALLBACK onRegister(LONG userId, DWORD type, void* out, DWORD, void* in, DWORD inLen, void*) {
+    switch (type) {
+        case ENUM_DEV_AUTH: {
+            auto* reg = (NET_EHOME_DEV_REG_INFO_V12*)out;
+            std::string id = reg ? fieldString(reg->struRegInfo.byDeviceID, MAX_DEVICE_ID_LEN) : "";
+            std::string key;
+            bool own = false;
+            if (!keyFor(id, key, own)) {
+                printf("registration refused: %s has no ISUP key (add it in NVR Viewer)\n", id.c_str());
+                return FALSE;
+            }
+            printf("registration: %s checked against %s\n", id.c_str(), own ? "its own key" : "the shared ISUP_KEY");
+            // The key is only ever handed to the SDK, never logged.
+            if (!giveKey(in, inLen, key)) {
+                printf("registration refused: %s has a key longer than this SDK accepts; use a shorter key\n", id.c_str());
+                return FALSE;
+            }
+            break;
+        }
+        case ENUM_DEV_SESSIONKEY: onSessionKey(out); break;
+        case ENUM_DEV_DAS_REQ: onDasRequest(in); break;
+        case ENUM_DEV_ON: return onOnline(userId, out, in);
+        case ENUM_DEV_OFF:
+            printf("device offline: userId %ld\n", (long)userId);
+            g_ctx->registry->offline(userId);
+            closeDeviceSessions(userId);
+            closeDevicePlaybacks(userId);
+            break;
+        case ENUM_DEV_DAS_EHOMEKEY_ERROR:
+            printf("device rejected: wrong ISUP key\n");
+            break;
+        default: break;
+    }
+    return TRUE;
+}
+
+}  // namespace
+
+long startCms(const Config& cfg, Registry* registry, const KeyStore* keys) {
+    g_ctx = new CmsContext{cfg, registry, keys};
+    if (!NET_ECMS_Init()) return -1;
+    if (std::getenv("ISUP_SDK_LOG")) NET_ECMS_SetLogToFile(3, (char*)"/tmp/sdklog/", false);
+    NET_EHOME_CMS_LISTEN_PARAM p;
+    memset(&p, 0, sizeof(p));
+    strcpy(p.struAddress.szIP, "0.0.0.0");
+    p.struAddress.wPort = (WORD)cfg.cmsPort;
+    p.fnCB = onRegister;
+    LONG h = NET_ECMS_StartListen(&p);
+    if (h < 0) printf("CMS listen failed, error %u\n", NET_ECMS_GetLastError());
+    return h;
+}
+
+void stopCms(long handle) {
+    if (handle >= 0) NET_ECMS_StopListen(handle);
+    NET_ECMS_Fini();
+}

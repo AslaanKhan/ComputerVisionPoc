@@ -1,0 +1,11 @@
+jsQR 1.4.0 - QR code reader in pure JavaScript, Apache License 2.0 (see LICENSE), (c) Cosmo Wolfe.
+Used by "Scan QR code" in the Add-recorder dialog when the browser has no built-in BarcodeDetector.
+It reads pictures inside this browser only: nothing is sent anywhere.
+
+Source:    https://registry.npmjs.org/jsqr/-/jsqr-1.4.0.tgz  (repo https://github.com/cozmo/jsQR)
+npm integrity (tarball): sha512-dxLob7q65Xg2DvstYkRpkYtmKm2sPJ9oFhrhmudT1dZvNFFTlroai3AWSpLey/w5vMcLBXRgOJsbXpdN9HzU/A==
+Files copied unchanged from the package:
+  dist/jsQR.js -> jsQR.js   sha256 bc40c8a15196236b2314db0856f72ca0b49980cd5413b8c852a7349f5fee0859
+  LICENSE      -> LICENSE   sha256 c6596eb7be8581c18be736c846fb9173b69eccf6ef94c5135893ec56bd92ba08
+Fetched 2026-12-21. To update: download the new tarball, check its integrity against
+`npm view jsqr dist.integrity`, copy the two files and update this note.

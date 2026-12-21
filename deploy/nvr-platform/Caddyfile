@@ -1,0 +1,31 @@
+# Reverse proxy for the NVR platform (see compose.yaml). Values come from /opt/nvr-platform/.env:
+#   SITE      = DOMAIN if set, else PUBLIC_ADDRESS (the bare IP)
+#   TLS_MODE  = "internal" (Caddy's own CA, self-signed for the IP) until a domain exists,
+#               then an e-mail address, which makes Caddy get a Let's Encrypt cert on 80/443.
+{
+	skip_install_trust
+	default_sni {$SITE}
+	servers {
+		protocols h1 h2
+	}
+}
+
+{$SITE} {
+	tls {$TLS_MODE}
+
+	redir / /nvr/ 302
+	redir /nvr /nvr/ 308
+
+	handle /nvr/* {
+		# The app has no login of its own and holds recorder credentials: keep a login in front.
+		basic_auth {
+			import /etc/caddy/secrets/basicauth.caddy
+		}
+		# Keeps the browser's Host (the app checks it) and upgrades WebSockets (live video).
+		reverse_proxy nvr-viewer:8787
+	}
+
+	handle {
+		respond 404
+	}
+}

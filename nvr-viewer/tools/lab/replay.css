@@ -1,0 +1,45 @@
+/* The replay page: controls, a day timeline, then the video beside the findings near the playing time. */
+main.replay { display: grid; gap: 12px; padding: 12px 16px; }
+[hidden] { display: none !important; }
+:focus-visible { outline: 2px solid var(--picked); outline-offset: 2px; }
+.replay-controls { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; }
+.replay-controls label { display: inline-flex; gap: 6px; align-items: center; }
+.replay-controls select, .replay-controls input { padding: 5px; border: 1px solid var(--line); border-radius: 6px; background: var(--sunken); color: var(--text); }
+
+.timeline-wrap { display: grid; gap: 4px; }
+.timeline-bar { position: relative; height: 44px; border: 1px solid var(--line); border-radius: 6px; background: var(--sunken); cursor: pointer; overflow: hidden; }
+.timeline-bar .span { position: absolute; top: 0; bottom: 0; background: #1e3a5f; }
+.timeline-bar .span.kept { background: #3f2d5f; }
+.timeline-bar .mark { position: absolute; width: 3px; margin-left: -1px; border: 0; padding: 0; border-radius: 1px; cursor: pointer; }
+.timeline-bar .mark.sighting { top: 26px; height: 14px; background: #fbbf24; }
+.timeline-bar .mark.face { top: 4px; height: 18px; background: #2dd4bf; }
+.timeline-bar .mark.named { top: 4px; height: 18px; background: #f472b6; }
+.timeline-bar .head { position: absolute; top: 0; bottom: 0; width: 2px; margin-left: -1px; background: var(--picked); pointer-events: none; }
+.timeline-scale { position: relative; height: 16px; color: var(--text-2); font-size: 11px; }
+.timeline-scale span { position: absolute; transform: translateX(-50%); white-space: nowrap; }
+.legend { display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: center; }
+.key-box, .key-dot { display: inline-block; width: 12px; height: 10px; margin-right: 4px; vertical-align: middle; border-radius: 2px; }
+.key-box.rec { background: #1e3a5f; }
+.key-box.kept { background: #3f2d5f; }
+.key-dot.face { background: #2dd4bf; }
+.key-dot.named { background: #f472b6; }
+.key-dot.sighting { background: #fbbf24; }
+
+.replay-body { display: grid; grid-template-columns: minmax(0, 1fr) 320px; gap: 12px; align-items: start; }
+.player { display: grid; gap: 6px; }
+.player video { width: 100%; max-height: 70vh; background: #000; border-radius: 6px; }
+.clock { margin: 0; }
+.lab-box { display: grid; gap: 4px; padding: 8px; border: 1px solid var(--line); border-radius: 8px; background: var(--raised); }
+.lab-box p { margin: 0; }
+.nearby { display: grid; gap: 6px; max-height: 80vh; overflow-y: auto; }
+.nearby h2 { margin: 0; font-size: 14px; }
+.nearby ul { margin: 0; padding: 0; list-style: none; display: grid; gap: 4px; }
+.nearby button { display: grid; grid-template-columns: 56px 1fr; gap: 8px; align-items: center; width: 100%; text-align: left; }
+.nearby button.now { border-color: var(--picked); }
+.nearby img, .nearby .no-pic { width: 56px; height: 56px; object-fit: cover; border-radius: 4px; background: var(--sunken); }
+.nearby small { display: block; color: var(--text-2); }
+@media (max-width: 900px) { .replay-body { grid-template-columns: 1fr; } }
+
+.kept-badge { padding: 1px 6px; border-radius: 4px; background: #3f2d5f; font-size: 11px; }
+.keep-box { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.keep-box input[type=text] { width: 260px; padding: 4px 6px; border: 1px solid var(--line); border-radius: 6px; background: var(--sunken); }

@@ -1,0 +1,18 @@
+# Local test: the NVR (192.168.3.2) dials this machine on 7660, uploads live video to 7661
+# and recordings being played back to 7662.
+# Secrets come from gateway.env (not committed): ISUP_KEY, ISUP_PUBLIC_IP, GATEWAY_TOKEN.
+services:
+  isup-gateway:
+    build: .
+    image: isup-gateway:latest
+    env_file: gateway.env
+    ports:
+      - "7660:7660/tcp"
+      - "7660:7660/udp"
+      - "7661:7661/tcp"
+      - "7662:7662/tcp"
+      - "127.0.0.1:8081:8081"   # local test only; on the server it stays on the internal network
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    read_only: true
+    tmpfs: ["/tmp"]

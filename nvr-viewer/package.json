@@ -1,0 +1,29 @@
+{
+  "name": "nvr-viewer",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Local web app to connect a Hikvision-platform NVR (Prama, Hikvision) over ISAPI/RTSP and view its cameras live",
+  "type": "module",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "setup": "node scripts/setup-go2rtc.js",
+    "start": "node src/server.js",
+    "test": "node test/run.js",
+    "test:coverage": "node --test --experimental-test-coverage \"test/*.test.js\"",
+    "icons": "node scripts/build-icons.js",
+    "vision": "node scripts/setup-vision.js",
+    "lab": "node tools/lab/dev-server.js",
+    "tunnel": "node tools/lab/tunnel.js"
+  },
+  "dependencies": {
+    "fast-xml-parser": "^5.12.1",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@mediapipe/tasks-vision": "^1.5.0",
+    "@phosphor-icons/core": "^2.1.1",
+    "onnxruntime-web": "^1.31.1"
+  }
+}

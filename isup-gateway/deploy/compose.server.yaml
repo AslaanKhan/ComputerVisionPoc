@@ -1,0 +1,36 @@
+# ISUP gateway on the server (test8). Devices dial 7660 (registration), 7661 (live video)
+# and 7662 (recordings being played back)
+# from any network; the API (8081) is reachable only on the private "nvr-isup" network,
+# which nvr-viewer also joins. Secrets live in gateway.env next to this file (mode 600):
+#   ISUP_KEY, ISUP_PUBLIC_IP, GATEWAY_TOKEN
+# Run from /opt/isup-gateway:  docker compose -f deploy/compose.server.yaml up -d --build
+name: isup-gateway
+services:
+  isup-gateway:
+    build: ..
+    image: isup-gateway:latest
+    container_name: isup-gateway
+    restart: unless-stopped
+    env_file: ../gateway.env
+    ports:
+      - "7660:7660/tcp"
+      - "7660:7660/udp"
+      - "7661:7661/tcp"
+      - "7662:7662/tcp"
+    networks:
+      nvr-isup:
+        aliases: [isup-gateway]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    read_only: true
+    tmpfs: ["/tmp"]
+    mem_limit: 4g
+    pids_limit: 512
+    logging:
+      driver: json-file
+      options: { max-size: "10m", max-file: "3" }
+
+networks:
+  nvr-isup:
+    name: nvr-isup
+    external: true

@@ -1,0 +1,114 @@
+import { CONFIG } from './config.js';
+import { createApp } from './app.js';
+import { createStore } from './store.js';
+import { createViewStore } from './views.js';
+import { createNvrService } from './nvr-service.js';
+import { createMediaServer } from './media/go2rtc.js';
+import { createAutoConnectServer } from './cpplus/autoconnect.js';
+import { createIsupGateway } from './isup/gateway.js';
+import { createCpplusManager } from './cpplus/manager.js';
+import { createCpplusVideo } from './cpplus/live-video.js';
+import { createSubLinkRegistry } from './cpplus/sub-links.js';
+import { createIsupKeySync, notifyOnChange } from './isup/key-sync.js';
+import { createSoundRelay } from './isup/sound-relay.js';
+import { logger } from './logger.js';
+import { createMp4Jobs, STOP_GRACE_MS } from './clips/mp4-jobs.js';
+import { networkInterfaces } from 'node:os';
+import { existsSync } from 'node:fs';
+import { phoneLinks } from './web/phone-links.js';
+
+/** Docker or Podman: the network addresses seen inside are the container's own. */
+const IN_CONTAINER = existsSync('/.dockerenv') || existsSync('/run/.containerenv');
+
+/** Saved videos being written get ffmpeg's grace to finish, plus this, before the app closes. */
+const CLIPS_SHUTDOWN_MS = STOP_GRACE_MS + 1_000;
+/** The app exits by this time whatever is still running (above the clips' time). */
+const HARD_EXIT_MS = CLIPS_SHUTDOWN_MS + 7_000;
+
+async function main() {
+  const savedRecorders = await createStore(CONFIG.storeFile);
+  const views = await createViewStore(CONFIG.viewsFile);
+  // Sound from ISUP cameras goes through a relay inside this container (see sound-relay.js).
+  const soundRelay = CONFIG.isupGatewayUrl && CONFIG.isupGatewayToken
+    ? createSoundRelay({ gatewayUrl: CONFIG.isupGatewayUrl, token: CONFIG.isupGatewayToken, logger })
+    : null;
+  const soundRelayUrl = soundRelay && (await soundRelay.start()) ? soundRelay.url : '';
+  const isup = createIsupGateway({ url: CONFIG.isupGatewayUrl, token: CONFIG.isupGatewayToken, soundRelayUrl });
+  if (isup.enabled) logger.info(`Hikvision recorders at other sites: ISUP gateway at ${CONFIG.isupGatewayUrl}`);
+  // Each ISUP recorder's own key goes to the gateway at start, after every change, and every 30 s.
+  const keySync = createIsupKeySync({ isup, listRecorders: () => savedRecorders.list(), logger });
+  const store = notifyOnChange(savedRecorders, () => keySync.now());
+  keySync.start();
+  const cpplus = createCpplusManager({ timeoutMs: CONFIG.isapiTimeoutMs });
+  // CP Plus video over the private protocol, off unless NVR_APP_CPPLUS_VIDEO=1 (then RTSP is not used for them).
+  // With it on and the Auto Connect listener on, recorders at other sites send their video on
+  // connections they dial back to the listener (sub-links), matched here by ConnectID.
+  const subLinks = CONFIG.cpplusVideo && CONFIG.autoConnectPort ? createSubLinkRegistry() : null;
+  const cpplusVideo = CONFIG.cpplusVideo ? createCpplusVideo({
+    store, cpplus, subLinks, ffmpegBin: CONFIG.ffmpegBin, maxStreams: CONFIG.cpplusMaxStreams, subLinkTls: CONFIG.cpplusSubLinkTls, logger,
+  }) : null;
+  if (cpplusVideo && (await cpplusVideo.start())) {
+    logger.info(`CP Plus recorders${subLinks ? ' (on this network and over Auto Connect)' : ' on this network'}: live video over their private protocol.`);
+  }
+  const service = createNvrService({ timeoutMs: CONFIG.isapiTimeoutMs, isup, cpplus, cpplusVideo });
+  const media = createMediaServer({
+    binPath: CONFIG.go2rtcBin,
+    apiUrl: CONFIG.go2rtcApi,
+    configPath: CONFIG.go2rtcConfigFile,
+  });
+
+  const mediaStatus = await media.start();
+  if (mediaStatus.running) logger.info(`Live video: go2rtc at ${CONFIG.go2rtcApi} (password protected, proxied at ${mediaStatus.url})`);
+  else logger.warn(mediaStatus.reason);
+
+  // Live clips and recording exports saved as MP4 (needs ffmpeg; says so when it is missing).
+  const clips = createMp4Jobs({
+    dir: CONFIG.clipsDir, ffmpegBin: CONFIG.ffmpegBin, maxBytes: CONFIG.clipsMaxBytes, logger,
+  });
+  const server = createApp({
+    store, service, media, views, autoConnectPort: CONFIG.autoConnectPort, publicDir: CONFIG.publicDir,
+    isupPort: isup.enabled ? CONFIG.isupPort : 0,
+    allowedHosts: CONFIG.allowedHosts, basePath: CONFIG.basePath,
+    clips, clipMaxSecs: CONFIG.clipMaxSecs, rpcConsole: CONFIG.rpcConsole,
+    // For "Show QR" on a page opened at localhost: addresses a phone on this network could open,
+    // worked out per request (adapters come and go). Off unless NVR_APP_PHONE_LINKS=1.
+    phoneLinks: () => phoneLinks({
+      interfaces: networkInterfaces(), host: CONFIG.host, port: CONFIG.port, enabled: CONFIG.phoneLinks,
+      basePath: CONFIG.basePath, allowedHosts: CONFIG.allowedHosts, inContainer: IN_CONTAINER,
+    }),
+  });
+  server.listen(CONFIG.port, CONFIG.host, () => {
+    logger.info(`NVR Viewer running at http://${CONFIG.host}:${CONFIG.port}`);
+  });
+
+  let autoConnect = null;
+  if (CONFIG.autoConnectPort) {
+    autoConnect = createAutoConnectServer({
+      port: CONFIG.autoConnectPort, store, sessions: service.sessions, subLinks, timeoutMs: CONFIG.isapiTimeoutMs,
+    });
+    await autoConnect.start();
+  }
+
+  const shutdown = async () => {
+    setTimeout(() => process.exit(0), HARD_EXIT_MS).unref();
+    keySync.stop();
+    soundRelay?.stop();
+    // Videos being saved are finished first (they read from go2rtc), so their files are kept.
+    await clips.stopAll({ limitMs: CLIPS_SHUTDOWN_MS }).catch(() => {});
+    // CP Plus streams are stopped on the recorder, one at a time and answered, before the
+    // sessions close: the recorder is never left to tear several down at once.
+    await cpplusVideo?.stop().catch(() => {});
+    media.stop();
+    autoConnect?.stop();
+    service.sessions.stop();
+    server.close(() => process.exit(0));
+    setTimeout(() => process.exit(0), 2000).unref();
+  };
+  process.on('SIGINT', shutdown);
+  process.on('SIGTERM', shutdown);
+}
+
+main().catch((err) => {
+  logger.error(`Failed to start: ${err.stack ?? err}`);
+  process.exit(1);
+});

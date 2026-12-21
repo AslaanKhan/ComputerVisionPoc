@@ -1,0 +1,197 @@
+import { el } from './dom.js';
+import { icon } from './icons.js';
+
+/**
+ * Tools on a camera tile that do not rebuild it: zoom into the picture, sound on/off and the
+ * move pad for cameras with a motor. Each works on the tile in place, so live video keeps playing.
+ */
+
+const MAX_ZOOM = 8;
+const ZOOM_STEP = 1.25;
+/** While a move button is held, the move is repeated this often (the server stops it otherwise). */
+const PTZ_REPEAT_MS = 450;
+
+const clamp = (n, lo, hi) => Math.min(Math.max(n, lo), hi);
+
+/**
+ * Zoom into the picture: the wheel zooms towards the pointer, dragging moves around a zoomed
+ * picture, and the badge (or zoomBy(…)) changes it. Works for every camera; nothing is sent to it.
+ * Also used by the recordings player, whose picture is another element (`media`).
+ * @param {HTMLElement} tile  the box the picture fills (it must clip what overflows)
+ * @param {{ media?: string }} [opts]  selector of the picture element(s) inside it
+ * @returns {{ zoomBy: (factor: number) => void, reset: () => void, scale: () => number }}
+ */
+export function attachPictureZoom(tile, { media = '.tile-video' } = {}) {
+  let z = { s: 1, x: 0, y: 0 }; // scale, and the picture's top-left offset in px
+  const badge = el('button', {
+    className: 'tile-zoom', attrs: { type: 'button', title: 'Back to the whole picture', hidden: '' },
+    on: { click: (e) => { e.stopPropagation(); reset(); }, dblclick: (e) => e.stopPropagation() },
+  });
+
+  function apply() {
+    tile.querySelectorAll(media).forEach((m) => {
+      m.style.transform = z.s === 1 ? '' : `translate(${z.x}px, ${z.y}px) scale(${z.s})`;
+    });
+    const zoomed = z.s > 1;
+    tile.classList.toggle('zoomed', zoomed);
+    // A zoomed tile is dragged to look around, not to rearrange the wall.
+    if (tile.dataset.draggable === undefined) tile.dataset.draggable = tile.getAttribute('draggable') ?? '';
+    if (zoomed) tile.setAttribute('draggable', 'false');
+    else if (tile.dataset.draggable) tile.setAttribute('draggable', tile.dataset.draggable);
+    badge.hidden = !zoomed;
+    badge.replaceChildren(icon('arrow-counter-clockwise', { size: 12 }), `${z.s.toFixed(1)}×`);
+  }
+
+  /** Keeps the zoomed picture covering the whole tile. */
+  const bound = (next) => {
+    const { width, height } = tile.getBoundingClientRect();
+    return { s: next.s, x: clamp(next.x, width - width * next.s, 0), y: clamp(next.y, height - height * next.s, 0) };
+  };
+
+  /** Zooms by a factor around a point of the tile (its centre by default). */
+  function zoomBy(factor, at) {
+    const rect = tile.getBoundingClientRect();
+    const px = at ? at.x - rect.left : rect.width / 2;
+    const py = at ? at.y - rect.top : rect.height / 2;
+    const s = clamp(z.s * factor, 1, MAX_ZOOM);
+    // The point under the pointer stays where it is.
+    const mx = (px - z.x) / z.s;
+    const my = (py - z.y) / z.s;
+    z = s === 1 ? { s: 1, x: 0, y: 0 } : bound({ s, x: px - mx * s, y: py - my * s });
+    apply();
+  }
+
+  function reset() { z = { s: 1, x: 0, y: 0 }; apply(); }
+
+  tile.addEventListener('wheel', (e) => {
+    if (!tile.querySelector(media) || e.ctrlKey) return;
+    e.preventDefault();
+    zoomBy(e.deltaY < 0 ? ZOOM_STEP : 1 / ZOOM_STEP, { x: e.clientX, y: e.clientY });
+  }, { passive: false });
+
+  tile.addEventListener('pointerdown', (e) => {
+    if (z.s === 1 || e.button !== 0 || e.target.closest('button')) return;
+    const start = { x: e.clientX, y: e.clientY, zx: z.x, zy: z.y };
+    tile.setPointerCapture(e.pointerId);
+    tile.classList.add('panning');
+    const move = (ev) => { z = bound({ s: z.s, x: start.zx + ev.clientX - start.x, y: start.zy + ev.clientY - start.y }); apply(); };
+    const up = () => {
+      tile.classList.remove('panning');
+      tile.removeEventListener('pointermove', move);
+      tile.removeEventListener('pointerup', up);
+      tile.removeEventListener('pointercancel', up);
+    };
+    tile.addEventListener('pointermove', move);
+    tile.addEventListener('pointerup', up);
+    tile.addEventListener('pointercancel', up);
+  });
+
+  tile.append(badge);
+  apply();
+  return { zoomBy, reset, scale: () => z.s };
+}
+
+/**
+ * Mutes every live player except the one whose sound is on. Players are same-origin frames, so
+ * their <video> can be reached; a player not ready yet is muted when it is (see grid.js).
+ * @param {HTMLElement} container @param {string} soundKey  refKey of the tile with sound, or ''
+ */
+export function applySound(container, soundKey) {
+  container.querySelectorAll('.tile').forEach((tile) => {
+    const on = Boolean(soundKey) && tile.dataset.refKey === soundKey;
+    tile.classList.toggle('sound-on', on);
+    const button = tile.querySelector('.tile-sound');
+    if (button) {
+      button.setAttribute('aria-pressed', String(on));
+      button.title = on ? 'Turn the sound off' : 'Turn the sound on (other cameras go quiet)';
+      button.replaceChildren(icon(on ? 'speaker-high' : 'speaker-slash', { size: 14 }), el('span', { text: on ? 'Sound on' : 'Sound' }));
+    }
+    let video = null;
+    try { video = tile.querySelector('iframe.tile-video')?.contentDocument?.querySelector('video') ?? null; } catch { video = null; }
+    if (!video) return;
+    video.muted = !on;
+    if (on) video.volume = 1;
+  });
+}
+
+/**
+ * The one move button being held, page-wide. A held button can be taken out of the page (its tile is
+ * redrawn, the pad closes) without seeing its pointerup; the page then still ends the hold.
+ */
+let activeHold = null;
+let activeButton = null;
+
+/** Ends any held move (and tells the camera to stop). Safe to call at any time. */
+export function stopHeldMove() {
+  activeHold?.();
+}
+
+/** Ends the held move when its button has left the page (its tile was redrawn or the pad closed). */
+export function stopHeldMoveIfGone() {
+  if (activeButton && !activeButton.isConnected) stopHeldMove();
+}
+
+if (typeof window !== 'undefined') {
+  for (const type of ['pointerup', 'pointercancel', 'blur', 'pagehide']) window.addEventListener(type, stopHeldMove);
+  document.addEventListener('visibilitychange', () => { if (document.hidden) stopHeldMove(); });
+}
+
+/**
+ * A button that keeps a camera moving while it is held (mouse, touch or keyboard).
+ * @param {string} iconName @param {string} label @param {{ pan: number, tilt: number, zoom: number }} vector
+ * @param {(vector: object|null) => void} send  null stops
+ */
+function holdButton(iconName, label, vector, send) {
+  let timer = null;
+  let button = null;
+  const stop = () => {
+    if (!timer) return;
+    clearInterval(timer);
+    timer = null;
+    if (activeHold === stop) { activeHold = null; activeButton = null; }
+    send(null);
+  };
+  const start = () => {
+    if (timer) return;
+    stopHeldMove(); // only one camera moves at a time
+    activeHold = stop;
+    activeButton = button;
+    send(vector);
+    timer = setInterval(() => (button?.isConnected ? send(vector) : stop()), PTZ_REPEAT_MS);
+  };
+  button = el('button', {
+    className: 'ptz-btn', attrs: { type: 'button', title: label, 'aria-label': label },
+    on: {
+      pointerdown: (e) => { e.preventDefault(); e.stopPropagation(); e.currentTarget.setPointerCapture(e.pointerId); start(); },
+      pointerup: stop, pointercancel: stop, lostpointercapture: stop,
+      keydown: (e) => { if ((e.key === 'Enter' || e.key === ' ') && !e.repeat) { e.preventDefault(); start(); } },
+      keyup: (e) => { if (e.key === 'Enter' || e.key === ' ') stop(); },
+      blur: stop,
+      click: (e) => e.stopPropagation(),
+      dblclick: (e) => e.stopPropagation(),
+    },
+  }, [icon(iconName, { size: 16 })]);
+  return button;
+}
+
+/**
+ * The move pad for a camera with a motor: hold an arrow to turn, + and − to zoom.
+ * @param {{ move: boolean, zoom: boolean }} caps @param {(vector: object|null) => void} send
+ * @param {() => void} onClose
+ */
+export function ptzPad(caps, send, onClose) {
+  const arrow = (iconName, label, pan, tilt) => (caps.move ? holdButton(iconName, label, { pan, tilt, zoom: 0 }, send) : el('span'));
+  return el('div', { className: 'tile-ptz', attrs: { role: 'group', 'aria-label': 'Move the camera' }, on: { click: (e) => e.stopPropagation(), dblclick: (e) => e.stopPropagation() } }, [
+    el('div', { className: 'ptz-pad' }, [
+      el('span'), arrow('caret-up', 'Turn up', 0, 1), el('span'),
+      arrow('caret-left', 'Turn left', -1, 0),
+      el('button', { className: 'ptz-btn ptz-close', attrs: { type: 'button', title: 'Close the move pad', 'aria-label': 'Close the move pad' }, on: { click: (e) => { e.stopPropagation(); onClose(); } } }, [icon('x', { size: 14 })]),
+      arrow('caret-right', 'Turn right', 1, 0),
+      el('span'), arrow('caret-down', 'Turn down', 0, -1), el('span'),
+    ]),
+    caps.zoom ? el('div', { className: 'ptz-zoom' }, [
+      holdButton('magnifying-glass-plus', 'Zoom in (camera)', { pan: 0, tilt: 0, zoom: 1 }, send),
+      holdButton('magnifying-glass-minus', 'Zoom out (camera)', { pan: 0, tilt: 0, zoom: -1 }, send),
+    ]) : null,
+  ]);
+}

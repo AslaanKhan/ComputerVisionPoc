@@ -1,0 +1,4 @@
+From the OpenCV Zoo (https://github.com/opencv/opencv_zoo):
+YuNet face detection (face_detection_yunet_2023mar.onnx), MIT License, (c) 2020 Shiqi Yu.
+SFace face recognition (face_recognition_sface_2021dec.onnx), Apache License 2.0.
+Face pictures of people stay on this computer: nothing here sends or stores them.

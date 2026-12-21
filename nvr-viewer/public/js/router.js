@@ -1,0 +1,54 @@
+/**
+ * The app's sections and their addresses: "#/home", "#/live", "#/recordings", "#/lab/<tool>",
+ * "#/settings". Pure: nothing here reads or changes the page, so it can be tested on its own.
+ * @typedef {'home'|'live'|'recordings'|'lab'|'settings'} Section
+ * @typedef {{ section: Section, sub: string }} Route
+ * @typedef {'checking'|'present'|'absent'} LabPresence
+ */
+
+export const SECTIONS = Object.freeze(['home', 'live', 'recordings', 'lab', 'settings']);
+export const DEFAULT_SECTION = 'home';
+
+/** The lab's pages, in the order the lab hub lists them ('' is the hub's overview). */
+export const LAB_TOOLS = Object.freeze(['', 'findings', 'watch', 'replay', 'map', 'mark', 'score']);
+
+export const SECTION_TITLES = Object.freeze({
+  home: 'Home', live: 'Live', recordings: 'Recordings', lab: 'AI Lab', settings: 'Settings',
+});
+
+const SUB_PATTERN = /^[a-z][a-z0-9-]{0,31}$/;
+
+/**
+ * Reads a location hash. Anything unknown falls back to Home; a lab page that does not exist
+ * falls back to the lab's overview. Upper case and a trailing slash are forgiven.
+ * @param {string} hash  e.g. "#/lab/findings"
+ * @returns {Route}
+ */
+export function parseRoute(hash) {
+  // "?…" carries a deep link's details (see deep-link.js); the section is what comes before it.
+  const [path] = String(hash ?? '').replace(/^#\/?/, '').split('?');
+  const parts = path.toLowerCase().split('/').filter(Boolean);
+  const [section = DEFAULT_SECTION, sub = ''] = parts;
+  if (!SECTIONS.includes(section)) return { section: DEFAULT_SECTION, sub: '' };
+  if (section === 'lab') return { section, sub: LAB_TOOLS.includes(sub) ? sub : '' };
+  return { section, sub: SUB_PATTERN.test(sub) ? sub : '' };
+}
+
+/** @param {Route} route @returns {string} the hash for a route, e.g. "#/lab/replay" */
+export function routeHash({ section, sub = '' }) {
+  return `#/${section}${sub ? `/${sub}` : ''}`;
+}
+
+/**
+ * The route to show, given whether the lab server is there. The lab is hidden entirely where
+ * it is absent; while it is still being checked, the lab route waits (shown as loading).
+ * @param {Route} route @param {LabPresence} lab
+ * @returns {Route}
+ */
+export function allowedRoute(route, lab) {
+  if (route.section === 'lab' && lab === 'absent') return { section: DEFAULT_SECTION, sub: '' };
+  return route;
+}
+
+/** @param {Route} a @param {Route} b */
+export const sameRoute = (a, b) => a.section === b.section && a.sub === b.sub;

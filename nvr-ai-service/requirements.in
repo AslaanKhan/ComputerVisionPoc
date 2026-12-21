@@ -1,0 +1,9 @@
+# Runtime. Exact versions are pinned (with hashes) in requirements.txt, made by:
+#   uv pip compile requirements.in --generate-hashes --python-version 3.13 --python-platform windows \
+#      --extra-index-url https://pypi.nvidia.com --index-strategy unsafe-best-match -o requirements.txt
+onnxruntime-gpu[cuda,cudnn]==1.32.0
+# ORT 1.32's TensorRT provider loads nvinfer_10.dll: TensorRT 10.x only (TensorRT 11 does not work).
+# The wheel lives on pypi.nvidia.com (PyPI holds only a stub that downloads it).
+tensorrt-cu13-libs==10.16.1.11
+numpy==2.5.5
+websockets

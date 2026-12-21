@@ -1,0 +1,55 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Mark test frames · Motion lab</title>
+  <link rel="stylesheet" href="tools.css">
+</head>
+<body>
+  <header>
+    <h1>Mark test frames</h1>
+    <p>Box every thing of the kinds you check, so the lab can be scored against what is really there. Frames stay on this computer.</p>
+  </header>
+  <div class="mark">
+    <ul class="frames" id="frames" aria-label="Saved frames"></ul>
+    <div class="stage"><canvas id="picture" aria-label="The frame, with marks"></canvas></div>
+    <aside class="side">
+      <section>
+        <h2>How</h2>
+        <p class="note"><span class="key" style="--c: var(--mark)"></span>your marks
+          <br><span class="key dashed" style="--c: var(--guess)"></span>the detector's suggestions: click one to accept it
+          <br>Drag on the picture to draw a box. Click a mark to pick it; Delete removes it.</p>
+      </section>
+      <section>
+        <h2>Kind</h2>
+        <input type="text" id="label" list="kinds" value="person" aria-label="Kind of the picked mark, and of new boxes">
+        <datalist id="kinds"></datalist>
+        <p class="note">Changes the picked mark, and names the boxes you draw next.</p>
+        <div class="row"><button type="button" id="remove" disabled>Remove picked mark</button></div>
+      </section>
+      <section>
+        <h2>Suggestions</h2>
+        <div class="row">
+          <button type="button" id="suggest" disabled>Suggest boxes</button>
+          <button type="button" id="accept-all" disabled>Accept all</button>
+          <button type="button" id="hide-guesses" disabled>Hide them</button>
+        </div>
+        <p class="note">From D-FINE, from 40% sure. Check each one: they are often wrong.</p>
+      </section>
+      <section>
+        <h2>Kinds you checked fully</h2>
+        <input type="text" id="checked" placeholder="person, chair, desk" aria-label="Kinds you checked fully, separated by commas">
+        <p class="note">Only these kinds are scored in this frame. Empty: the kinds you marked.</p>
+      </section>
+      <div class="row">
+        <button type="button" id="prev">Previous</button>
+        <button type="button" class="primary" id="save" disabled>Save marks</button>
+        <button type="button" id="next">Next</button>
+      </div>
+      <p class="status" id="status" role="status"></p>
+    </aside>
+  </div>
+  <script type="module" src="mark.js"></script>
+</body>
+</html>

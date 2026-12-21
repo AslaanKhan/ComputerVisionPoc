@@ -1,0 +1,67 @@
+/**
+ * The View menu's actions (moved out of app.js): save the wall as a view, save changes, delete,
+ * and "Show QR" to open the saved view on a phone.
+ */
+import { confirmDialog, promptDialog, toggleMenu } from './ui-kit.js';
+import { viewMenuItems } from './views.js';
+import { ALL_VIEW_ID } from './wall.js';
+import { withView } from './wall-state.js';
+
+/**
+ * @param {{ viewStore: ReturnType<typeof import('./views.js').createViewStore>, getState: () => object,
+ *   setWall: (wall: object) => void, arranged: () => object, showMessage: (kind: string, text: string) => void,
+ *   onShare: (view: { id: string, name: string }) => void }} deps
+ *   arranged: the wall behind an enlarged camera (what a view saves)
+ * @returns {{ menu: (anchor: HTMLElement) => void }}
+ */
+export function createViewActions({ viewStore, getState, setWall, arranged, showMessage, onShare }) {
+  async function saveViewAs() {
+    const name = await promptDialog({
+      title: 'Save as view', label: 'View name', confirmLabel: 'Save view', maxLength: 40,
+      hint: 'Keeps every camera of this wall, on all its pages, in this order and layout.',
+    });
+    if (!name) return;
+    try {
+      const now = arranged();
+      const view = await viewStore.saveAs(name, { shape: now.shape, tiles: now.list });
+      setWall({ ...getState().wall, enlarged: null, viewId: view.id, dirty: false, shape: view.shape, layout: view.layout, tiles: view.tiles });
+    } catch (err) {
+      showMessage('error', `Could not save the view: ${err.message}`);
+    }
+  }
+
+  async function saveViewChanges(view) {
+    try {
+      const now = arranged();
+      await viewStore.update(view.id, { shape: now.shape, tiles: now.list });
+      setWall({ ...getState().wall, dirty: false });
+    } catch (err) {
+      showMessage('error', `Could not save the view: ${err.message}`);
+    }
+  }
+
+  async function deleteView(view) {
+    const ok = await confirmDialog({
+      title: `Delete the view “${view.name}”?`, text: 'Only this saved arrangement is deleted. Cameras and recorders are not changed.',
+      confirmLabel: 'Delete view', danger: true,
+    });
+    if (!ok) return;
+    try {
+      await viewStore.remove(view.id);
+      setWall(withView(getState().wall, ALL_VIEW_ID, []));
+    } catch (err) {
+      showMessage('error', `Could not delete the view: ${err.message}`);
+    }
+  }
+
+  return Object.freeze({
+    menu(anchor) {
+      const { wall, views } = getState();
+      toggleMenu(anchor, viewMenuItems({
+        viewId: wall.viewId, dirty: wall.dirty, views,
+        onPick: (id) => setWall(withView(getState().wall, id, getState().views.views)),
+        onSaveAs: saveViewAs, onSaveChanges: saveViewChanges, onDelete: deleteView, onShare,
+      }), { label: 'Views' });
+    },
+  });
+}

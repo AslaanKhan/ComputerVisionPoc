@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Recordings (development page)</title>
+  <!-- Development only: mounts the recordings module on its own. The app shell mounts it for real. -->
+  <link rel="stylesheet" href="css/recordings.css">
+  <style>
+    :root { color-scheme: light dark; }
+    body { margin: 0; background: light-dark(#ebebe8, #121314); }
+  </style>
+</head>
+<body>
+  <main id="recordings"></main>
+  <script type="module">
+    import { mountRecordings } from './js/recordings/index.js';
+
+    mountRecordings(document.getElementById('recordings'), {});
+  </script>
+</body>
+</html>
