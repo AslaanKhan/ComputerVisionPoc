@@ -10,6 +10,11 @@ HOST = '127.0.0.1'  # never configurable: this service is for this PC only
 DEFAULT_PORT = 8797
 DEFAULT_ORIGINS = ('http://127.0.0.1:8795', 'http://localhost:8795')
 PROVIDERS = ('trt', 'cuda', 'cpu')
+DETECTORS = ('rfdetr', 'dfine')
+PRECISIONS = ('auto', 'fp32', 'fp16')
+RFDETR_SIZES, RFDETR_MAX_BATCH = (640, 960), 8
+RFDETR_960_MAX_BATCH = 1   # 960 batches ran out of the 6 GB card's memory next to the others (2026-12-21)
+DFINE_SIZES, DFINE_MAX_BATCH = (320, 640), 4
 
 
 def _ints(text: str) -> tuple[int, ...]:
@@ -29,8 +34,12 @@ class Config:
     cache_dir: Path = ROOT / 'cache'
     log_dir: Path = ROOT / 'logs'
     run_dir: Path = ROOT / 'run'
+    detectors: tuple[str, ...] = DETECTORS     # which object detectors get engines; the first is the default
+    rfdetr_sizes: tuple[int, ...] = (640, 960)
+    rfdetr_batches: tuple[int, ...] = (1, 2, 4, 8)
+    rfdetr_precision: str = 'auto'   # auto: fp16 where that engine passed the parity gate, else fp32
     dfine_sizes: tuple[int, ...] = (320, 640)
-    dfine_batches: tuple[int, ...] = (1, 2, 3, 4)
+    dfine_batches: tuple[int, ...] = (1,)     # the fallback detector: single pictures unless asked (memory)
     build_on_start: bool = True
     max_connections: int = 4
     max_inflight: int = 8          # requests one connection may have open at once
@@ -42,6 +51,28 @@ class Config:
     @property
     def host(self) -> str:
         return HOST
+
+    def shapes(self, model: str) -> list[tuple[int, int]]:
+        """(size, batch) of every engine to keep for a detector; [] when that detector is not used."""
+        if model not in self.detectors:
+            return []
+        if model == 'rfdetr':
+            return [(s, b) for s in self.rfdetr_sizes for b in self.rfdetr_batches if s < 960 or b <= RFDETR_960_MAX_BATCH]
+        return [(s, b) for s in self.dfine_sizes for b in self.dfine_batches]
+
+
+def _sizes(get, key: str, default: str, allowed: tuple[int, ...]) -> tuple[int, ...]:
+    sizes = _ints(get(key, default))
+    if not sizes or not set(sizes) <= set(allowed):
+        raise ValueError(f'{key} may hold {" and/or ".join(map(str, allowed))}')
+    return sizes
+
+
+def _batches(get, key: str, default: str, most: int) -> tuple[int, ...]:
+    batches = _ints(get(key, default))
+    if 1 not in batches or not set(batches) <= set(range(1, most + 1)):
+        raise ValueError(f'{key} must hold 1 and may hold 2..{most}')
+    return batches
 
 
 def from_env(env: dict[str, str] | None = None) -> Config:
@@ -57,17 +88,22 @@ def from_env(env: dict[str, str] | None = None) -> Config:
     for o in origins:
         if not o.startswith(('http://127.0.0.1:', 'http://localhost:', 'http://[::1]:')):
             raise ValueError(f'NVR_AI_ORIGINS may list only this PC\'s own pages, not {o!r}')
-    sizes = _ints(get('NVR_AI_DFINE_SIZES', '320,640'))
-    batches = _ints(get('NVR_AI_DFINE_BATCHES', '1,2,3,4'))
-    if not set(sizes) <= {320, 640} or not sizes:
-        raise ValueError('NVR_AI_DFINE_SIZES may hold 320 and/or 640')
-    if not set(batches) <= {1, 2, 3, 4} or 1 not in batches:
-        raise ValueError('NVR_AI_DFINE_BATCHES must hold 1 and may hold 2, 3, 4')
+    detectors = _list(get('NVR_AI_DETECTORS', ','.join(DETECTORS)))
+    if not detectors or not set(detectors) <= set(DETECTORS) or len(set(detectors)) != len(detectors):
+        raise ValueError(f'NVR_AI_DETECTORS may list {DETECTORS} (the first is the default)')
+    precision = get('NVR_AI_RFDETR_PRECISION', 'auto').lower()
+    if precision not in PRECISIONS:
+        raise ValueError(f'NVR_AI_RFDETR_PRECISION must be one of {PRECISIONS}')
+    rf_sizes = _sizes(get, 'NVR_AI_RFDETR_SIZES', '640,960', RFDETR_SIZES)
+    rf_batches = _batches(get, 'NVR_AI_RFDETR_BATCHES', '1,2,4,8', RFDETR_MAX_BATCH)
+    sizes = _sizes(get, 'NVR_AI_DFINE_SIZES', '320,640', DFINE_SIZES)
+    batches = _batches(get, 'NVR_AI_DFINE_BATCHES', '1', DFINE_MAX_BATCH)
     path = lambda key, default: Path(get(key)).resolve() if get(key) else default  # noqa: E731
     return Config(
         port=port, origins=origins, provider=provider,
         models_dir=path('NVR_AI_MODELS_DIR', ROOT / 'models'), cache_dir=path('NVR_AI_CACHE_DIR', ROOT / 'cache'),
         log_dir=path('NVR_AI_LOG_DIR', ROOT / 'logs'), run_dir=path('NVR_AI_RUN_DIR', ROOT / 'run'),
+        detectors=detectors, rfdetr_sizes=rf_sizes, rfdetr_batches=rf_batches, rfdetr_precision=precision,
         dfine_sizes=sizes, dfine_batches=batches, build_on_start=get('NVR_AI_BUILD_ON_START', '1') != '0',
         max_connections=int(get('NVR_AI_MAX_CONNECTIONS', 4)), max_inflight=int(get('NVR_AI_MAX_INFLIGHT', 8)),
         max_queue=int(get('NVR_AI_MAX_QUEUE', 32)),

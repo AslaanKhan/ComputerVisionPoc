@@ -41,6 +41,9 @@ class FakeSession:
         if self.spec.name == 'dfine':
             return [np.broadcast_to(m[:, None, None], (b, 300, 366)).copy(),
                     np.broadcast_to(m[:, None, None], (b, 300, 4)).copy()]
+        if self.spec.name == 'rfdetr':
+            return [np.broadcast_to(m[:, None, None], (b, 300, 4)).copy(),
+                    np.broadcast_to(m[:, None, None], (b, 300, 91)).copy()]
         if self.spec.name == 'sface':
             return [np.broadcast_to(m[:, None], (b, 128)).copy()]
         sizes = {8: 6400, 16: 1600, 32: 400}
@@ -81,13 +84,14 @@ class Running:
 
 def make_config(tmp_path, **over) -> Config:
     base = Config(port=0, token=TOKEN, models_dir=ROOT / 'models', cache_dir=tmp_path / 'cache',
-                  log_dir=tmp_path / 'logs', run_dir=tmp_path / 'run', hello_timeout_s=1.0)
+                  log_dir=tmp_path / 'logs', run_dir=tmp_path / 'run', hello_timeout_s=1.0,
+                  dfine_batches=(1, 4))  # the tests batch D-FINE too (the default is single pictures)
     return replace(base, **over)
 
 
 @pytest.fixture
 def fake_service(tmp_path):
-    running = Running(make_config(tmp_path), lambda spec, key, edir: FakeSession(spec, key))
+    running = Running(make_config(tmp_path), lambda spec, key, edir, *_: FakeSession(spec, key))
     running.wait_ready()
     yield running
     running.stop()
@@ -110,4 +114,4 @@ def client_for():
             pass
 
 
-assert set(MODELS) == {'dfine', 'yunet', 'sface'}
+assert set(MODELS) == {'rfdetr', 'dfine', 'yunet', 'sface'}

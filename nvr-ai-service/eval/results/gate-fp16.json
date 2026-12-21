@@ -1,0 +1,89 @@
+{
+ "rfdetr_640x1": {
+  "passed": false,
+  "rule": {
+   "min_mean_iou": 0.99,
+   "max_ap50_drop": 0.005
+  },
+  "shape": "rfdetr_640x1",
+  "attempt": 2,
+  "engine_cached": false,
+  "build_s": 20.1,
+  "mean_iou": 0.9872,
+  "min_iou": 0.81997,
+  "boxes": 194,
+  "boxes_moved": 2,
+  "max_score_change": 0.13,
+  "ap50_ref": 0.831,
+  "ap50_fp16": 0.8323,
+  "reference": "ONNX Runtime CPU fp32",
+  "frames": 440,
+  "parity_frames": 30,
+  "run_ms_median": 22.77,
+  "model_sha256": "da6d5d15071f2114a292caccf1a2a5616547ca8e6402ae6259372bb2af003cad",
+  "bench": {
+   "p50_ms": 5.73,
+   "mean_ms": 6.05,
+   "per_frame_ms": 5.73
+  },
+  "checkedAt": "2026-12-21T22:10:52+0530"
+ },
+ "rfdetr_640x8": {
+  "passed": false,
+  "rule": {
+   "min_mean_iou": 0.99,
+   "max_ap50_drop": 0.005
+  },
+  "shape": "rfdetr_640x8",
+  "attempt": 1,
+  "engine_cached": false,
+  "build_s": 83.6,
+  "mean_iou": 0.98728,
+  "min_iou": 0.8024,
+  "boxes": 194,
+  "boxes_moved": 2,
+  "max_score_change": 0.12,
+  "ap50_ref": 0.831,
+  "ap50_fp16": 0.8321,
+  "reference": "ONNX Runtime CPU fp32",
+  "frames": 440,
+  "parity_frames": 30,
+  "run_ms_median": 78.84,
+  "model_sha256": "da6d5d15071f2114a292caccf1a2a5616547ca8e6402ae6259372bb2af003cad",
+  "bench": {
+   "p50_ms": 41.78,
+   "mean_ms": 41.75,
+   "per_frame_ms": 5.22
+  },
+  "checkedAt": "2026-12-21T22:24:31+0530"
+ },
+ "rfdetr_960x1": {
+  "passed": false,
+  "rule": {
+   "min_mean_iou": 0.99,
+   "max_ap50_drop": 0.005
+  },
+  "shape": "rfdetr_960x1",
+  "attempt": 1,
+  "engine_cached": false,
+  "build_s": 2137.7,
+  "mean_iou": 0.98686,
+  "min_iou": 0.89976,
+  "boxes": 167,
+  "boxes_moved": 1,
+  "max_score_change": 0.32,
+  "ap50_ref": 0.8596,
+  "ap50_fp16": 0.8596,
+  "reference": "ONNX Runtime CPU fp32",
+  "frames": 440,
+  "parity_frames": 30,
+  "run_ms_median": 33.67,
+  "model_sha256": "9106cc78072e26b033f234ad978e0b6a24111e19344bb22ccc055597f76c7e65",
+  "bench": {
+   "p50_ms": 17.96,
+   "mean_ms": 18.2,
+   "per_frame_ms": 17.96
+  },
+  "checkedAt": "2026-12-21T23:17:15+0530"
+ }
+}

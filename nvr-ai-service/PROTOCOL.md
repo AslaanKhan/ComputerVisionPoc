@@ -14,9 +14,12 @@ Text frames are JSON control messages; binary frames carry pictures in and model
 3. The first message must be, within 5 s:
    `{"type":"hello","token":"<token>","v":1}`
    Wrong or missing token: close code **4401**. Nothing sent in time: close code **4408**.
-4. The service answers `{"type":"welcome","v":1,"service":"0.1.0","ops":{…},"inputs":["f32","rgb8","rgba8"],
-   "maxMessageBytes":…,"maxInflight":8,"progress":{"ready":n,"failed":n,"total":10}}`.
-   `ops.dfine.batches["320"]` lists the batch sizes with an engine (normally `[1,2,3,4]`).
+4. The service answers `{"type":"welcome","v":1,"service":"0.1.0","detectors":["rfdetr","dfine"],"ops":{…},
+   "inputs":["f32","rgb8","rgba8"],"maxMessageBytes":…,"maxInflight":8,"progress":{"ready":n,"failed":n,"total":13}}`.
+   Per op: `sizes`, `batches["640"]` (batch sizes with an engine, e.g. `[1,2,4,8]` for RF-DETR 640),
+   `maxBatch["640"]` (the most pictures one request may hold), `precision["640x8"]` (`fp32` or `fp16`) and `outputs`.
+   `detectors` lists the object detectors this run offers, the default first (`NVR_AI_DETECTORS`); an op not
+   offered is refused as unknown.
 
 ## Binary frames
 
@@ -32,15 +35,22 @@ bytes 8..    header, UTF-8 JSON (H bytes, at most 4096)
 
 Header: `{"id": 17, "op": "dfine", "size": 640, "batch": 2, "input": "rgba8", "outputs": "compact"}`
 
-`outputs` (D-FINE only, optional): `"full"` (default) returns the model's `logits` and `pred_boxes`;
-`"compact"` returns `best_logit` [b,300], `best_kind` [b,300] (whole numbers as float32) and `pred_boxes` —
-exactly what `dfine.js decode()` reads (`decodeBest()` takes them), 60× fewer bytes. The lab uses compact.
+`outputs` (object detectors only, optional): `"full"` (default) returns the model's own outputs;
+`"compact"` returns `best_logit` [b,300], `best_kind` [b,300] (whole numbers as float32) and `pred_boxes` [b,300,4]
+(centre x, centre y, w, h in 0..1) — exactly what `dfine.js decodeBest()` reads, 30–60× fewer bytes, for either
+detector. The lab uses compact.
 
-| op      | size     | batch | model input (what the browser builds today)                      |
-|---------|----------|-------|------------------------------------------------------------------|
-| `dfine` | 320, 640 | 1–4   | `pixel_values` [b,3,s,s]: R,G,B planes, value/255 (`dfine.js toInput`) |
-| `yunet` | 640      | 1     | `input` [1,3,640,640]: B,G,R planes, 0..255 (`faces.js toYunetInput`)  |
-| `sface` | 112      | 1     | `data` [1,3,112,112]: R,G,B planes, 0..255 (`faces.js toSfaceInput`)   |
+| op       | size     | batch | model input (what the browser builds)                                            |
+|----------|----------|-------|----------------------------------------------------------------------------------|
+| `rfdetr` | 640, 960 | 1–8 (960: 1–4) | `input` [b,3,s,s]: R,G,B planes, (value/255 − ImageNet mean) / std (`rfdetr.js toInput`) |
+| `dfine`  | 320, 640 | 1–4   | `pixel_values` [b,3,s,s]: R,G,B planes, value/255 (`dfine.js toInput`)          |
+| `yunet`  | 640      | 1     | `input` [1,3,640,640]: B,G,R planes, 0..255 (`faces.js toYunetInput`)           |
+| `sface`  | 112      | 1     | `data` [1,3,112,112]: R,G,B planes, 0..255 (`faces.js toSfaceInput`)            |
+
+A detector request may hold any number of pictures up to `maxBatch`, e.g. several cameras' frames. Requests of
+the same op and size waiting at the same moment (from any connection) run together; a count with no engine of
+its own runs padded on the next bigger one (3 pictures on the 4-picture engine). Answers always hold exactly the
+pictures of that request, in order.
 
 `input` says what the payload is:
 
@@ -61,11 +71,14 @@ Each output is float32 little-endian at `payloadStart + offset` (always a multip
 view needs no copy). The outputs are the model's own, unchanged, so `dfine.js decode()` and `faces.js
 decodeYunet()` work on them as they do on ONNX Runtime Web's tensors:
 
+- rfdetr: `dets` [b,300,4] (centre x, centre y, w, h in 0..1), `labels` [b,300,91] (logits; index = COCO
+  category id, person = 1)
 - dfine: `logits` [b,300,366], `pred_boxes` [b,300,4]
 - yunet: `cls_8 cls_16 cls_32 obj_8 obj_16 obj_32 bbox_8 bbox_16 bbox_32 kps_8 kps_16 kps_32`
 - sface: `fc1` [1,128]
 
-`ms.together` > 1 means the request ran in one batch with others waiting for the same size.
+`ms.together` > 1 means the request ran in one batch with others waiting for the same size; `ms.batch` is the
+engine batch it ran in (padding included) and `ms.precision` that engine's precision.
 
 ## Control messages (text)
 

@@ -1,7 +1,9 @@
 """A queue per model, each with its own worker thread, so faces never wait behind objects (and the reverse).
 
-D-FINE requests of the same size that are already waiting are run together, up to 4 pictures, when an
-engine for that batch is ready. Nothing is held back to wait for company: batching costs no latency.
+Detector requests of the same size that are already waiting are run together, up to the largest ready engine
+batch (RF-DETR 8, D-FINE 4): pictures from different cameras or connections share one run. A run whose picture
+count has no engine of its own is padded to the next one (3 pictures run on the 4-picture engine). Nothing is
+held back to wait for company: batching costs no latency.
 """
 from __future__ import annotations
 
@@ -54,10 +56,11 @@ class ModelQueue:
         self.task = asyncio.get_running_loop().create_task(self._work(), name=f'queue-{self.model}')
 
     def submit(self, size: int, batch: int, x: np.ndarray) -> asyncio.Future:
-        key: ShapeKey = (self.model, size, batch)
-        if not self.engines.is_ready(key):
+        if self.engines.fit(self.model, size, batch) is None:
+            planned = self.engines.fit(self.model, size, batch, ready_only=False)
+            key: ShapeKey = (self.model, size, planned or batch)
             p = self.engines.progress()
-            raise Refused('warming_up', f'{self.model} {size}x{batch} is {self.engines.state(key)}',
+            raise Refused('warming_up', f'{self.model} {size}x{batch}: the {size}x{planned} engine is {self.engines.state(key)}',
                           state=self.engines.state(key), ready=p['ready'], total=p['total'], retryAfterMs=2000)
         if self.waiting + batch > self.max_queue:
             raise Refused('busy', f'{self.model} queue is full', retryAfterMs=50)
@@ -75,7 +78,7 @@ class ModelQueue:
         while not self.queue.empty():
             nxt = self.queue.get_nowait()
             if (nxt.size == first.size and total + nxt.batch <= self.spec.max_batch
-                    and self.engines.is_ready((self.model, first.size, total + nxt.batch))):
+                    and self.engines.fit(self.model, first.size, total + nxt.batch) is not None):
                 jobs.append(nxt)
                 total += nxt.batch
             else:
@@ -94,7 +97,11 @@ class ModelQueue:
             if not live:
                 continue
             x = live[0].x if len(live) == 1 else np.concatenate([j.x for j in live])
-            key = (self.model, live[0].size, x.shape[0])
+            size, count = live[0].size, x.shape[0]
+            run_batch = self.engines.fit(self.model, size, count) or count
+            if run_batch > count:  # no engine for exactly this many: pad with empty pictures
+                x = np.concatenate([x, np.zeros((run_batch - count, *x.shape[1:]), x.dtype)])
+            key = (self.model, size, run_batch)
             start = time.perf_counter()
             try:
                 outputs = await loop.run_in_executor(self.pool, self.engines.run, key, x)
@@ -113,7 +120,8 @@ class ModelQueue:
                 at += j.batch
                 if not j.future.done():
                     j.future.set_result((part, {'queue': round((start - j.queued_at) * 1000, 3),
-                                                'infer': round(infer_ms, 3), 'together': len(live)}))
+                                                'infer': round(infer_ms, 3), 'together': len(live), 'batch': run_batch,
+                                                'precision': self.engines.slots[key].precision}))
 
     def stats(self) -> dict:
         return {'waiting': self.waiting, 'runs': self.runs, 'merged': self.merged}
@@ -131,7 +139,7 @@ class ModelQueue:
 
 class Scheduler:
     def __init__(self, engines: Engines, max_queue: int):
-        self.queues = {m: ModelQueue(m, engines, max_queue) for m in MODELS}
+        self.queues = {m: ModelQueue(m, engines, max_queue) for m in engines.models}
 
     def start(self) -> None:
         for q in self.queues.values():

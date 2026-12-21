@@ -1,0 +1,5 @@
+RF-DETR Nano (Roboflow, https://github.com/roboflow/rf-detr, checkpoint rf-detr-nano.pth), code and weights
+Apache License 2.0. COCO-trained (91-way head, person = 1). Roboflow does not say per checkpoint whether its
+pretraining used Objects365 (the RF-DETR paper uses Objects365 pretraining): treat it as the same open question
+as D-FINE's Objects365 weights until confirmed. ONNX exported locally with a dynamic batch
+(eval/export_rfdetr_batch.py, rfdetr 1.13.2, opset 17).

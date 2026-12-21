@@ -16,7 +16,7 @@ from .config import Config
 from .engines import Engines
 from .models import MODELS, key_name
 from .preprocess import to_model_input
-from .protocol import COMPACT_DFINE, INPUTS, compact_dfine, MAX_HEADER, VERSION, ProtocolError, error_message, parse_request, result_frame
+from .protocol import COMPACT, INPUTS, MAX_HEADER, VERSION, ProtocolError, compact, error_message, parse_request, result_frame
 from .scheduler import Refused, Scheduler
 
 log = logging.getLogger('nvr_ai.server')
@@ -30,9 +30,9 @@ THREAD_CONVERT_BYTES = 1 << 20  # pictures bigger than this are converted off th
 
 
 def max_message_bytes(cfg: Config) -> int:
-    """The largest valid request: four 640 pictures as float32, plus the header."""
-    side = max(cfg.dfine_sizes)
-    return max(cfg.dfine_batches) * 3 * side * side * 4 + MAX_HEADER + 64
+    """The largest valid request: the biggest detector batch as float32 (eight 640 pictures), plus the header."""
+    biggest = max((b * s * s for m in cfg.detectors for s, b in cfg.shapes(m)), default=640 * 640)
+    return biggest * 3 * 4 + MAX_HEADER + 64
 
 
 class Service:
@@ -120,10 +120,15 @@ class Service:
         return True
 
     def _offer(self) -> dict:
+        sizes = self.engines.sizes()
         return {
-            'ops': {m: {'sizes': list(self.engines.sizes()[m]),
-                        'batches': {s: self.engines.batches(m, s) for s in self.engines.sizes()[m]},
-                        'outputs': list(MODELS[m].outputs)} for m in MODELS},
+            'ops': {m: {'sizes': list(sizes[m]),
+                        'batches': {s: self.engines.batches(m, s) for s in sizes[m]},
+                        'maxBatch': {s: max(self.engines.batches(m, s)) for s in sizes[m]},
+                        'precision': {f'{s}x{b}': self.engines.slots[(m, s, b)].precision
+                                      for s in sizes[m] for b in self.engines.batches(m, s)},
+                        'outputs': list(MODELS[m].outputs)} for m in self.engines.models},
+            'detectors': list(self.cfg.detectors),
             'inputs': sorted(INPUTS), 'maxMessageBytes': max_message_bytes(self.cfg),
             'maxInflight': self.cfg.max_inflight, 'progress': self.engines.progress(),
         }
@@ -202,7 +207,7 @@ class Service:
         try:
             if not self.accepting:
                 raise Refused('shutting_down', 'the service is stopping')
-            req = parse_request(data, self.engines.sizes())
+            req = parse_request(data, self.engines.limits())
             if len(data) > THREAD_CONVERT_BYTES:
                 x = await asyncio.to_thread(to_model_input, req.op, req.input, req.payload, req.batch, req.size)
             else:
@@ -211,7 +216,7 @@ class Service:
             timing['service'] = round((time.perf_counter() - received) * 1000, 3)
             names = MODELS[req.op].outputs
             if req.compact:
-                names, outputs = COMPACT_DFINE, compact_dfine(*outputs)
+                names, outputs = COMPACT, compact(req.op, outputs)
             frame = result_frame(req.id, req.op, names, outputs, timing)
             await self._send(ws, frame)
         except ProtocolError as err:

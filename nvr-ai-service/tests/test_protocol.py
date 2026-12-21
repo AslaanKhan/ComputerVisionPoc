@@ -99,3 +99,24 @@ def test_compact_dfine_matches_full_decoding():
     best, kind, b = compact_dfine(logits, boxes)
     assert np.array_equal(best, logits.max(-1)) and np.array_equal(kind, logits.argmax(-1))
     assert b is boxes
+
+
+def test_rfdetr_takes_up_to_eight_pictures_unless_narrowed():
+    req = parse_request(frame(dfine_header(op='rfdetr', size=640, batch=8), b'\0' * (8 * 640 * 640 * 4)))
+    assert (req.op, req.size, req.batch) == ('rfdetr', 640, 8)
+    with pytest.raises(ProtocolError, match='batch 1..8'):
+        parse_request(frame(dfine_header(op='rfdetr', size=640, batch=9), b'\0' * 16))
+    with pytest.raises(ProtocolError, match='rfdetr 960 takes batch 1..4'):
+        parse_request(frame(dfine_header(op='rfdetr', size=960, batch=8), b'\0' * 16), {'rfdetr': {640: 8, 960: 4}})
+    with pytest.raises(ProtocolError, match='takes size'):
+        parse_request(frame(dfine_header(op='rfdetr', size=320), b'\0' * 16))
+
+
+def test_compact_rfdetr_reads_its_boxes_first_outputs():
+    from nvr_ai.protocol import compact
+    boxes = np.random.default_rng(1).random((2, 300, 4), dtype=np.float32)
+    labels = np.random.default_rng(0).normal(size=(2, 300, 91)).astype(np.float32)
+    best, kind, b = compact('rfdetr', [boxes, labels])
+    assert np.array_equal(best, labels.max(-1)) and np.array_equal(kind, labels.argmax(-1)) and b is boxes
+    req = parse_request(frame(dfine_header(op='rfdetr', size=640, outputs='compact'), b'\0' * (640 * 640 * 4)))
+    assert req.compact

@@ -49,21 +49,26 @@ def ort(provider: str = 'trt'):
 # moves D-FINE's boxes (matched IoU 0.45-0.87, with or without TF32), so those 9 nodes run on CUDA instead;
 # with that and TF32 off, TensorRT matches the processor to 4 decimals and is still faster (one 320 picture
 # 5.0 ms against 5.4 ms all in TensorRT). ORT's own default exclusions are kept.
-EXCLUDE_OPS = {'dfine': 'NonMaxSuppression,NonZero,RoiAlign,GridSample'}
-# Change this when the engine recipe changes: engines built another way are then never loaded.
+# RF-DETR: its GridSample is kept on CUDA too, as in the evaluation that measured and gated its fp16 engines
+# (investigation/model-eval.md section 5; with it in TensorRT fp32 was as accurate and no faster).
+EXCLUDE_OPS = {'dfine': 'NonMaxSuppression,NonZero,RoiAlign,GridSample',
+               'rfdetr': 'NonMaxSuppression,NonZero,RoiAlign,GridSample'}
+# Change these when the engine recipe changes: engines built another way are then never loaded.
 RECIPE = 'fp32-notf32-v2'
+RECIPES = {'fp32': RECIPE, 'fp16': 'fp16-notf32-v1'}
 
 
-def providers(kind: str, engine_dir: Path | None, timing_dir: Path | None, model: str):
+def providers(kind: str, engine_dir: Path | None, timing_dir: Path | None, model: str, fp16: bool = False):
     """Execution providers for one shape (one session sees one input shape, so TensorRT builds for exactly it).
-    fp32 only: fp16 makes D-FINE's boxes useless."""
+    fp32 unless asked: fp16 makes D-FINE's boxes useless, and an RF-DETR fp16 engine is used only once it has
+    passed the parity gate (gate.py)."""
     cuda = ('CUDAExecutionProvider', {'arena_extend_strategy': 'kSameAsRequested', 'use_tf32': 0})
     if kind == 'cpu':
         return ['CPUExecutionProvider']
     if kind == 'cuda':
         return [cuda, 'CPUExecutionProvider']
     trt = {
-        'trt_fp16_enable': False,
+        'trt_fp16_enable': bool(fp16),
         'trt_engine_cache_enable': True,
         'trt_engine_cache_path': str(engine_dir),
         'trt_timing_cache_enable': True,

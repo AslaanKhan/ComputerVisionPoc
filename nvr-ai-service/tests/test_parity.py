@@ -1,6 +1,8 @@
 """TensorRT through the service against plain ONNX Runtime on the processor (fp32), on fixed synthetic pictures.
 
-Needs the NVIDIA card and the engines in cache/ (the first run builds them: 10-20 minutes).
+Needs the NVIDIA card and the engines in cache/ (the first run builds them: 20-40 minutes).
+RF-DETR is checked here in the precision the service chose for each shape (fp32 unless that fp16 engine passed
+the gate, eval/gate_fp16.py, which checks fp16 on real frames).
 Run only these with:  pytest -m gpu      Skip them with:  pytest -m "not gpu"
 Tolerances as in the benchmark: matched boxes IoU > 0.99, score difference < 0.01.
 """
@@ -67,7 +69,8 @@ def cpu():
         if op not in cache:
             options = ort.SessionOptions()
             options.log_severity_level = 3
-            cache[op] = ort.InferenceSession(str(ROOT / 'models' / MODELS[op].file), options, providers=['CPUExecutionProvider'])
+            cache[op] = ort.InferenceSession(str(ROOT / 'models' / MODELS[op[0]].file_for(op[1])[0]), options,
+                                             providers=['CPUExecutionProvider'])
         return cache[op]
     return session
 
@@ -108,7 +111,7 @@ def test_dfine_matches_cpu(gpu_service, client_for, cpu, size, batch):
     pics = pictures(size, batch)
     header, out = client_for(gpu_service).infer('dfine', size, batch, pics, 'rgba8')
     x = to_model_input('dfine', 'rgba8', memoryview(pics.tobytes()), batch, size)
-    ref_logits, ref_boxes = cpu('dfine').run(None, {'pixel_values': x})
+    ref_logits, ref_boxes = cpu(('dfine', size)).run(None, {'pixel_values': x})
     for i in range(batch):
         ious, diffs, top_diff = compare_dfine(ref_logits[i], ref_boxes[i], out['logits'][i], out['pred_boxes'][i])
         print(f'dfine {size}x{batch} picture {i}: mean IoU {ious.mean():.5f} min {ious.min():.5f}, '
@@ -120,7 +123,7 @@ def test_dfine_matches_cpu(gpu_service, client_for, cpu, size, batch):
 
 def test_yunet_matches_cpu(gpu_service, client_for, cpu):
     pics = pictures(640, 4)
-    session = cpu('yunet')
+    session = cpu(('yunet', 640))
     for i in range(4):
         _h, out = client_for(gpu_service).infer('yunet', 640, 1, pics[i:i + 1], 'rgba8')
         x = to_model_input('yunet', 'rgba8', memoryview(pics[i:i + 1].tobytes()), 1, 640)
@@ -138,6 +141,22 @@ def test_sface_matches_cpu(gpu_service, client_for, cpu):
     for i in range(4):
         _h, out = client_for(gpu_service).infer('sface', 112, 1, pics[i:i + 1], 'rgba8')
         x = to_model_input('sface', 'rgba8', memoryview(pics[i:i + 1].tobytes()), 1, 112)
-        (ref,) = cpu('sface').run(None, {'data': x})
+        (ref,) = cpu(('sface', 112)).run(None, {'data': x})
         a, b = ref[0] / np.linalg.norm(ref[0]), out['fc1'][0] / np.linalg.norm(out['fc1'][0])
         assert float(a @ b) > 0.9999
+
+
+@pytest.mark.parametrize('size, batch', [(640, 1), (640, 2), (640, 3), (640, 4), (640, 8), (960, 1)])
+def test_rfdetr_matches_cpu(gpu_service, client_for, cpu, size, batch):
+    pics = pictures(size, batch)
+    header, out = client_for(gpu_service).infer('rfdetr', size, batch, pics, 'rgba8')
+    precision = header['ms']['precision']
+    x = to_model_input('rfdetr', 'rgba8', memoryview(pics.tobytes()), batch, size)
+    ref_boxes, ref_logits = cpu(('rfdetr', size)).run(None, {'input': x})
+    for i in range(batch):
+        ious, diffs, top_diff = compare_dfine(ref_logits[i], ref_boxes[i], out['labels'][i], out['dets'][i])
+        print(f'rfdetr {size}x{batch} ({precision}) picture {i}: mean IoU {ious.mean():.5f} min {ious.min():.5f}, '
+              f'mean |score diff| {diffs.mean():.5f}, top-{TOP} score diff max {top_diff:.5f}')
+        if precision == 'fp32':
+            assert ious.mean() > MIN_IOU
+            assert diffs.mean() < MAX_SCORE_DIFF

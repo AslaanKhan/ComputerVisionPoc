@@ -1,7 +1,7 @@
 # NVR AI service (TensorRT, this PC only)
 
-The AI lab's three models — D-FINE S (objects), YuNet (face finding), SFace (face reading) — on this PC's
-NVIDIA card through ONNX Runtime + TensorRT, for the lab page served by `npm run lab`
+The AI lab's models — RF-DETR Nano (objects, default), D-FINE S (objects, fallback), YuNet (face finding),
+SFace (face reading) — on this PC's NVIDIA card through ONNX Runtime + TensorRT, for the lab page served by `npm run lab`
 (`nvr-viewer/tools/lab/dev-server.js`). The lab keeps its own pre- and post-processing; only the model run
 moves here. When this service is not running, still warming up, busy or gone, the lab uses WebGPU as before.
 
@@ -15,11 +15,24 @@ Wire protocol: [PROTOCOL.md](PROTOCOL.md).
 `npm run lab` (nvr-viewer/tools/lab/dev-server.js) answers `GET /lab-ai/session` with this service's
 `{ url, token }` from `run/session.json` (404 when the service is not running; `LAB_AI=0` turns it off;
 `LAB_AI_SESSION=<path>` if this folder lives elsewhere). The lab's detection worker loads
-`/nvr/lab-tools/ai-native.js` (only the lab server serves it), connects, and sends D-FINE, YuNet and SFace
-pictures here first; on any refusal, timeout or lost connection that look runs on WebGPU, and the client
+`/nvr/lab-tools/ai-native.js` (only the lab server serves it), connects, and sends detector (RF-DETR or D-FINE), YuNet
+and SFace pictures here first; on any refusal, timeout or lost connection that look runs on WebGPU, and the client
 reconnects by itself (2 s, doubling to 30 s). Each detection result says `backend: 'tensorrt' | 'webgpu'`.
 The watch station's headless browser loads the same pages from the lab server, so it uses the service too.
 A lab server on another port must be added to `NVR_AI_ORIGINS`.
+
+**Detector choice.** The lab panel's "Detector" list picks the model and size (saved in the browser):
+RF-DETR N 640 (default), RF-DETR N 960 ("accurate"), D-FINE S 640, D-FINE S 320. Whole-picture looks use the
+chosen model and size; the quick person close-ups ask for 320, which D-FINE runs at 320 and RF-DETR at
+640 (its smallest size).
+Without the service the same choice runs on WebGPU; if RF-DETR cannot load there, D-FINE stands in.
+
+**Many cameras.** Each lab (camera) asks for its own looks; the client (`ai-native.js look()`) puts pictures
+asked at the same moment, or while earlier batches are still out, into one request of up to 8 (the largest
+engine batch offered that is not bigger than the queue), and keeps up to 2 requests in flight while it
+gathers the next. The service also merges same-size detector pictures from different connections into one
+run, padding to the next engine batch. With the service answering, up to 8 labs hold a detection turn at
+once (WebGPU: 1).
 
 ## Requirements
 
@@ -59,7 +72,10 @@ Settings (environment variables, all optional):
 |---|---|---|
 | `NVR_AI_PORT` | 8797 | port on 127.0.0.1 |
 | `NVR_AI_ORIGINS` | `http://127.0.0.1:8795,http://localhost:8795` | pages allowed to connect (only `http://127.0.0.1:`, `localhost:`, `[::1]:` origins are accepted) |
-| `NVR_AI_DFINE_SIZES` / `NVR_AI_DFINE_BATCHES` | `320,640` / `1,2,3,4` | D-FINE shapes to keep engines for (each costs ~43 MB disk, ~150 MB GPU memory) |
+| `NVR_AI_DETECTORS` | `rfdetr,dfine` | detectors to load; the first is the default and is built first |
+| `NVR_AI_RFDETR_SIZES` / `NVR_AI_RFDETR_BATCHES` | `640,960` / `1,2,4,8` | RF-DETR shapes (960 always batch 1 only: bigger 960 batches do not fit a 6 GB card) |
+| `NVR_AI_RFDETR_PRECISION` | `auto` | `auto`: fp16 only for a shape whose fp16 engine passed the parity gate (below), else fp32. `fp32` / `fp16` force it |
+| `NVR_AI_DFINE_SIZES` / `NVR_AI_DFINE_BATCHES` | `320,640` / `1` | D-FINE shapes to keep engines for (each costs ~43 MB disk, ~150 MB GPU memory) |
 | `NVR_AI_MAX_CONNECTIONS` / `NVR_AI_MAX_INFLIGHT` / `NVR_AI_MAX_QUEUE` | 4 / 8 / 32 | limits |
 | `NVR_AI_BUILD_ON_START` | 1 | 0: do not build or load engines (testing) |
 | `NVR_AI_PROVIDER` | trt | `cuda` or `cpu` for comparison |
@@ -70,14 +86,14 @@ Settings (environment variables, all optional):
 | folder | what | remove with |
 |---|---|---|
 | `.venv\` | Python and the NVIDIA runtime wheels (~4.3 GB) | delete the folder; `setup.ps1` rebuilds it |
-| `models\` | the three ONNX files + their NOTICE files (81 MB) | delete; `setup.ps1` copies them again |
-| `cache\engines\<recipe>\<model>_<size>x<batch>\` | one TensorRT engine per input shape (~43 MB each for D-FINE) | `.\stop.ps1; Remove-Item -Recurse cache` — the next start rebuilds everything |
+| `models\` | the ONNX files + their NOTICE files (about 140 MB; RF-DETR N 640 and 960 are 2 × ~30 MB, copied from `eval\exports\` by `setup.ps1`) | delete; `setup.ps1` copies them again |
+| `cache\engines\<recipe>\<model>_<size>x<batch>\` | one TensorRT engine per input shape (~43 MB each for D-FINE). Recipes: `fp32-notf32-v2`, `fp16-notf32-v1` (gated fp16; holds `gate.json`, the verdict bound to the engine files' sha256) | `.\stop.ps1; Remove-Item -Recurse cache` — the next start rebuilds everything |
 | `cache\timing\<recipe>\` | TensorRT timing cache (makes later builds faster) | as above |
 | `logs\service.log` | rotated at 5 MB, 5 kept (≤ 30 MB). Request facts only, never pictures or results | delete when stopped |
 | `run\session.json` | port + this run's token; exists only while running | removed on stop |
 
 Clear the engine cache after a driver, TensorRT or model change (an engine that no longer loads is rebuilt
-automatically once). `<recipe>` (`nvr_ai/runtime.py RECIPE`) changes when the way engines are built changes,
+automatically once). `<recipe>` (`nvr_ai/runtime.py RECIPES`) changes when the way engines are built changes,
 so old engines are never loaded by mistake; delete old recipe folders by hand.
 
 Everything the service writes is inside this folder. Removing the folder removes it completely.
@@ -86,7 +102,7 @@ Everything the service writes is inside this folder. Removing the folder removes
 
 Checked against ONNX Runtime on the processor (fp32) on fixed synthetic pictures (`tests/test_parity.py`):
 
-- **fp32 only.** fp16 makes D-FINE's boxes useless (earlier benchmark).
+- **D-FINE: fp32 only.** fp16 makes D-FINE's boxes useless (earlier benchmark).
 - **TensorRT's GridSample breaks D-FINE**: all of D-FINE in TensorRT gave matched-box IoU 0.45–0.87 against
   the processor (with or without TF32). D-FINE's 9 GridSample nodes therefore run on CUDA
   (`trt_op_types_to_exclude`), the rest in TensorRT.
@@ -95,6 +111,29 @@ Checked against ONNX Runtime on the processor (fp32) on fixed synthetic pictures
 - Result: D-FINE matches the processor to 4–5 decimals (below), YuNet scores within 0.01, SFace cosine > 0.9999.
   Note: the earlier benchmark's TensorRT numbers (D-FINE 640 = 8.5 ms) were for the inaccurate all-TensorRT
   engine; the accurate one is about as fast (9.7 ms at 640, 6.5 ms at 320 inside the service).
+
+**RF-DETR Nano** (deformable attention, 2 GridSample nodes) is built exactly like D-FINE: GridSample on CUDA,
+TF32 off, one engine per shape, fp32.
+
+- fp32 through the service against the processor (`tests/test_parity.py`, 640 at batch 1/2/3/4/8 and 960×1):
+  mean IoU 0.9988–1.0000 per picture, lowest single box 0.995, top-30 score difference ≤ 0.0004. All pass.
+- **fp16 is not used: it failed the gate.** Rule (same as the eval): mean IoU ≥ 0.99 of the processor's boxes
+  with score ≥ 0.3 on the 30 parity frames, and AP50 on the 440 eval frames no more than 0.5 point below the
+  processor's. Results (`eval/results/gate-fp16.json`):
+
+  | engine | mean IoU | lowest IoU | boxes moved (IoU < 0.9) | AP50 CPU → fp16 | fp16 run (p50) | verdict |
+  |---|---|---|---|---|---|---|
+  | RF-DETR N 640×1 (2 builds) | 0.9872 / 0.9872 | 0.80 / 0.82 | 2 of 194 | 0.831 → 0.832 | 5.7 ms | fail (IoU) |
+  | RF-DETR N 640×8 | 0.9873 | 0.80 | 2 of 194 | 0.831 → 0.832 | 41.8 ms (5.2 a picture) | fail (IoU) |
+  | RF-DETR N 960×1 | 0.9869 | 0.90 | 1 of 167 | 0.860 → 0.860 | 18 ms | fail (IoU) |
+
+  AP50 is unchanged; a few boxes move. The eval's own fp16 engine had the same mean IoU (0.9887; its ✓ was for
+  AP50). Keeping layer norms, attention, the exp or the box head in fp32 (`eval/fp16_variants.py`) reached
+  0.9866–0.9897 — still under 0.99 — and the closer variants were as slow as fp32.
+- To try fp16 again (new TensorRT, new export): `.\stop.ps1`, then in `eval\`:
+  `..\.venv\Scripts\python.exe gate_fp16.py --shapes rfdetr_640x1,rfdetr_640x8` (builds the fp16 engines
+  into the service cache and writes `gate.json`), then `.\start.ps1`. With `NVR_AI_RFDETR_PRECISION=auto`
+  the service uses fp16 only for shapes whose verdict passed and whose engine files still match it.
 
 ## Measured on this PC (2026-12-21)
 
@@ -136,7 +175,47 @@ Python's WebSocket server reads about 150–300 MB/s.
 | D-FINE 320 × 2 | 30 ms | 62 ms |
 | D-FINE 320 × 4 | 48 ms | 84 ms |
 
-**Resources:** GPU memory for all 10 engines about 3.0 GB (of 6 GB; fewer D-FINE batches use less:
+**RF-DETR N and many cameras** (fp32, GridSample on CUDA; `bench/bench_cameras.py`, Python client,
+2 requests in flight; faces on = 1 YuNet + 2 SFace per 4 detector pictures on a second connection):
+
+| | batch 1 | batch 4 | batch 8 |
+|---|---|---|---|
+| RF-DETR 640, faces off: pictures/s (card busy) | 41.9 (89 %) | 40.3 (96 %) | 41.5 (96 %) |
+| RF-DETR 640, faces on | 41.1 | 40.7 | 40.7 |
+| model run per picture | 22.5 ms | 24.3 ms | 23.7 ms |
+| service time per request (p50) | 39 ms | 158 ms | 320 ms |
+| RF-DETR 960 (batch 1 only) | 13.3 pictures/s, 74 ms a picture | | |
+| D-FINE 640 (reference) | 67 pictures/s, 12 ms a picture | | |
+
+Batching does not raise RF-DETR's throughput on this card: at batch 1 the card is already full (the
+GridSample nodes on CUDA cost the same per picture at any batch). Batching saves request overhead and
+lets many cameras share one run when they ask at the same time.
+
+**Cameras through the lab's own client** (`bench/bench_cameras_node.mjs`: N cameras, each asking on its own
+timer through `ai-native.js look()`, pipeline 2; card busy from `nvidia-smi`):
+
+| cameras × looks/s | answered/s | ask → answer p50 / p95 | card busy |
+|---|---|---|---|
+| 14 × 2 | 28 | 34 / 152 ms | 59 % |
+| 16 × 2 | 32 | 35 / 159 ms | 68 % |
+| 18 × 2 | 36 | 36 / 57 ms | 77 % |
+| 20 × 2 | 39.9 | 160 / 337 ms (batches of 2–4 form) | 94 % |
+| 24 × 2 (over capacity) | 40.7 | 586 / 601 ms (mostly batches of 8) | 98 % |
+| 7 × 4 | 28 | 34 / 39 ms | 58 % |
+| 8 × 4 | 32 | 35 / 44 ms | 67 % |
+
+**Capacity at about 70 % card busy, RF-DETR N 640 fp32: 16 cameras at 2 looks/s, 8 cameras at 4 looks/s**
+(faces on costs about 2 %). RF-DETR 960: about 4 cameras at 2 looks/s, 2 at 4. D-FINE 640 would allow
+about twice as many, at AP50 0.69 instead of 0.83. If an fp16 RF-DETR engine ever passes the gate, about
+4× more (5.3–5.7 ms a picture).
+
+**RF-DETR engines:** first build (fp32, timing cache warm from D-FINE): 640×1 35 s, 640×2 20 s, 640×4 21 s,
+640×8 28 s, 960×1 18 s. Warm start with all 9 default engines (RF-DETR 640×1/2/4/8 and 960×1, D-FINE 320×1
+and 640×1, YuNet, SFace): 14 s. GPU memory with the service running: about 3.8 GB (5.06 GB used on the card
+against 1.3 GB without it). 960 at batch 2 ran out of memory and 960×4 fell back to CUDA silently; the
+service now marks such a fallback as failed instead of using it, and builds 960 at batch 1 only.
+
+**Resources (before RF-DETR):** GPU memory for all 10 engines about 3.0 GB (of 6 GB; fewer D-FINE batches use less:
 `NVR_AI_DFINE_BATCHES=1,4`). Disk: `.venv` 4.1 GB, models 78 MB, engine cache 401 MB, logs ≤ 30 MB.
 
 **Accuracy** (tests/test_parity.py, through the service against ONNX Runtime on the processor): D-FINE all six
@@ -149,6 +228,8 @@ SFace embeddings within the tolerances (all pass).
 .venv\Scripts\python.exe -I -m pytest -m "not gpu"   # protocol, Origin/Host/token, malformed input, limits, queues (no GPU)
 .venv\Scripts\python.exe -I -m pytest -m gpu          # TensorRT through the service vs. ONNX Runtime on the processor
 node bench\bench_ws_node.mjs                          # round trips from a JavaScript client (service running)
+.venv\Scripts\python.exe -I bench\bench_cameras.py --op rfdetr --size 640 --batches 1,4,8   # throughput, faces off/on, cameras at 70 %
+node bench\bench_cameras_node.mjs 16 2 15 2           # cameras, looks/s each, seconds, pipeline: through ai-native.js look()
 .venv\Scripts\python.exe -I bench\bench_service.py    # round trips from Python; --direct: session.run only
 ```
 
@@ -157,6 +238,7 @@ node bench\bench_ws_node.mjs                          # round trips from a JavaS
 | component | licence | note |
 |---|---|---|
 | D-FINE S weights (`dfine_s_obj365.onnx`, Peterande/D-FINE, ustc-community, ONNX by onnx-community) | Apache-2.0 (code and weights) | **Trained on Objects365. Objects365's own terms must be checked before any non-research or commercial use. Not decided here: flagged.** |
+| RF-DETR Nano (`rfdetr_n_640.onnx`, `rfdetr_n_960.onnx`; Roboflow rf-detr, checkpoint `rf-detr-nano.pth`, exported here with a dynamic batch) | Apache-2.0 (code and weights) | COCO-trained. **Open question, as in `investigation/model-eval.md`:** Roboflow does not say per checkpoint whether pretraining used Objects365 (the RF-DETR paper does). Treat it like D-FINE's Objects365 question until confirmed. |
 | YuNet (`face_detection_yunet_2023mar.onnx`, OpenCV Zoo) | MIT | |
 | SFace (`face_recognition_sface_2021dec.onnx`, OpenCV Zoo) | Apache-2.0 | face recognition: local data-protection rules apply to its use |
 | ONNX Runtime (onnxruntime-gpu) | MIT | |
