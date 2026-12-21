@@ -870,3 +870,12 @@ dialog.shortcuts-dialog { width: min(480px, calc(100vw - 32px)); }
 @media (prefers-reduced-motion: no-preference) {
   .tile:not(.panning) .tile-video { transition: opacity .22s var(--ease), transform .12s var(--ease); }
 }
+
+/* Health and settings window (recorder-health.js): read only. */
+dialog.content-dialog { width: min(820px, calc(100vw - 32px)); }
+.health-body { display: flex; flex-direction: column; gap: 10px; max-height: 70vh; overflow: auto; }
+.health-body h2 { margin: 12px 0 0; font-size: 16px; }
+.health-part h3 { margin: 6px 0 4px; font-size: 13px; color: var(--text-2, #4d5055); }
+.health-table { width: 100%; border-collapse: collapse; font-size: 13px; }
+.health-table th, .health-table td { padding: 4px 8px; border-bottom: 1px solid var(--line, #dcddd8); text-align: left; vertical-align: top; }
+.health-table th { font-weight: 600; color: var(--text-2, #4d5055); }

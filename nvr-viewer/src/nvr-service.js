@@ -13,6 +13,8 @@ import { fingerprintWeb, probePort } from './detect/probe.js';
 import { playbackRtspPath, searchRecordings } from './drivers/hikvision-recordings.js';
 import { compactClock } from './recordings/clock.js';
 import { cpplusEvents, hikvisionEvents } from './events/search.js';
+import { readHikvisionCameraSettings, readHikvisionHealth } from './drivers/hikvision-health.js';
+import { COMING_AFTER_CAPTURE, readCpplusHealth } from './drivers/cpplus-health.js';
 
 /** HTTP platforms tried in order when the brand is "auto". */
 export const DRIVERS = Object.freeze({ hikvision: hikvisionDriver, dahua: dahuaDriver });
@@ -361,6 +363,30 @@ export function createNvrService({
       if (driver.id === hikvisionDriver.id) return hikvisionEvents(client, query);
       throw new IsapiError('NOT_FOUND', "Events for this recorder aren't available yet.");
     }),
+
+    /**
+     * Recorder health and recorder-wide settings, read only (Hikvision ISAPI GETs; for CP Plus
+     * only what is proven: camera states and its log).
+     * @param {object} nvr @param {{ signal?: AbortSignal }} [opts]
+     */
+    getRecorderHealth: (nvr, opts = {}) => withDriver(nvr, (driver, client) => {
+      if (driver.id === hikvisionDriver.id) return readHikvisionHealth(client, opts);
+      if (driver.id === cpplusDriver.id) return readCpplusHealth(client);
+      throw new IsapiError('NOT_FOUND', "Health for this recorder isn't available yet.");
+    }),
+
+    /**
+     * One camera's settings, read only (Hikvision). A CP Plus answers without being asked: its
+     * settings commands come with the KVMS capture.
+     * @param {object} nvr @param {number} cameraNo @param {{ signal?: AbortSignal }} [opts]
+     */
+    getCameraSettings: (nvr, cameraNo, opts = {}) => {
+      if (routeOf(nvr) === 'cpplus') return Promise.resolve({ vendor: 'cpplus', cameraNo, sections: {}, message: COMING_AFTER_CAPTURE });
+      return withDriver(nvr, (driver, client) => {
+        if (driver.id !== hikvisionDriver.id) throw new IsapiError('NOT_FOUND', "Camera settings for this recorder aren't available yet.");
+        return readHikvisionCameraSettings(client, cameraNo, opts);
+      });
+    },
 
     /** Drops the cached client/session for a removed recorder. */
     forget: (id) => {

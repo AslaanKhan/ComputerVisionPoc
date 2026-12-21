@@ -254,6 +254,25 @@ when the page asks; nothing is subscribed to on the recorder and nothing is chan
   `{ from, to, type, playback, truncated, notes, events: [{ time, end, category, label, cameraNo,
   detail, source }] }` with times on the recorder's clock; `source` is `log` or `recording`.
 
+## Health and settings (read only)
+
+A recorder's **⋯ › Health and settings** window shows, without changing anything:
+
+- **Hikvision** (ISAPI GETs, also over ISUP), one request at a time: recording on/off and online
+  per camera (`/ISAPI/System/workingstatus`), disks (`/ISAPI/ContentMgmt/Storage`), CPU, memory,
+  uptime and temperature where the firmware gives them (`/ISAPI/System/status`), record schedules
+  (`/ISAPI/ContentMgmt/record/tracks`), users with their level only, never a password
+  (`/ISAPI/Security/users`), network ports (`/ISAPI/System/Network/interfaces`); and for a chosen
+  camera its streams, motion detection, picture (`/ISAPI/Image/channels/<n>`) and on-screen text.
+  A part the recorder does not offer says "Not available on this recorder"; if the recorder stops
+  answering, the rest is not asked.
+- **CP Plus:** camera states (the camera-list reads) and the last day's temperature, disk and
+  restart entries from its log (`log.*`, as for Events). Disks, recording state and settings say
+  "Coming after the KVMS capture": this app sends a CP Plus only commands seen from its own app.
+- `GET /api/nvrs/<id>/recorder-health`: `{ vendor, sections: { <part>: { available, data } or
+  { available: false, reason } } }`.
+- `GET /api/nvrs/<id>/camera-settings/<camera>`: `{ vendor, cameraNo, sections, message? }`.
+
 ## Security notes
 
 - The server listens on `127.0.0.1` only (in Docker: published to the host's localhost only).

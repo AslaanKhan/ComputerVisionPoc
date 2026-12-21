@@ -9,6 +9,7 @@ import { timeOfDay } from './format.js';
 import { endDrag } from './drag.js';
 import { createDiagnostics } from './diagnostics.js';
 import { createSettingsDialog } from './settings.js';
+import { openRecorderHealth } from './recorder-health.js';
 import { createCamerasDialog } from './cameras.js';
 import { isAdmin, onAdminChange } from './admin.js';
 import { createFleet } from './fleet.js';
@@ -221,6 +222,7 @@ function recorderMenu(nvr, anchor) {
       reason: refs.length ? undefined : 'Its cameras are not known yet', onSelect: () => { setWall(withOnly(state.wall, refs)); sections.go('live'); },
     },
     { label: 'Details', icon: 'info', onSelect: () => openRecorderDetails(nvr) },
+    isCamera ? null : { label: 'Health and settings', icon: 'pulse', onSelect: () => openRecorderHealth(nvr, api) },
     isCamera ? null : { label: 'Cameras', icon: 'video-camera', disabled: !configurable, reason, onSelect: () => camerasDialog.open(nvr, namesOf(nvr.id), { editReason: cameraEditReason(nvr) }) },
     isCamera && !configurable ? null : { label: 'Settings', icon: 'gear-six', disabled: !configurable, reason, onSelect: () => settingsDialog.open(nvr) },
     { label: isCamera ? 'Edit camera…' : 'Edit recorder…', icon: 'plugs', onSelect: () => nvrDialog.open(nvr) },

@@ -42,6 +42,10 @@ export const api = Object.freeze({
   cameras: (id) => call('GET', `api/nvrs/${encodeURIComponent(id)}/cameras`),
   health: (id) => call('GET', `api/nvrs/${encodeURIComponent(id)}/health`),
   overview: (id) => call('GET', `api/nvrs/${encodeURIComponent(id)}/overview`),
+  /** Read-only recorder health and recorder-wide settings. */
+  recorderHealth: (id) => call('GET', `api/nvrs/${encodeURIComponent(id)}/recorder-health`),
+  /** Read-only settings of one camera. */
+  cameraSettings: (id, cameraNo) => call('GET', `api/nvrs/${encodeURIComponent(id)}/camera-settings/${Number(cameraNo)}`),
   /** What each camera can do with its own motor: { cameras: { [cameraNo]: { move, zoom }|null } }. */
   ptzCapabilities: (id, cameraNos) => call('GET', `api/nvrs/${encodeURIComponent(id)}/ptz?cameras=${cameraNos.map(Number).join(',')}`),
   /** Moves a camera for about a second; repeat while a button is held. All zeros stops it. */

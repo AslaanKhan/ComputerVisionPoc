@@ -111,10 +111,10 @@ export function toggleMenu(anchor, items, opts) {
 }
 
 /** Builds a modal dialog in the app's dialog style and resolves when it closes. */
-function modal({ title, children, actions, onReturn }) {
+function modal({ title, children, actions, onReturn, className = 'confirm-dialog' }) {
   return new Promise((resolve) => {
     const titleId = `modal-${Date.now().toString(36)}`;
-    const dialog = el('dialog', { className: 'confirm-dialog', attrs: { 'aria-labelledby': titleId } });
+    const dialog = el('dialog', { className, attrs: { 'aria-labelledby': titleId } });
     const form = el('form', { className: 'dialog-body', attrs: { method: 'dialog', novalidate: '' } }, [
       el('div', { className: 'dialog-head' }, [
         el('h2', { text: title, attrs: { id: titleId } }),
@@ -163,6 +163,20 @@ export async function noticeDialog({ title, text }) {
     title,
     children: [el('p', { className: 'confirm-text', text })],
     actions: () => [el('button', { className: 'btn btn-primary', text: 'OK', attrs: { type: 'submit', autofocus: '' } })],
+    onReturn: () => 'ok',
+  });
+}
+
+/**
+ * A wider read-only window with a Close button; `body` may keep filling in while it is open.
+ * @param {{ title: string, body: HTMLElement }} opts @returns {Promise<void>}
+ */
+export async function contentDialog({ title, body }) {
+  await modal({
+    title,
+    className: 'confirm-dialog content-dialog',
+    children: [body],
+    actions: () => [el('button', { className: 'btn btn-primary', text: 'Close', attrs: { type: 'submit' } })],
     onReturn: () => 'ok',
   });
 }

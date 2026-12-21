@@ -12,6 +12,7 @@ import { fail, ok, readJson } from './http-utils.js';
 import { createPtzControl } from '../ptz-control.js';
 import { recordingRoutes } from './recording-routes.js';
 import { eventRoutes } from './event-routes.js';
+import { healthRoutes } from './health-routes.js';
 import { rpcRoute } from './rpc-route.js';
 import { createPlaybackStreams, PLAYBACK_NAME_RE } from '../recordings/playback-streams.js';
 import { isLocalDirectRequest } from './phone-links.js';
@@ -442,6 +443,7 @@ export function buildRoutes({
     ...ptzRoutes(findNvr, ptz),
     ...recordingRoutes({ findNvr, service, media, playback, sendIsapiError }),
     ...eventRoutes({ findNvr, service, sendIsapiError }),
+    ...healthRoutes({ findNvr, service, sendIsapiError }),
     {
       // Drop the recorder's session so it reconnects / re-registers.
       method: 'POST', pattern: /^\/api\/nvrs\/(?<id>[a-f0-9]{8})\/reconnect$/,
