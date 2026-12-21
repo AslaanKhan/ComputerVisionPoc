@@ -196,3 +196,5 @@ Built and unit-tested on the dev PC on 2026-12-21 (`isup-gateway`, see its READM
 Nothing else changes: no volume, no nvr-viewer image or settings, no Caddy change, no host package. Memory/CPU: the alarm and talk listeners are idle threads; the event ring is at most ~1000 small JSON records.
 
 Rollback: `sudo docker tag isup-gateway:vm-20261221 isup-gateway:latest`, restore `compose.yaml.bak-<UTC>`, `sudo docker compose up -d isup-gateway`; close any security-group rules opened for PD5.
+- 2026-12-21 16:48 UTC status: Hikvision playback collection still running (about 10 exports/min, ETA ~18:45 UTC). `/data/clips` holds at most the 2 exports in flight (`*.mp4.part` or `*.mp4` for a few seconds); each is deleted after download. VM disk unchanged at 24 GB free. CP Plus live collection stopped at 15:41 UTC (the user does not need it). No ISUP drop seen since 15:17 UTC.
+- When the run ends, check: `sudo ls /var/lib/docker/volumes/nvr-viewer-data/_data/clips` should be empty. If a run was killed, the next run (or the app's Saved videos list) deletes the leftovers listed in `nvr-lab-testset/collect/state/playback-inflight.json` on the PC.

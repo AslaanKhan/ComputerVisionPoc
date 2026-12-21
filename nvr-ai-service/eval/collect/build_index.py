@@ -1,6 +1,7 @@
 """Index every collected frame, drop near-duplicates, and write frames.json in sample_frames.py's layout.
 
-Reads state/playback-done.jsonl (Hikvision recordings) and state/live-done.jsonl (CP Plus stills),
+Reads state/playback-done.jsonl (Hikvision recordings); state/live-done.jsonl (CP Plus stills) only
+with --include-cpplus, because the user says the CP Plus cameras are a fixed dummy set-up.
 and writes nvr-lab-testset/collect/frames/frames.json (distinct frames only) plus dups.json.
 Duplicate files stay on disk; only the index leaves them out. Safe to re-run at any time.
 
@@ -41,14 +42,15 @@ def thumb(name: str) -> np.ndarray | None:
     return np.asarray(small, dtype=np.int16)[OSD_ROWS:].reshape(-1)
 
 
-def records() -> list[dict]:
+def records(include_cpplus: bool = False) -> list[dict]:
     out = []
     for rec in vm.read_jsonl(vm.STATE / 'playback-done.jsonl'):
         for f in rec.get('frames', []):
             out.append({'name': f['name'], 'camera': rec['cam'], 'at': f['at'], 'decoded_at': f['at'],
                         'file': rec['file'], 'clip_offset': f['offset'], 'source': 'hik-playback',
                         'width': f.get('width'), 'height': f.get('height')})
-    for rec in vm.read_jsonl(vm.STATE / 'live-done.jsonl'):
+    # CP Plus stills are left out by default: the user says those cameras are a fixed dummy set-up.
+    for rec in (vm.read_jsonl(vm.STATE / 'live-done.jsonl') if include_cpplus else []):
         out.append({'name': rec['name'], 'camera': rec['cam'], 'at': rec['at'], 'decoded_at': rec['at'],
                     'file': 'snapshot', 'clip_offset': None, 'source': 'cpplus-live',
                     'width': rec.get('width'), 'height': rec.get('height')})
@@ -102,8 +104,9 @@ def assign_split(frames: list[dict]) -> None:
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument('--min-changed', type=float, default=MIN_CHANGED)
+    ap.add_argument('--include-cpplus', action='store_true', help='also index the CP Plus stills (off: dummy set-up)')
     args = ap.parse_args()
-    frames = records()
+    frames = records(args.include_cpplus)
     keep, dups = dedupe(frames, args.min_changed)
     assign_split(keep)
     cams = vm.load_json(vm.OUT / 'cameras.json')
