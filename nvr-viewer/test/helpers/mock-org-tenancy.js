@@ -2,7 +2,7 @@
 // like src/tenancy/sites.js and groups.js answer them. For UI tests only.
 //
 // Assumed where no route is built yet (listed in the UI lane's report and in §12.9):
-// - GET /api/nvrs items carry siteId when sign-in is on;
+// - GET /api/nvrs items carry siteId and uuid (the recorder's id for grants) when sign-in is on;
 // - PUT /api/nvrs/:id/site { siteId } moves a recorder (:id is the public id) → { id, siteId }.
 import { fail, noContent, ok } from './mock-envelope.js';
 
@@ -17,8 +17,8 @@ export function tenancyState() {
       { id: 's-gate', name: 'Gate', timezone: 'Asia/Kolkata', address: null, createdAt: '2026-11-02T00:00:00.000Z' },
     ],
     recorders: [
-      { id: 'a1b2c3d4', name: 'Front gate NVR', vendor: 'hikvision', siteId: 's-gate' },
-      { id: 'c3d4e5f6', name: 'Lobby NVR', vendor: 'cpplus', siteId: 's-main' },
+      { id: 'a1b2c3d4', uuid: 'rec-gate', name: 'Front gate NVR', vendor: 'hikvision', siteId: 's-gate' },
+      { id: 'c3d4e5f6', uuid: 'rec-lobby', name: 'Lobby NVR', vendor: 'cpplus', siteId: 's-main' },
     ],
     groups: [{ id: 'g1', name: 'Managers', description: 'Shop managers' }],
   };

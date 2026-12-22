@@ -12,6 +12,7 @@
 import { fail, ok } from './mock-envelope.js';
 import { tenancyHandlers, tenancyState } from './mock-org-tenancy.js';
 import { orgSupportHandlers, orgSupportState } from './mock-org-support.js';
+import { sharingHandlers, sharingState } from './mock-org-sharing.js';
 import { platformHandlers, platformState } from './mock-platform.js';
 
 // [key, level, feature, write, sensitive, description] — spec §7.1
@@ -59,6 +60,7 @@ const PERMISSION_ROWS = [
   ['org.settings', 'org', null, true, true, 'The organisation\'s name and security settings'],
   ['customers.manage', 'org', 'integrator.customers', true, false, 'Create and manage customer organisations'],
   ['org.owner', 'org', null, true, true, 'Transfer ownership, delete the organisation'],
+  ['grants.crossOrg', 'org', 'sharing.crossOrg', true, true, 'Share with people and organisations outside this one'],
   ['support.approve', 'org', 'support.approvalRequired', true, true, 'Approve platform support access, end support sessions'],
 ];
 
@@ -121,6 +123,7 @@ export function createMockOrgServer({ auth, orgPerms = ALL, platformPerms = [], 
     ...tenancyState(),
     ...platformState(),
     ...orgSupportState(),
+    ...sharingState(),
     platformPerms: [...platformPerms],
   };
   const log = [];
@@ -132,7 +135,8 @@ export function createMockOrgServer({ auth, orgPerms = ALL, platformPerms = [], 
     features: { 'live.view': true, 'live.ptz': true, 'live.audio': true, 'live.clips': true, 'live.replay': true, 'live.popout': true,
       'live.shareQr': true, 'recordings.playback': true, 'recordings.export': true, 'recordings.bookmarks': true, 'recordings.evidence': true,
       'audit.log': true, 'audit.export': true, 'roles.custom': true, 'members.invite': true, 'live.talk': false,
-      'org.sites': true, 'members.groups': true, 'support.approvalRequired': true, ...features },
+      'org.sites': true, 'members.groups': true, 'support.approvalRequired': true,
+      'sharing.grants': true, 'sharing.schedules': true, 'sharing.ipAllowlist': true, 'sharing.crossOrg': true, ...features },
     featureWhyOff: { 'live.talk': 'NOT_IN_PLAN' },
     limits: { 'limit.members': { max: 25, used: state.members.length } },
     orgPerms: state.orgPerms, platformPerms: state.platformPerms, recorderPerms: {}, cameraPerms: {}, visible: null,
@@ -212,6 +216,7 @@ export function createMockOrgServer({ auth, orgPerms = ALL, platformPerms = [], 
     ...tenancyHandlers(state),
     ...platformHandlers(state),
     ...orgSupportHandlers(state),
+    ...sharingHandlers(state),
   ];
 
   async function fetchImpl(url, init = {}) {

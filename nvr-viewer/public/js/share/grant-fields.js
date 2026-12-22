@@ -1,0 +1,134 @@
+/**
+ * The fields of a share (spec §13 "Grants and sharing"): who, what they can do, when (between dates
+ * and/or at set hours each week, in a time zone), from where (an address list) and how far back in the
+ * recordings. A condition the plan lacks stays visible but off, with "Not in your plan".
+ */
+import { el } from '../dom.js';
+import { field } from '../auth/form-kit.js';
+import { uniqueId } from '../dialog-helpers.js';
+import { timeZoneField, browserTimeZone } from '../time-zone-field.js';
+import { scheduleGrid } from './schedule-grid.js';
+import { conditionsProblem, isoFromLocal, localFromIso, parseIpList } from './share-model.js';
+
+const NOT_IN_PLAN = 'Not in your plan';
+const BACK_DAYS = Object.freeze([[null, 'All that are kept'], [1, 'The last day'], [7, 'The last 7 days'], [30, 'The last 30 days'], [90, 'The last 90 days']]);
+const EMAIL = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
+
+function select(label, options, value, hint) {
+  const id = uniqueId('share-sel');
+  const input = el('select', { attrs: { id, ...(hint ? { 'aria-describedby': `${id}-hint` } : {}) } }, options.map(([v, text, group]) => (group
+    ? el('optgroup', { attrs: { label: group } }, v.map(([gv, gt]) => el('option', { text: gt, attrs: { value: gv } })))
+    : el('option', { text, attrs: { value: String(v ?? '') } }))));
+  input.value = String(value ?? '');
+  return { input, node: el('div', { className: 'field' }, [el('label', { text: label, attrs: { for: id } }), input, hint ? el('small', { text: hint, attrs: { id: `${id}-hint` } }) : null]) };
+}
+
+/** A tick box that shows its part of the form while ticked; off with a reason when the plan lacks it. */
+function optional({ label, on, why, body }) {
+  const id = uniqueId('share-opt');
+  const box = el('input', { attrs: { type: 'checkbox', id } });
+  box.checked = on && !why;
+  box.disabled = Boolean(why);
+  const part = el('div', { className: 'share-part' }, body);
+  part.hidden = !box.checked;
+  box.addEventListener('change', () => { part.hidden = !box.checked; });
+  return {
+    box,
+    node: el('div', { className: 'share-optional' }, [
+      el('label', { className: 'check', attrs: { for: id } }, [box, el('span', { text: label }), why ? el('span', { className: 'org-perm-why', text: why }) : null]),
+      part,
+    ]),
+  };
+}
+
+function whoField({ members, groups, canEmail }) {
+  const options = [['', 'Choose…']];
+  if (members.length) options.push([members.map((m) => [`user:${m.user.id}`, m.user.name ? `${m.user.name} (${m.user.email})` : m.user.email]), null, 'Members']);
+  if (groups.length) options.push([groups.map((g) => [`group:${g.id}`, g.name]), null, 'Groups']);
+  if (canEmail) options.push(['email', 'Someone else, by email address…']);
+  const who = select('Share with', options, '');
+  const email = field({ label: 'Their email address', name: 'share-email', type: 'email', autocomplete: 'off', hint: 'They need an account; if they have none, they get an invitation to make one.' });
+  email.node.hidden = true;
+  who.input.addEventListener('change', () => { email.node.hidden = who.input.value !== 'email'; });
+  const read = () => {
+    const v = who.input.value;
+    if (!v) return { error: 'Choose who to share with.' };
+    if (v === 'email') {
+      const address = String(email.input.value ?? '').trim();
+      return EMAIL.test(address) ? { email: address } : { error: 'Check the email address.' };
+    }
+    const [type, id] = [v.slice(0, v.indexOf(':')), v.slice(v.indexOf(':') + 1)];
+    return { subject: { type, id } };
+  };
+  return { nodes: [who.node, email.node], read };
+}
+
+function whenFields({ caps, grant, timezone }) {
+  const why = caps.feature('sharing.schedules') ? null : NOT_IN_PLAN;
+  const from = field({ label: 'From', name: 'share-from', type: 'datetime-local', autocomplete: 'off' });
+  const until = field({ label: 'Until', name: 'share-until', type: 'datetime-local', autocomplete: 'off' });
+  from.input.value = localFromIso(grant?.validFrom);
+  until.input.value = localFromIso(grant?.validUntil);
+  const dates = optional({ label: 'Only between dates', on: Boolean(grant?.validFrom || grant?.validUntil), why,
+    body: [el('div', { className: 'share-dates' }, [from.node, until.node])] });
+  const tz = timeZoneField(grant?.schedule?.tz ?? timezone ?? browserTimeZone(), uniqueId('share-tz'));
+  const grid = scheduleGrid({ windows: grant?.schedule?.windows ?? [] });
+  const hours = optional({ label: 'Only at set hours each week', on: Boolean(grant?.schedule), why, body: [tz.node, grid.node] });
+  const read = () => ({
+    validFrom: dates.box.checked ? isoFromLocal(from.input.value) : null,
+    validUntil: dates.box.checked ? isoFromLocal(until.input.value) : null,
+    schedule: hours.box.checked ? { tz: String(tz.input.value ?? '').trim(), windows: grid.windows() } : null,
+  });
+  return { nodes: [el('h3', { className: 'share-sub', text: 'When' }), dates.node, hours.node], read };
+}
+
+function whereField({ caps, grant }) {
+  const why = caps.feature('sharing.ipAllowlist') ? null : NOT_IN_PLAN;
+  const id = uniqueId('share-ip');
+  const text = el('textarea', { attrs: { id, rows: '3', spellcheck: 'false', autocomplete: 'off', 'aria-describedby': `${id}-hint` } });
+  text.value = (grant?.ipAllow ?? []).join('\n');
+  const where = optional({ label: 'Only from certain networks', on: Boolean(grant?.ipAllow?.length), why, body: [el('div', { className: 'field' }, [
+    el('label', { text: 'Addresses or networks, one per line', attrs: { for: id } }), text,
+    el('small', { text: 'For example 203.0.113.7 or 203.0.113.0/24.', attrs: { id: `${id}-hint` } }),
+  ])] });
+  return { nodes: [where.node], read: () => (where.box.checked ? parseIpList(text.value) : null) };
+}
+
+function backField(grant) {
+  const current = grant?.playbackMaxDays ?? null;
+  const choices = BACK_DAYS.some(([v]) => v === current) ? BACK_DAYS : [...BACK_DAYS, [current, `The last ${current} days`]];
+  const back = select('Recordings they can watch', choices, current, 'Only matters if what they can do includes recordings.');
+  return { nodes: [back.node], read: () => (back.input.value ? Number(back.input.value) : null) };
+}
+
+/**
+ * @param {{ caps: object, roles: object[], members?: object[], groups?: object[], canEmail?: boolean,
+ *   grant?: object|null, timezone?: string, now?: () => number }} opts  `grant` set: editing (no "who")
+ * @returns {{ nodes: Node[], read: () => ({ error: string } | { value: object, email?: string, subject?: object }) }}
+ */
+export function grantFields({ caps, roles, members = [], groups = [], canEmail = false, grant = null, timezone, now = Date.now }) {
+  const who = grant ? null : whoField({ members, groups, canEmail });
+  const role = select('What they can do', [['', 'Choose…'], ...roles.map((r) => [r.id, r.name])], grant?.role?.id ?? '');
+  const when = whenFields({ caps, grant, timezone });
+  const where = whereField({ caps, grant });
+  const back = backField(grant);
+  const note = field({ label: 'Note (optional)', name: 'share-note', autocomplete: 'off', attrs: { maxlength: '300' } });
+  note.input.value = grant?.note ?? '';
+  const nodes = [...(who?.nodes ?? []), role.node, ...when.nodes, el('h3', { className: 'share-sub', text: 'Limits' }), ...where.nodes, ...back.nodes, note.node];
+
+  const read = () => {
+    const target = who ? who.read() : {};
+    if (target.error) return target;
+    if (!role.input.value) return { error: 'Choose what they can do.' };
+    const times = when.read();
+    const ipAllow = where.read();
+    const problem = conditionsProblem({ ...times, windows: times.schedule?.windows ?? null, ipAllow }, now());
+    if (problem) return { error: problem };
+    const value = { roleId: role.input.value, ...times, ipAllow, playbackMaxDays: back.read(), note: String(note.input.value ?? '').trim() || null };
+    return { ...target, value };
+  };
+  return { nodes, read };
+}
+
+/** A create body without the empty conditions (a field the plan lacks must not be sent, even as null). */
+export const withoutEmpty = (value) => Object.fromEntries(Object.entries(value).filter(([, v]) => v !== null && v !== undefined));

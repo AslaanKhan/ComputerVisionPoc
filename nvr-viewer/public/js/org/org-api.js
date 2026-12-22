@@ -61,6 +61,15 @@ export function createOrgApi(request) {
     approvalRequests: async (orgId) => itemsOf(await request('GET', `${org(orgId)}/approval-requests`)),
     decideApproval: (orgId, id, approve, note) => request('POST', `${org(orgId)}/approval-requests/${enc(id)}/${approve ? 'approve' : 'deny'}`, note ? { note } : {}),
 
+    /** A recorder's cameras ({cameraNo, name, uuid?}); uuid is the camera's id for grants. */
+    cameras: async (nvrId) => (await request('GET', `api/nvrs/${enc(nvrId)}/cameras`))?.cameras ?? [],
+    grants: async (orgId) => itemsOf(await request('GET', `${org(orgId)}/grants`)),
+    createGrant: (orgId, input) => request('POST', `${org(orgId)}/grants`, input),
+    updateGrant: (orgId, id, input) => request('PATCH', `${org(orgId)}/grants/${enc(id)}`, input),
+    revokeGrant: (orgId, id) => request('DELETE', `${org(orgId)}/grants/${enc(id)}`),
+    /** Share with an account outside the org by its email: a grant, or an invitation to sign up first. */
+    shareEmail: (orgId, input) => request('POST', `${org(orgId)}/share-email`, input),
+
     groups: async (orgId) => itemsOf(await request('GET', `${org(orgId)}/groups`)),
     createGroup: (orgId, input) => request('POST', `${org(orgId)}/groups`, input),
     updateGroup: (orgId, id, input) => request('PATCH', `${org(orgId)}/groups/${enc(id)}`, input),

@@ -1,0 +1,36 @@
+/* The share dialog and the Sharing settings page (public/js/share). */
+.org-dialog:has(.share-grid) { width: min(700px, calc(100vw - 24px)); }
+.org-dialog:has(.share-grid) .dialog-body { max-height: calc(100dvh - 40px); overflow: auto; }
+.share-sub { margin: 4px 0 -6px; font-size: 13px; font-weight: 650; color: var(--text-2); }
+.share-section { display: grid; gap: 8px; }
+.share-access { display: grid; margin: 0; padding: 0; list-style: none; border: 1px solid var(--line); border-radius: var(--radius); }
+.share-access > li { padding: 8px 10px; border-top: 1px solid var(--line); }
+.share-access > li:first-child { border-top: 0; }
+.share-access-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 12px; }
+.share-access-text { display: grid; gap: 1px; min-width: 0; flex: 1 1 220px; }
+.share-access-text > * { overflow-wrap: anywhere; }
+.share-access-text .muted { font-size: 12px; }
+.share-from { justify-self: start; font-size: 11.5px; font-weight: 600; color: var(--text-3); padding: 1px 6px; border: 1px solid var(--line-2); border-radius: 999px; }
+.share-access-actions { display: flex; gap: 6px; }
+.share-optional { display: grid; gap: 8px; }
+.share-optional .check { flex-wrap: wrap; font-weight: 550; }
+.share-part { display: grid; gap: 10px; padding-left: 24px; }
+.share-part[hidden] { display: none; }
+.share-dates { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 10px; }
+
+/* The weekly grid: a day label, then 24 hours. */
+.share-grid-wrap { display: grid; gap: 6px; }
+.share-grid { display: grid; gap: 2px; user-select: none; touch-action: none; }
+.share-grid-row { display: grid; grid-template-columns: 34px repeat(24, minmax(0, 1fr)); gap: 2px; align-items: center; }
+.share-grid-day { font-size: 11.5px; color: var(--text-2); }
+.share-grid-hours span { font-size: 10px; color: var(--text-3); font-variant-numeric: tabular-nums; }
+.share-cell { height: 20px; min-width: 0; padding: 0; border: 1px solid var(--line-2); border-radius: 3px; background: transparent; cursor: pointer; }
+.share-cell[aria-selected="true"] { background: var(--accent); border-color: var(--accent); }
+.share-cell:hover { border-color: var(--accent-line); }
+.share-cell:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.share-grid-presets { display: flex; flex-wrap: wrap; gap: 4px; }
+@media (max-width: 480px) {
+  .share-grid-row { grid-template-columns: 28px repeat(24, minmax(0, 1fr)); gap: 1px; }
+  .share-cell { height: 18px; border-radius: 2px; }
+  .share-part { padding-left: 0; }
+}

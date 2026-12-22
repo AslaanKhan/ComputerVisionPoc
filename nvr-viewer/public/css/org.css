@@ -183,7 +183,7 @@ body[data-support] { height: calc(100% - var(--support-h)); margin-top: var(--su
 .org-site-head > * { overflow-wrap: anywhere; }
 .org-site-recorders { display: grid; margin: 4px 0 0; padding: 0; list-style: none; }
 .org-site-recorder {
-  display: grid; grid-template-columns: 20px minmax(0, 1fr) auto; align-items: center; gap: 8px;
+  display: grid; grid-template-columns: 20px minmax(0, 1fr); grid-auto-flow: column; grid-auto-columns: auto; align-items: center; gap: 8px;
   min-height: 36px; padding: 2px 0; border-top: 1px solid var(--line);
 }
 .org-site-recorder:first-child { border-top: 0; }

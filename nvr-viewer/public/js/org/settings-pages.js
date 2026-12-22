@@ -16,6 +16,7 @@ export const SETTINGS_PAGES = Object.freeze([
   { sub: 'sites', label: 'Sites', icon: 'map-pin', perm: 'recorders.read' },
   { sub: 'members', label: 'Members', icon: 'users', perm: 'members.read' },
   { sub: 'groups', label: 'Groups', icon: 'users-three', perm: 'groups.manage', cap: 'members.groups' },
+  { sub: 'sharing', label: 'Sharing', icon: 'share-network', perm: 'grants.manage', cap: 'sharing.grants' },
   { sub: 'roles', label: 'Roles', icon: 'identification-badge', perm: 'members.read' },
   { sub: 'audit', label: 'Audit log', icon: 'scroll', perm: 'audit.read', cap: 'audit.log' },
   { sub: 'usage', label: 'Usage', icon: 'chart-bar', perm: 'members.read' },

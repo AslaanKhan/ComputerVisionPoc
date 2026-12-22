@@ -46,6 +46,7 @@ export function createSitesPage(root, { api, caps }) {
 
   const orgId = () => caps.current()?.org?.id;
   const canManageSites = () => caps.can('sites.manage') && caps.feature('org.sites');
+  const canShare = () => caps.can('grants.manage') && caps.feature('sharing.grants');
   const page = (children) => root.replaceChildren(el('div', { className: 'page org-page' }, children));
 
   async function load() {
@@ -81,14 +82,22 @@ export function createSitesPage(root, { api, caps }) {
       canMove ? el('button', {
         className: 'btn btn-sm btn-quiet', attrs: { type: 'button', 'aria-label': `Move ${label} to another site` }, on: { click: () => openMove(r, site) },
       }, [el('span', { text: 'Move…' })]) : null,
+      // A recorder is shared by its id in the org (uuid); the list carries it when sign-in is on.
+      canShare() && r.uuid && site.id ? el('button', {
+        className: 'btn btn-sm btn-quiet', attrs: { type: 'button', 'aria-label': `Share ${label}` },
+        on: { click: () => share({ type: 'recorder', id: r.uuid, nvrId: r.id, name: label, siteId: site.id, siteName: site.name }, site.timezone) },
+      }, [el('span', { text: 'Share…' })]) : null,
     ]);
   }
 
   function siteCard(site, inSite) {
-    const items = site.id && canManageSites() ? [
-      { label: 'Edit…', icon: 'pencil-simple', onSelect: () => openSite(site) },
-      { label: 'Delete…', icon: 'trash', danger: true, onSelect: () => remove(site, inSite.length) },
-    ] : [];
+    const items = [
+      ...(site.id && canShare() ? [{ label: 'Share…', icon: 'share-network', onSelect: () => share({ type: 'site', id: site.id, name: site.name }, site.timezone) }] : []),
+      ...(site.id && canManageSites() ? [
+        { label: 'Edit…', icon: 'pencil-simple', onSelect: () => openSite(site) },
+        { label: 'Delete…', icon: 'trash', danger: true, onSelect: () => remove(site, inSite.length) },
+      ] : []),
+    ];
     const titleId = uniqueId('org-site-title');
     return el('section', { className: 'home-block org-site', attrs: { 'aria-labelledby': titleId } }, [
       el('div', { className: 'home-block-head' }, [
@@ -121,6 +130,16 @@ export function createSitesPage(root, { api, caps }) {
       ...sites.map((s) => siteCard(s, bySite.get(s.id))),
       others.length ? siteCard({ id: '', name: 'Other recorders', timezone: '' }, others) : null,
     ]);
+  }
+
+  async function share(resource, timezone) {
+    message.clear();
+    try {
+      const { openShareDialog } = await import('../share/share-dialog.js');
+      if (await openShareDialog({ api, caps, orgId: orgId(), resource, timezone })) message.info('Sharing saved.');
+    } catch (err) {
+      message.error(err.message);
+    }
   }
 
   async function openSite(site) {
