@@ -96,3 +96,90 @@ Written 2026-12-21. Nothing here has been started. AI features are out of scope 
 5. Synchronized multi-camera playback, plus evidence export. About 3 sessions.
 6. PWA phone app. About 2 sessions.
 7. User management (already planned). About 4–5 sessions.
+
+## 4. Production-level roadmap (status as of 2026-12-21, night)
+
+What competitors offer (Hik-Connect / iVMS-4200, DMSS / SmartPSS, Milestone XProtect, Verkada, Eagle Eye, Spot AI, Rhombus, Frigate, Blue Iris), checked against what we have.
+
+Status: ✅ built and working on the VM · 🟢 built on the dev PC, not deployed yet · 🔶 partly built · ❌ missing.
+
+### 4.1 Video (live and recordings)
+| Feature | Status |
+|---|---|
+| Live grid, layouts, saved views, full screen, digital zoom, snapshot | ✅ both brands |
+| Faster live start, sub streams in grid tiles, live start-time stats | 🟢 |
+| Hikvision recordings: search, timeline, play, seek, export, clip from live | ✅ |
+| CP Plus recordings: search, play, ⅛–8×, download | 🔶 building now (from the KVMS capture) |
+| Timeline hover previews | 🟢 (off until switched on) |
+| Synchronised playback of 2–4 cameras, save-and-play at any speed | 🟢 Hikvision |
+| Events list on the recordings page (both brands) | 🟢 |
+| Event markers drawn on the timeline | ❌ |
+| Recording calendar with gaps highlighted | 🔶 (CP Plus month calendar observed; UI missing) |
+| Bookmarks with notes; shareable | ❌ |
+| Evidence export with watermark, SHA-256 and an export certificate | ❌ |
+| Instant replay on a live tile (last 30–60 s) | ❌ |
+| Video-wall tours, pop-out windows, multi-monitor | ❌ |
+| WebRTC low-latency mode | ❌ |
+| Fisheye dewarp, picture-in-picture | ❌ |
+| PTZ (presets, patrols) | ⛔ no PTZ cameras on either recorder today |
+| Two-way talk | 🟢 Hikvision gateway (off); ⛔ the CP Plus refused it |
+| Sound | ✅ Hikvision cams 25–27; 🟢 CP Plus |
+
+### 4.2 Alerts, health and settings
+| Feature | Status |
+|---|---|
+| Hikvision live alerts (gateway) | 🟢 off; an admin switches it on per recorder in the app (it changes the recorder's notify setting, with a backup) |
+| Notification centre, browser push, email / WhatsApp / Telegram, quiet hours | 🔶 browser part being built; the other channels are missing |
+| Acknowledge / assign alerts, with a picture | ❌ |
+| "Is it recording?" per camera, disk health, days kept, fill-up estimate | 🟢 Hikvision reads; ❌ alerting on it |
+| CP Plus settings and health (read-only) | 🔶 building now |
+| Changing settings from the app (both brands) | 🔶 Hikvision writes built but untested; CP Plus needs each save observed |
+| Daily or weekly health email, uptime and bandwidth graphs | ❌ |
+
+### 4.3 Product and platform (what makes it production-level)
+| Need | Status |
+|---|---|
+| Users, roles and per-camera permissions | ❌ planned (plan-users-streams-hikvision.md) |
+| 2FA, SSO (Google / Microsoft), password policy, lockout | ❌ |
+| Audit log (who watched or exported what, and when) | ❌ |
+| Share links with expiry (guest access) | ❌ |
+| One stream from each camera shared by all viewers (fan-out) | 🔶 live is shared per camera; the full plan is parked |
+| Real domain with Let's Encrypt HTTPS | ❌ waiting for the DNS name (one `.env` change) |
+| Phone app (PWA) with push and phone layouts | ❌ |
+| Multi-site, tags and groups; bulk settings; settings backup and restore | ❌ |
+| Floor plan or map with live camera icons | 🔶 camera map exists |
+| Backups of our own data (config, findings), and a restore test | ❌ |
+| Monitoring of our own stack (uptime checks, error alerts, logs) | ❌ |
+| CI: tests on every push, image build, staged rollout with rollback | ❌ (tests exist: 1,049 app + gateway + AI service) |
+| Security: pen test, dependency scanning, rate limits, secrets rotation | 🔶 review fixes done; no outside pen test |
+| Load test: many viewers and cameras at once | ❌ |
+| White-label branding, custom domain per customer, API keys and webhooks | ❌ |
+| Multi-language, accessibility | ❌ |
+| User guide and admin docs | 🔶 READMEs only |
+
+### 4.4 Extras competitors mostly don't have
+- One app for **both Hikvision and CP Plus (Dahua)** recorders, including over the internet without port forwarding (ISUP and Auto Connect). The vendor apps each cover only their own brand.
+- **Timeline previews from our own picture ledger,** which works even when the recorder can't produce them.
+- **Synchronised multi-camera playback at any speed** from saved clips.
+- **Self-hosted and private:** no vendor cloud needed.
+
+**AI is internal only (user's decision, 2026-12-21).** AI features (people counting, faces and sightings, tracing across cameras, search by person or clothing, natural-language search, summaries) are kept out of every customer-facing offer, page and document for now. Results so far: `investigation/lab-report-card.md` and `investigation/trace-sim/REPORT.md`.
+
+### 4.4a Status update (2026-12-22)
+- CP Plus recordings (search, play, ⅛–8×, pause, download): 🟢 built, needs the first real-recorder playback test.
+- CP Plus read-only health and settings: 🟢.
+- Recording calendar, both brands: 🟢 built (month view; CP Plus over Auto Connect still to be checked on the real recorder).
+- Changing settings from the app, with backup, read-back and undo: 🟢 both brands; CP Plus writes stay off until `NVR_APP_CPPLUS_WRITES=1`. First real write needs approval.
+- Hikvision live alerts (opt-in) and two-way talk: 🟢 app side; gateway side pending deploy (§11 of vm-footprint.md).
+- Export loop on long ISUP exports: 🟢 fixed (0bcdcab), not deployed. The VM build still loops (seen on Service area and Accounts).
+- Deferred by the user: users and roles, domain and HTTPS, phone app.
+
+### 4.5 Suggested order to reach "production"
+1. Deploy everything built today to the VM, after the CP Plus playback test approval. About 1 session.
+2. Users, roles, audit log and 2FA. About 4–5 sessions. **Required before anyone outside the team uses it.**
+3. A DNS name with HTTPS; backups; monitoring; CI with rollback. About 2–3 sessions.
+4. PWA phone app with push; alert channels (email / WhatsApp / Telegram). About 3 sessions.
+5. Evidence export, bookmarks, event markers on the timeline, the recording calendar. About 3 sessions.
+6. Settings changes from the app, one setting at a time with backup (Hikvision first; for CP Plus each save is observed first). About 3–4 sessions.
+7. Wall tours and pop-outs, instant replay, WebRTC low-latency mode. About 3 sessions.
+8. Load test, security review or pen test, user guide. About 2–3 sessions.
