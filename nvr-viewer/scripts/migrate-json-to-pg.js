@@ -1,0 +1,99 @@
+#!/usr/bin/env node
+// JSON → Postgres migration (spec §5.3): moves today's data folder into the MoreYeahs org.
+//
+//   npm run migrate:json -- --data /data [--clips /path/to/clips] [--dry-run]
+//
+// Stop the app first. The script refuses while a fresh temp file shows the app is still writing. It is
+// safe to run again: rows already there are kept and counted. Everything is then read back through the
+// Postgres repositories and compared with the JSON files; exit code 0 means identical. It prints counts
+// only: a difference names the kind, the id and the field, never a value. The JSON files are not
+// changed; the marker MIGRATED_TO_PG (time and counts) is written after a verified run.
+//
+// The work is done by src/migrate-json/. A script cannot name systemFor() (only the composition root
+// may, test/db-system-callers.test.js), so the database, its system capability for this file and the
+// org keys come from the composition root's openMigrateJson() once it exists; until then the script
+// stops with a clear message.
+
+import { stat } from 'node:fs/promises';
+import path from 'node:path';
+import { parseArgs } from 'node:util';
+import { pathToFileURL } from 'node:url';
+import { migrateJson, KINDS } from '../src/migrate-json/run.js';
+import { countFreshTempFiles } from '../src/migrate-json/sources.js';
+import { writeMarker } from '../src/migrate-json/marker.js';
+
+const USAGE = 'Usage: npm run migrate:json -- --data /data [--clips /path/to/clips] [--dry-run]';
+
+/** @param {string[]} argv @returns {{ dataDir: string, clipsDir?: string, dryRun: boolean }|null} */
+function parse(argv) {
+  try {
+    const { values } = parseArgs({ args: argv, strict: true, allowPositionals: false, options: {
+      data: { type: 'string' }, clips: { type: 'string' }, 'dry-run': { type: 'boolean', default: false },
+    } });
+    if (!values.data) return null;
+    return { dataDir: path.resolve(values.data), clipsDir: values.clips ? path.resolve(values.clips) : undefined, dryRun: values['dry-run'] };
+  } catch {
+    return null;
+  }
+}
+
+const isDir = async (dir) => (await stat(dir).catch(() => null))?.isDirectory() === true;
+
+const countLine = (label, c) => `${label}: ${c.inJson} in JSON, ${c.added} added, ${c.already} already there, `
+  + `${c.otherOrg} in another org, ${c.leftOut} left out\n`;
+
+/** Prints a finished run; returns the exit code. */
+async function report(result, { dataDir, stdout, stderr }) {
+  if (result.dryRun) {
+    stdout.write('Dry run: nothing was written.\n');
+    for (const [key, label] of KINDS) stdout.write(`${label}: ${result.found[key]} in JSON\n`);
+    return 0;
+  }
+  for (const [key, label] of KINDS) stdout.write(countLine(label, result.counts[key]));
+  stdout.write(result.org.ownerUserId ? 'MoreYeahs Owner: the first super admin.\n' : 'MoreYeahs Owner: none yet (no super admin).\n');
+  if (result.mismatches.length) {
+    stderr.write(`Verification failed: ${result.mismatches.length} difference(s). The marker was not written.\n`);
+    for (const m of result.mismatches) stderr.write(`  ${m.kind} ${m.id} ${m.field}\n`);
+    return 1;
+  }
+  const counts = Object.fromEntries(KINDS.map(([key]) => [key, result.counts[key]]));
+  await writeMarker(dataDir, { at: new Date().toISOString(), counts });
+  stdout.write('Verified: identical. Marker written.\n');
+  return 0;
+}
+
+/**
+ * Runs the command. Exported for the test.
+ * @param {{ argv: string[], sys: { system: Function }, db: import('../src/db/tx.js').Db, orgKeys: any,
+ *   stdout: { write: (s: string) => unknown }, stderr: { write: (s: string) => unknown }, nowMs?: number }} io
+ *   sys: the system capability for this file (reason migrate-json)
+ * @returns {Promise<number>} the exit code: 0 identical, 1 failed or different, 2 bad arguments
+ */
+export async function runMigrateJson({ argv, sys, db, orgKeys, stdout, stderr, nowMs = Date.now() }) {
+  const args = parse(argv);
+  if (!args || !(await isDir(args.dataDir))) {
+    stderr.write(`${args ? 'The data folder does not exist.\n' : ''}${USAGE}\n`);
+    return 2;
+  }
+  if ((await countFreshTempFiles(args.dataDir, nowMs)) > 0) {
+    stderr.write('A file in the data folder is being written right now: stop the app first, then run this again.\n');
+    return 1;
+  }
+  const inSystem = (fn) => sys.system('migrate-json', fn);
+  try {
+    const result = await migrateJson({ inSystem, db, orgKeys, ...args });
+    return await report(result, { dataDir: args.dataDir, stdout, stderr });
+  } catch (err) {
+    stderr.write(`Migration stopped: ${err?.message ?? 'unknown error'}\n`);
+    return 1;
+  }
+}
+
+async function main() {
+  // The composition root has no way yet to hand a script its capability (see the header).
+  process.stderr.write('migrate-json: not wired yet: the composition root must provide openMigrateJson() '
+    + '(the database, a system capability for scripts/migrate-json-to-pg.js and the org keys with the master key).\n');
+  process.exitCode = 3;
+}
+
+if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) await main();
