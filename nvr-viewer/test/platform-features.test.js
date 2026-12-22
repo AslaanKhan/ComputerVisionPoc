@@ -71,6 +71,18 @@ test('plan edits: refusals', async () => {
   assert.equal(await code(service.setPlanLimit(sup, { planKey: 'pro', featureKey: 'live.hd', limit: 1 })), 'VALIDATION');
 });
 
+test('plan edits need staff who cover every org: a list-scoped Platform Admin is refused', async () => {
+  const padmin = await actor('padmin');
+  const before = await planValue('pro', 'live.hd');
+  assert.equal(await code(service.setPlanSwitch(padmin, { planKey: 'pro', featureKey: 'live.hd', on: !before })),
+    'PERMISSION_DENIED');
+  assert.equal(await code(service.setPlanSwitch(padmin, { planKey: 'pro', featureKey: 'limit.recorders', on: false })),
+    'PERMISSION_DENIED');
+  assert.equal(await code(service.setPlanLimit(padmin, { planKey: 'pro', featureKey: 'limit.recorders', limit: 99 })),
+    'PERMISSION_DENIED');
+  assert.equal(await planValue('pro', 'live.hd'), before, 'nothing written');
+});
+
 test('org overrides: the cascade under the org ceiling, scope, reason and expiry; the org version bumps', async () => {
   const padmin = await actor('padmin');
   const acme = world.ids.orgs.acme;

@@ -40,6 +40,17 @@ const upsertPlanValue = (q, planKey, key, enabled, limit) => q.query(`insert int
   on conflict (plan_key, feature_key) do update set enabled = excluded.enabled, limit_value = excluded.limit_value`,
 [planKey, key, enabled, limit]);
 
+/**
+ * A plan reaches every org on it, so only staff who cover every org may change one (a list-scoped Platform
+ * Admin edits the overrides of their own orgs, never a plan).
+ */
+function requirePlanEditor(actor) {
+  requirePlatform(actor, 'platform.features.manage');
+  if (actor.principal.staff?.orgScope !== 'all') {
+    throw refuse('PERMISSION_DENIED', 403, undefined, 'Only staff who cover every org can change a plan.');
+  }
+}
+
 /** @param {import('./common.js').PlatformDeps} deps */
 export function createFeaturesService(deps) {
   checkPlatformDeps(deps);
@@ -84,7 +95,7 @@ export function createFeaturesService(deps) {
      */
     async setPlanSwitch(actor, input) {
       const body = parseInput(planSwitchSchema, input);
-      requirePlatform(actor, 'platform.features.manage');
+      requirePlanEditor(actor);
       if (FEATURES[body.featureKey].kind === 'limit') return limitOff(actor, body);
       if (FEATURES[body.featureKey].kind !== 'switch') throw invalid('featureKey', 'This feature is not a switch.');
       return run(async (q) => {
@@ -105,7 +116,7 @@ export function createFeaturesService(deps) {
     /** A plan's limit (null: unlimited). Needs platform.features.manage (step-up). */
     async setPlanLimit(actor, input) {
       const body = parseInput(planLimitSchema, input);
-      requirePlatform(actor, 'platform.features.manage');
+      requirePlanEditor(actor);
       if (FEATURES[body.featureKey].kind !== 'limit') throw invalid('featureKey', 'This feature is not a limit.');
       return run(async (q) => {
         await requirePlan(q, body.planKey);
