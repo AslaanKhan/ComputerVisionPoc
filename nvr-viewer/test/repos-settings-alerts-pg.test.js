@@ -112,3 +112,18 @@ test('live alerts count as on when enabled is truthy, as the JSON file reads the
   assert.deepEqual([...on.keys()], ['aaaa0001']);
   assert.deepEqual([...on.get('aaaa0001')], ['VMD']);
 }));
+
+test('enabledAcrossOrgs reads every org\'s switched-on alerts (the hub); it needs the system capability', () => withTwoOrgs(async ({ w, a }) => {
+  // Arrange: B's recorder has alerts on (withTwoOrgs); A's gets them too
+  await w.seedRecorder(a.org, a.site, 'aaaa0001');
+  await createLiveAlertsPg({ db: w.t.db }).forScope(w.scopeOf(a.org)).set('aaaa0001', { enabled: true, types: ['linedetection'] });
+  const root = createLiveAlertsPg({ db: w.t.db, system: w.t.systemFor('src/repos/live-alerts.pg.js') });
+
+  // Act
+  const on = await root.enabledAcrossOrgs();
+
+  // Assert
+  assert.deepEqual([...on.keys()], ['aaaa0001', 'bbbb0001']);
+  assert.deepEqual([...on.get('bbbb0001')], ['VMD']);
+  await assert.rejects(createLiveAlertsPg({ db: w.t.db }).enabledAcrossOrgs(), /system capability/);
+}));

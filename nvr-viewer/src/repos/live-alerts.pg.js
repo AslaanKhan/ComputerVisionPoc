@@ -3,14 +3,23 @@
 // entry holds on/off, the chosen kinds and the backup of the recorder's triggers taken before they were
 // changed. Writing it is not an edit of the recorder: updated_at stays (migration 0011), so running
 // sessions and streams are kept.
+//
+// enabledAcrossOrgs() is for the alert hub, which matches gateway events to recorders with no request:
+// it reads every org through db.system() (reason device-lookup, SYSTEM_CALLERS).
 import { fromJson, writeOrgOf } from './pg-common.js';
 
 const OFF = Object.freeze({ enabled: false, types: Object.freeze([]), changed: Object.freeze([]), backup: null });
 
+/** Rows of (public_id, live_alerts) as the map callers use: recorders with alerts on -> chosen kinds. */
+const enabledMap = (rows) => new Map(rows.map((r) => [r.public_id, fromJson(r.live_alerts)])
+  .filter(([, v]) => v?.enabled).map(([id, v]) => [id, new Set(v.types ?? [])]));
+const ENABLED_SQL = "select public_id, live_alerts from app.recorders where live_alerts <> '{}'::jsonb order by public_id";
+
 /**
- * @param {{ db: import('../db/tx.js').Db }} deps
+ * @param {{ db: import('../db/tx.js').Db, system?: import('../db/tx.js').SystemDb|null }} deps
+ *   system: systemFor('src/repos/live-alerts.pg.js'), for enabledAcrossOrgs
  */
-export function createLiveAlertsPg({ db }) {
+export function createLiveAlertsPg({ db, system = null }) {
   if (!db?.tenant) throw new TypeError('the live-alert repository needs db');
 
   /** @param {import('./pg-common.js').Scope} scope */
@@ -40,12 +49,15 @@ export function createLiveAlertsPg({ db }) {
       /** Drops one recorder's entry (nothing to do for a recorder that is gone). */
       remove: async (nvrId) => { await write(nvrId, {}); },
       /** Recorders with alerts on (enabled truthy, as the JSON repository reads it): id -> chosen kinds. */
-      enabled: async () => new Map((await tx(async (q) => (await q.query(
-        "select public_id, live_alerts from app.recorders where live_alerts <> '{}'::jsonb order by public_id",
-      )).rows)).map((r) => [r.public_id, fromJson(r.live_alerts)]).filter(([, v]) => v?.enabled)
-        .map(([id, v]) => [id, new Set(v.types ?? [])])),
+      enabled: async () => enabledMap(await tx(async (q) => (await q.query(ENABLED_SQL)).rows)),
     });
   };
 
-  return Object.freeze({ forScope });
+  /** Every org's recorders with alerts on: id -> chosen kinds (the alert hub). */
+  async function enabledAcrossOrgs() {
+    if (typeof system?.system !== 'function') throw new TypeError('enabledAcrossOrgs needs the system capability');
+    return enabledMap(await system.system('device-lookup', async (q) => (await q.query(ENABLED_SQL)).rows));
+  }
+
+  return Object.freeze({ forScope, enabledAcrossOrgs });
 }

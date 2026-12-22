@@ -10,12 +10,19 @@ import { createTalkProxy } from './talk-proxy.js';
 
 /**
  * @param {{ store: { list: Function, get: Function }, isup: object, isIsup: (nvr: object) => boolean,
- *   settingsFile: string, eventsOn: boolean, wsUrl: string, token: string, logger?: object,
+ *   settings?: { get: Function, set: Function, remove: Function, enabled: Function, enabledAcrossOrgs?: Function }|null,
+ *   settingsFile?: string, eventsOn: boolean, wsUrl: string, token: string, logger?: object,
  *   feedFactory?: typeof createEventFeed }} deps
+ *   settings: the live-alert repository (Postgres: request-bound, with the root's enabledAcrossOrgs for
+ *   the hub, which has no request); without it the JSON file at settingsFile is opened (JSON mode)
  */
-export async function createAlerts({ store, isup, isIsup, settingsFile, eventsOn, wsUrl, token, logger = null, feedFactory = createEventFeed }) {
-  const settings = await createLiveAlertsJson(settingsFile);
-  const hub = createAlertHub({ recorders: () => store.list(), enabled: () => settings.enabled(), isIsup, logger });
+export async function createAlerts({
+  store, isup, isIsup, settings: given = null, settingsFile, eventsOn, wsUrl, token, logger = null, feedFactory = createEventFeed,
+}) {
+  const settings = given ?? await createLiveAlertsJson(settingsFile);
+  // The hub matches gateway events with no request: every org's switched-on alerts where there are orgs.
+  const enabled = typeof settings.enabledAcrossOrgs === 'function' ? () => settings.enabledAcrossOrgs() : () => settings.enabled();
+  const hub = createAlertHub({ recorders: () => store.list(), enabled, isIsup, logger });
   const access = eventsOn ? isup.eventsAccess?.() : null;
   const feed = access ? feedFactory({ url: access.url, token: access.token, onEvent: hub.push, logger }) : null;
   const liveAlerts = createLiveAlerts({ settings });

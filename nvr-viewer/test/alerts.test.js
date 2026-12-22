@@ -213,3 +213,23 @@ test('routes: overview, opt-in with a confirmation, the alert stream, and talk r
     await new Promise((r) => talkGateway.server.close(r));
   }
 });
+
+test('createAlerts uses the settings it is given, and the hub reads every org\'s through enabledAcrossOrgs', async () => {
+  // Arrange: injected settings (as Postgres mode gives them); no file is named
+  const asked = [];
+  const settings = {
+    get: () => ({ enabled: false, types: [], changed: [], backup: null }), set: async () => undefined, remove: async () => undefined,
+    enabled: () => { asked.push('request-bound'); return new Map(); },
+    enabledAcrossOrgs: async () => { asked.push('across orgs'); return new Map([['aaaaaaaa', new Set(['motion'])]]); },
+  };
+  const store = { list: async () => [{ id: 'aaaaaaaa', name: 'Shop', registrationId: 'J1' }], get: async () => null };
+  const alerts = await createAlerts({ store, isup: { enabled: false }, isIsup: () => true, settings, eventsOn: false, wsUrl: '', token: '' });
+
+  // Act
+  const alert = await alerts.hub.push({ seq: 1, deviceId: 'J1', type: 'motion', state: 'start', channel: 2 });
+
+  // Assert
+  assert.equal(alerts.settings, settings);
+  assert.equal(alert.nvrId, 'aaaaaaaa');
+  assert.deepEqual(asked, ['across orgs']);
+});
