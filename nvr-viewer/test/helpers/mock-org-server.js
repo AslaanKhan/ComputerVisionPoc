@@ -11,6 +11,7 @@
 
 import { fail, ok } from './mock-envelope.js';
 import { tenancyHandlers, tenancyState } from './mock-org-tenancy.js';
+import { platformHandlers, platformState } from './mock-platform.js';
 
 // [key, level, feature, write, sensitive, description] — spec §7.1
 const PERMISSION_ROWS = [
@@ -94,10 +95,10 @@ function auditItems(count) {
 }
 
 /**
- * @param {{ auth: { fetch: Function }, orgPerms?: string[], support?: object|null, features?: Record<string, boolean>,
+ * @param {{ auth: { fetch: Function }, orgPerms?: string[], platformPerms?: string[], support?: object|null, features?: Record<string, boolean>,
  *   emailed?: boolean, policy?: string }} opts
  */
-export function createMockOrgServer({ auth, orgPerms = ALL, support = null, features = {}, emailed = false, policy = 'p1' } = {}) {
+export function createMockOrgServer({ auth, orgPerms = ALL, platformPerms = [], support = null, features = {}, emailed = false, policy = 'p1' } = {}) {
   const state = {
     policy,
     activeOrg: 'o1',
@@ -116,6 +117,8 @@ export function createMockOrgServer({ auth, orgPerms = ALL, support = null, feat
     audit: auditItems(57),
     nextId: 1,
     ...tenancyState(),
+    ...platformState(),
+    platformPerms: [...platformPerms],
   };
   const log = [];
 
@@ -129,7 +132,7 @@ export function createMockOrgServer({ auth, orgPerms = ALL, support = null, feat
       'org.sites': true, 'members.groups': true, ...features },
     featureWhyOff: { 'live.talk': 'NOT_IN_PLAN' },
     limits: { 'limit.members': { max: 25, used: state.members.length } },
-    orgPerms: state.orgPerms, platformPerms: [], recorderPerms: {}, cameraPerms: {}, visible: null,
+    orgPerms: state.orgPerms, platformPerms: state.platformPerms, recorderPerms: {}, cameraPerms: {}, visible: null,
     constraints: { playbackMaxDays: null, until: null },
   });
   const myOrgs = () => [
@@ -200,6 +203,7 @@ export function createMockOrgServer({ auth, orgPerms = ALL, support = null, feat
     ['POST', /^api\/platform\/support-sessions\/([^/]+)\/elevate$/, () => { state.support = { ...state.support, writeAllowed: true }; state.policy += '+'; return ok({}); }],
     ['POST', /^api\/platform\/support-sessions\/([^/]+)\/end$/, () => { state.support = null; return ok({}); }],
     ...tenancyHandlers(state),
+    ...platformHandlers(state),
   ];
 
   async function fetchImpl(url, init = {}) {

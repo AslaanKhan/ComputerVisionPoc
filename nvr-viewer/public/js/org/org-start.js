@@ -33,4 +33,9 @@ export function startOrg({ caps, request, session }) {
   const deps = { api, caps, meId: session.me?.user?.id };
   startOrgSwitcher({ api, caps, me: session.me });
   startSettingsPages({ caps, makePage: (sub, root) => lazyPage(sub, root, deps) });
+  // Staff only: customers never load the console's code.
+  if (caps.current()?.platformPerms?.length) {
+    // If the console's code can't load, the entry is left out and the rest of the app still works.
+    import('../platform/platform-start.js').then((m) => m.startPlatform({ caps, request })).catch(() => undefined);
+  }
 }

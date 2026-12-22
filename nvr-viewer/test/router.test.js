@@ -67,6 +67,13 @@ test('allowedRoute shows the account page only to a signed-in person', () => {
   assert.equal(allowedRoute(live, 'present', false), live);
 });
 
+test('allowedRoute shows the platform console only to a signed-in person', () => {
+  const platform = parseRoute('#/platform/features');
+  assert.deepEqual(platform, { section: 'platform', sub: 'features' });
+  assert.deepEqual(allowedRoute(platform, 'absent'), { section: 'home', sub: '' }, 'sign-in off: Home, as before');
+  assert.equal(allowedRoute(platform, 'present', true), platform);
+});
+
 test('sameRoute compares section and sub-page', () => {
   assert.ok(sameRoute({ section: 'lab', sub: 'map' }, { section: 'lab', sub: 'map' }));
   assert.ok(!sameRoute({ section: 'lab', sub: 'map' }, { section: 'lab', sub: '' }));

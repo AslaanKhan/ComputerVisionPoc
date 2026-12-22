@@ -1,0 +1,137 @@
+/**
+ * Platform console › Organisations (spec §11.7): search and filter, the integrator tree (customers
+ * listed under their integrator), plan, status and light usage; a row opens the organisation's page
+ * (org-detail.js). Staff see only the orgs their scope covers; the server filters.
+ */
+import { el } from '../dom.js';
+import { icon } from '../icons.js';
+import { messageLine } from '../auth/form-kit.js';
+import { uniqueId } from '../dialog-helpers.js';
+import { planName } from '../org/org-switcher.js';
+import { createOrgDetail } from './org-detail.js';
+
+const KINDS = [['', 'Any kind'], ['business', 'Business'], ['personal', 'Personal'], ['integrator', 'Integrator'], ['platform', 'Platform']];
+const STATUSES = [['', 'Any status'], ['active', 'Active'], ['suspended', 'Suspended'], ['pending_deletion', 'Being deleted']];
+export const STATUS_WORDS = Object.freeze({ active: 'Active', suspended: 'Suspended', pending_deletion: 'Being deleted' });
+
+const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
+
+/** "2 recorders · 12 cameras · 3 members · 2 customers". @param {object} org */
+export function usageLine(org) {
+  const u = org.usage ?? {};
+  return [
+    plural(u.recorders ?? 0, 'recorder', 'recorders'), plural(u.cameras ?? 0, 'camera', 'cameras'), plural(u.members ?? 0, 'member', 'members'),
+    org.kind === 'integrator' ? plural(u.customerOrgs ?? 0, 'customer', 'customers') : null,
+  ].filter(Boolean).join(' · ');
+}
+
+/**
+ * The tree: top-level orgs (and orgs whose parent isn't in the list) with their customers under them.
+ * @param {object[]} orgs @returns {{ org: object, children: object[] }[]}
+ */
+export function orgTree(orgs) {
+  const ids = new Set(orgs.map((o) => o.id));
+  const byName = (a, b) => a.name.localeCompare(b.name);
+  return orgs.filter((o) => !o.parentOrgId || !ids.has(o.parentOrgId)).sort(byName)
+    .map((o) => ({ org: o, children: orgs.filter((c) => c.parentOrgId === o.id).sort(byName) }));
+}
+
+function selectField(label, options, value) {
+  const id = uniqueId('plat-filter');
+  const select = el('select', { attrs: { id } }, options.map(([v, t]) => el('option', { text: t, attrs: { value: v } })));
+  select.value = value;
+  return { node: el('div', { className: 'field' }, [el('label', { text: label, attrs: { for: id } }), select]), input: select };
+}
+
+/**
+ * @param {HTMLElement} root
+ * @param {{ api: ReturnType<typeof import('./platform-api.js').createPlatformApi>, caps: object }} deps
+ */
+export function createOrgsPage(root, { api, caps }) {
+  const message = messageLine();
+  let filter = { q: '', kind: '', status: '' };
+  let orgs = [];
+  let nextCursor = null;
+  let detail = null;
+  const page = (children) => root.replaceChildren(el('div', { className: 'page org-page plat-page' }, children));
+
+  async function load(more = false) {
+    const answer = await api.orgs({ ...filter, cursor: more ? nextCursor : undefined });
+    orgs = more ? [...orgs, ...answer.items] : answer.items;
+    nextCursor = answer.nextCursor;
+  }
+
+  async function enter() {
+    if (detail) return detail.enter();
+    page([el('p', { className: 'muted', text: 'Loading organisations…' })]);
+    try {
+      await load();
+      render();
+    } catch (err) {
+      page([el('p', { className: 'auth-message error', text: err.message })]);
+    }
+  }
+
+  function orgRow(org) {
+    const status = org.status !== 'active' ? el('span', { className: `org-chip plat-status-${org.status}`, text: STATUS_WORDS[org.status] ?? org.status }) : null;
+    return el('div', { className: 'plat-org-row' }, [
+      icon(org.kind === 'integrator' ? 'tree-structure' : 'buildings', { size: 18 }),
+      el('div', { className: 'plat-org-text' }, [
+        el('button', { className: 'plat-org-name', text: org.name, attrs: { type: 'button' }, on: { click: () => openOrg(org) } }),
+        el('span', { className: 'muted', text: `${planName(org.planKey)} · ${usageLine(org)}` }),
+      ]),
+      status,
+    ]);
+  }
+
+  function tree() {
+    if (!orgs.length) return el('p', { className: 'muted', text: 'No organisations match.' });
+    return el('ul', { className: 'plat-tree' }, orgTree(orgs).map(({ org, children }) => el('li', {}, [
+      orgRow(org),
+      children.length ? el('ul', { className: 'plat-tree-children', attrs: { 'aria-label': `Customers of ${org.name}` } },
+        children.map((c) => el('li', {}, [orgRow(c)]))) : null,
+    ])));
+  }
+
+  function filters() {
+    const searchId = uniqueId('plat-search');
+    const q = el('input', { attrs: { id: searchId, type: 'search', value: filter.q, autocomplete: 'off', maxlength: '100', placeholder: 'Name or slug' } });
+    q.value = filter.q;
+    const kind = selectField('Kind', KINDS, filter.kind);
+    const status = selectField('Status', STATUSES, filter.status);
+    const form = el('form', { className: 'plat-filters', attrs: { role: 'search', 'aria-label': 'Find organisations' } }, [
+      el('div', { className: 'field' }, [el('label', { text: 'Search', attrs: { for: searchId } }), q]),
+      kind.node, status.node,
+      el('button', { className: 'btn', attrs: { type: 'submit' } }, [icon('magnifying-glass', { size: 14 }), el('span', { text: 'Find' })]),
+    ]);
+    form.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      filter = { q: q.value.trim(), kind: kind.input.value, status: status.input.value };
+      message.clear();
+      try { await load(); render(); } catch (err) { message.error(err.message); }
+    });
+    return form;
+  }
+
+  function render() {
+    const more = nextCursor ? el('button', { className: 'btn btn-sm btn-quiet', text: 'Show more', attrs: { type: 'button' }, on: {
+      click: async () => { try { await load(true); render(); } catch (err) { message.error(err.message); } },
+    } }) : null;
+    page([el('section', { className: 'home-block', attrs: { 'aria-labelledby': 'plat-orgs-title' } }, [
+      el('div', { className: 'home-block-head' }, [el('h2', { attrs: { id: 'plat-orgs-title' } }, [
+        el('span', { text: 'Organisations ' }), el('span', { className: 'muted', text: String(orgs.length) }),
+      ])]),
+      filters(),
+      message.node,
+      tree(),
+      more,
+    ])]);
+  }
+
+  function openOrg(org) {
+    detail = createOrgDetail(root, { api, caps, orgId: org.id, parentName: org.parentName, onBack: () => { detail = null; render(); } });
+    detail.enter();
+  }
+
+  return Object.freeze({ enter });
+}
