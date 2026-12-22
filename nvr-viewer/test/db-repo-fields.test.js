@@ -1,6 +1,7 @@
 // Migration 0011 (for the Postgres repositories): recorders.updated_at moves only when the repository
 // sets it; recorder updates bump policy_version only when the site or org changes; revoking a
-// cross-org grant bumps the subject org too; clips.started_at and evidence_packs.detail exist.
+// cross-org grant bumps the subject org too; clips.started_at and evidence_packs.detail exist. Also 0012:
+// clips.contained_secs holds tenths of a second.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { openTestDb } from './helpers/test-db.js';
@@ -176,4 +177,16 @@ test('plan features and kill switches bump platform_state, at most once per tran
     await q.query('update app.platform_state set version = version + 1'); // the catalogue sync's own bump
   })), 1, 'three changes in one transaction: one bump');
   assert.equal(await delta(() => sys((q) => q.query('delete from app.platform_switches'))), 1);
+});
+
+test('0012: clips.contained_secs keeps tenths of a second (export notes hold e.g. 12.3)', async () => {
+  const a = await recorderWorld('clip-tenths');
+  await t.db.tenant({ orgIds: [a.org], writeOrgId: a.org }, (q) =>
+    q.query(`insert into app.clips (id, org_id, recorder_id, recorder_public_id, camera_no, kind, state, contained_secs)
+      values ('clip-tenths', $1, $2, 'd0000001', 1, 'export', 'done', 12.3)`, [a.org, a.recorder]));
+  const { rows: [row] } = await t.admin.query(`select contained_secs from app.clips where id = 'clip-tenths'`);
+  assert.equal(Number(row.contained_secs), 12.3);
+  const { rows: [col] } = await t.admin.query(`select numeric_precision, numeric_scale from information_schema.columns
+    where table_schema = 'app' and table_name = 'clips' and column_name = 'contained_secs'`);
+  assert.deepEqual([col.numeric_precision, col.numeric_scale], [9, 1]);
 });
