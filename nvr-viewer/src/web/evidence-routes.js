@@ -4,7 +4,7 @@
 import { fail, ok, readJson } from './http-utils.js';
 import { sendFile } from './send-file.js';
 import { EvidenceError } from '../evidence/packs.js';
-import { ORG, clipParam, evidenceParam } from './resolvers.js';
+import { ORG, clipParam, evidenceItemParam, evidenceParam } from './resolvers.js';
 import { filterItems } from './list-filter.js';
 import { TenancyError } from '../tenancy/errors.js';
 import { sendTenancyError } from './tenancy-route-kit.js';
@@ -93,7 +93,7 @@ export function evidenceRoutes({ store, packs }) {
     { method: 'GET', pattern: /^\/api\/evidence$/, access: { perm: 'evidence.read', resource: ORG, filter: true }, handler: list },
     { method: 'POST', pattern: new RegExp(`^/api/clips/${CLIP}/evidence$`), access: { perm: 'evidence.create', resource: clipParam('clip') }, handler: guarded(create) },
     { method: 'GET', pattern: new RegExp(`^/api/evidence/${PACK}$`), access: { perm: 'evidence.read', resource: evidenceParam('pack', () => packs) }, handler: guarded(status) },
-    { method: 'GET', pattern: new RegExp(`^/api/evidence/${PACK}/file$`), access: { perm: 'evidence.download', resource: evidenceParam('pack', () => packs) }, handler: guarded(file) },
+    { method: 'GET', pattern: new RegExp(`^/api/evidence/${PACK}/file$`), access: { perm: 'evidence.download', resource: evidenceItemParam('pack', () => packs) }, handler: guarded(file) }, // the pack itself: an evidence link reaches its own only
     { method: 'DELETE', pattern: new RegExp(`^/api/evidence/${PACK}$`), access: { perm: 'evidence.manage', resource: evidenceParam('pack', () => packs) }, handler: guarded(remove) },
   ];
 }

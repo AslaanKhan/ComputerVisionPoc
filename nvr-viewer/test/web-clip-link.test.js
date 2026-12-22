@@ -73,3 +73,18 @@ test('exports.read plays inline, and download still needs exports.download', asy
   assert.equal((await get(routes, `/api/clips/${MINE}/file`)).status, 200);
   assert.equal((await get(routes, `/api/clips/${MINE}/file?download=1`)).status, 403);
 });
+
+test('an evidence link downloads its own pack only, judged on the pack itself', async () => {
+  const { evidenceRoutes } = await import('../src/web/evidence-routes.js');
+  const PACK = 'ev_20261221T100500_0a1b2c3d';
+  const OTHER_PACK = 'ev_20261221T110500_1a2b3c4d';
+  const packCan = (perm, ref) => (perm === 'evidence.download' && ref?.type === 'evidence' && ref.evidenceId === PACK
+    && ref.recorderId === SHOP && ref.cameraNo === 1 ? ALLOW : DENIED);
+  dir ??= await mkdtemp(path.join(tmpdir(), 'nvr-clip-link-'));
+  const file = path.join(dir, 'pack.zip');
+  await writeFile(file, Buffer.alloc(8, 2));
+  const packs = { status: (id) => ({ id, nvrId: SHOP, cameraNo: 1, state: 'done' }), file: async () => ({ path: file, size: 8, name: 'pack.zip' }) };
+  const routes = guardRoutes(evidenceRoutes({ store: { get: async () => null }, packs }), { contexts: contextsOf('guest', packCan) });
+  assert.equal((await get(routes, `/api/evidence/${PACK}/file`)).status, 200);
+  assert.equal((await get(routes, `/api/evidence/${OTHER_PACK}/file`)).status, 403);
+});

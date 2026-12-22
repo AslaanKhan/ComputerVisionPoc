@@ -98,3 +98,13 @@ export const evidenceParam = (name, packs) => rowParam(name, packs, 'status');
 
 /** @param {string} name @param {() => ({ get: Function }|null)} bookmarks @returns {Resolver} */
 export const bookmarkParam = (name, bookmarks) => rowParam(name, bookmarks, 'get');
+
+/**
+ * @param {string} name path parameter of an evidence pack's id @param {() => ({ status: Function }|null)} packs
+ * @returns {Resolver} The pack itself: a leaf under the camera it was taken from (policy/tree.js). Rights on
+ *   the camera or above reach it; an evidence guest link reaches only its own pack.
+ */
+export const evidenceItemParam = (name, packs) => async (arg) => {
+  const camera = await evidenceParam(name, packs)(arg);
+  return camera ? { ...camera, type: 'evidence', evidenceId: arg.params[name] } : null;
+};
