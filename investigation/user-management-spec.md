@@ -2491,20 +2491,30 @@ caller has `recorders.read`. A member's `lastActiveAt` is `null` until the sessi
 - **Assumed, not built yet:** `GET /api/nvrs` items carry `uuid` (the recorder's id, which grants use) when sign-in
   is on, and `GET /api/nvrs/:id/cameras` items carry `uuid` (the camera's id). A recorder without `uuid` has no
   Share…; a recorder's cameras without `uuid` are not offered in "What to share".
-- Create: `POST /api/orgs/:org/grants {subject: {type: 'user'|'group', id}, resource: {type: 'org'|'site'|'recorder'|
+- Create: `POST /api/orgs/:org/grants {subject: {type: 'user'|'group'|'org', id}, resource: {type: 'org'|'site'|'recorder'|
   'camera', id}, roleId, validFrom?, validUntil?, schedule?: {tz, windows: [{days, from: 'HH:00', to: 'HH:00'|'24:00'}]},
   ipAllow?, playbackMaxDays?, note?}`. Empty conditions are left out (never sent as `null` on create). For the
   org, `resource.id` is the org's id. The grid sends whole hours, one window per stretch with all the days that
   share it (at most 28); a stretch through midnight is two windows. The time zone starts as the site's.
 - Change: `PATCH /api/orgs/:org/grants/:id` sends every field (`roleId`, `validFrom`, `validUntil`, `schedule`,
   `ipAllow`, `playbackMaxDays`, `note`), `null` for each condition that is off. Remove: `DELETE` (`204`).
-- Schedules and dates need `sharing.schedules`, address lists `sharing.ipAllowlist`; without them those parts show
-  "Not in your plan" and are not sent. (The server checks only `schedule` against `sharing.schedules` today, not
-  `validFrom`/`validUntil`; the catalogue's wording covers both, so the UI follows it.)
+- Dates (`validFrom`, `validUntil`) are part of sharing itself: they show whenever `sharing.grants` is on. Only the
+  weekly hours (`schedule`) need `sharing.schedules`, and address lists need `sharing.ipAllowlist`; without them
+  those parts show "Not in your plan" and are not sent. This is how the server checks them (decided 2026-12-22).
 - **Assumed, not built yet:** "Someone else, by email address" (only with `sharing.crossOrg` and `grants.crossOrg`)
   sends `POST /api/orgs/:org/share-email {email, resource, roleId, …the same conditions}` → `201 {grant}` when the
   address has an account, or `201 {invitation: {id, email, link, expiresAt}}` when it has none; the UI shows
-  `invitation.link` to copy (no email provider yet). Sharing with another organisation is not offered yet.
+  `invitation.link` to copy (no email provider yet).
+- **Another organisation** (only with `sharing.crossOrg` and `grants.crossOrg`): "Share with" lists "Other
+  organisations": the caller's own other orgs (`GET /api/me` `orgs`) and, with `integrator.customers` and
+  `customers.manage`, the active org's customers (`GET /api/orgs/:org/children`); never a directory of every org,
+  and never the active org itself. It sends `subject: {type: 'org', id}` to the grants route. Such a grant reads
+  "SecureCo (organisation)" (`subject.name` is the org's name). The dialog says that the receiving org's own
+  roles decide who there uses it.
+- **Groups page** (`#/settings/groups`, with `grants.manage` and `sharing.grants`): under each group, the grants
+  whose `subject` is that group ("Viewer on site Main · …"), with Change… and Remove as on the Sharing tab, and
+  "Give access…": a place (the whole org, a site, a recorder, then optionally one camera of it, by `uuid`), the role
+  and the conditions, sent as `subject: {type: 'group', id}`. Without `grants.manage` the grants are not read.
 - "How far back" offers no limit, 1, 7, 30 or 90 days (an existing other value is kept as a choice).
 
 **Guest links and the guest view** (T6.7; `#/settings/links` needs `shareLinks.manage` and `sharing.guestLinks`;
@@ -2518,7 +2528,13 @@ caller has `recorders.read`. A member's `lastActiveAt` is `null` until the sessi
   ones are left out. A camera is named by its `uuid` (as for grants); a view by the `id` `GET /api/views` gives.
   `validUntil` is now plus 1 hour, 1, 7, 30, 90 or 365 days, only those within `limits['limit.guestLinkDays'].max`.
   New link… is off when the live links reach `limits['limit.guestLinks'].max`. The answer's `url` is shown once in
-  a copy box. Clip and evidence links are made where the clip is, not here (not built in the UI yet).
+  a copy box.
+- Clip and evidence links are made where the item is (Recordings › Saved videos and Evidence packs, "Guest
+  link…"): `{resource: {type: 'clip', id: <clip id>}, permissions: ['exports.download']}` or `{resource: {type:
+  'evidence', id: <pack id>}, permissions: ['evidence.download']}`, with the same length, name, password, opens and
+  networks; no recordings stretch. "Guest link…" shows only for a signed-in person with `shareLinks.manage`,
+  `sharing.guestLinks` and the download right on that camera (`exports.download` / `evidence.download`); with
+  sign-in off it never shows. The link then appears in the Guest links tab ("Saved video" / "Evidence pack").
 - The guest view: `boot.js` sends `#/guest` straight to `public/js/guest/guest-view.js`, before `GET /api/me`. It
   reads `GET /api/me/capabilities` without the 401 handling (a guest never goes to sign-in). `mode: 'guest'`: the
   cameras are the `cameraPerms` keys holding `live.view` (`"nvrId:cameraNo"`); each recorder's
@@ -2540,7 +2556,9 @@ caller has `recorders.read`. A member's `lastActiveAt` is `null` until the sessi
   plan". "New tour…" needs `tours.manage` and `live.tours`. With sign-in off everything shows, as before.
 - What this browser remembers about the wall (`nvr-wall`, `nvr-rail`, `nvr-paused`, `nvr-popout-layout` in
   localStorage) is kept per org: the key gets `@<org id>` once the capability document names the org. Sign-in
-  off: the keys are exactly as before. The wall remembered before sign-in was on is not carried into an org.
+  off: the keys are exactly as before. A wall remembered before keys were per org is copied once into the first org
+  this browser opens (each old key, unless that org already has its own), and the marker `nvr-wall-adopted`
+  (the org's id) stops it happening again; the old keys are left as they are.
 
 **Invitations (public; the page `#/invite?token=…`)**
 
@@ -2603,8 +2621,26 @@ The UI works out "Turning this on also turns on …" / "Turning this off also tu
 `requiredBy` (transitively, the same lists as `toggleEffects`) and shows them before saving, so it sends
 `confirm: true` with every switch change; `CONFIRMATION_REQUIRED` is still shown if it comes. A switch that can't
 come on is explained from the entitlements table (`source` `killswitch`, `platformOnly` or `parent` on the feature
-or on something it requires) and is not sent. The console has no address per org (`#/platform` keeps the open org
-in the page), because the shell keeps only `#/<section>/<page>` in the address.
+or on something it requires) and is not sent. Each org has its own address, `#/platform/orgs/<id>` (`[A-Za-z0-9_-]`,
+up to 64): the shell keeps it as it is (`router.js` `isItemHash`), the Organisations tab shows that org, and Back
+goes to `#/platform`. Opened from its address, the "Customer of …" name comes from `GET /api/platform/orgs/
+<parentOrgId>`, because the single-org answer has no `parentName`.
+
+**Needs server** (the UI calls or reads these; they are not built, or not as the UI expects, as of 2026-12-22. A
+later step checks every UI call against the real routes.)
+1. `POST /api/orgs/:org/share-email {email, resource, roleId, …conditions}` → `201 {grant}` (an existing account)
+   or `201 {invitation: {id, email, link, expiresAt}}` (no account yet).
+2. `GET /api/guest/link` (a guest only) → `{kind, label?, expiresAt?, clip?: {name, url}}`.
+3. `GET /api/platform/orgs/:id/members` (`platform.impersonate`) → `[{user: {id, name?, email}, role?}]`, staff
+   left out.
+4. `PUT /api/nvrs/:id/site {siteId}` → `{id, siteId}` (the service is `tenancy/sites.js` `moveRecorder`).
+5. `uuid` (the id grants and links use) on `GET /api/nvrs` items and on `GET /api/nvrs/:id/cameras` items, and
+   `siteId` on `GET /api/nvrs` items, when sign-in is on.
+6. `staffName`, and for View as `targetName`, on the support session lists (`GET /api/platform/support-sessions`
+   and `GET /api/orgs/:org/support-sessions`).
+7. `resource.name` on share-link items (the camera's, view's, video's or pack's name).
+8. `GET /api/me/capabilities` for a guest principal (today `userOnly()` answers 403, so every guest link shows
+   "This link has ended").
 
 **Support session (the banner)**
 
