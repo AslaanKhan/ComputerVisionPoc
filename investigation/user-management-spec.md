@@ -2425,3 +2425,17 @@ A **meta-test** fails when a route has no `access` declaration, or when a `filte
    in §6.2 are placeholders. Confirm, or give the real tiers.
 5. **Q5: Integrator limits:** per customer org (this design), or a pooled total across all of an integrator's
    customers? Recommendation: per customer now, pooled later if sales asks.
+
+### 16.3 Answers (user, 2026-12-22)
+
+- **Q2:** today's recorders, views, tours, bookmarks, clips, evidence, settings backups and alert settings migrate into a
+  **new separate customer org named "MoreYeahs"**, not into the platform org.
+  - It is a top-level org (no parent).
+  - The platform org stays for staff, plans and the AI lab only.
+  - Platform staff reach MoreYeahs through staff access (§11) like any other org.
+  - The M1 migration script (§5) creates MoreYeahs and gives its Owner role to the first super admin's user account, so the same person can work in it directly.
+  - The recorders' `public_id`s, stream names and deep links stay unchanged.
+- **Q3:** **invitation-only.** No self-service sign-up. Platform staff create orgs and invite their first owner; org admins invite members.
+- **Q5:** **per-customer limits.** Each org's limits apply to that org alone; an integrator's own limits do not pool its customers.
+- **Q1 (domain):** not decided yet. Until there is one: TOTP only, passkeys and passkey break-glass deferred.
+- **Q4 (plans):** the §6.2 values stay as placeholders; every switch stays editable per org.
