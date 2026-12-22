@@ -5,7 +5,7 @@ import { IsapiError } from '../isapi/client.js';
 import { NOT_OBSERVED_CODE, NOT_OBSERVED_REASON } from '../drivers/observed-commands.js';
 import { isReadOnlyRpc } from '../drivers/rpc-read-only.js';
 import { fail, ok, readJson } from './http-utils.js';
-import { LEGACY_ANY } from './access-constants.js';
+import { PLATFORM } from './resolvers.js';
 
 const MAX_METHOD_CHARS = 128;
 const OFF = 'The command console is turned off on this server (start it with NVR_APP_RPC_CONSOLE=1 to use it).';
@@ -27,7 +27,7 @@ export function rpcRoute({ findNvr, service, sendIsapiError, enabled }) {
     method: 'POST', pattern: /^\/api\/nvrs\/(?<id>[a-f0-9]{8})\/rpc$/,
     // The access layer refuses first when the legacy features have the console off (same answer);
     // the handler still checks the flag itself.
-    access: { ...LEGACY_ANY, feature: 'tools.rpcConsole', whenOff: Object.freeze({ status: 404, code: 'NOT_FOUND', error: OFF }) },
+    access: { perm: 'platform.diagnostics', resource: PLATFORM, feature: 'tools.rpcConsole', whenOff: Object.freeze({ status: 404, code: 'NOT_FOUND', error: OFF }) },
     handler: async ({ req, res, params }) => {
       if (!enabled) return fail(res, 404, OFF, { code: 'NOT_FOUND' });
       const nvr = findNvr(res, params.id);

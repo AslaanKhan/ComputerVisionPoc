@@ -4,7 +4,7 @@ import { fail, ok } from './http-utils.js';
 import { formatClock } from '../recordings/clock.js';
 import { validateEventsQuery } from '../events/validate.js';
 import { createEventCache } from '../events/event-cache.js';
-import { LEGACY_ANY } from './access-constants.js';
+import { recorderParam } from './resolvers.js';
 
 const ID = '(?<id>[a-f0-9]{8})';
 
@@ -52,6 +52,6 @@ export function eventRoutes({ findNvr, service, sendIsapiError, cache = createEv
   }
 
   return [
-    { method: 'GET', pattern: new RegExp(`^/api/nvrs/${ID}/events$`), access: LEGACY_ANY, handler: search },
+    { method: 'GET', pattern: new RegExp(`^/api/nvrs/${ID}/events$`), access: { perm: 'events.view', resource: recorderParam('id'), filter: true }, handler: search },
   ];
 }

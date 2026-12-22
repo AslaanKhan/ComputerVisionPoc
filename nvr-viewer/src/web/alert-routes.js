@@ -8,7 +8,7 @@
 import { IsapiError } from '../isapi/client.js';
 import { fail, ok, readJson } from './http-utils.js';
 import { ALERT_TYPES, validateAlertTypes } from '../alerts/alert-types.js';
-import { LEGACY_ANY } from './access-constants.js';
+import { ORG, recorderParam } from './resolvers.js';
 
 const ID = '(?<id>[a-f0-9]{8})';
 const KEEPALIVE_MS = 15_000;
@@ -100,11 +100,11 @@ export function alertRoutes({ store, alerts }) {
   }
 
   return [
-    { method: 'GET', pattern: /^\/api\/alerts$/, access: LEGACY_ANY, handler: overview },
-    { method: 'GET', pattern: /^\/api\/alerts\/stream$/, access: LEGACY_ANY, handler: stream },
-    { method: 'GET', pattern: new RegExp(`^/api/nvrs/${ID}/live-alerts$`), access: LEGACY_ANY, handler: setting },
-    { method: 'GET', pattern: new RegExp(`^/api/nvrs/${ID}/live-alerts/triggers$`), access: LEGACY_ANY, handler: triggers },
-    { method: 'PUT', pattern: new RegExp(`^/api/nvrs/${ID}/live-alerts$`), access: LEGACY_ANY, handler: change },
-    { method: 'GET', pattern: new RegExp(`^/api/nvrs/${ID}/talk$`), access: LEGACY_ANY, handler: talk },
+    { method: 'GET', pattern: /^\/api\/alerts$/, access: { perm: 'alerts.view', resource: ORG, filter: true }, handler: overview },
+    { method: 'GET', pattern: /^\/api\/alerts\/stream$/, access: { perm: 'alerts.view', resource: ORG, filter: true }, handler: stream },
+    { method: 'GET', pattern: new RegExp(`^/api/nvrs/${ID}/live-alerts$`), access: { perm: 'alerts.view', resource: recorderParam('id') }, handler: setting },
+    { method: 'GET', pattern: new RegExp(`^/api/nvrs/${ID}/live-alerts/triggers$`), access: { perm: 'alerts.view', resource: recorderParam('id') }, handler: triggers },
+    { method: 'PUT', pattern: new RegExp(`^/api/nvrs/${ID}/live-alerts$`), access: { perm: 'alerts.manage', resource: recorderParam('id') }, handler: change },
+    { method: 'GET', pattern: new RegExp(`^/api/nvrs/${ID}/talk$`), access: { perm: 'talk.use', resource: recorderParam('id'), anyCamera: true }, handler: talk },
   ];
 }

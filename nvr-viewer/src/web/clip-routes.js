@@ -12,10 +12,14 @@ import {
 } from '../clips/clip-sources.js';
 import { SAVE_LEAD_SECS } from '../cpplus/start-trim.js';
 import { playbackStreamName } from '../recordings/playback-streams.js';
-import { LEGACY_ANY } from './access-constants.js';
+import { ORG, cameraFromBody, clipParam } from './resolvers.js';
 
 const NVR = '(?<id>[a-f0-9]{8})';
 const CLIP = '(?<clip>(?:live|rec)_[a-f0-9]{8}_\\d{1,5}_\\d{8}T\\d{6}_[a-f0-9]{6})';
+/** Who may stop or delete a saved video: whoever made it, or whoever manages every one (spec §9.3). */
+const CREATOR_OR_MANAGE = Object.freeze({ orPerm: 'exports.manage' });
+/** A download (?download=1) also needs exports.download; playing it in the page needs exports.read only. */
+const downloadPerm = ({ url }) => (url.searchParams.get('download') === '1' ? ['exports.download'] : []);
 const STREAM_ID_RE = /^\d{3,5}$/;
 const NO_CLIPS = 'Saving video is not set up on this server.';
 const NOT_LIVE = "This camera's live video isn't available right now, so it cannot be recorded.";
@@ -214,12 +218,12 @@ export function clipRoutes({
   }
 
   return [
-    { method: 'GET', pattern: /^\/api\/clips$/, access: LEGACY_ANY, handler: list },
-    { method: 'POST', pattern: new RegExp(`^/api/nvrs/${NVR}/clips$`), access: LEGACY_ANY, handler: withClips(startLive) },
-    { method: 'POST', pattern: new RegExp(`^/api/nvrs/${NVR}/exports$`), access: LEGACY_ANY, handler: withClips(startExport) },
-    { method: 'GET', pattern: new RegExp(`^/api/clips/${CLIP}$`), access: LEGACY_ANY, handler: withClips(status) },
-    { method: 'POST', pattern: new RegExp(`^/api/clips/${CLIP}/stop$`), access: LEGACY_ANY, handler: withClips(stop) },
-    { method: 'GET', pattern: new RegExp(`^/api/clips/${CLIP}/file$`), access: LEGACY_ANY, handler: withClips(file) },
-    { method: 'DELETE', pattern: new RegExp(`^/api/clips/${CLIP}$`), access: LEGACY_ANY, handler: withClips(remove) },
+    { method: 'GET', pattern: /^\/api\/clips$/, access: { perm: 'exports.read', resource: ORG, filter: true }, handler: list },
+    { method: 'POST', pattern: new RegExp(`^/api/nvrs/${NVR}/clips$`), access: { perm: 'clips.record', resource: cameraFromBody({ recorder: 'id' }) }, handler: withClips(startLive) },
+    { method: 'POST', pattern: new RegExp(`^/api/nvrs/${NVR}/exports$`), access: { perm: 'exports.create', resource: cameraFromBody({ recorder: 'id' }), also: ['playback.view'] }, handler: withClips(startExport) },
+    { method: 'GET', pattern: new RegExp(`^/api/clips/${CLIP}$`), access: { perm: 'exports.read', resource: clipParam('clip') }, handler: withClips(status) },
+    { method: 'POST', pattern: new RegExp(`^/api/clips/${CLIP}/stop$`), access: { perm: 'exports.read', resource: clipParam('clip'), owner: CREATOR_OR_MANAGE }, handler: withClips(stop) },
+    { method: 'GET', pattern: new RegExp(`^/api/clips/${CLIP}/file$`), access: { perm: 'exports.read', resource: clipParam('clip'), also: downloadPerm }, handler: withClips(file) },
+    { method: 'DELETE', pattern: new RegExp(`^/api/clips/${CLIP}$`), access: { perm: 'exports.read', resource: clipParam('clip'), owner: CREATOR_OR_MANAGE }, handler: withClips(remove) },
   ];
 }

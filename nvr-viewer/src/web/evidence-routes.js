@@ -4,7 +4,7 @@
 import { fail, ok, readJson } from './http-utils.js';
 import { sendFile } from './send-file.js';
 import { EvidenceError } from '../evidence/packs.js';
-import { LEGACY_ANY } from './access-constants.js';
+import { ORG, clipParam, evidenceParam } from './resolvers.js';
 
 const CLIP = '(?<clip>rec_[a-f0-9]{8}_\\d{1,5}_\\d{8}T\\d{6}_[a-f0-9]{6})';
 const PACK = '(?<pack>ev_\\d{8}T\\d{6}_[a-f0-9]{8})';
@@ -85,10 +85,10 @@ export function evidenceRoutes({ store, packs }) {
   }
 
   return [
-    { method: 'GET', pattern: /^\/api\/evidence$/, access: LEGACY_ANY, handler: list },
-    { method: 'POST', pattern: new RegExp(`^/api/clips/${CLIP}/evidence$`), access: LEGACY_ANY, handler: guarded(create) },
-    { method: 'GET', pattern: new RegExp(`^/api/evidence/${PACK}$`), access: LEGACY_ANY, handler: guarded(status) },
-    { method: 'GET', pattern: new RegExp(`^/api/evidence/${PACK}/file$`), access: LEGACY_ANY, handler: guarded(file) },
-    { method: 'DELETE', pattern: new RegExp(`^/api/evidence/${PACK}$`), access: LEGACY_ANY, handler: guarded(remove) },
+    { method: 'GET', pattern: /^\/api\/evidence$/, access: { perm: 'evidence.read', resource: ORG, filter: true }, handler: list },
+    { method: 'POST', pattern: new RegExp(`^/api/clips/${CLIP}/evidence$`), access: { perm: 'evidence.create', resource: clipParam('clip') }, handler: guarded(create) },
+    { method: 'GET', pattern: new RegExp(`^/api/evidence/${PACK}$`), access: { perm: 'evidence.read', resource: evidenceParam('pack', () => packs) }, handler: guarded(status) },
+    { method: 'GET', pattern: new RegExp(`^/api/evidence/${PACK}/file$`), access: { perm: 'evidence.download', resource: evidenceParam('pack', () => packs) }, handler: guarded(file) },
+    { method: 'DELETE', pattern: new RegExp(`^/api/evidence/${PACK}$`), access: { perm: 'evidence.manage', resource: evidenceParam('pack', () => packs) }, handler: guarded(remove) },
   ];
 }

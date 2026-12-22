@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { guardRoutes, withAccess } from '../src/web/access.js';
-import { LEGACY_ANY, PUBLIC } from '../src/web/access-constants.js';
+import { LEGACY_ANY, PUBLIC, SIGNED_IN } from '../src/web/access-constants.js';
 import { createRequestContexts } from '../src/web/context.js';
 import { buildRoutes } from '../src/web/routes.js';
 
@@ -55,13 +55,15 @@ test('withAccess returns a new route and leaves the original as it was', () => {
   assert.equal(guarded.pattern, route.pattern);
 });
 
-test('a PUBLIC route runs too', async () => {
-  const { route, seen } = spyRoute(PUBLIC);
-  await call(withAccess(route, { contexts: contextsWith() }));
-  assert.equal(seen.length, 1);
+test('PUBLIC and SIGNED_IN routes run too', async () => {
+  for (const access of [PUBLIC, SIGNED_IN]) {
+    const { route, seen } = spyRoute(access);
+    await call(withAccess(route, { contexts: contextsWith() }));
+    assert.equal(seen.length, 1);
+  }
 });
 
-test('a permission route runs when can() allows, with the decision', async () => {
+test('a permission route runs when can() allows; the legacy principal needs no resource', async () => {
   // Arrange
   const resolved = [];
   const { route, seen } = spyRoute({ perm: 'settings.read', resource: ({ params }) => { resolved.push(params.id); return null; } });
@@ -70,8 +72,51 @@ test('a permission route runs when can() allows, with the decision', async () =>
   await call(withAccess(route, { contexts: contextsWith() }), { id: 'ab12cd34' });
 
   // Assert
-  assert.deepEqual(resolved, ['ab12cd34']);
+  assert.deepEqual(resolved, [], 'nothing is read early for the legacy principal');
   assert.equal(seen[0].context.decision.allow, true);
+});
+
+/** Request contexts of a signed-in user whose rights are the given set (a stand-in for can()). */
+function userContexts(perms) {
+  const asked = [];
+  const contexts = {
+    forRequest: () => Object.freeze({
+      principal: { kind: 'user', userId: 'u1' }, snap: { org: { id: 'o1' } },
+      can: (perm, ref) => { asked.push([perm, ref]); return perms.has(perm) ? { allow: true } : { allow: false, code: 'PERMISSION_DENIED', status: 403 }; },
+    }),
+  };
+  return { contexts, asked };
+}
+
+test('for a real principal the resource is resolved and judged with every extra permission', async () => {
+  // Arrange
+  const ref = { type: 'recorder', orgId: 'o1', recorderId: 'ab12cd34' };
+  const { contexts, asked } = userContexts(new Set(['exports.create', 'playback.view']));
+  const { route, seen } = spyRoute({ perm: 'exports.create', resource: () => ref, also: ['playback.view'] });
+
+  // Act
+  await call(withAccess(route, { contexts }));
+
+  // Assert
+  assert.equal(seen.length, 1);
+  assert.deepEqual(asked, [['exports.create', ref], ['playback.view', ref]]);
+});
+
+test('a missing extra permission refuses the request', async () => {
+  const { contexts } = userContexts(new Set(['exports.create']));
+  const { route, seen } = spyRoute({ perm: 'exports.create', resource: () => null, also: () => ['playback.view'] });
+  const res = await call(withAccess(route, { contexts }));
+  assert.equal(seen.length, 0);
+  assert.equal(res.statusCode, 403);
+  assert.equal(res.body.code, 'PERMISSION_DENIED');
+});
+
+test('an owner route needs its manage permission until the creator check exists (fails closed)', async () => {
+  const { contexts } = userContexts(new Set(['exports.read']));
+  const { route, seen } = spyRoute({ perm: 'exports.read', resource: () => null, owner: { orPerm: 'exports.manage' } });
+  const res = await call(withAccess(route, { contexts }));
+  assert.equal(seen.length, 0);
+  assert.equal(res.statusCode, 403);
 });
 
 test('a permission whose feature is off is refused before the handler runs', async () => {
@@ -126,4 +171,6 @@ test('an unknown permission or access shape is refused when the routes are built
   assert.throws(() => withAccess(spyRoute({ perm: 'no.such' }).route, { contexts }), /unknown permission/);
   assert.throws(() => withAccess(spyRoute({ what: 1 }).route, { contexts }), /access/);
   assert.throws(() => withAccess(spyRoute({ ...LEGACY_ANY, feature: 'no.such.feature' }).route, { contexts }), /feature/);
+  assert.throws(() => withAccess(spyRoute({ perm: 'exports.read', also: ['no.such'] }).route, { contexts }), /unknown permission/);
+  assert.throws(() => withAccess(spyRoute({ perm: 'exports.read', owner: { orPerm: 'no.such' } }).route, { contexts }), /unknown permission/);
 });

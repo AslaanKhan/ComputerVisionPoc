@@ -5,9 +5,11 @@ import { BookmarkError } from '../bookmarks/store.js';
 import {
   BOOKMARK_ID_RE, validateBookmarkPatch, validateBookmarkQuery, validateNewBookmark,
 } from '../bookmarks/validate.js';
-import { LEGACY_ANY } from './access-constants.js';
+import { ORG, bookmarkParam, cameraFromBody } from './resolvers.js';
 
 const ID = '(?<bid>[a-f0-9]{12})';
+/** Who may change a bookmark: its author, or whoever manages every bookmark (spec §9.3). */
+const OWN_OR_MANAGE = Object.freeze({ orPerm: 'bookmarks.manage' });
 const NO_BOOKMARKS = 'Bookmarks are not set up on this server.';
 const STATUS = Object.freeze({ NOT_FOUND: 404, LIMIT: 409, VALIDATION: 400 });
 const CHECK = 'Please check the bookmark.';
@@ -55,9 +57,9 @@ export function bookmarkRoutes({ store, bookmarks }) {
   }
 
   return [
-    { method: 'GET', pattern: /^\/api\/bookmarks$/, access: LEGACY_ANY, handler: guarded(list) },
-    { method: 'POST', pattern: /^\/api\/bookmarks$/, access: LEGACY_ANY, handler: guarded(create) },
-    { method: 'PUT', pattern: new RegExp(`^/api/bookmarks/${ID}$`), access: LEGACY_ANY, handler: guarded(update) },
-    { method: 'DELETE', pattern: new RegExp(`^/api/bookmarks/${ID}$`), access: LEGACY_ANY, handler: guarded(remove) },
+    { method: 'GET', pattern: /^\/api\/bookmarks$/, access: { perm: 'bookmarks.read', resource: ORG, filter: true }, handler: guarded(list) },
+    { method: 'POST', pattern: /^\/api\/bookmarks$/, access: { perm: 'bookmarks.write', resource: cameraFromBody() }, handler: guarded(create) },
+    { method: 'PUT', pattern: new RegExp(`^/api/bookmarks/${ID}$`), access: { perm: 'bookmarks.write', resource: bookmarkParam('bid', () => bookmarks), owner: OWN_OR_MANAGE }, handler: guarded(update) },
+    { method: 'DELETE', pattern: new RegExp(`^/api/bookmarks/${ID}$`), access: { perm: 'bookmarks.write', resource: bookmarkParam('bid', () => bookmarks), owner: OWN_OR_MANAGE }, handler: guarded(remove) },
   ];
 }

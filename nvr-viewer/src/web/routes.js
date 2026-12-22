@@ -20,9 +20,13 @@ import { rpcRoute } from './rpc-route.js';
 import { createPlaybackStreams, PLAYBACK_NAME_RE } from '../recordings/playback-streams.js';
 import { isLocalDirectRequest } from './phone-links.js';
 import { createRecorderLifecycle, identityChanged } from '../recorder-lifecycle.js';
-import { LEGACY_ANY } from './access-constants.js';
+import { SIGNED_IN } from './access-constants.js';
+import { ORG, PLATFORM, cameraFromStream, cameraParam, recorderParam, siteFromBody } from './resolvers.js';
 
 const LOG_LIMIT_MAX = 500;
+
+/** A main stream (stream type 01) also needs live.hd (spec §9.3). */
+const mainStreamPerm = ({ params }) => (Number(params.streamId) % 100 === 1 ? ['live.hd'] : []);
 
 const STATUS_BY_CODE = Object.freeze({
   UNREACHABLE: 504, TIMEOUT: 504, AUTH_FAILED: 502, FORBIDDEN: 502, NOT_FOUND: 502, HTTP_ERROR: 502, BAD_RESPONSE: 502,
@@ -202,7 +206,7 @@ function ptzRoutes(findNvr, ptz) {
   return [
     {
       method: 'GET', pattern: /^\/api\/nvrs\/(?<id>[a-f0-9]{8})\/ptz$/,
-      access: LEGACY_ANY,
+      access: { perm: 'ptz.control', resource: recorderParam('id'), filter: true },
       handler: async ({ res, params, url }) => {
         const nvr = findNvr(res, params.id);
         if (!nvr) return;
@@ -214,7 +218,7 @@ function ptzRoutes(findNvr, ptz) {
     },
     {
       method: 'POST', pattern: /^\/api\/nvrs\/(?<id>[a-f0-9]{8})\/cameras\/(?<no>\d{1,3})\/ptz$/,
-      access: LEGACY_ANY,
+      access: { perm: 'ptz.control', resource: cameraParam('id', 'no') },
       handler: async ({ req, res, params }) => {
         const nvr = findNvr(res, params.id);
         if (!nvr) return;
@@ -244,12 +248,12 @@ function viewRoutes(views) {
   return [
     {
       method: 'GET', pattern: /^\/api\/views$/,
-      access: LEGACY_ANY,
+      access: { perm: 'views.read', resource: ORG },
       handler: async ({ res }) => ok(res, { views: views.list() }),
     },
     {
       method: 'PUT', pattern: /^\/api\/views$/,
-      access: LEGACY_ANY,
+      access: { perm: 'views.manage', resource: ORG },
       handler: async ({ req, res }) => {
         const result = validateViews(await readJson(req));
         if (!result.ok) {
@@ -293,7 +297,7 @@ export function buildRoutes({
   return [
     {
       method: 'GET', pattern: /^\/api\/status$/,
-      access: LEGACY_ANY,
+      access: SIGNED_IN,
       handler: async ({ res, req }) => ok(res, {
         media: media.status(), autoConnect: autoConnectStatus(autoConnectPort), isup: autoConnectStatus(isupPort),
         rpcConsole: Object.freeze({ enabled: rpcConsole === true }),
@@ -307,7 +311,7 @@ export function buildRoutes({
     {
       // Recent server logs, newest first, filterable by level and text.
       method: 'GET', pattern: /^\/api\/logs$/,
-      access: LEGACY_ANY,
+      access: { perm: 'platform.diagnostics', resource: PLATFORM },
       handler: async ({ res, url }) => {
         const level = url.searchParams.get('level') ?? undefined;
         const q = url.searchParams.get('q') ?? undefined;
@@ -318,7 +322,7 @@ export function buildRoutes({
     {
       // Diagnostics: log insights plus live counts (recorders and private-protocol sessions).
       method: 'GET', pattern: /^\/api\/diagnostics$/,
-      access: LEGACY_ANY,
+      access: { perm: 'platform.diagnostics', resource: PLATFORM },
       handler: async ({ res }) => ok(res, {
         ...logStore.stats(),
         recorders: store.list().length,
@@ -331,12 +335,12 @@ export function buildRoutes({
     },
     {
       method: 'GET', pattern: /^\/api\/nvrs$/,
-      access: LEGACY_ANY,
+      access: { perm: 'recorders.read', resource: ORG, filter: true },
       handler: async ({ res }) => ok(res, store.list().map(toPublic)),
     },
     {
       method: 'POST', pattern: /^\/api\/nvrs\/test$/,
-      access: LEGACY_ANY,
+      access: { perm: 'recorders.manage', resource: siteFromBody() },
       handler: async ({ req, res }) => {
         const input = await readValidNvr(req, res, null, recorderOpts);
         if (!input) return;
@@ -349,7 +353,7 @@ export function buildRoutes({
     },
     {
       method: 'POST', pattern: /^\/api\/nvrs$/,
-      access: LEGACY_ANY,
+      access: { perm: 'recorders.manage', resource: siteFromBody() },
       handler: async ({ req, res }) => {
         const input = await readValidNvr(req, res, null, recorderOpts);
         if (!input || registrationIdTaken(res, input, store.list())) return;
@@ -359,7 +363,7 @@ export function buildRoutes({
     {
       // Edit a saved recorder; drops its cached connection so the next request uses the new settings.
       method: 'PUT', pattern: /^\/api\/nvrs\/(?<id>[a-f0-9]{8})$/,
-      access: LEGACY_ANY,
+      access: { perm: 'recorders.manage', resource: recorderParam('id') },
       handler: async ({ req, res, params }) => {
         const existing = findNvr(res, params.id);
         if (!existing) return;
@@ -381,7 +385,7 @@ export function buildRoutes({
     },
     {
       method: 'DELETE', pattern: /^\/api\/nvrs\/(?<id>[a-f0-9]{8})$/,
-      access: LEGACY_ANY,
+      access: { perm: 'recorders.manage', resource: recorderParam('id') },
       handler: async ({ res, params, url }) => {
         const blocked = store.get(params.id) && url?.searchParams.get('force') !== '1' ? lifecycle.blockReason(params.id) : '';
         if (blocked) return fail(res, 409, blocked, { code: 'ALERTS_CHANGED' });
@@ -397,7 +401,7 @@ export function buildRoutes({
     },
     {
       method: 'GET', pattern: /^\/api\/nvrs\/(?<id>[a-f0-9]{8})\/cameras$/,
-      access: LEGACY_ANY,
+      access: { perm: 'recorders.read', resource: recorderParam('id'), filter: true },
       handler: async ({ res, params }) => {
         const nvr = findNvr(res, params.id);
         if (!nvr) return;
@@ -418,7 +422,7 @@ export function buildRoutes({
     },
     {
       method: 'GET', pattern: /^\/api\/nvrs\/(?<id>[a-f0-9]{8})\/overview$/,
-      access: LEGACY_ANY,
+      access: { perm: 'health.view', resource: recorderParam('id') },
       handler: async ({ res, params }) => {
         const nvr = findNvr(res, params.id);
         if (!nvr) return;
@@ -432,7 +436,7 @@ export function buildRoutes({
     },
     {
       method: 'GET', pattern: /^\/api\/nvrs\/(?<id>[a-f0-9]{8})\/settings$/,
-      access: LEGACY_ANY,
+      access: { perm: 'settings.read', resource: recorderParam('id') },
       handler: async ({ res, params }) => {
         const nvr = findNvr(res, params.id);
         if (!nvr) return;
@@ -442,7 +446,7 @@ export function buildRoutes({
     },
     {
       method: 'PUT', pattern: /^\/api\/nvrs\/(?<id>[a-f0-9]{8})\/settings$/,
-      access: LEGACY_ANY,
+      access: { perm: 'settings.write', resource: recorderParam('id') },
       handler: async ({ req, res, params }) => {
         const nvr = findNvr(res, params.id);
         if (!nvr) return;
@@ -454,7 +458,7 @@ export function buildRoutes({
     },
     {
       method: 'GET', pattern: /^\/api\/nvrs\/(?<id>[a-f0-9]{8})\/camera-config$/,
-      access: LEGACY_ANY,
+      access: { perm: 'settings.read', resource: recorderParam('id') },
       handler: async ({ res, params }) => {
         const nvr = findNvr(res, params.id);
         if (!nvr) return;
@@ -465,7 +469,7 @@ export function buildRoutes({
     {
       // The recorder searches its own LAN for IP cameras (takes several seconds).
       method: 'POST', pattern: /^\/api\/nvrs\/(?<id>[a-f0-9]{8})\/camera-search$/,
-      access: LEGACY_ANY,
+      access: { perm: 'settings.write', resource: recorderParam('id') },
       handler: async ({ res, params }) => {
         const nvr = findNvr(res, params.id);
         if (!nvr) return;
@@ -475,7 +479,7 @@ export function buildRoutes({
     },
     {
       method: 'PUT', pattern: /^\/api\/nvrs\/(?<id>[a-f0-9]{8})\/camera-config\/(?<channel>\d{1,3})$/,
-      access: LEGACY_ANY,
+      access: { perm: 'settings.write', resource: cameraParam('id', 'channel') },
       handler: async ({ req, res, params }) => {
         const nvr = findNvr(res, params.id);
         if (!nvr) return;
@@ -492,7 +496,7 @@ export function buildRoutes({
     {
       // Drop the recorder's session so it reconnects / re-registers.
       method: 'POST', pattern: /^\/api\/nvrs\/(?<id>[a-f0-9]{8})\/reconnect$/,
-      access: LEGACY_ANY,
+      access: { perm: 'recorders.reconnect', resource: recorderParam('id') },
       handler: async ({ res, params }) => {
         const nvr = findNvr(res, params.id);
         if (!nvr) return;
@@ -504,7 +508,7 @@ export function buildRoutes({
     rpcRoute({ findNvr, service, sendIsapiError, enabled: rpcConsole }),
     {
       method: 'PUT', pattern: /^\/api\/nvrs\/(?<id>[a-f0-9]{8})\/cameras\/(?<cameraNo>\d{1,3})\/name$/,
-      access: LEGACY_ANY,
+      access: { perm: 'settings.write', resource: cameraParam('id', 'cameraNo') },
       handler: async ({ req, res, params }) => {
         const nvr = findNvr(res, params.id);
         if (!nvr) return;
@@ -524,7 +528,7 @@ export function buildRoutes({
     {
       // Always 200: the answer is a state report, and "not responding" is a valid state.
       method: 'GET', pattern: /^\/api\/nvrs\/(?<id>[a-f0-9]{8})\/health$/,
-      access: LEGACY_ANY,
+      access: { perm: 'health.view', resource: recorderParam('id') },
       handler: async ({ res, params }) => {
         const nvr = findNvr(res, params.id);
         if (!nvr) return;
@@ -543,7 +547,7 @@ export function buildRoutes({
     {
       // Why a live tile got no video, when the server knows (e.g. the recorder is busy).
       method: 'GET', pattern: /^\/api\/nvrs\/(?<id>[a-f0-9]{8})\/live-problem\/(?<streamId>\d{3,5})$/,
-      access: LEGACY_ANY,
+      access: { perm: 'live.view', resource: cameraFromStream('id', 'streamId') },
       handler: ({ res, params }) => {
         const nvr = findNvr(res, params.id);
         if (!nvr) return;
@@ -552,7 +556,7 @@ export function buildRoutes({
     },
     {
       method: 'GET', pattern: /^\/api\/nvrs\/(?<id>[a-f0-9]{8})\/snapshot\/(?<streamId>\d{3,5})$/,
-      access: LEGACY_ANY,
+      access: { perm: 'live.view', resource: cameraFromStream('id', 'streamId'), also: mainStreamPerm },
       handler: async ({ res, params }) => {
         const nvr = findNvr(res, params.id);
         if (!nvr) return;

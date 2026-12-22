@@ -9,7 +9,7 @@
 //   POST /api/nvrs/<id>/settings-backups/<b>/restore { confirm? }
 import { IsapiError } from '../isapi/client.js';
 import { fail, ok, readJson } from './http-utils.js';
-import { LEGACY_ANY } from './access-constants.js';
+import { recorderParam } from './resolvers.js';
 
 const ID = '(?<id>[a-f0-9]{8})';
 const CHANGE = '(?<change>[a-z0-9-]{6,40})';
@@ -85,13 +85,13 @@ export function settingsChangeRoutes({ store, changes, cameraNos }) {
 
   const base = `^/api/nvrs/${ID}`;
   return [
-    { method: 'GET', pattern: new RegExp(`${base}/editable$`), access: LEGACY_ANY, handler: withNvr(editable) },
-    { method: 'POST', pattern: new RegExp(`${base}/changes$`), access: LEGACY_ANY, handler: withNvr(change) },
-    { method: 'GET', pattern: new RegExp(`${base}/changes$`), access: LEGACY_ANY, handler: withNvr(async ({ res, nvr }) => ok(res, { changes: await changes.list(nvr) })) },
-    { method: 'GET', pattern: new RegExp(`${base}/changes/${CHANGE}$`), access: LEGACY_ANY, handler: withNvr(one) },
-    { method: 'POST', pattern: new RegExp(`${base}/changes/${CHANGE}/undo$`), access: LEGACY_ANY, handler: withNvr(undo) },
-    { method: 'GET', pattern: new RegExp(`${base}/settings-backups$`), access: LEGACY_ANY, handler: withNvr(async ({ res, nvr }) => ok(res, { backups: await changes.backupsOf(nvr) })) },
-    { method: 'POST', pattern: new RegExp(`${base}/settings-backups$`), access: LEGACY_ANY, handler: withNvr(backup) },
-    { method: 'POST', pattern: new RegExp(`${base}/settings-backups/${CHANGE}/restore$`), access: LEGACY_ANY, handler: withNvr(restore) },
+    { method: 'GET', pattern: new RegExp(`${base}/editable$`), access: { perm: 'settings.read', resource: recorderParam('id') }, handler: withNvr(editable) },
+    { method: 'POST', pattern: new RegExp(`${base}/changes$`), access: { perm: 'settings.write', resource: recorderParam('id') }, handler: withNvr(change) },
+    { method: 'GET', pattern: new RegExp(`${base}/changes$`), access: { perm: 'settings.read', resource: recorderParam('id') }, handler: withNvr(async ({ res, nvr }) => ok(res, { changes: await changes.list(nvr) })) },
+    { method: 'GET', pattern: new RegExp(`${base}/changes/${CHANGE}$`), access: { perm: 'settings.read', resource: recorderParam('id') }, handler: withNvr(one) },
+    { method: 'POST', pattern: new RegExp(`${base}/changes/${CHANGE}/undo$`), access: { perm: 'settings.write', resource: recorderParam('id') }, handler: withNvr(undo) },
+    { method: 'GET', pattern: new RegExp(`${base}/settings-backups$`), access: { perm: 'settings.read', resource: recorderParam('id') }, handler: withNvr(async ({ res, nvr }) => ok(res, { backups: await changes.backupsOf(nvr) })) },
+    { method: 'POST', pattern: new RegExp(`${base}/settings-backups$`), access: { perm: 'settings.backup', resource: recorderParam('id') }, handler: withNvr(backup) },
+    { method: 'POST', pattern: new RegExp(`${base}/settings-backups/${CHANGE}/restore$`), access: { perm: 'settings.restore', resource: recorderParam('id') }, handler: withNvr(restore) },
   ];
 }

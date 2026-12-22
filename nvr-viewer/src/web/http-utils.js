@@ -31,12 +31,22 @@ export const ok = (res, data, status = 200) => sendJson(res, status, { success: 
  */
 export const fail = (res, status, error, extra = {}) => sendJson(res, status, { success: false, data: null, error, ...extra });
 
+/** Bodies already read, so an access resolver and the handler can both read one (a body streams once). */
+const readBodies = new WeakMap();
+
 /**
- * Reads a JSON request body with a size limit.
+ * Reads a JSON request body with a size limit. A second read of the same request gets the same
+ * answer (or the same error).
  * @param {import('node:http').IncomingMessage} req
  * @returns {Promise<unknown>}
  */
-export async function readJson(req) {
+export function readJson(req) {
+  if (!readBodies.has(req)) readBodies.set(req, parseBody(req));
+  return readBodies.get(req);
+}
+
+/** @param {import('node:http').IncomingMessage} req @returns {Promise<unknown>} */
+async function parseBody(req) {
   const chunks = [];
   let size = 0;
   for await (const chunk of req) {

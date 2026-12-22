@@ -1,11 +1,15 @@
 // Enforces each route's `access` declaration (user-management spec §9.1, §9.2) before its handler
 // runs, and hands the handler the request context. Declarations:
 //   PUBLIC                         anyone
+//   SIGNED_IN                      any signed-in principal
 //   LEGACY_ANY                     any principal (the M0 placeholder)
-//   { perm, resource, filter? }    can(perm, resource) must allow; `resource` is a resolver
-//                                  ({ params, url, req, context }) => ResourceRef|null, or a constant
+//   { perm, resource, also? }      can(perm, resource) must allow, and each of `also`; `resource` is a
+//                                  resolver ({ params, url, req, context }) => ResourceRef|null
+//                                  (src/web/resolvers.js), or a constant
 //   ...plus `feature` and `whenOff`: a feature gate with no permission of its own (e.g. the RPC
 //   console), and the answer to give when it is off (default: the deny code's own answer).
+// The legacy principal is judged without a resource (can() allows it everything its features allow),
+// so resolvers run only for real principals: in milestone M0 nothing reads a body or a row early.
 import { fail } from './http-utils.js';
 import { checkFeature } from '../policy/can.js';
 import { getPermission } from '../policy/permissions.js';
@@ -28,15 +32,41 @@ const DENY_TEXT = Object.freeze({
   PLAYBACK_TOO_OLD: 'Recordings that old are outside your access.',
 });
 
-const KINDS = Object.freeze(['public', 'legacyAny', 'perm']);
+const KINDS = Object.freeze(['public', 'signedIn', 'legacyAny', 'perm']);
 
 /** Which kind of declaration this is; throws on anything else (a programming error). */
 function kindOf(access) {
   const kind = KINDS.find((k) => (k === 'perm' ? typeof access.perm === 'string' : access[k] === true));
   if (!kind) throw new Error(`Unknown access declaration: ${JSON.stringify(access)}`);
-  if (kind === 'perm') getPermission(access.perm);
+  if (kind === 'perm') checkPermFields(access);
   if (access.feature !== undefined && !getFeature(access.feature)) throw new Error(`unknown feature in access: ${access.feature}`);
   return kind;
+}
+
+/** Every permission named in a declaration must exist (getPermission throws otherwise). */
+function checkPermFields(access) {
+  getPermission(access.perm);
+  if (Array.isArray(access.also)) access.also.forEach(getPermission);
+  else if (access.also !== undefined && typeof access.also !== 'function') throw new Error('access.also must be a list or a function');
+  if (access.owner !== undefined) getPermission(access.owner.orPerm);
+}
+
+/**
+ * The extra permissions on the same resource: `also`, and, until the creator check exists (M3), the
+ * `owner` alternative's permission for everyone (stricter than the spec, never looser).
+ */
+const extraPerms = (access, arg) => [
+  ...(typeof access.also === 'function' ? access.also(arg) : access.also ?? []),
+  ...(access.owner ? [access.owner.orPerm] : []),
+];
+
+/** The first deny among the permission and its `also`, or the allow of the permission. */
+async function decide(access, arg, context) {
+  const ref = context.principal.kind === 'legacy' ? null : await resolveResource(access.resource, { ...arg, context });
+  const decision = context.can(access.perm, ref);
+  if (!decision.allow) return decision;
+  const denied = extraPerms(access, arg).map((perm) => context.can(perm, ref)).find((d) => !d.allow);
+  return denied ?? decision;
 }
 
 /** Sends a deny decision, or the route's own answer for a feature gate that is off. */
@@ -62,8 +92,7 @@ export function withAccess(route, { contexts }) {
     const gate = access.feature ? checkFeature(context.snap, access.feature) : null;
     if (gate) return sendDeny(arg.res, gate, access.whenOff);
     if (kind !== 'perm') return route.handler({ ...arg, context });
-    const ref = await resolveResource(access.resource, { ...arg, context });
-    const decision = context.can(access.perm, ref);
+    const decision = await decide(access, arg, context);
     if (!decision.allow) return sendDeny(arg.res, decision, null);
     return route.handler({ ...arg, context: Object.freeze({ ...context, decision }) });
   };

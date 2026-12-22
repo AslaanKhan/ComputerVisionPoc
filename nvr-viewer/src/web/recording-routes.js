@@ -7,9 +7,11 @@ import {
   validateCalendarQuery, validatePlaybackControl, validatePlaybackRequest, validateSearchQuery,
 } from '../recordings/validate.js';
 import { monthText } from '../recordings/calendar.js';
-import { LEGACY_ANY } from './access-constants.js';
+import { cameraFromBody, cameraFromQuery, recorderParam } from './resolvers.js';
 
 const ID = '(?<id>[a-f0-9]{8})';
+/** A play session belongs to the session that opened it; others need exports.manage (spec §9.3). */
+const SESSION_OR_MANAGE = Object.freeze({ orPerm: 'exports.manage' });
 export const NOT_AVAILABLE = "Recordings for this recorder aren't available yet.";
 const NO_PLAYBACK = "Playing recordings from this recorder isn't available yet.";
 
@@ -142,12 +144,12 @@ export function recordingRoutes({ findNvr, service, media, playback, sendIsapiEr
   }
 
   return [
-    { method: 'GET', pattern: new RegExp(`^/api/nvrs/${ID}/recordings/support$`), access: LEGACY_ANY, handler: support },
-    { method: 'GET', pattern: new RegExp(`^/api/nvrs/${ID}/recordings$`), access: LEGACY_ANY, handler: search },
-    { method: 'GET', pattern: new RegExp(`^/api/nvrs/${ID}/recordings/calendar$`), access: LEGACY_ANY, handler: calendar },
-    { method: 'POST', pattern: new RegExp(`^/api/nvrs/${ID}/playback$`), access: LEGACY_ANY, handler: startPlayback },
-    { method: 'GET', pattern: new RegExp(`^/api/nvrs/${ID}/playback/(?<stream>[A-Za-z0-9_]{1,64})$`), access: LEGACY_ANY, handler: playbackStatus },
-    { method: 'DELETE', pattern: new RegExp(`^/api/nvrs/${ID}/playback/(?<stream>[A-Za-z0-9_]{1,64})$`), access: LEGACY_ANY, handler: stopPlayback },
-    { method: 'POST', pattern: new RegExp(`^/api/nvrs/${ID}/playback/(?<stream>[A-Za-z0-9_]{1,64})/control$`), access: LEGACY_ANY, handler: controlPlayback },
+    { method: 'GET', pattern: new RegExp(`^/api/nvrs/${ID}/recordings/support$`), access: { perm: 'playback.view', resource: recorderParam('id') }, handler: support },
+    { method: 'GET', pattern: new RegExp(`^/api/nvrs/${ID}/recordings$`), access: { perm: 'playback.view', resource: recorderParam('id'), filter: true }, handler: search },
+    { method: 'GET', pattern: new RegExp(`^/api/nvrs/${ID}/recordings/calendar$`), access: { perm: 'playback.view', resource: cameraFromQuery('id', 'camera') }, handler: calendar },
+    { method: 'POST', pattern: new RegExp(`^/api/nvrs/${ID}/playback$`), access: { perm: 'playback.view', resource: cameraFromBody({ recorder: 'id' }) }, handler: startPlayback },
+    { method: 'GET', pattern: new RegExp(`^/api/nvrs/${ID}/playback/(?<stream>[A-Za-z0-9_]{1,64})$`), access: { perm: 'playback.view', resource: recorderParam('id'), owner: SESSION_OR_MANAGE }, handler: playbackStatus },
+    { method: 'DELETE', pattern: new RegExp(`^/api/nvrs/${ID}/playback/(?<stream>[A-Za-z0-9_]{1,64})$`), access: { perm: 'playback.view', resource: recorderParam('id'), owner: SESSION_OR_MANAGE }, handler: stopPlayback },
+    { method: 'POST', pattern: new RegExp(`^/api/nvrs/${ID}/playback/(?<stream>[A-Za-z0-9_]{1,64})/control$`), access: { perm: 'playback.view', resource: recorderParam('id'), owner: SESSION_OR_MANAGE }, handler: controlPlayback },
   ];
 }
