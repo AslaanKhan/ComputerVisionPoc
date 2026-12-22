@@ -138,14 +138,14 @@ function sleepingReason(sources, perm) {
 }
 
 // May this support session write (§11.2, §11.3)? Only when elevated, and only while the staff record and
-// its role both still hold the elevation permission: platform.impersonate.write for an impersonation; for
-// an enter session that or platform.orgs.manage, and never for a role that enters read-only only.
+// its role both still hold the elevation permission: platform.impersonate.write for an impersonation (Super
+// Admin only), platform.orgs.enter.write for an enter session, never for a role that enters read-only.
 function supportWrites(principal) {
   const { support, staff } = principal;
   if (!support?.writeAllowed) return false;
   if (support.mode === 'impersonate') return staffHolds(staff, 'platform.impersonate.write');
   if (support.mode !== 'enter' || getPlatformRole(staff?.roleKey)?.enterReadOnly !== false) return false;
-  return staffHolds(staff, 'platform.impersonate.write') || staffHolds(staff, 'platform.orgs.manage');
+  return staffHolds(staff, 'platform.orgs.enter.write');
 }
 
 // Steps 3 and 4: support masks, then step-up for sensitive permissions.

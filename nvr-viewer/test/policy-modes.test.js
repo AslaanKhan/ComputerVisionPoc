@@ -24,8 +24,8 @@ test('support "enter": the platform role rights, read-only until elevated (table
     ['support reads live', staffUser('support', { support: support('enter') }), 'live.view', REF.cam11, 'ALLOW'],
     ['support cannot write while read-only', staffUser('support', { support: support('enter') }), 'ptz.control',
       REF.cam11, 'SUPPORT_READ_ONLY'],
-    ['support cannot be elevated (no elevation permission)', staffUser('support',
-      { support: support('enter', { writeAllowed: true }) }), 'ptz.control', REF.cam11, 'SUPPORT_READ_ONLY'],
+    ['support elevated may write', staffUser('support',
+      { support: support('enter', { writeAllowed: true }) }), 'ptz.control', REF.cam11, 'ALLOW'],
     ['platform admin elevated may write', staffUser('platform_admin',
       { support: support('enter', { writeAllowed: true }) }), 'ptz.control', REF.cam11, 'ALLOW'],
     ['support never gets settings.write', staffUser('support', { support: support('enter', { writeAllowed: true }) }),
@@ -97,7 +97,7 @@ test('support "enter": exempt from the org IP list, allowed into a suspended org
 test('impersonation: the target\'s rights, read-only, never sensitive', () => {
   const snap = snapshot({ userId: 'u-view', role: 'viewer' });
   const imp = (extra = {}) => staffUser('support', { support: support('impersonate', extra) });
-  const impAdmin = (extra = {}) => staffUser('platform_admin', { support: support('impersonate', extra) });
+  const impAdmin = (extra = {}) => staffUser('super_admin', { support: support('impersonate', extra) });
   const adminSnap = snapshot({ userId: 'u-view', role: 'admin' });
   const cases = [
     ['sees what the viewer sees', imp(), snap, 'live.view', REF.cam11, 'ALLOW'],

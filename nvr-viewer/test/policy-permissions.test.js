@@ -58,13 +58,13 @@ test('permissions: spot checks against the spec tables (§7.1, §7.2)', () => {
     );
   }
   const sensitivePlatform = ['platform.orgs.manage', 'platform.orgs.delete', 'platform.impersonate',
-    'platform.impersonate.write', 'platform.features.manage', 'platform.killSwitch', 'platform.staff.manage',
+    'platform.impersonate.write', 'platform.orgs.enter.write', 'platform.features.manage', 'platform.killSwitch', 'platform.staff.manage',
     'platform.breakGlass'];
   for (const key of PLATFORM_PERMISSION_KEYS) {
     assert.equal(PERMISSIONS[key].isSensitive, sensitivePlatform.includes(key), key);
   }
   assert.equal(ORG_PERMISSION_KEYS.length, 51);
-  assert.equal(PLATFORM_PERMISSION_KEYS.length, 13);
+  assert.equal(PLATFORM_PERMISSION_KEYS.length, 14);
 });
 
 test('permissions: getPermission throws on an unknown key (a programming error)', () => {

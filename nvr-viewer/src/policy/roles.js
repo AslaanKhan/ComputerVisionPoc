@@ -74,7 +74,9 @@ export const ORG_ROLES = Object.freeze({
   live_recordings: orgRole('live_recordings', 'Live and recordings', LIVE_RECORDINGS),
 });
 
-const NOT_FOR_PLATFORM_ADMIN = new Set(['platform.staff.manage', 'platform.killSwitch', 'platform.breakGlass']);
+// Writing while impersonating stays with Super Admin only (decision 2026-12-22).
+const NOT_FOR_PLATFORM_ADMIN = new Set(['platform.staff.manage', 'platform.killSwitch', 'platform.breakGlass',
+  'platform.impersonate.write']);
 
 // "Rights when entering an org" (§7.3). Super Admin gets the Owner set: org.owner and billing.manage are
 // sensitive, so they still need step-up, which is what the spec's "only with step-up" asks for.
@@ -84,8 +86,8 @@ export const PLATFORM_ROLES = Object.freeze({
   super_admin: platformRole('super_admin', 'Super Admin', PLATFORM_PERMISSION_KEYS, OWNER),
   platform_admin: platformRole('platform_admin', 'Platform Admin',
     PLATFORM_PERMISSION_KEYS.filter((k) => !NOT_FOR_PLATFORM_ADMIN.has(k)), ADMIN),
-  support: platformRole('support', 'Support', ['platform.orgs.read', 'platform.orgs.enter', 'platform.impersonate',
-    'platform.audit.read', 'platform.diagnostics'], OPERATOR),
+  support: platformRole('support', 'Support', ['platform.orgs.read', 'platform.orgs.enter',
+    'platform.orgs.enter.write', 'platform.impersonate', 'platform.audit.read', 'platform.diagnostics'], OPERATOR),
   billing: platformRole('billing', 'Billing', ['platform.orgs.read', 'platform.orgs.enter', 'platform.billing'],
     ['members.read'], { enterReadOnly: true }),
   auditor: platformRole('auditor', 'Read-only auditor', ['platform.orgs.read', 'platform.orgs.enter',

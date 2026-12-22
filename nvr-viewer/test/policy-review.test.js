@@ -7,7 +7,7 @@ import { apiKeyMayHold } from '../src/policy/rights.js';
 import { getPermission } from '../src/policy/permissions.js';
 import { computeEntitlements } from '../src/features/entitlements.js';
 import { frozenMap, frozenSet } from '../src/policy/frozen.js';
-import { ORG_ROLES } from '../src/policy/roles.js';
+import { ORG_ROLES, PLATFORM_ROLES } from '../src/policy/roles.js';
 import { canDelegate } from '../src/policy/delegate.js';
 import {
   ORG, REF, NOW, DAY, ctx, grant, snapshot, user, staff, support, staffUser,
@@ -59,22 +59,39 @@ test('M2: support sessions need the permission in both the staff record and the 
     ['a billing record claiming impersonation gets nothing', user('u-staff', {
       staff: record('billing', ['platform.orgs.read', 'platform.impersonate', 'platform.impersonate.write']),
       support: support('impersonate', { writeAllowed: true }) }), 'settings.write', REF.rec1, 'NOT_FOUND'],
-    ['support cannot write while impersonating (no platform.impersonate.write)', staffUser('support', {
+    ['support never writes while impersonating', staffUser('support', {
       support: support('impersonate', { writeAllowed: true }) }), 'settings.write', REF.rec1, 'SUPPORT_READ_ONLY'],
-    ['platform admin may write while impersonating', staffUser('platform_admin', {
+    ['nor does platform admin (impersonate.write is Super Admin only)', staffUser('platform_admin', {
+      support: support('impersonate', { writeAllowed: true }) }), 'settings.write', REF.rec1, 'SUPPORT_READ_ONLY'],
+    ['super admin may write while impersonating', staffUser('super_admin', {
       support: support('impersonate', { writeAllowed: true }) }), 'settings.write', REF.rec1, 'ALLOW'],
     ['the write permission revoked from the record: read-only at once', user('u-staff', {
-      staff: record('platform_admin', ['platform.orgs.read', 'platform.impersonate']),
+      staff: record('super_admin', ['platform.orgs.read', 'platform.impersonate']),
       support: support('impersonate', { writeAllowed: true }) }), 'settings.write', REF.rec1, 'SUPPORT_READ_ONLY'],
-    ['support cannot elevate an enter session', staffUser('support', {
-      support: support('enter', { writeAllowed: true }) }), 'ptz.control', REF.cam11, 'SUPPORT_READ_ONLY'],
+    ['support may write in an elevated enter session', staffUser('support', {
+      support: support('enter', { writeAllowed: true }) }), 'ptz.control', REF.cam11, 'ALLOW'],
     ['platform admin may write in an enter session', staffUser('platform_admin', {
       support: support('enter', { writeAllowed: true }) }), 'ptz.control', REF.cam11, 'ALLOW'],
-    ['enter elevation revoked from the record', user('u-staff', {
-      staff: record('platform_admin', ['platform.orgs.read', 'platform.orgs.enter']),
+    ['enter writes need platform.orgs.enter.write, not platform.orgs.manage', user('u-staff', {
+      staff: record('platform_admin', ['platform.orgs.read', 'platform.orgs.enter', 'platform.orgs.manage',
+        'platform.impersonate.write']),
       support: support('enter', { writeAllowed: true }) }), 'ptz.control', REF.cam11, 'SUPPORT_READ_ONLY'],
   ];
   for (const [name, p, perm, ref, want] of cases) assert.equal(outcome(can(p, perm, ref, ctx(), owner)), want, name);
+  // Billing never writes, even with a record claiming the permission and an Owner membership of its own.
+  const ownSnap = snapshot({ userId: 'u-staff', role: 'owner' });
+  const billing = user('u-staff', {
+    staff: record('billing', ['platform.orgs.read', 'platform.orgs.enter', 'platform.orgs.enter.write']),
+    support: support('enter', { writeAllowed: true }) });
+  assert.equal(can(billing, 'ptz.control', REF.cam11, ctx(), ownSnap).code, 'SUPPORT_READ_ONLY');
+  for (const roleKey of ['billing', 'auditor']) {
+    assert.equal(PLATFORM_ROLES[roleKey].platformPerms.has('platform.orgs.enter.write'), false, roleKey);
+  }
+  for (const roleKey of ['support', 'platform_admin', 'super_admin']) {
+    assert.equal(PLATFORM_ROLES[roleKey].platformPerms.has('platform.orgs.enter.write'), true, roleKey);
+  }
+  assert.deepEqual(Object.keys(PLATFORM_ROLES).filter((k) => PLATFORM_ROLES[k].platformPerms
+    .has('platform.impersonate.write')), ['super_admin']);
 });
 
 test('M3a: outside the org IP list everything is one IP_NOT_ALLOWED, whatever the resource', () => {

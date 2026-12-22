@@ -1443,7 +1443,8 @@ support session. "S" means sensitive: it needs a fresh sign-in within 10 minutes
 | `platform.orgs.delete` | S | delete an org (30-day grace, then crypto-shred) |
 | `platform.orgs.enter` | | "enter organisation" as oneself (§11.2) |
 | `platform.impersonate` | S | "view as user", read-only |
-| `platform.impersonate.write` | S | elevate an impersonation to writes |
+| `platform.impersonate.write` | S | elevate an impersonation to writes (Super Admin only) |
+| `platform.orgs.enter.write` | S | elevate an "enter" session to writes (step-up and a reason; §11.2) |
 | `platform.features.manage` | S | plans, per-org overrides |
 | `platform.killSwitch` | S | global kill switches |
 | `platform.staff.manage` | S | staff, their platform roles and org lists |
@@ -1476,8 +1477,8 @@ Platform roles (`scope = 'platform'`):
 | Role | Platform permissions | Rights when entering an org |
 |---|---|---|
 | **Super Admin** | all of §7.2 | as Admin (`org.owner` and `billing.manage` only with step-up) |
-| **Platform Admin** | all except `platform.staff.manage`, `platform.killSwitch` and `platform.breakGlass` | as Admin, without `org.owner` |
-| **Support** | `platform.orgs.read`, `platform.orgs.enter`, `platform.impersonate`, `platform.audit.read`, `platform.diagnostics` | as Operator, **read-only**: elevating needs `platform.impersonate.write` or `platform.orgs.manage` (§11.2), which this role does not hold, so a Support session only writes if the staff record is given a role that does |
+| **Platform Admin** | all except `platform.staff.manage`, `platform.killSwitch`, `platform.breakGlass` and `platform.impersonate.write` | as Admin, without `org.owner` |
+| **Support** | `platform.orgs.read`, `platform.orgs.enter`, `platform.orgs.enter.write`, `platform.impersonate`, `platform.audit.read`, `platform.diagnostics` | as Operator, **read-only** until an enter session is elevated (`platform.orgs.enter.write`, §11.2); never writes while impersonating |
 | **Billing** | `platform.orgs.read`, `platform.orgs.enter`, `platform.billing` | `members.read` only, **always read-only** |
 | **Read-only auditor** | `platform.orgs.read`, `platform.orgs.enter`, `platform.audit.read` | Viewer plus `audit.read`, **always read-only** |
 
@@ -1574,7 +1575,7 @@ can(principal, perm, res, ctx, snap):                   # as built in src/policy
   # 4. Support session mode
   if principal.support and P.is_write and not supportWrites(principal): return DENY SUPPORT_READ_ONLY
         # supportWrites: writeAllowed, and, checked on every call in both the staff record and its role:
-        # impersonate -> platform.impersonate.write; enter -> that or platform.orgs.manage (§11.2), never for
+        # impersonate -> platform.impersonate.write; enter -> platform.orgs.enter.write (§11.2), never for
         # a role with enterReadOnly (§7.3)
   if P.is_sensitive:
      if principal.support?.mode == 'impersonate': return DENY PERMISSION_DENIED          # never
@@ -2172,7 +2173,8 @@ scope for the first release; the table exists so that nothing has to move later.
 - **Billing and the auditor** may enter too, but only ever read-only: their sessions can't be elevated, and
   `can()` masks every write with `SUPPORT_READ_ONLY` even if a session was opened in write mode (§7.3).
 - **Write elevation:** `POST /api/platform/support-sessions/:id/elevate {reason}` needs
-  `platform.impersonate.write` (for enter mode, `platform.orgs.manage` is enough) plus step-up. It sets
+  `platform.orgs.enter.write` (enter mode; decision 2026-12-22: writing in an org no longer needs the right to
+  manage orgs) or `platform.impersonate.write` (impersonation, Super Admin only), plus step-up. It sets
   `write_allowed`.
 - **Banner** (every page, cannot be dismissed): "You are in **Acme Ltd** as platform support (read-only) · 37 min
   left · Request write access · Leave". The header uses a distinct colour.
@@ -2613,8 +2615,11 @@ Decided after the independent review of `src/policy` (2026-12-22; §8.2, §8.3):
   org status check, so staff can restore a suspended org.
 - **Only `status = 'active'` lets an org's own people act**; staff in scope still can.
 - **Support needs the role as well as the record**: enter and impersonation need the permission in both; a write
-  also needs the elevation permission (`platform.impersonate.write`, or for enter `platform.orgs.manage`) in both,
-  checked on every request. The built-in Support role holds neither, so its sessions stay read-only.
+  also needs the elevation permission in both, checked on every request.
+- **Support writes in "enter" mode only** (user, 2026-12-22). A dedicated permission, `platform.orgs.enter.write`,
+  held by Support, Platform Admin and Super Admin, elevates an enter session (step-up and a reason). Billing and
+  the auditor never hold it (`enterReadOnly` stays). `platform.impersonate.write` is Super Admin only, so Support
+  never writes while impersonating.
 - **Outside the org IP list, one answer**: `IP_NOT_ALLOWED` before the resource lookup (staff entering exempt).
 - **All rights asleep**: the sleeping reason or `NOT_FOUND`, before the feature layer. **Expired > 30 days**: gone.
 - **Grants need their sharing feature**; **share links** resolve to a camera and carry only their kind's

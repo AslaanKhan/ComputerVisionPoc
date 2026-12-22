@@ -82,6 +82,7 @@ const PLATFORM_ROWS = [
   ['platform.orgs.enter', '', 'Enter an organisation as oneself'],
   ['platform.impersonate', 'S', 'View as a user, read-only'],
   ['platform.impersonate.write', 'WS', 'Elevate an impersonation to writes'],
+  ['platform.orgs.enter.write', 'WS', 'Elevate an "enter" session to writes (step-up and a reason)'],
   ['platform.features.manage', 'WS', 'Plans and per-org overrides'],
   ['platform.killSwitch', 'WS', 'Global kill switches'],
   ['platform.staff.manage', 'WS', 'Staff, their platform roles and org lists'],
