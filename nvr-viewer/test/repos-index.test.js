@@ -95,7 +95,7 @@ test('every repository has a contract suite in test/contracts', async () => {
 });
 
 test('createPgRepositories builds every Postgres repository; bindScope binds each to one scope', async () => {
-  const { openRepoWorld } = await import('./helpers/pg-repos.js');
+  const { entitlementsOf, openRepoWorld } = await import('./helpers/pg-repos.js');
   const w = await openRepoWorld();
   try {
     // Arrange
@@ -103,7 +103,7 @@ test('createPgRepositories builds every Postgres repository; bindScope binds eac
     const roots = repos.createPgRepositories({ db: w.t.db, system: w.t.systemFor('src/repos/recorders.pg.js'), orgKeys: w.orgKeys, logger: silent });
 
     // Act
-    const bound = repos.bindScope(roots, w.scopeOf(a.org));
+    const bound = repos.bindScope(roots, w.scopeOf(a.org), { entitlements: entitlementsOf({ 'limit.recorders': 1 }) });
 
     // Assert
     for (const [name, methods] of Object.entries(REPOSITORY_METHODS)) {
@@ -113,6 +113,8 @@ test('createPgRepositories builds every Postgres repository; bindScope binds eac
     }
     for (const m of ['byDevice', 'allForKeySync', 'allForScheduler']) assert.equal(typeof roots.recorders[m], 'function', m);
     const added = await bound.recorders.add({ name: 'A', vendor: 'hikvision', host: '10.0.0.2', username: 'u', password: 'p' });
+    await assert.rejects(bound.recorders.add({ name: 'B', vendor: 'hikvision', host: '10.0.0.3', username: 'u', password: 'p' }),
+      (err) => err.code === 'LIMIT_REACHED', 'the entitlements given to bindScope reach the repositories');
     assert.equal((await bound.recorders.get(added.id)).name, 'A');
     const json = { list: () => [] };
     assert.equal(repos.bindScope({ json }, w.scopeOf(a.org)).json, json);

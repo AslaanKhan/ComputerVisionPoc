@@ -7,7 +7,7 @@ import { createLiveAlertsPg } from '../src/repos/live-alerts.pg.js';
 import { createRecordersPg } from '../src/repos/recorders.pg.js';
 import { settingsBackupsContract } from './contracts/settings-backups.contract.js';
 import { liveAlertsContract } from './contracts/live-alerts.contract.js';
-import { contractFactory, openRepoWorld } from './helpers/pg-repos.js';
+import { contractFactory, openRepoWorld, UNLIMITED } from './helpers/pg-repos.js';
 
 /** The recorders the contract suites point at. */
 const seed = (...ids) => async (w, a) => {
@@ -89,10 +89,26 @@ test('org A never reads or changes org B\'s live alerts', () => withTwoOrgs(asyn
 }));
 
 test('a live-alert write keeps the recorder\'s updatedAt', () => withTwoOrgs(async ({ w, a }) => {
-  const recorders = createRecordersPg({ db: w.t.db, system: w.t.systemFor('src/repos/recorders.pg.js'), orgKeys: w.orgKeys }).forScope(w.scopeOf(a.org));
+  const recorders = createRecordersPg({ db: w.t.db, system: w.t.systemFor('src/repos/recorders.pg.js'), orgKeys: w.orgKeys }).forScope(w.scopeOf(a.org), { entitlements: UNLIMITED });
   const added = await recorders.add({ name: 'Shop', vendor: 'hikvision', host: '', registrationId: 'DEV-1', username: '', password: '', isupKey: 'key-12345' });
   await createLiveAlertsPg({ db: w.t.db }).forScope(w.scopeOf(a.org)).set(added.id, { enabled: true, types: ['VMD'] });
   const again = await createRecordersPg({ db: w.t.db, system: w.t.systemFor('src/repos/recorders.pg.js'), orgKeys: w.orgKeys })
     .forScope(w.scopeOf(a.org)).get(added.id);
   assert.equal(again.updatedAt, added.updatedAt);
+}));
+
+test('live alerts count as on when enabled is truthy, as the JSON file reads them', () => withTwoOrgs(async ({ w, a }) => {
+  // Arrange
+  await w.seedRecorder(a.org, a.site, 'aaaa0001');
+  await w.seedRecorder(a.org, a.site, 'aaaa0002');
+  const alerts = createLiveAlertsPg({ db: w.t.db }).forScope(w.scopeOf(a.org));
+  await alerts.set('aaaa0001', { enabled: 1, types: ['VMD'] });
+  await alerts.set('aaaa0002', { enabled: 0, types: ['VMD'] });
+
+  // Act
+  const on = await alerts.enabled();
+
+  // Assert
+  assert.deepEqual([...on.keys()], ['aaaa0001']);
+  assert.deepEqual([...on.get('aaaa0001')], ['VMD']);
 }));

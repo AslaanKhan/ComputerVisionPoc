@@ -1,6 +1,7 @@
 // The camera rows (src/repos/cameras.pg.js) on PGlite: what a recorder lists is upserted, unlisted
 // cameras are kept but not present, ensure() makes rows for cameras never listed, a read-only scope
-// still records what the recorder reported, and org A can never touch org B's cameras.
+// still records what the recorder reported (but ensure() needs the write org), an empty list marks
+// nothing gone, and org A can never touch org B's cameras.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createCamerasPg } from '../src/repos/cameras.pg.js';
@@ -74,4 +75,28 @@ test('org A cannot see, list or write the cameras of org B\'s recorder', () => w
   assert.deepEqual([...await asA.list('bbbb0001')], []);
   const { rows } = await w.t.admin.query("select camera_no from app.cameras c join app.recorders r on r.id = c.recorder_id where r.public_id = 'bbbb0001'");
   assert.deepEqual(rows.map((r) => r.camera_no), [1]);
+}));
+
+test('an empty camera list marks nothing gone', () => withWorld(async ({ w, a, cameras }) => {
+  // Arrange
+  const repo = cameras.forScope(w.scopeOf(a.org));
+  await repo.seen('aaaa0001', [{ cameraNo: 1, name: 'Gate' }, { cameraNo: 2, name: 'Yard' }]);
+
+  // Act
+  assert.equal(await repo.seen('aaaa0001', []), true);
+
+  // Assert
+  assert.deepEqual((await repo.list('aaaa0001')).map((c) => [c.cameraNo, c.present]), [[1, true], [2, true]]);
+}));
+
+test('ensure needs a scope that may write the recorder\'s org', () => withWorld(async ({ w, a, b, cameras }) => {
+  // Arrange: a scope that reads A and B but writes A only
+  const reader = cameras.forScope(w.scopeOf(a.org, { readOnly: true }));
+  const wide = cameras.forScope(Object.freeze({ orgIds: Object.freeze([a.org, b.org]), writeOrgId: a.org }));
+
+  // Act / Assert
+  await assert.rejects(reader.ensure('aaaa0001', [9]), /write org/);
+  assert.equal(await wide.ensure('bbbb0001', [9]), null, 'B\'s recorder is visible but not writable here');
+  const { rows } = await w.t.admin.query('select camera_no from app.cameras where camera_no = 9');
+  assert.equal(rows.length, 0);
 }));

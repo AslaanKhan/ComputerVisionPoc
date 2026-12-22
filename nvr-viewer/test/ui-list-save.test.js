@@ -54,3 +54,23 @@ test('before anything is read, a save sends no If-Match', async () => {
   await createListSaver({ path: 'api/views', key: 'views' }).save([]);
   assert.equal(calls[0].ifMatch, undefined);
 });
+
+test('two saves started together take turns: the second names the version the first produced', async () => {
+  fakeServer(7);
+  const saver = createListSaver({ path: 'api/views', key: 'views' });
+  await saver.read();
+  const [first, second] = await Promise.all([saver.save([{ id: 'a' }]), saver.save([{ id: 'b' }])]);
+  assert.deepEqual(first.items, [{ id: 'a' }]);
+  assert.deepEqual(second.items, [{ id: 'b' }]);
+  assert.deepEqual(calls.filter((c) => c.method === 'PUT').map((c) => c.ifMatch), ['"7"', '"8"']);
+});
+
+test('a refused save does not stop the next one', async () => {
+  const server = fakeServer(1);
+  const saver = createListSaver({ path: 'api/views', key: 'views' });
+  await saver.read();
+  server.bump();
+  const results = await Promise.allSettled([saver.save([{ id: 'x' }]), saver.save([{ id: 'y' }])]);
+  assert.equal(results[0].reason.code, 'STALE');
+  assert.equal(results[1].status, 'fulfilled', 'the second save is based on the list read after the refusal');
+});

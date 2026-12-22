@@ -6,7 +6,12 @@
 // Writing these rows is bookkeeping of what the recorder reported, not a user's change, so it is done
 // even for a read-only scope: the recorder is first looked up with the caller's scope (a recorder the
 // caller cannot see is not touched), then its cameras are written in a transaction limited to that
-// recorder's org. Row-level security still applies to both transactions.
+// recorder's org. Row-level security still applies to both transactions. An empty list marks nothing
+// gone: a recorder that answers with no cameras at all is far more often failing than emptied.
+//
+// ensure() is not bookkeeping: it runs before a grant or a share link is made, so it needs a scope that
+// may write the recorder's org, and makes rows in that transaction only.
+import { writeOrgOf } from './pg-common.js';
 
 const MAX_CAMERA_NO = 256;
 const MAX_NAME = 80;
@@ -72,27 +77,31 @@ export function createCamerasPg({ db }) {
         if (!rec) return false;
         const { nos, names } = reported(cameras);
         await inRecorderOrg(rec, async (q) => {
-          if (nos.length) await q.query(UPSERT_SEEN, [rec.org_id, rec.id, nos, names]);
+          if (nos.length === 0) return;
+          await q.query(UPSERT_SEEN, [rec.org_id, rec.id, nos, names]);
           await q.query(MARK_GONE, [rec.id, nos]);
         });
         return true;
       },
       /**
        * Makes sure the given cameras of a recorder have rows (before a grant or a share link points at
-       * one that was never listed). Existing rows are left as they are.
+       * one that was never listed). Existing rows are left as they are. Only for a recorder of the
+       * scope's write org (a read-only scope is refused, like any write).
        * @param {string} publicId @param {readonly number[]} cameraNos
-       * @returns {Promise<readonly object[]|null>} those cameras' rows, or null when the scope cannot see the recorder
+       * @returns {Promise<readonly object[]|null>} those cameras' rows, or null when the scope cannot
+       *   see the recorder or it is in another org than the write org
        */
       async ensure(publicId, cameraNos) {
-        const rec = await recorderOf(publicId);
-        if (!rec) return null;
+        const org = writeOrgOf(scope);
         const nos = [...new Set(cameraNos.filter(isCameraNo))];
-        const rows = await inRecorderOrg(rec, async (q) => {
-          if (nos.length) await q.query(INSERT_MISSING, [rec.org_id, rec.id, nos]);
+        const rows = await db.tenant(scope, async (q) => {
+          const rec = (await q.query('select id from app.recorders where public_id = $1 and org_id = $2', [publicId, org])).rows[0];
+          if (!rec) return null;
+          if (nos.length) await q.query(INSERT_MISSING, [org, rec.id, nos]);
           return (await q.query(`select ${ROW} from app.cameras where recorder_id = $1 and camera_no = any ($2::int[])
             order by camera_no`, [rec.id, nos])).rows;
         });
-        return Object.freeze(rows.map(toCamera));
+        return rows === null ? null : Object.freeze(rows.map(toCamera));
       },
       /** @param {string} publicId @returns {Promise<readonly object[]>} the recorder's camera rows, by number */
       list: async (publicId) => Object.freeze((await db.tenant(scope, async (q) => (await q.query(

@@ -5,9 +5,12 @@
 // The list is the org's shared one (owner_user_id null); personal lists come with real users. Its org
 // is the scope's write org, or for a read-only scope its active org (the first of orgIds, spec §4.2).
 // A save locks the version row, so saves of one org take turns; rows are upserted by slug, so a saved
-// item keeps its row id (share links point at it), and items left out are deleted.
+// item keeps its row id (share links point at it), and items left out are deleted. A list with a counted
+// limit (views: limit.views) checks it in the save's transaction when the save adds items, after the
+// items left out are deleted and before the new ones are inserted (src/tenancy/limits.js).
 import { checkListVersion, FIRST_LIST_VERSION } from './list-version.js';
 import { writeOrgOf } from './pg-common.js';
+import { checkLimit } from '../tenancy/limits.js';
 
 /**
  * @template T
@@ -18,6 +21,7 @@ import { writeOrgOf } from './pg-common.js';
  *   select: string,                        // the select list that toItems reads
  *   toItems: (rows: Record<string, any>[]) => readonly T[],
  *   stamp: (next: readonly T[], previous: readonly T[], nowIso: string) => readonly T[],
+ *   limitKey?: string,                     // the counted limit that new items count against
  * }} ListTable
  */
 
@@ -53,8 +57,22 @@ export function createPgList(spec, { db, now = () => new Date().toISOString() })
     )).rows[0].version);
   };
 
-  /** @param {import('./pg-common.js').Scope} scope */
-  const forScope = (scope) => {
+  /** Checks the counted limit for the items a save adds (none: nothing to check). */
+  const checkAdded = async (q, org, previous, stamped, entitlements) => {
+    if (!spec.limitKey) return;
+    const before = new Set(previous.map((item) => item.id));
+    const adding = stamped.filter((item) => !before.has(item.id)).length;
+    if (adding === 0) return;
+    if (!entitlements?.get) throw new TypeError(`adding ${listName} needs the org's entitlements (${spec.limitKey})`);
+    await checkLimit(q, { orgId: org, key: spec.limitKey, entitlements, adding });
+  };
+
+  /**
+   * @param {import('./pg-common.js').Scope} scope
+   * @param {{ entitlements?: import('../features/entitlements.js').Entitlements }} [opts]
+   *   entitlements: the write org's, from the request snapshot (for the counted limit)
+   */
+  const forScope = (scope, { entitlements: bound } = {}) => {
     const tx = (fn) => db.tenant(scope, fn);
     return Object.freeze({
       list: async () => {
@@ -65,15 +83,20 @@ export function createPgList(spec, { db, now = () => new Date().toISOString() })
         const org = orgOf(scope);
         return org ? tx((q) => readVersion(q, org)) : FIRST_LIST_VERSION;
       },
-      /** @param {readonly T[]} next @param {{ ifMatch?: number|null }} [opts] */
-      replace: async (next, { ifMatch } = {}) => {
+      /**
+       * @param {readonly T[]} next
+       * @param {{ ifMatch?: number|null, entitlements?: import('../features/entitlements.js').Entitlements }} [opts]
+       */
+      replace: async (next, { ifMatch, entitlements = bound } = {}) => {
         const org = writeOrgOf(scope);
         return tx(async (q) => {
           const version = await lockVersion(q, org);
           checkListVersion(ifMatch, version);
-          const stamped = spec.stamp(next, await readRows(q, org), now());
+          const previous = await readRows(q, org);
+          const stamped = spec.stamp(next, previous, now());
           await q.query(`delete from ${table} where org_id = $1 and owner_user_id is null and not (slug = any ($2::text[]))`,
             [org, stamped.map((item) => item.id)]);
+          await checkAdded(q, org, previous, stamped, entitlements);
           for (const [position, item] of stamped.entries()) {
             await q.query(UPSERT, [org, item.id, ...spec.toRow(item), position, scope.userId || null, item.updatedAt]);
           }

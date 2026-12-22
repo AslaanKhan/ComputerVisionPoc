@@ -2,6 +2,9 @@
 // answer carries the list's version, and a save names the version it was based on (If-Match). When
 // someone else saved first the server answers 409 STALE; the latest list is then read again, so the
 // page shows it, and the error goes back to the caller to say this change wasn't saved.
+// Saves take turns: each is sent once the one before it has been answered, so it names the version that
+// save produced (two quick saves from this page are not mistaken for someone else's). If reading the
+// latest list fails, the version stays as it was: the next save is refused again and reads again.
 import { request } from './api.js';
 
 /**
@@ -17,17 +20,24 @@ export function createListSaver({ path, key }) {
     return { items: Array.isArray(data?.[key]) ? data[key] : null };
   };
   const read = async () => take(await request('GET', path));
+  const send = async (items) => {
+    const headers = version === null ? {} : { 'If-Match': `"${version}"` };
+    try {
+      return take(await request('PUT', path, { [key]: items }, { headers }));
+    } catch (err) {
+      if (err?.code === 'STALE') err.latest = await read().catch(() => null);
+      throw err;
+    }
+  };
+  /** The last save sent, settled either way: the next one waits for it. */
+  let previous = Promise.resolve();
 
   return Object.freeze({
     read,
-    async save(items) {
-      const headers = version === null ? {} : { 'If-Match': `"${version}"` };
-      try {
-        return take(await request('PUT', path, { [key]: items }, { headers }));
-      } catch (err) {
-        if (err?.code === 'STALE') err.latest = await read().catch(() => null);
-        throw err;
-      }
+    save(items) {
+      const next = previous.then(() => send(items));
+      previous = next.catch(() => undefined);
+      return next;
     },
   });
 }

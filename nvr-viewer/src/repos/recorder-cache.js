@@ -3,6 +3,8 @@
 // remember their org: a hit is only served to a scope that can see that org, so the cache never
 // widens what row-level security allows. Any write through this process drops the whole cache; other
 // processes see the change within the TTL (sessions are versioned by updatedAt besides).
+// A read that was under way while a write cleared the cache may hold the row from before the write:
+// each clear starts a new generation, and set() keeps nothing read in an earlier one.
 
 export const RECORDER_CACHE_TTL_MS = 5_000;
 const MAX_ENTRIES = 5_000;
@@ -13,6 +15,7 @@ const MAX_ENTRIES = 5_000;
 export function createRecorderCache({ ttlMs = RECORDER_CACHE_TTL_MS, now = Date.now } = {}) {
   /** @type {Map<string, { orgId: string, record: object, expires: number }>} */
   const entries = new Map();
+  let generation = 0;
 
   return Object.freeze({
     /**
@@ -28,12 +31,21 @@ export function createRecorderCache({ ttlMs = RECORDER_CACHE_TTL_MS, now = Date.
       }
       return orgIds.includes(hit.orgId) ? hit.record : undefined;
     },
-    /** @param {string} orgId @param {{ id: string }} record */
-    set(orgId, record) {
+    /** The current generation: take it before reading, and give it to set(). */
+    generation: () => generation,
+    /**
+     * @param {string} orgId @param {{ id: string }} record
+     * @param {number} [readIn] the generation taken before the read; a record read before a clear is dropped
+     */
+    set(orgId, record, readIn = generation) {
+      if (readIn !== generation) return;
       entries.delete(record.id);
       entries.set(record.id, { orgId, record, expires: now() + ttlMs });
       while (entries.size > MAX_ENTRIES) entries.delete(entries.keys().next().value);
     },
-    clear: () => entries.clear(),
+    clear() {
+      generation += 1;
+      entries.clear();
+    },
   });
 }

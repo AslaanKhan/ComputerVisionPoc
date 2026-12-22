@@ -17,6 +17,7 @@ import { columnsOf, recordOf, secretOf, secretPlace } from './recorder-row.js';
 import { keptPin, keptWaiting, withAttempt } from './recorder-rules.js';
 import { createRecorderCache, RECORDER_CACHE_TTL_MS } from './recorder-cache.js';
 import { isUniqueViolation, writeOrgOf } from './pg-common.js';
+import { checkLimit } from '../tenancy/limits.js';
 
 /** Attempts at a free public id (8 hex digits: a clash is rare but possible, spec §5.4). */
 export const MAX_PUBLIC_ID_TRIES = 5;
@@ -127,8 +128,14 @@ export function createRecordersPg({
     )).rows)),
   };
 
-  /** @param {import('./pg-common.js').Scope} scope */
-  const forScope = (scope) => scopedRecorders({ db, orgKeys, scope, cache, now, newPublicId, toRecord, toRecords, writing });
+  /**
+   * @param {import('./pg-common.js').Scope} scope
+   * @param {{ entitlements?: import('../features/entitlements.js').Entitlements }} [opts]
+   *   entitlements: the write org's, from the request snapshot; adding a recorder checks limit.recorders with them
+   */
+  const forScope = (scope, { entitlements } = {}) => scopedRecorders({
+    db, orgKeys, scope, entitlements, cache, now, newPublicId, toRecord, toRecords, writing,
+  });
 
   return Object.freeze({ forScope, ...systemMethods });
 }
@@ -145,10 +152,11 @@ function scopedRecorders(ctx) {
     async get(id) {
       const hit = cache.get(id, scope.orgIds);
       if (hit) return hit;
+      const readIn = cache.generation();
       const row = await read(async (q) => (await q.query(`select ${ROW} from app.recorders where public_id = $1`, [id])).rows[0]);
       if (!row) return null;
       const record = await toRecord(row);
-      cache.set(row.org_id, record);
+      cache.set(row.org_id, record, readIn);
       return record;
     },
     add: (value, opts) => writing(() => addRecorder(ctx, value, opts)),
@@ -166,10 +174,13 @@ function scopedRecorders(ctx) {
 
 /**
  * Adds a recorder to the scope's write org (in `siteId`, or the org's first site), with a new public id;
- * a clash with another recorder's id is tried again with a new one.
+ * a clash with another recorder's id is tried again with a new one. The org's limit.recorders is checked
+ * in the same transaction, before the insert (TenancyError LIMIT_REACHED, 409).
  */
-async function addRecorder({ db, scope, orgKeys, now, newPublicId }, value, { siteId = null } = {}) {
+async function addRecorder(ctx, value, { siteId = null, entitlements = ctx.entitlements } = {}) {
+  const { db, scope, orgKeys, now, newPublicId } = ctx;
   const org = writeOrgOf(scope);
+  if (!entitlements?.get) throw new TypeError('adding a recorder needs the org\'s entitlements (limit.recorders)');
   const rowId = randomUUID();
   const stamp = new Date(now()).toISOString();
   const secret = await sealSecret(orgKeys, org, rowId, value);
@@ -177,6 +188,7 @@ async function addRecorder({ db, scope, orgKeys, now, newPublicId }, value, { si
     const record = { ...value, id: newPublicId(), createdAt: stamp, updatedAt: stamp };
     try {
       const row = await db.tenant(scope, async (q) => {
+        await checkLimit(q, { orgId: org, key: 'limit.recorders', entitlements });
         const site = siteId ?? await defaultSite(q, org);
         const { sql, params } = insertSql({
           id: rowId, public_id: record.id, org_id: org, site_id: site, ...columnsOf(record), ...secret.columns,

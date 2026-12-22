@@ -120,12 +120,14 @@ export function createPgRepositories({ db, system, orgKeys, logger = defaultLogg
 
 /**
  * Every repository of a set, bound to one scope: a repository with forScope is bound; one without (a
- * JSON repository with a single org) is used as it is.
+ * JSON repository with a single org) is used as it is. The entitlements are the write org's, from the
+ * request snapshot (the legacy snapshot in legacy mode): creates check their counted limits with them.
  * @template {Record<string, any>} R
  * @param {R} repos @param {import('./pg-common.js').Scope} scope
+ * @param {{ entitlements?: import('../features/entitlements.js').Entitlements }} [opts]
  * @returns {R}
  */
-export function bindScope(repos, scope) {
+export function bindScope(repos, scope, { entitlements } = {}) {
   return /** @type {R} */ (Object.freeze(Object.fromEntries(Object.entries(repos)
-    .map(([name, repo]) => [name, typeof repo?.forScope === 'function' ? repo.forScope(scope) : repo]))));
+    .map(([name, repo]) => [name, typeof repo?.forScope === 'function' ? repo.forScope(scope, { entitlements }) : repo]))));
 }

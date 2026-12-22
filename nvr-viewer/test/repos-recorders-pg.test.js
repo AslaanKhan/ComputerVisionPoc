@@ -4,8 +4,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createRecordersPg, MAX_PUBLIC_ID_TRIES } from '../src/repos/recorders.pg.js';
+import { createRecorderCache } from '../src/repos/recorder-cache.js';
 import { recordersContract } from './contracts/recorders.contract.js';
-import { contractFactory, openRepoWorld } from './helpers/pg-repos.js';
+import { contractFactory, entitlementsOf, openRepoWorld, withEntitlements } from './helpers/pg-repos.js';
 
 const input = (overrides = {}) => ({
   name: 'Shop', vendor: 'hikvision', host: '10.0.0.2', httpPort: 80, rtspPort: 554, sdkPort: 25001, useHttps: false,
@@ -13,9 +14,9 @@ const input = (overrides = {}) => ({
 });
 
 /** The repository as the composition root builds it. */
-const build = (w, opts = {}) => createRecordersPg({
+const build = (w, opts = {}) => withEntitlements(createRecordersPg({
   db: w.t.db, system: w.t.systemFor('src/repos/recorders.pg.js'), orgKeys: w.orgKeys, ...opts,
-});
+}));
 
 /** The scoped repository plus the system methods: what the contract suite expects. */
 const contractRepo = (w, a) => {
@@ -147,3 +148,44 @@ test('certificate changes keep updatedAt and do not bump the org\'s policy versi
   assert.equal(pinned.updatedAt, added.updatedAt);
   assert.equal(await version(), before);
 }));
+
+test('adding a recorder past limit.recorders is refused LIMIT_REACHED, and nothing is added', () => withWorld(async ({ w, a, b }) => {
+  // Arrange: a plan of 2 recorders; org B's recorders do not count against A
+  const repos = build(w).forScope(w.scopeOf(a.org), { entitlements: entitlementsOf({ 'limit.recorders': 2 }) });
+  await build(w).forScope(w.scopeOf(b.org)).add(input({ name: 'Theirs' }));
+  await repos.add(input({ name: 'One' }));
+  await repos.add(input({ name: 'Two' }));
+
+  // Act
+  const err = await repos.add(input({ name: 'Three' })).catch((e) => e);
+
+  // Assert
+  assert.equal(err.code, 'LIMIT_REACHED');
+  assert.equal(err.status, 409);
+  assert.deepEqual({ ...err.details }, { limit: 2, used: 2 });
+  assert.deepEqual((await repos.list()).map((r) => r.name), ['One', 'Two']);
+}));
+
+test('a missing or switched-off limit.recorders refuses; entitlements given to add() win over the scope\'s', () => withWorld(async ({ w, a }) => {
+  const root = createRecordersPg({ db: w.t.db, system: w.t.systemFor('src/repos/recorders.pg.js'), orgKeys: w.orgKeys });
+  await assert.rejects(root.forScope(w.scopeOf(a.org)).add(input()), /entitlements/, 'no entitlements at all is a programming error');
+  const none = root.forScope(w.scopeOf(a.org), { entitlements: entitlementsOf({}) });
+  await assert.rejects(none.add(input()), (err) => err.code === 'LIMIT_REACHED' && err.details.limit === 0);
+  const added = await none.add(input(), { entitlements: entitlementsOf({ 'limit.recorders': null }) });
+  assert.equal(added.name, 'Shop', 'unlimited');
+}));
+
+test('the cache keeps nothing read before a write cleared it', () => {
+  // Arrange: a read starts, a write clears the cache, then the read finishes with the old row
+  const cache = createRecorderCache({ now: () => 0 });
+  const readIn = cache.generation();
+  cache.clear();
+
+  // Act
+  cache.set('org-a', { id: 'ab12cd34', name: 'Old' }, readIn);
+
+  // Assert
+  assert.equal(cache.get('ab12cd34', ['org-a']), undefined);
+  cache.set('org-a', { id: 'ab12cd34', name: 'New' }, cache.generation());
+  assert.equal(cache.get('ab12cd34', ['org-a']).name, 'New');
+});

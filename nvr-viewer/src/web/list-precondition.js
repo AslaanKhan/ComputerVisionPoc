@@ -2,7 +2,8 @@
 // in the body and as an ETag; PUT names the version it was based on in If-Match. A save based on an
 // older version is answered 409 STALE. A PUT without If-Match is still accepted for the legacy
 // principal (JSON mode, or Postgres with sign-in off), so older pages keep working; any signed-in
-// principal must send it (428).
+// principal must send it (428). A save that adds views beyond the plan's limit is answered 409
+// LIMIT_REACHED (src/tenancy/limits.js).
 import { fail, ok } from './http-utils.js';
 
 const VERSION_TAG = /^(?:W\/)?"?(\d{1,15})"?$/;
@@ -49,6 +50,9 @@ export async function saveList({ req, res, context, repo, items, key, noun }) {
     setListEtag(res, version);
     return ok(res, { [key]: saved, version });
   } catch (err) {
+    if (err?.code === 'LIMIT_REACHED') {
+      return fail(res, 409, `These ${noun} couldn't be saved: your plan's limit has been reached. Remove some first, or ask about a bigger plan.`, { code: 'LIMIT_REACHED', details: { ...err.details } });
+    }
     if (err?.code !== 'STALE') throw err;
     setListEtag(res, err.current);
     return fail(res, 409, `Someone else changed the ${noun} while you were editing. Your change wasn't saved: the latest ${noun} are shown now, so you can make it again.`, { code: 'STALE', version: err.current });
@@ -56,12 +60,15 @@ export async function saveList({ req, res, context, repo, items, key, noun }) {
 }
 
 /**
- * Answers a GET of a list with its version (body and ETag).
+ * Answers a GET of a list with its version (body and ETag). The version is read first: a save between
+ * the two reads then makes the items newer than the version (the next save is answered STALE and the
+ * page reloads), never older, which would let the next save overwrite a change unseen.
  * @param {import('node:http').ServerResponse} res
  * @param {{ list: () => unknown, version: () => unknown }} repo @param {'views'|'tours'} key
  */
 export async function sendList(res, repo, key) {
-  const [items, version] = await Promise.all([repo.list(), repo.version()]);
+  const version = await repo.version();
+  const items = await repo.list();
   setListEtag(res, version);
   return ok(res, { [key]: items, version });
 }

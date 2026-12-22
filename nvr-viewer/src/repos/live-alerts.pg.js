@@ -30,16 +30,20 @@ export function createLiveAlertsPg({ db }) {
         const row = await tx(async (q) => (await q.query('select live_alerts from app.recorders where public_id = $1', [nvrId])).rows[0]);
         return { ...OFF, ...(fromJson(row?.live_alerts) ?? {}) };
       },
-      /** Replaces one recorder's entry. */
+      /**
+       * Replaces one recorder's entry. Unlike the JSON file, the entry lives on the recorder's row, so a
+       * recorder that is not saved (or not in the write org) is refused rather than given an entry.
+       */
       async set(nvrId, value) {
         if (!(await write(nvrId, value ?? {}))) throw new Error('That recorder does not exist.');
       },
       /** Drops one recorder's entry (nothing to do for a recorder that is gone). */
       remove: async (nvrId) => { await write(nvrId, {}); },
-      /** Recorders with alerts on: id -> chosen kinds. */
+      /** Recorders with alerts on (enabled truthy, as the JSON repository reads it): id -> chosen kinds. */
       enabled: async () => new Map((await tx(async (q) => (await q.query(
-        "select public_id, live_alerts from app.recorders where live_alerts -> 'enabled' = 'true'::jsonb order by public_id",
-      )).rows)).map((r) => [r.public_id, new Set(fromJson(r.live_alerts).types ?? [])])),
+        "select public_id, live_alerts from app.recorders where live_alerts <> '{}'::jsonb order by public_id",
+      )).rows)).map((r) => [r.public_id, fromJson(r.live_alerts)]).filter(([, v]) => v?.enabled)
+        .map(([id, v]) => [id, new Set(v.types ?? [])])),
     });
   };
 

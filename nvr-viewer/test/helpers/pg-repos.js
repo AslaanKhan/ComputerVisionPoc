@@ -9,6 +9,21 @@ import { createOrgKeys } from '../../src/crypto/org-keys.js';
 
 /** @typedef {import('../../src/repos/pg-common.js').Scope} Scope */
 
+/** Entitlements as a request snapshot gives them (key -> { enabled, limit }); limit null is unlimited. */
+export const entitlementsOf = (limits = {}) => Object.freeze({
+  get: (key) => (Object.hasOwn(limits, key) ? Object.freeze({ enabled: true, limit: limits[key] }) : undefined),
+});
+/** Every counted limit unlimited: what the contract suites run with. */
+export const UNLIMITED = Object.freeze({ get: () => Object.freeze({ enabled: true, limit: null }) });
+
+/**
+ * A repository root whose forScope binds these entitlements unless the caller gives its own.
+ * @template {{ forScope: Function }} R @param {R} root @returns {R}
+ */
+export const withEntitlements = (root, entitlements = UNLIMITED) => Object.freeze({
+  ...root, forScope: (scope, opts = {}) => root.forScope(scope, { entitlements, ...opts }),
+});
+
 /**
  * @typedef {{
  *   t: import('./test-db.js').TestDb,

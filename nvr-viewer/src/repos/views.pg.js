@@ -29,6 +29,7 @@ const VIEWS = Object.freeze({
   select: 'slug, name, layout, shape::text as shape, focus, tiles, updated_at',
   toItems: toViews,
   stamp: stampViews,
+  limitKey: 'limit.views',
 });
 
 /**
