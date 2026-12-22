@@ -3,7 +3,8 @@ import net from 'node:net';
 import { fail } from './http-utils.js';
 import { MEDIA_PUBLIC_PATH } from '../media/go2rtc.js';
 import { LIVE_STREAM_RE } from '../media/live-stats.js';
-import { createFrameWatcher } from '../media/ws-frames.js';
+import { createFrameWatcher, createOfferGuard } from '../media/ws-frames.js';
+import { closeFrame, refusesWebrtc } from './media-access.js';
 
 /** Only the player page and its scripts are exposed; the rest of go2rtc's API stays private. */
 const PLAYER_FILES = new Set(['stream.html', 'video-stream.js', 'video-rtc.js']);
@@ -120,6 +121,16 @@ export function createMediaProxy(media, { ensureStream = async () => true, stats
    * @param {Buffer} head
    * @param {URL} url
    */
+  /** live.lowLatency off (spec §9.4 step 6): what the player sends goes through a guard that refuses WebRTC. */
+  function offerGuard(socket, upstream) {
+    const guard = createOfferGuard({ onOffer: () => {
+      upstream.destroy();
+      socket.end(closeFrame(4403, 'low-latency video is off'));
+    } });
+    guard.pipe(upstream);
+    return guard;
+  }
+
   async function handleUpgrade(req, socket, head, url) {
     const src = url.searchParams.get('src') ?? '';
     if (url.pathname !== WS_PATH || !STREAM_NAME_RE.test(src)) return refuseUpgrade(socket, '404 Not Found');
@@ -137,9 +148,10 @@ export function createMediaProxy(media, { ensureStream = async () => true, stats
     const upstream = net.connect(Number(api.port) || 80, api.hostname, () => {
       watchLive(src, startedAt, upstream, socket);
       upstream.write(upgradeRequest(api, src, target.authorization, req.headers));
-      if (head?.length) upstream.write(head);
+      const toUpstream = refusesWebrtc(socket) ? offerGuard(socket, upstream) : upstream;
+      if (head?.length) toUpstream.write(head);
       upstream.pipe(socket);
-      socket.pipe(upstream);
+      socket.pipe(toUpstream);
     });
     upstream.on('error', () => socket.destroy());
     socket.on('error', () => upstream.destroy());

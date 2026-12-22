@@ -7,7 +7,8 @@
 // limit.concurrentStreams per org (429; a talk socket counts like a video one). After it, a lease: the
 // decision's `until` and the session's end close the socket, and every 30 s the principal is judged again; a WebSocket close frame 4401 (signed out) or
 // 4403 (access ended) tells the player why. The legacy principal (sign-in off) goes through as today.
-// Not built yet: closing on a WebRTC offer when live.lowLatency is off (spec §9.4 step 6).
+// live.lowLatency off on the camera (step 6): the lease marks the socket, and the media proxy then reads
+// what the player sends and closes with 4403 on a WebRTC message (media-proxy.js, ws-frames.js).
 import { allows, ownerKeyOf, refOf } from './list-filter.js';
 import { limitOf } from '../tenancy/limits.js';
 import { MEDIA_PUBLIC_PATH } from '../media/go2rtc.js';
@@ -20,6 +21,12 @@ const SIGNED_IN = new Set(['user', 'guest', 'apiKey']);
 /** How often an open socket's principal is judged again. */
 export const RECHECK_MS = 30_000;
 const MAX_REASON_BYTES = 120;
+
+/** Sockets whose player may not use WebRTC (live.lowLatency does not hold): the media proxy guards them. */
+const noWebrtc = new WeakSet();
+
+/** Must the media proxy refuse WebRTC on this socket? @param {object} socket */
+export const refusesWebrtc = (socket) => noWebrtc.has(socket);
 
 /** A server-to-client WebSocket close frame (unmasked) with a code and a short reason. */
 export function closeFrame(code, reason) {
@@ -97,6 +104,7 @@ export function createMediaAccess({ contexts, owners, audit = null, logger = nul
     return (socket) => {
       const org = orgOf(context);
       open.set(org, (open.get(org) ?? 0) + 1);
+      if (target.kind !== 'talk' && !allows(context, 'live.lowLatency', target.recorderId, target.cameraNo)) noWebrtc.add(socket);
       const startedAt = now();
       if (target.kind === 'talk') auditTalk(context, target, 'talk.start');
       const close = (code, reason) => {
