@@ -5,7 +5,7 @@
 //
 // Errors are the tenancy services' TenancyError (src/tenancy/errors.js): one envelope mapping for routes.
 
-import { platformCan, platformCanForOrg } from '../policy/platform.js';
+import { platformCan, platformCanForOrg, staffHolds } from '../policy/platform.js';
 import { TenancyError, fromDeny } from '../tenancy/errors.js';
 
 /**
@@ -50,6 +50,20 @@ export function requirePlatform(actor, perm, org = null) {
   checkActor(actor);
   const d = org ? platformCanForOrg(actor.principal, perm, org, actor.ctx) : platformCan(actor.principal, perm, actor.ctx);
   if (!d.allow) throw fromDeny(d);
+}
+
+/**
+ * For reads behind a sensitive permission (the staff list, live support sessions): holding it is enough;
+ * the step-up is asked only for changes.
+ * @param {StaffActor} actor
+ * @param {string} perm
+ */
+export function requireHolds(actor, perm) {
+  checkActor(actor);
+  const p = actor.principal;
+  if (p.kind !== 'user' || p.support?.mode === 'impersonate' || !staffHolds(p.staff, perm)) {
+    throw new TenancyError('PERMISSION_DENIED');
+  }
 }
 
 /** @param {StaffActor} actor @returns {string|null} */
@@ -106,6 +120,24 @@ export async function readOrg(q, orgId, { lock = false } = {}) {
   const { rows } = await q.query(`select ${ORG_COLUMNS} from app.orgs where id = $1${lock ? ' for update' : ''}`, [orgId]);
   if (!rows[0]) throw new TenancyError('NOT_FOUND');
   return toOrg(rows[0]);
+}
+
+/**
+ * Bumps what a staff member's scope covers, so capability documents reload: platform_state for scope
+ * 'all', else each listed org (and, with include_children, its customer orgs).
+ * @param {import('../db/tx.js').Queryable} q
+ * @param {Array<{ orgScope: string, orgs: Array<{ orgId: string, includeChildren: boolean }> }>} scopes
+ */
+export async function bumpScopes(q, scopes) {
+  if (scopes.some((s) => s?.orgScope === 'all')) {
+    await q.query('update app.platform_state set version = version + 1');
+    return;
+  }
+  const listed = scopes.flatMap((s) => s?.orgs ?? []);
+  if (listed.length === 0) return;
+  await q.query(`update app.orgs set policy_version = policy_version + 1 where id = any($1::uuid[])
+    or parent_org_id = any($2::uuid[])`, [listed.map((o) => o.orgId),
+    listed.filter((o) => o.includeChildren).map((o) => o.orgId)]);
 }
 
 export const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
