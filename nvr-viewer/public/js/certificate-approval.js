@@ -53,7 +53,12 @@ export function certificateBlock(nvr, { onChanged = () => {}, client = api, ask 
   const box = el('div', { className: 'certificate-block', attrs: { 'aria-live': 'polite' } });
 
   const draw = (view, error = '') => {
-    box.replaceChildren(label('Certificate'), ...renderModel(certificateModel(view), error));
+    const model = certificateModel(view);
+    // A recorder saved without a brand may be a Hikvision one (ISUP, no certificate): say nothing
+    // about certificates until a CP Plus has actually dialled in under its ID.
+    const quiet = nvr.vendor === 'auto' && !error && (model.kind === 'none' || model.kind === 'loading');
+    box.hidden = quiet;
+    box.replaceChildren(...(quiet ? [] : [label('Certificate'), ...renderModel(model, error)]));
   };
 
   const load = async (force = false) => {

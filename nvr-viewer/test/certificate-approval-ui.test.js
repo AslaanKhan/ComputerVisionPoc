@@ -94,3 +94,17 @@ test('a server error is shown in the block, not thrown', async () => {
   await settle();
   assert.match(texts(box).join(' | '), /isn't responding/);
 });
+
+test('a recorder saved without a brand shows nothing until a CP Plus dialled in under its ID', async () => {
+  const empty = { certificate: async () => ({ approved: '', waiting: [] }) };
+  const quiet = ui.certificateBlock(remote({ vendor: 'auto' }), { client: empty, now: nextClock() });
+  await settle();
+  assert.equal(quiet.hidden, true, 'it may be a Hikvision recorder, which has no certificate');
+  assert.equal(quiet.children.length, 0);
+
+  const dialled = { certificate: async () => ({ approved: '', waiting: [{ fingerprint: FP_A, ip: '198.51.100.7', lastSeenAt: 1, attempts: 1 }] }) };
+  const shown = ui.certificateBlock(remote({ id: 'c0ffee02', vendor: 'auto' }), { client: dialled, now: nextClock() });
+  await settle();
+  assert.equal(shown.hidden, false);
+  assert.match(texts(shown).join(' | '), /Waiting for your approval/);
+});
