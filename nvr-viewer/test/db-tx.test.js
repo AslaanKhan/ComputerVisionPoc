@@ -5,6 +5,7 @@ import assert from 'node:assert/strict';
 import { openBlankPglite } from './helpers/test-db.js';
 import { createPgliteDriver } from '../src/db/pglite-adapter.js';
 import { createDatabase, SYSTEM_REASONS, SYSTEM_CALLERS, allowedReasons } from '../src/db/tx.js';
+import { refuse } from '../src/db/tx-guard.js';
 
 const ORG_A = '0190f0c0-0000-7000-8000-00000000000a';
 const ORG_B = '0190f0c0-0000-7000-8000-00000000000b';
@@ -139,6 +140,20 @@ test('a callback cannot leave its transaction or change its role or context', as
   }
   const quoted = await db.tenant(ctx, async (q) => (await q.query("select 'reset role; commit' s")).rows[0].s);
   assert.equal(quoted, 'reset role; commit');
+});
+
+// Review L1: a quoted identifier names the same function, so the guard must still see it.
+test('set_config called by a quoted or Unicode-escaped name is refused too', async () => {
+  const ctx = { orgIds: [ORG_A], writeOrgId: ORG_A };
+  const tries = ['select "set_config"(\'app.org_ids\', $1, false)', 'select pg_catalog."set_config"(\'app.org_ids\', $1, false)',
+    'select "pg_catalog"."set_config" (\'app.org_ids\', $1, false)', 'select * from "set_config"(\'app.org_ids\', $1, false)',
+    'select U&"set\\005fconfig"(\'app.org_ids\', $1, false)'];
+  for (const sql of tries) {
+    assert.throws(() => refuse(sql), (err) => err.code === 'TX_GUARD', `refused before it runs: ${sql}`);
+    await assert.rejects(db.tenant(ctx, (q) => q.query(sql, [ORG_B])), (err) => err.code === 'TX_GUARD', sql);
+  }
+  const named = await db.tenant(ctx, async (q) => (await q.query('select 1 as "set_config", 2 as "x;y"')).rows[0]);
+  assert.deepEqual(named, { set_config: 1, 'x;y': 2 }, 'a column merely named so is fine');
 });
 
 test('a context changed by a way the lexical guard misses is caught before commit, and rolled back', async () => {

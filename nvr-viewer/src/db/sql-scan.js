@@ -55,15 +55,21 @@ function skipNonCode(sql, i) {
  * The top-level statements of a SQL text, with comments, strings and dollar-quoted bodies blanked out
  * (replaced by a space), trimmed, empty ones dropped.
  * @param {string} sql
+ * @param {{ keepIdentifiers?: boolean }} [options]  keepIdentifiers: quoted identifiers ("name", U&"name") are
+ *   kept as written, quotes included, since they name things as plain words do (the tx guard reads them)
  * @returns {string[]}
  */
-export function topLevelStatements(sql) {
+export function topLevelStatements(sql, { keepIdentifiers = false } = {}) {
   const out = [];
   let current = '';
   let i = 0;
   while (i < sql.length) {
     const end = skipNonCode(sql, i);
-    if (end >= 0) { current += ' '; i = end; continue; }
+    if (end >= 0) {
+      current += keepIdentifiers && sql[i] === '"' ? sql.slice(i, end) : ' ';
+      i = end;
+      continue;
+    }
     if (sql[i] === ';') { out.push(current.trim()); current = ''; } else current += sql[i];
     i += 1;
   }

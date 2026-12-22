@@ -4,7 +4,8 @@
 // statement can still be "reset role", "commit" or "select set_config('app.org_ids', ..., false)".
 // Two locks:
 //   1. refuse(): statements that control the transaction or the session are refused before they run.
-//      It is a lexical check (comments and strings are skipped), so it is not the last word.
+//      It is a lexical check (comments and strings are skipped, quoted identifiers are read), so it is
+//      not the last word.
 //   2. verify(): after the callback, the role, timeout, context and a per-transaction nonce must be
 //      exactly what the transaction started with; if not, the caller throws and the driver rolls back.
 //      A nonce set with set_config(..., true) disappears at COMMIT, so a smuggled commit is detected.
@@ -13,7 +14,11 @@
 import { topLevelStatements } from './sql-scan.js';
 
 const CONTROL = /^(begin|start|commit|end|rollback|abort|savepoint|release|prepare|set|reset|discard|do|load|listen|unlisten)\b/i;
-const SET_CONFIG = /\bset_config\s*\(/i;
+// set_config by its plain or its quoted name ("set_config", pg_catalog."set_config"); comments in between
+// were blanked to spaces.
+const SET_CONFIG = /(?:^|[^\w$"])"?set_config"?\s*\(/i;
+// A Unicode-escaped identifier (U&"set\005fconfig") can spell any name: none is needed here.
+const UNICODE_IDENTIFIER = /(?:^|[^\w$])u&"/i;
 
 /** A refusal: the callback tried to leave its transaction or change its context. */
 export class TxGuardError extends Error {
@@ -27,8 +32,8 @@ export class TxGuardError extends Error {
  */
 export function refuse(sql) {
   if (typeof sql !== 'string') throw new TypeError('query text must be a string');
-  for (const statement of topLevelStatements(sql)) {
-    if (CONTROL.test(statement) || SET_CONFIG.test(statement)) {
+  for (const statement of topLevelStatements(sql, { keepIdentifiers: true })) {
+    if (CONTROL.test(statement) || SET_CONFIG.test(statement) || UNICODE_IDENTIFIER.test(statement)) {
       throw new TxGuardError('this statement is not allowed inside db.tenant() or db.system()');
     }
   }
