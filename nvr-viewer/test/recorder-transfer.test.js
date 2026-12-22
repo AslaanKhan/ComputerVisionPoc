@@ -35,7 +35,7 @@ async function seedWorld() {
   t = await openTenancyDb();
   const masterKey = { kekId: 'file:v1', version: 1, key: createSecretKey(randomBytes(32)) };
   orgKeys = createOrgKeys({ db: t.systemFor('src/crypto/org-keys.js'), masterKey });
-  A = await makeOrg(t, 'source-org', { publicId: PUB });
+  A = await makeOrg(t, 'source-org', { publicId: PUB, plan: 'integrator' }); // integrator.transfer is an Integrator feature
   B = await makeOrg(t, 'target-org', { publicId: 'bbbb0001' });
   await t.db.system('bootstrap', async (q) => { await orgKeys.createForOrg(q, A.org); await orgKeys.createForOrg(q, B.org); });
   const blob = await orgKeys.encryptField(A.org, secretPlace(A.recorder), secretOf({ password: 'pw-123', isupKey: '' }));
@@ -107,6 +107,22 @@ test('someone without recorders.manage in the source org cannot move it', async 
   const actor = { ...(await actorFor(t, A.org, A.viewer)), targetSnapshot: (await actorFor(t, B.org, A.viewer)).snapshot };
   const err = await move(actor).catch((e) => e);
   assert.ok(['NOT_FOUND', 'PERMISSION_DENIED'].includes(err.code), err.message);
+});
+
+test('without integrator.transfer in the source org\'s plan the move is refused NOT_IN_PLAN (403)', async () => {
+  // Arrange: A on the business plan, which has no recorder transfer
+  await t.admin.query("update app.orgs set plan_key = 'business' where id = $1", [A.org]);
+  try {
+    // Act
+    const err = await move(await bothSides()).catch((e) => e);
+
+    // Assert
+    assert.equal(err.code, 'NOT_IN_PLAN');
+    assert.equal(err.status, 403);
+    assert.equal((await rows('select org_id from app.recorders where public_id = $1', [PUB]))[0].org_id, A.org);
+  } finally {
+    await t.admin.query("update app.orgs set plan_key = 'integrator' where id = $1", [A.org]);
+  }
 });
 
 test('the target org\'s recorder limit is checked: a full org refuses LIMIT_REACHED and nothing moves', async () => {
@@ -211,7 +227,7 @@ test('after the move: grants and links in the old org are gone, views and tours 
   assert.ok(audited.every((r) => r.resource_id === PUB));
 });
 
-test('platform staff with platform.orgs.manage may be the target side; the recorder can come back', async () => {
+test('platform staff with platform.orgs.manage may be the target side, with no plan feature needed; it can come back', async () => {
   // Arrange: an admin of B (not a member of A) who is also platform staff moves it back to A
   await addMember(t.admin, B.org, 'staffer@platform.test', 'admin');
   const [{ id: staffer }] = await rows("select id from app.users where email = 'staffer@platform.test'");

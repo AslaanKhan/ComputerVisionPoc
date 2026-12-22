@@ -12,13 +12,16 @@
 // clips and packs (usage counters); both orgs get an audit row.
 //
 // Who may: recorders.manage on the recorder in the source org, and in the target org recorders.manage on
-// the target site or, for platform staff, platform.orgs.manage on that org.
+// the target site (then the source org's plan must have integrator.transfer: NOT_IN_PLAN, 403) or, for
+// platform staff, platform.orgs.manage on that org (no plan feature needed).
 //
 // Not done here (needs the user's go-ahead, it touches the gateway and real recorders): issued device IDs,
 // per-recorder ISUP keys and QR setup.
 import { z } from 'zod';
 import { can } from '../policy/can.js';
 import { platformCanForOrg } from '../policy/platform.js';
+import { deny } from '../policy/decision.js';
+import { featureDenyCode } from '../features/entitlements.js';
 import { readKeyVersion } from '../crypto/envelope.js';
 import { checkLimit } from '../tenancy/limits.js';
 import { addStorage, removeStorage } from '../tenancy/usage.js';
@@ -28,6 +31,8 @@ import { secretPlace } from './recorder-row.js';
 import { CHANGE_PLACE, SNAPSHOT_PLACE } from './settings-backups.pg.js';
 import * as SQL from './recorder-transfer-sql.js';
 
+/** The plan feature a customer-side transfer needs in the source org (spec §6). */
+const TRANSFER_FEATURE = 'integrator.transfer';
 const SETTINGS = Object.freeze([['changes', CHANGE_PLACE], ['snapshots', SNAPSHOT_PLACE]]);
 
 const inputSchema = z.object({
@@ -90,10 +95,15 @@ function authorizeMove(actor, { rec, target }, { toOrgId, toSiteId }) {
   if (!source.allow) throw fromDeny(source);
   const targetSnap = actor.targetSnapshot;
   if (targetSnap?.org?.id !== toOrgId) throw new TenancyError('NOT_FOUND');
-  const inTarget = can(actor.principal, 'recorders.manage', { type: 'site', orgId: toOrgId, siteId: toSiteId }, actor.ctx, targetSnap);
-  if (inTarget.allow) return;
   const staff = platformCanForOrg(actor.principal, 'platform.orgs.manage', { id: target.id, parentOrgId: target.parent_org_id }, actor.ctx);
-  if (!staff.allow) throw fromDeny(inTarget);
+  if (staff.allow) return;
+  const inTarget = can(actor.principal, 'recorders.manage', { type: 'site', orgId: toOrgId, siteId: toSiteId }, actor.ctx, targetSnap);
+  if (!inTarget.allow) throw fromDeny(inTarget);
+  const off = featureDenyCode(actor.snapshot.entitlements?.get(TRANSFER_FEATURE));
+  if (off) {
+    throw new TenancyError(off, { status: deny(off).status, details: { feature: TRANSFER_FEATURE },
+      message: 'Your plan does not include moving recorders to another organisation.' });
+  }
 }
 
 /** One secret under the new org's key, read back before it is used. */
