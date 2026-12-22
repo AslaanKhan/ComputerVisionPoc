@@ -12,6 +12,7 @@ import {
 } from '../clips/clip-sources.js';
 import { SAVE_LEAD_SECS } from '../cpplus/start-trim.js';
 import { playbackStreamName } from '../recordings/playback-streams.js';
+import { LEGACY_ANY } from './access-constants.js';
 
 const NVR = '(?<id>[a-f0-9]{8})';
 const CLIP = '(?<clip>(?:live|rec)_[a-f0-9]{8}_\\d{1,5}_\\d{8}T\\d{6}_[a-f0-9]{6})';
@@ -213,12 +214,12 @@ export function clipRoutes({
   }
 
   return [
-    { method: 'GET', pattern: /^\/api\/clips$/, handler: list },
-    { method: 'POST', pattern: new RegExp(`^/api/nvrs/${NVR}/clips$`), handler: withClips(startLive) },
-    { method: 'POST', pattern: new RegExp(`^/api/nvrs/${NVR}/exports$`), handler: withClips(startExport) },
-    { method: 'GET', pattern: new RegExp(`^/api/clips/${CLIP}$`), handler: withClips(status) },
-    { method: 'POST', pattern: new RegExp(`^/api/clips/${CLIP}/stop$`), handler: withClips(stop) },
-    { method: 'GET', pattern: new RegExp(`^/api/clips/${CLIP}/file$`), handler: withClips(file) },
-    { method: 'DELETE', pattern: new RegExp(`^/api/clips/${CLIP}$`), handler: withClips(remove) },
+    { method: 'GET', pattern: /^\/api\/clips$/, access: LEGACY_ANY, handler: list },
+    { method: 'POST', pattern: new RegExp(`^/api/nvrs/${NVR}/clips$`), access: LEGACY_ANY, handler: withClips(startLive) },
+    { method: 'POST', pattern: new RegExp(`^/api/nvrs/${NVR}/exports$`), access: LEGACY_ANY, handler: withClips(startExport) },
+    { method: 'GET', pattern: new RegExp(`^/api/clips/${CLIP}$`), access: LEGACY_ANY, handler: withClips(status) },
+    { method: 'POST', pattern: new RegExp(`^/api/clips/${CLIP}/stop$`), access: LEGACY_ANY, handler: withClips(stop) },
+    { method: 'GET', pattern: new RegExp(`^/api/clips/${CLIP}/file$`), access: LEGACY_ANY, handler: withClips(file) },
+    { method: 'DELETE', pattern: new RegExp(`^/api/clips/${CLIP}$`), access: LEGACY_ANY, handler: withClips(remove) },
   ];
 }

@@ -8,6 +8,7 @@
 import { IsapiError } from '../isapi/client.js';
 import { fail, ok, readJson } from './http-utils.js';
 import { ALERT_TYPES, validateAlertTypes } from '../alerts/alert-types.js';
+import { LEGACY_ANY } from './access-constants.js';
 
 const ID = '(?<id>[a-f0-9]{8})';
 const KEEPALIVE_MS = 15_000;
@@ -99,11 +100,11 @@ export function alertRoutes({ store, alerts }) {
   }
 
   return [
-    { method: 'GET', pattern: /^\/api\/alerts$/, handler: overview },
-    { method: 'GET', pattern: /^\/api\/alerts\/stream$/, handler: stream },
-    { method: 'GET', pattern: new RegExp(`^/api/nvrs/${ID}/live-alerts$`), handler: setting },
-    { method: 'GET', pattern: new RegExp(`^/api/nvrs/${ID}/live-alerts/triggers$`), handler: triggers },
-    { method: 'PUT', pattern: new RegExp(`^/api/nvrs/${ID}/live-alerts$`), handler: change },
-    { method: 'GET', pattern: new RegExp(`^/api/nvrs/${ID}/talk$`), handler: talk },
+    { method: 'GET', pattern: /^\/api\/alerts$/, access: LEGACY_ANY, handler: overview },
+    { method: 'GET', pattern: /^\/api\/alerts\/stream$/, access: LEGACY_ANY, handler: stream },
+    { method: 'GET', pattern: new RegExp(`^/api/nvrs/${ID}/live-alerts$`), access: LEGACY_ANY, handler: setting },
+    { method: 'GET', pattern: new RegExp(`^/api/nvrs/${ID}/live-alerts/triggers$`), access: LEGACY_ANY, handler: triggers },
+    { method: 'PUT', pattern: new RegExp(`^/api/nvrs/${ID}/live-alerts$`), access: LEGACY_ANY, handler: change },
+    { method: 'GET', pattern: new RegExp(`^/api/nvrs/${ID}/talk$`), access: LEGACY_ANY, handler: talk },
   ];
 }

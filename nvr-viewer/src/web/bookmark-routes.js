@@ -5,6 +5,7 @@ import { BookmarkError } from '../bookmarks/store.js';
 import {
   BOOKMARK_ID_RE, validateBookmarkPatch, validateBookmarkQuery, validateNewBookmark,
 } from '../bookmarks/validate.js';
+import { LEGACY_ANY } from './access-constants.js';
 
 const ID = '(?<bid>[a-f0-9]{12})';
 const NO_BOOKMARKS = 'Bookmarks are not set up on this server.';
@@ -54,9 +55,9 @@ export function bookmarkRoutes({ store, bookmarks }) {
   }
 
   return [
-    { method: 'GET', pattern: /^\/api\/bookmarks$/, handler: guarded(list) },
-    { method: 'POST', pattern: /^\/api\/bookmarks$/, handler: guarded(create) },
-    { method: 'PUT', pattern: new RegExp(`^/api/bookmarks/${ID}$`), handler: guarded(update) },
-    { method: 'DELETE', pattern: new RegExp(`^/api/bookmarks/${ID}$`), handler: guarded(remove) },
+    { method: 'GET', pattern: /^\/api\/bookmarks$/, access: LEGACY_ANY, handler: guarded(list) },
+    { method: 'POST', pattern: /^\/api\/bookmarks$/, access: LEGACY_ANY, handler: guarded(create) },
+    { method: 'PUT', pattern: new RegExp(`^/api/bookmarks/${ID}$`), access: LEGACY_ANY, handler: guarded(update) },
+    { method: 'DELETE', pattern: new RegExp(`^/api/bookmarks/${ID}$`), access: LEGACY_ANY, handler: guarded(remove) },
   ];
 }

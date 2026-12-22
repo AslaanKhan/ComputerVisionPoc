@@ -4,6 +4,7 @@
 // record. The admin compares the fingerprint and approves one of those, or forgets the approved
 // one when a recorder was replaced or reset.
 import { fail, ok, readJson } from './http-utils.js';
+import { LEGACY_ANY } from './access-constants.js';
 
 const FINGERPRINT_RE = /^[a-f0-9]{64}$/;
 
@@ -40,6 +41,7 @@ export function certificateRoutes({ store, service = null }) {
   return [
     {
       method: 'GET', pattern: /^\/api\/nvrs\/(?<id>[a-f0-9]{8})\/certificate$/,
+      access: LEGACY_ANY,
       handler: async ({ res, params }) => {
         const nvr = find(res, params.id);
         if (nvr) ok(res, certificateView(nvr));
@@ -48,6 +50,7 @@ export function certificateRoutes({ store, service = null }) {
     {
       // Approve one of the certificates that waited: only those can be approved here.
       method: 'POST', pattern: /^\/api\/nvrs\/(?<id>[a-f0-9]{8})\/certificate$/,
+      access: LEGACY_ANY,
       handler: async ({ req, res, params }) => {
         const nvr = find(res, params.id);
         if (!nvr) return;
@@ -69,6 +72,7 @@ export function certificateRoutes({ store, service = null }) {
     {
       // Forget the approved certificate (replaced or reset recorder): its next dial waits again.
       method: 'DELETE', pattern: /^\/api\/nvrs\/(?<id>[a-f0-9]{8})\/certificate$/,
+      access: LEGACY_ANY,
       handler: async ({ res, params }) => {
         const nvr = find(res, params.id);
         if (!nvr) return;

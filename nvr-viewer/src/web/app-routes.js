@@ -1,0 +1,58 @@
+// The app's whole route table, in the order the router tries it. Kept apart from app.js so tests can
+// check every route's access declaration (spec §9.1, §9.3) without starting a server.
+import { fail } from './http-utils.js';
+import { buildRoutes } from './routes.js';
+import { clipRoutes } from './clip-routes.js';
+import { liveRoutes } from './live-routes.js';
+import { previewRoutes } from './preview-routes.js';
+import { settingsChangeRoutes } from './settings-change-routes.js';
+import { alertRoutes } from './alert-routes.js';
+import { bookmarkRoutes } from './bookmark-routes.js';
+import { evidenceRoutes } from './evidence-routes.js';
+import { tourRoutes } from './tour-routes.js';
+import { certificateRoutes } from './certificate-routes.js';
+import { createReachabilityLog } from '../reachability.js';
+import { createRecorderLifecycle } from '../recorder-lifecycle.js';
+import { allowLoopbackRecorders } from '../recorder-address.js';
+
+/**
+ * Builds every route. Optional parts (views, clips, tours, alerts…) still get their routes; each
+ * route says it is not set up when its part is missing.
+ * @param {{ store: object, service: object, media: object, views?: object, autoConnectPort?: number,
+ *   isupPort?: number, logger?: object, playback: object, ensureStream: Function, rpcConsole?: boolean,
+ *   lab?: boolean, phoneLinks?: () => unknown[], settingsChanges?: object|null, alerts?: object|null,
+ *   allowLocalRecorders?: boolean, clips?: object|null, clipMaxSecs?: number, exportNotes?: object|null,
+ *   evidence?: object|null, bookmarks?: object|null, tours?: object|null, previews?: object|null,
+ *   live: { stats: object, keeper: object|null }, warmSecs?: number }} deps
+ * @returns {import('./http-utils.js').Route[]}
+ */
+export function appRoutes({
+  store, service, media, views, autoConnectPort = 0, isupPort = 0, logger, playback, ensureStream,
+  rpcConsole = false, lab = false, phoneLinks = () => [], settingsChanges = null, alerts = null,
+  allowLocalRecorders = allowLoopbackRecorders(), clips = null, clipMaxSecs, exportNotes = null,
+  evidence = null, bookmarks = null, tours = null, previews = null, live, warmSecs = 0,
+}) {
+  const findNvr = (res, id) => {
+    const nvr = store.get(id);
+    if (!nvr) fail(res, 404, 'Recorder not found.', { code: 'NOT_FOUND' });
+    return nvr;
+  };
+  return [
+    ...buildRoutes({
+      store, service, media, views, autoConnectPort, isupPort, reachability: createReachabilityLog({ logger }), playback, rpcConsole, lab, phoneLinks,
+      lifecycle: createRecorderLifecycle({ settingsChanges, alerts }), allowLocalRecorders,
+    }),
+    ...clipRoutes({ store, service, clips, ensureStream, playback, clipMaxSecs, notes: exportNotes }),
+    ...evidenceRoutes({ store, packs: evidence }),
+    ...bookmarkRoutes({ store, bookmarks }),
+    ...certificateRoutes({ store, service }),
+    ...tourRoutes({ tours, views, store }),
+    ...liveRoutes({ store, stats: live.stats, keeper: live.keeper, warmSecs: live.keeper ? warmSecs : 0 }),
+    ...previewRoutes({ findNvr, previews }),
+    ...alertRoutes({ store, alerts }),
+    ...settingsChangeRoutes({
+      store, changes: settingsChanges,
+      cameraNos: async (nvr) => (await service.listCameras(nvr)).map((c) => c.cameraNo).filter(Number.isInteger),
+    }),
+  ];
+}

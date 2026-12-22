@@ -1,5 +1,6 @@
 import { fail, ok, readJson } from './http-utils.js';
 import { missingTargets, validateTours } from '../tours.js';
+import { LEGACY_ANY } from './access-constants.js';
 
 const NOT_SET_UP = 'Wall tours are not set up on this server.';
 
@@ -14,10 +15,12 @@ export function tourRoutes({ tours, views = null, store }) {
   return [
     {
       method: 'GET', pattern: /^\/api\/tours$/,
+      access: LEGACY_ANY,
       handler: async ({ res }) => (tours ? ok(res, { tours: tours.list() }) : fail(res, 503, NOT_SET_UP, { code: 'NOT_SET_UP' })),
     },
     {
       method: 'PUT', pattern: /^\/api\/tours$/,
+      access: LEGACY_ANY,
       handler: async ({ req, res }) => {
         if (!tours) return fail(res, 503, NOT_SET_UP, { code: 'NOT_SET_UP' });
         const result = validateTours(await readJson(req));

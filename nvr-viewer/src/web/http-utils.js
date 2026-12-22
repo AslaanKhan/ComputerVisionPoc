@@ -1,3 +1,5 @@
+import { isAccessDeclaration } from './access-constants.js';
+
 const MAX_JSON_BYTES = 64 * 1024;
 
 export class BodyError extends Error {}
@@ -51,7 +53,7 @@ export async function readJson(req) {
 }
 
 /**
- * @typedef {{ method: string, pattern: RegExp,
+ * @typedef {{ method: string, pattern: RegExp, access: import('./access-constants.js').RouteAccess,
  *   handler: (ctx: { req: import('node:http').IncomingMessage, res: import('node:http').ServerResponse,
  *   params: Record<string, string>, url: URL }) => Promise<void> }} Route
  */
@@ -59,11 +61,21 @@ export async function readJson(req) {
 /** A HEAD request is answered by the GET route (GET handlers only read; Node leaves out the body). */
 const matchesMethod = (routeMethod, method) => routeMethod === method || (method === 'HEAD' && routeMethod === 'GET');
 
+/** Throws when a route has no access declaration (spec §9.1: the app must not start with one). */
+function assertDeclared(routes) {
+  const missing = routes.filter((r) => !isAccessDeclaration(r.access));
+  if (missing.length) {
+    const names = missing.map((r) => `${r.method} ${r.pattern}`).join(', ');
+    throw new Error(`Every route needs an access declaration; missing on: ${names}`);
+  }
+}
+
 /**
- * @param {Route[]} routes
+ * @param {Route[]} routes  each with an `access` declaration, or this throws
  * @returns {(req: import('node:http').IncomingMessage, res: import('node:http').ServerResponse, url: URL) => Promise<boolean>}
  */
 export function createRouter(routes) {
+  assertDeclared(routes);
   return async (req, res, url) => {
     const route = routes.find((r) => matchesMethod(r.method, req.method) && r.pattern.test(url.pathname));
     if (!route) return false;

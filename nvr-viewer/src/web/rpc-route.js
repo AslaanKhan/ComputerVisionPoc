@@ -5,6 +5,7 @@ import { IsapiError } from '../isapi/client.js';
 import { NOT_OBSERVED_CODE, NOT_OBSERVED_REASON } from '../drivers/observed-commands.js';
 import { isReadOnlyRpc } from '../drivers/rpc-read-only.js';
 import { fail, ok, readJson } from './http-utils.js';
+import { LEGACY_ANY } from './access-constants.js';
 
 const MAX_METHOD_CHARS = 128;
 const OFF = 'The command console is turned off on this server (start it with NVR_APP_RPC_CONSOLE=1 to use it).';
@@ -24,6 +25,7 @@ function readParams(raw) {
 export function rpcRoute({ findNvr, service, sendIsapiError, enabled }) {
   return {
     method: 'POST', pattern: /^\/api\/nvrs\/(?<id>[a-f0-9]{8})\/rpc$/,
+    access: LEGACY_ANY,
     handler: async ({ req, res, params }) => {
       if (!enabled) return fail(res, 404, OFF, { code: 'NOT_FOUND' });
       const nvr = findNvr(res, params.id);

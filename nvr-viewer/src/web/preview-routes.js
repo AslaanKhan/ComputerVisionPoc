@@ -1,5 +1,6 @@
 import { fail, ok } from './http-utils.js';
 import { maxGapMs } from '../previews/index.js';
+import { LEGACY_ANY } from './access-constants.js';
 
 const MAX_CAMERA_NO = 256;
 const MAX_RANGE_MS = 2 * 24 * 3600 * 1000;
@@ -50,6 +51,7 @@ export function previewRoutes({ findNvr, previews }) {
   return [
     {
       method: 'GET', pattern: /^\/api\/previews$/,
+      access: LEGACY_ANY,
       handler: async ({ res }) => {
         if (!previews) return ok(res, { enabled: false });
         const { settings, store, scheduler } = previews;
@@ -61,6 +63,7 @@ export function previewRoutes({ findNvr, previews }) {
     },
     {
       method: 'GET', pattern: /^\/api\/nvrs\/(?<id>[a-f0-9]{8})\/previews\/(?<no>\d{1,4})$/,
+      access: LEGACY_ANY,
       handler: async ({ res, params, url }) => {
         const where = target(res, params);
         if (!where) return undefined;
@@ -81,6 +84,7 @@ export function previewRoutes({ findNvr, previews }) {
     },
     {
       method: 'GET', pattern: /^\/api\/nvrs\/(?<id>[a-f0-9]{8})\/previews\/(?<no>\d{1,4})\/times$/,
+      access: LEGACY_ANY,
       handler: async ({ res, params, url }) => {
         const where = target(res, params);
         if (!where) return undefined;

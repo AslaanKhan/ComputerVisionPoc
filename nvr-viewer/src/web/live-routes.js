@@ -1,6 +1,7 @@
 import { fail, ok, readJson } from './http-utils.js';
 import { validateLiveReport } from '../media/live-stats.js';
 import { createRtcPresence, validatePresence } from '../media/rtc-presence.js';
+import { LEGACY_ANY } from './access-constants.js';
 
 const NAME_PARTS_RE = /^nvr_(?<id>[a-f0-9]{8})_(?<cameraNo>\d{1,3})(?<type>\d{2})$/;
 const QUALITY = Object.freeze({ '01': 'main', '02': 'sub' });
@@ -30,6 +31,7 @@ export function liveRoutes({ store, stats, keeper = null, warmSecs = 0, presence
   return [
     {
       method: 'GET', pattern: /^\/api\/live-stats$/,
+      access: LEGACY_ANY,
       handler: async ({ res }) => ok(res, {
         streams: stats.summary().map((row) => ({ ...row, ...describe(store, row.stream) })),
         warm: { holdSecs: warmSecs, held: keeper ? keeper.status().map((h) => h.stream) : [] },
@@ -37,6 +39,7 @@ export function liveRoutes({ store, stats, keeper = null, warmSecs = 0, presence
     },
     {
       method: 'POST', pattern: /^\/api\/live-stats$/,
+      access: LEGACY_ANY,
       handler: async ({ req, res }) => {
         const result = validateLiveReport(await readJson(req));
         if (result.error) return fail(res, 400, result.error, { code: 'VALIDATION' });
@@ -48,6 +51,7 @@ export function liveRoutes({ store, stats, keeper = null, warmSecs = 0, presence
     },
     {
       method: 'POST', pattern: /^\/api\/live-presence$/,
+      access: LEGACY_ANY,
       handler: async ({ req, res }) => {
         const result = validatePresence(await readJson(req));
         if (result.error) return fail(res, 400, result.error, { code: 'VALIDATION' });

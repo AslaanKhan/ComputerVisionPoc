@@ -2,6 +2,7 @@
 // Every answer comes from GET-type reads; nothing on the recorder is changed or subscribed to.
 import { fail, ok } from './http-utils.js';
 import { MAX_CAMERA_NO } from '../recordings/validate.js';
+import { LEGACY_ANY } from './access-constants.js';
 
 const ID = '(?<id>[a-f0-9]{8})';
 
@@ -43,7 +44,7 @@ export function healthRoutes({ findNvr, service, sendIsapiError }) {
   }
 
   return [
-    { method: 'GET', pattern: new RegExp(`^/api/nvrs/${ID}/recorder-health$`), handler: recorderHealth },
-    { method: 'GET', pattern: new RegExp(`^/api/nvrs/${ID}/camera-settings/(?<camera>\\d{1,3})$`), handler: cameraSettings },
+    { method: 'GET', pattern: new RegExp(`^/api/nvrs/${ID}/recorder-health$`), access: LEGACY_ANY, handler: recorderHealth },
+    { method: 'GET', pattern: new RegExp(`^/api/nvrs/${ID}/camera-settings/(?<camera>\\d{1,3})$`), access: LEGACY_ANY, handler: cameraSettings },
   ];
 }

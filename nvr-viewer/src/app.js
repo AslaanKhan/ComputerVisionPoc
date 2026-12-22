@@ -3,25 +3,15 @@ import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { BodyError, createRouter, fail } from './web/http-utils.js';
 import { createStaticHandler } from './web/static.js';
-import { buildRoutes, createStreamEnsurer } from './web/routes.js';
+import { createStreamEnsurer } from './web/routes.js';
+import { appRoutes } from './web/app-routes.js';
 import { checkRequest, isUpgradeAllowed } from './web/guard.js';
 import { createMediaProxy } from './web/media-proxy.js';
 import { logger as defaultLogger } from './logger.js';
-import { createReachabilityLog } from './reachability.js';
 import { createPlaybackStreams } from './recordings/playback-streams.js';
-import { clipRoutes } from './web/clip-routes.js';
-import { liveRoutes } from './web/live-routes.js';
-import { previewRoutes } from './web/preview-routes.js';
-import { settingsChangeRoutes } from './web/settings-change-routes.js';
-import { alertRoutes } from './web/alert-routes.js';
-import { bookmarkRoutes } from './web/bookmark-routes.js';
-import { evidenceRoutes } from './web/evidence-routes.js';
-import { tourRoutes } from './web/tour-routes.js';
 import { createLiveStats } from './media/live-stats.js';
 import { createWarmKeeper } from './media/warm-keeper.js';
 import { allowLoopbackRecorders } from './recorder-address.js';
-import { certificateRoutes } from './web/certificate-routes.js';
-import { createRecorderLifecycle } from './recorder-lifecycle.js';
 
 const LIVE_NAME_RE = /^nvr_(?<id>[a-f0-9]{8})_\d{3,5}$/;
 
@@ -83,33 +73,15 @@ export function createApp({
   settingsChanges = null, alerts = null, bookmarks = null, evidence = null, exportNotes = null, tours = null,
   allowLocalRecorders = allowLoopbackRecorders(),
 }) {
-  const findNvr = (res, id) => {
-    const nvr = store.get(id);
-    if (!nvr) fail(res, 404, 'Recorder not found.', { code: 'NOT_FOUND' });
-    return nvr;
-  };
   const live = createLiveTools({ store, service, media, logger, liveStats, warmSecs });
   // Recordings' play sessions: shared by the routes that open them and the player proxy.
   const playback = createPlaybackStreams({ media });
   const ensureStream = createStreamEnsurer({ store, service, media, playback });
-  const route = createRouter([
-    ...buildRoutes({
-      store, service, media, views, autoConnectPort, isupPort, reachability: createReachabilityLog({ logger }), playback, rpcConsole, lab, phoneLinks,
-      lifecycle: createRecorderLifecycle({ settingsChanges, alerts }), allowLocalRecorders,
-    }),
-    ...clipRoutes({ store, service, clips, ensureStream, playback, clipMaxSecs, notes: exportNotes }),
-    ...evidenceRoutes({ store, packs: evidence }),
-    ...bookmarkRoutes({ store, bookmarks }),
-    ...certificateRoutes({ store, service }),
-    ...tourRoutes({ tours, views, store }),
-    ...liveRoutes({ store, stats: live.stats, keeper: live.keeper, warmSecs: live.keeper ? warmSecs : 0 }),
-    ...previewRoutes({ findNvr, previews }),
-    ...alertRoutes({ store, alerts }),
-    ...settingsChangeRoutes({
-      store, changes: settingsChanges,
-      cameraNos: async (nvr) => (await service.listCameras(nvr)).map((c) => c.cameraNo).filter(Number.isInteger),
-    }),
-  ]);
+  const route = createRouter(appRoutes({
+    store, service, media, views, autoConnectPort, isupPort, logger, playback, ensureStream, rpcConsole, lab, phoneLinks,
+    settingsChanges, alerts, allowLocalRecorders, clips, clipMaxSecs, exportNotes, evidence, bookmarks, tours, previews,
+    live, warmSecs,
+  }));
   const serveStatic = createStaticHandler(publicDir);
   const proxy = createMediaProxy(media, { ensureStream, stats: live.stats, keeper: live.keeper });
   // index.html with its <base href> set so a sub-path deployment loads assets/API correctly.
