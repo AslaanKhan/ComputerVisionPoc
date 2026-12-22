@@ -333,3 +333,29 @@ sudo docker compose up -d && sudo docker compose ps
 No chown back is needed: the old image runs as root and reads uid-10001 files. Files it writes while rolled back are root-owned again, so repeat step 2 before the next hardened deploy. Caddy headers only (if a page breaks): restore `Caddyfile.bak-<ts>` and `sudo docker compose restart caddy`. If needed, restore the data tgz from step 0 into the volume. Once accepted: `sudo rm -rf /root/nvr-backup-<ts>`, remove the `.bak-<ts>` files, and remove the old image tag (section 4).
 
 **Keeping the CSP in step with the app:** the policy allows two inline scripts by hash: index.html's theme script and go2rtc v1.11.0's `stream.html` script. Editing the theme script, or upgrading go2rtc, needs a new hash in the Caddyfile (how: comment above the `header` block). The symptom of a stale hash: the theme flashes before paint (theme script), or live tiles and the Recordings player stay black with a "Executing inline script violates … script-src" console error (go2rtc).
+
+## 14. Pending deploy (not applied): app security fixes (certificate approval, address checks, port 7000 budgets)
+
+**NOT APPLIED.** App-only changes (security review HIGH-1, MEDIUM-2, MEDIUM-8, LOW-1), commits `4257151`, `1c2bbda`, `34e2c7d`, `9012cb0`. They ship with the next nvr-viewer image build (section 4, or PH1 of section 13 if both go together). No compose, Caddyfile, env or volume change is needed.
+
+What changes on the VM once the new image runs:
+
+| # | What | Effect on today's recorders |
+|---|------|-----------------------------|
+| PA1 | CP Plus Auto Connect only signs in to a recorder whose certificate an admin approved (no trust on first use). | **NVR001 keeps working with no action**: its record already has an approved certificate (`tlsPin` set; checked read-only on 2026-12-22, values not printed). J13218363 (saved as brand "auto", Hikvision over ISUP) is not affected: no CP Plus dials with that ID, and its page shows no certificate block. A *new* CP Plus recorder, or NVR001 after "Forget certificate", waits under **Certificate** on its page until someone presses **Approve**. |
+| PA2 | Recorder addresses: loopback, link-local/metadata (169.254.169.254), 0.0.0.0, odd IPv4 spellings and the container names are refused on add, edit and Test connection. In the container the app listens on 0.0.0.0, so loopback is refused there too (`NVR_APP_ALLOW_LOCAL_RECORDERS` unset). | None: both saved recorders have no address (they dial in). |
+| PA3 | Editing a recorder: a changed address, port or Recorder ID needs the password typed again. | None until someone edits one. |
+| PA4 | Port 7000: dials from addresses no recorder signed in from share 64 handshakes; an address a recorder signed in from (last 7 days) has its own 32; dial-to-login deadline 15 s (was 45 s). | None for NVR001 (its address becomes "known" at its first sign-in after the restart). |
+
+**Steps:** build and roll out the image as in section 4 (or with section 13). Then, read-only:
+
+```bash
+sudo docker compose logs --since 5m nvr-viewer | grep -iE 'auto connect|waiting for its certificate'
+#   expect: 'Auto Connect: "NVR001" from <ip>:<port> registered and logged in.'
+#   NOT expected: 'NVR001 ... is waiting for its certificate to be approved' (would mean its pin is missing)
+```
+
+- In the app: NVR001 online with cameras; its drawer shows **Certificate · Status Approved**. J13218363 online as before, no certificate block.
+- If NVR001 unexpectedly shows **Waiting for your approval**: check that the **From** address is the shop's internet address (the same one the logs showed for NVR001 before the deploy) and press **Approve**; it signs in on its next dial.
+
+**Rollback:** re-tag the previous image (section 4) and `docker compose up -d`. Records written by the new image stay readable by the old one (it ignores `tlsWaiting`; an approval writes `tlsPin` exactly as the old first-use pinning did).
