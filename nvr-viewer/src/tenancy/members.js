@@ -17,14 +17,15 @@ const patchSchema = z.strictObject({
 
 const MEMBER_SQL = `select m.user_id, u.display_name, u.email::text as email, m.role_id, r.key as role_key,
     r.name as role_name, m.status, m.joined_at,
-    coalesce((select array_agg(gm.group_id order by gm.group_id) from app.group_members gm
-               where gm.org_id = m.org_id and gm.user_id = m.user_id), '{}') as group_ids
+    coalesce((select json_agg(json_build_object('id', g.id, 'name', g.name) order by lower(g.name), g.id)
+               from app.group_members gm join app.groups g on g.id = gm.group_id
+               where gm.org_id = m.org_id and gm.user_id = m.user_id), '[]') as groups
   from app.memberships m join app.users u on u.id = m.user_id join app.roles r on r.id = m.role_id
   where m.org_id = $1`;
 
 /**
  * @typedef {{ user: { id: string, name: string, email: string }, role: { id: string, key: string|null,
- *   name: string }, groups: string[], status: string, joinedAt: Date }} MemberView
+ *   name: string }, groups: { id: string, name: string }[], status: string, joinedAt: Date }} MemberView
  *   mfa is not included: nvr_app cannot read the credential tables (src/identity owns them).
  */
 
@@ -33,7 +34,8 @@ function toView(row) {
   return Object.freeze({
     user: Object.freeze({ id: row.user_id, name: row.display_name, email: row.email }),
     role: Object.freeze({ id: row.role_id, key: row.role_key ?? null, name: row.role_name }),
-    groups: Object.freeze([...row.group_ids]), status: row.status, joinedAt: row.joined_at,
+    groups: Object.freeze((typeof row.groups === 'string' ? JSON.parse(row.groups) : row.groups).map((g) => Object.freeze(g))),
+    status: row.status, joinedAt: row.joined_at,
   });
 }
 

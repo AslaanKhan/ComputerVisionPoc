@@ -2896,3 +2896,18 @@ Decided later the same day (user, 2026-12-22):
   `check_org_parent`) stays as it is: only a top-level integrator has children. Staff already reach every org
   through §11, so `customers.manage` in the platform org covers creating and managing top-level customer orgs; the
   platform org is never their parent.
+
+### 16.5 Recorder transfer between orgs (T7.7): built, and what is pending
+
+**Built (the data part).** `src/repos/recorder-transfer.js` moves a recorder to a site of another org in one
+system transaction (`platform-console`):
+- It moves the recorder with its cameras, bookmarks, clips, evidence packs, settings backups and live-alert settings.
+- Its login and its settings backups are re-encrypted with the new org's key, read back, and checked unchanged inside the transaction (`STALE` otherwise).
+- The old org's grants on the recorder and its cameras are removed, and so are its guest links to them, their clips and packs.
+- The old org's views (shared and personal) lose those tiles, and its tours those steps; a tour left with no steps is removed. Views are not moved, because one view can mix recorders.
+- `limit.recorders` is checked in the target org. The stored bytes move with the clips and packs. Both orgs get a `recorder.transfer` audit row.
+- Who may: `recorders.manage` on the recorder in the source org, plus `recorders.manage` on the target site or, for platform staff, `platform.orgs.manage` on the target org.
+
+**Pending, waiting for the user's go-ahead:** issued device IDs, per-recorder ISUP keys and QR setup (Phase 3).
+These touch the ISUP gateway and real recorders. Until then a moved ISUP or Auto Connect recorder keeps the
+device ID and key it had.

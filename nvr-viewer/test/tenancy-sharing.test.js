@@ -233,3 +233,28 @@ test('grants: an Admin cannot change or revoke-and-replace a grant above their o
   const err = await refused(async () => grants.patch(await as(w.org, w.admin), big.id, { note: 'mine now' }));
   assert.equal(err.code, 'ESCALATION');
 });
+
+test('shared with me: live grants of other orgs to me or my org, by org and recorder; never my own org', async () => {
+  const { createSharedWithMe } = await import('../src/tenancy/shared.js');
+  const shared = createSharedWithMe({ db: t.db });
+  const host = await makeOrg(t, 'share-host');
+  const mine = await makeOrg(t, 'share-mine');
+  const viewerRole = await roleId(t.admin, 'viewer');
+  const give = (cols, vals) => t.admin.query(`insert into app.grants (org_id, subject_type, ${cols}, role_id, created_by)
+    values ($1, $2, $3, $4, $5, $6, $7, $8, $9)`, [host.org, ...vals, viewerRole, host.owner]);
+  const me = await as(mine.org, mine.viewer);
+  assert.deepEqual(await shared.list(me), []);
+  // To me, one camera; to my whole org, the recorder; an expired one and a revoked one are left out.
+  await give('subject_user_id, resource_type, camera_id, valid_from, valid_until', ['user', mine.viewer, 'camera', host.cameras[1], null, null]);
+  await give('subject_org_id, resource_type, recorder_id, valid_from, valid_until', ['org', mine.org, 'recorder', host.recorder, null, null]);
+  await give('subject_user_id, resource_type, site_id, valid_from, valid_until', ['user', mine.viewer, 'site', host.site,
+    '2026-01-01T00:00:00Z', '2026-02-01T00:00:00Z']);
+  const out = await shared.list(me);
+  assert.equal(out.length, 1);
+  assert.equal(out[0].org.id, host.org);
+  assert.deepEqual(out[0].recorders.map((r) => r.cameras), [[1, 2]]);
+  // Someone of the host org sees nothing of its own; API keys, guests and support sessions see nothing.
+  assert.deepEqual(await shared.list(await as(host.org, host.viewer)), []);
+  assert.deepEqual(await shared.list({ principal: { kind: 'apiKey', keyId: 'k' } }), []);
+  assert.deepEqual(await shared.list({ principal: { ...me.principal, support: { id: 's' } } }), []);
+});

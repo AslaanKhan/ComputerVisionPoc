@@ -37,9 +37,11 @@ const PROBES = [
 
 /**
  * The policy cache is always wired (context.js judges every user with the real can()).
- * @param {{ now?: () => number, totpForPasskey?: boolean, hasher?: object, logger?: object, extendIdentity?: (core: object) => object }} [opts]
+ * @param {{ now?: () => number, totpForPasskey?: boolean, hasher?: object, logger?: object, extendIdentity?: (core: object) => object,
+ *   extraRoutes?: (world: { t: object, identity: object, orgKeys: object }) => object[] }} [opts]
+ *   extraRoutes: more routes behind the same access layer (the org management routes' tests)
  */
-export async function openIdentityApp({ now = Date.now, totpForPasskey = true, hasher = createPasswordHasher(), extendIdentity, sources = [] } = {}) {
+export async function openIdentityApp({ now = Date.now, totpForPasskey = true, hasher = createPasswordHasher(), extendIdentity, sources = [], extraRoutes } = {}) {
   const t = await openTestDb();
   const sys = t.systemFor('src/policy/snapshot.js');
   await t.systemFor('src/server.js').system('policy-load', (q) => syncCatalogue(q));
@@ -62,7 +64,8 @@ export async function openIdentityApp({ now = Date.now, totpForPasskey = true, h
     policy: { ...policy, staffOf: (userId) => identity.account.staffScope(userId), supportOf: (id, at) => identity.account.supportOf(id, at) },
   });
   const contexts = createRequestContexts({ now, auth: { sessions: identity.sessions, cookies: identity.cookies, totpForPasskey, policy: identity.policy, sources } });
-  const route = createRouter(guardRoutes([...identityRoutes(identity), ...PROBES], { contexts }));
+  const more = extraRoutes ? extraRoutes({ t, identity, orgKeys }) : [];
+  const route = createRouter(guardRoutes([...identityRoutes(identity), ...PROBES, ...more], { contexts }));
   const server = http.createServer(async (req, res) => {
     const rejection = checkRequest(req, []);
     if (rejection) return fail(res, rejection.status, rejection.message, { code: rejection.code });
