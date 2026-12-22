@@ -15,9 +15,11 @@
 // With live video off, every connection is a main registration, exactly as before.
 //
 // Anyone on the internet can dial this port, so (security review, 2026-12-21):
-//  - handshakes are bounded: at most MAX_HANDSHAKES_PER_IP at once per address, MAX_CONNECTIONS
-//    overall, a few KB before TLS, a size cap per frame and a deadline from dial to login
-//    (session.js, frame-reader.js);
+//  - handshakes are bounded: at most MAX_HANDSHAKES_PER_IP at once per address and MAX_HANDSHAKES
+//    from unknown addresses together, MAX_CONNECTIONS overall, a few KB before TLS, a size cap per
+//    frame and a HANDSHAKE_MS deadline from dial to login (session.js, frame-reader.js). Addresses a
+//    recorder signed in from lately have their own, larger budget, so a crowd of slow dials from
+//    elsewhere can't keep a known recorder from redialling or opening its video links;
 //  - the recorder's TLS certificate is pinned on its first sign-in (record field `tlsPin`,
 //    SHA-256 hex). A later dial with another certificate gets no login at all. To trust a
 //    replaced or reset recorder, save it with "tlsPin": "" (PUT /api/nvrs/:id); it is pinned
@@ -40,6 +42,15 @@ export const MAX_CONNECTIONS = 512;
  * share an address, and a recorder may redial while its stale first dial is still open.
  */
 export const MAX_HANDSHAKES_PER_IP = 8;
+/** Handshakes at once from all addresses no recorder signed in from lately. */
+export const MAX_HANDSHAKES = 64;
+/** Handshakes at once from an address a recorder signed in from (its redials and video links). */
+export const MAX_HANDSHAKES_PER_KNOWN_IP = 32;
+/** A recorder needs a few seconds from dial to login; this is the most it gets (unless given). */
+export const HANDSHAKE_MS = 15_000;
+/** How long an address stays "known" after a recorder signed in from it, and how many are kept. */
+export const KNOWN_ADDRESS_MS = 7 * 24 * 3600_000;
+const MAX_KNOWN_ADDRESSES = 1024;
 /** How long an existing session gets to answer a keepAlive before a new registration replaces it. */
 export const PROBE_MS = 5_000;
 
@@ -52,20 +63,41 @@ export const plainAddress = (address) => String(address ?? 'an unknown address')
  *   sessions: ReturnType<typeof import('./manager.js').createCpplusManager>,
  *   subLinks?: ReturnType<typeof import('./sub-links.js').createSubLinkRegistry> | null,
  *   firstFrameWaitMs?: number, timeoutMs?: number, handshakeMs?: number, probeMs?: number,
- *   maxConnections?: number, maxHandshakesPerIp?: number, logger?: typeof defaultLogger }} deps
+ *   maxConnections?: number, maxHandshakesPerIp?: number, maxHandshakes?: number,
+ *   maxHandshakesPerKnownIp?: number, now?: () => number, logger?: typeof defaultLogger }} deps
+ *   handshakeMs: dial to login, at most HANDSHAKE_MS (and 3 step timeouts) unless given.
  *   subLinks: given only with live video on; then connections are classified (see above).
  *   store.pinTls: saves the recorder's certificate fingerprint on its first login (see below).
  */
 export function createAutoConnectServer({
   port = DEFAULT_PORT, host = '0.0.0.0', store, sessions, subLinks = null,
   firstFrameWaitMs = FIRST_FRAME_WAIT_MS, timeoutMs, handshakeMs, probeMs = PROBE_MS,
-  maxConnections = MAX_CONNECTIONS, maxHandshakesPerIp = MAX_HANDSHAKES_PER_IP, logger = defaultLogger,
+  maxConnections = MAX_CONNECTIONS, maxHandshakesPerIp = MAX_HANDSHAKES_PER_IP, maxHandshakes = MAX_HANDSHAKES,
+  maxHandshakesPerKnownIp = MAX_HANDSHAKES_PER_KNOWN_IP, now = Date.now, logger = defaultLogger,
 }) {
+  const handshakeLimitMs = handshakeMs ?? (timeoutMs ? Math.min(HANDSHAKE_MS, timeoutMs * 3) : HANDSHAKE_MS);
   const limited = createLogLimiter();
   /** A warning about a dialler, at most once a minute per address and kind. */
   const warnFrom = (ip, kind, message) => limited(`${kind}\u0000${ip}`, () => logger.warn(message));
   /** address -> handshakes in progress */
   const handshakes = new Map();
+  /** Handshakes in progress from addresses that are not known (see MAX_HANDSHAKES). */
+  let unknownHandshakes = 0;
+  /** address -> when a recorder last signed in from it (oldest first) */
+  const knownAddresses = new Map();
+
+  const isKnown = (ip) => {
+    const at = knownAddresses.get(ip);
+    if (at === undefined) return false;
+    if (now() - at <= KNOWN_ADDRESS_MS) return true;
+    knownAddresses.delete(ip);
+    return false;
+  };
+  const rememberAddress = (ip) => {
+    knownAddresses.delete(ip); // re-insert: the Map stays ordered oldest first
+    knownAddresses.set(ip, now());
+    while (knownAddresses.size > MAX_KNOWN_ADDRESSES) knownAddresses.delete(knownAddresses.keys().next().value);
+  };
 
   const findNvr = (registrationId) => store.list().find(
     // "auto": a recorder added "at another site" before we knew it was a CP Plus.
@@ -98,7 +130,7 @@ export function createAutoConnectServer({
 
   /** The main registration: preamble, TLS, certificate check, login, then the session goes to the manager. */
   const register = async (socket, from, ip, initial) => {
-    const session = new CpplusSession({ timeoutMs, handshakeMs, logger });
+    const session = new CpplusSession({ timeoutMs, handshakeMs: handshakeLimitMs, logger });
     try {
       await session.open(socket, { awaitRegistration: true, initial });
       const registrationId = session.registrationId;
@@ -121,6 +153,7 @@ export function createAutoConnectServer({
         session.close();
         return;
       }
+      rememberAddress(ip);
       logger.info(`Auto Connect: "${shortId(registrationId)}" from ${from} registered and logged in.`);
       logRemoteSession(session, nvr, ip, { logger });
       await pinFirstUse(session, nvr);
@@ -159,22 +192,36 @@ export function createAutoConnectServer({
     const ip = plainAddress(socket.remoteAddress);
     const from = `${ip}:${socket.remotePort}`;
     socket.on('error', () => {}); // a reset before a reader attaches is not a crash
+    const known = isKnown(ip);
     const inProgress = handshakes.get(ip) ?? 0;
-    if (inProgress >= maxHandshakesPerIp) {
+    if (inProgress >= (known ? maxHandshakesPerKnownIp : maxHandshakesPerIp)) {
       warnFrom(ip, 'flood', `Auto Connect from ${ip}: too many connections at once; closed.`);
       socket.destroy();
       return;
     }
+    if (!known && unknownHandshakes >= maxHandshakes) {
+      warnFrom('*', 'busy', `Auto Connect: ${maxHandshakes} sign-ins from new addresses are already in progress; `
+        + `a dial from ${ip} was closed (recorders that signed in before are still let through).`);
+      socket.destroy();
+      return;
+    }
     handshakes.set(ip, inProgress + 1);
+    if (!known) unknownHandshakes += 1;
     try {
       await classifyAndServe(socket, from, ip);
     } finally {
+      if (!known) unknownHandshakes -= 1;
       const left = (handshakes.get(ip) ?? 1) - 1;
       if (left > 0) handshakes.set(ip, left); else handshakes.delete(ip);
     }
   };
 
-  const server = net.createServer((socket) => { onConnection(socket); });
+  const server = net.createServer((socket) => {
+    onConnection(socket).catch((err) => {
+      logger.warn(`Auto Connect: a connection failed unexpectedly: ${err?.message ?? err}`);
+      socket.destroy();
+    });
+  });
   server.maxConnections = maxConnections;
   server.on('error', (err) => logger.error(`Auto Connect listener error: ${err.message}`));
 

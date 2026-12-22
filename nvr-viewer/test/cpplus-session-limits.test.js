@@ -9,7 +9,9 @@ import { createAutoConnectServer } from '../src/cpplus/autoconnect.js';
 import { createSubLinkRegistry } from '../src/cpplus/sub-links.js';
 import { connectDirect } from '../src/cpplus/session.js';
 import { createFrameReader, MAX_SESSION_PAYLOAD } from '../src/cpplus/frame-reader.js';
-import { serverTls } from './helpers/cpplus-mock.js';
+import { MOCK_PIN, serverTls } from './helpers/cpplus-mock.js';
+import { createDialInRecorder } from './helpers/cpplus-dialin-mock.js';
+import { createCpplusManager } from '../src/cpplus/manager.js';
 
 const quiet = { info() {}, warn() {}, error() {} };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -105,6 +107,44 @@ test('the listener sets a ceiling on open connections', async (t) => {
   assert.equal(await closedWithin(b, 1000), true);
   assert.equal(a.destroyed, false);
   a.destroy();
+});
+
+test('dials from unknown addresses share one handshake budget, so a crowd cannot take every place', async (t) => {
+  // Arrange: at most 2 sign-ins at once from addresses no recorder signed in from
+  const server = await listener(t, { maxHandshakes: 2, maxHandshakesPerIp: 10 });
+  const a = await dial(server.port());
+  const b = await dial(server.port());
+  await sleep(50);
+  // Act
+  const c = await dial(server.port());
+  // Assert
+  assert.equal(await closedWithin(c, 1000), true, 'the third unknown handshake is refused');
+  assert.equal(a.destroyed || b.destroyed, false);
+  a.destroy(); b.destroy();
+});
+
+test('an address a recorder signed in from keeps its own budget while unknown dials are at their limit', async (t) => {
+  // Arrange: a recorder whose certificate is already approved signs in from 127.0.0.1
+  const record = { id: 'c0ffee09', updatedAt: 't1', vendor: 'cpplus', host: '', registrationId: 'NVR001', username: 'u', password: 'p', tlsPin: MOCK_PIN };
+  const sessions = createCpplusManager({ timeoutMs: 3000, logger: quiet });
+  const server = createAutoConnectServer({
+    port: 0, host: '127.0.0.1', store: { list: () => [record], get: () => record }, sessions, subLinks: createSubLinkRegistry(),
+    firstFrameWaitMs: 100, timeoutMs: 3000, maxHandshakes: 1, logger: quiet,
+  });
+  await server.start();
+  const recorder = createDialInRecorder({ port: server.port() });
+  t.after(() => { recorder.close(); sessions.stop(); server.stop(); });
+  await recorder.register();
+  const until = Date.now() + 3000;
+  while (!sessions.registeredSession('NVR001') && Date.now() < until) await sleep(10);
+  assert.ok(sessions.registeredSession('NVR001'), 'the recorder signed in');
+  // Act: more dials at once from that address than the unknown budget allows
+  const a = await dial(server.port());
+  const b = await dial(server.port());
+  // Assert
+  assert.equal(await closedWithin(b, 300), false, 'a known address is not held to the unknown budget');
+  assert.equal(a.destroyed, false);
+  a.destroy(); b.destroy();
 });
 
 /** A recorder (direct mode) that answers the preamble, does TLS, then sends `afterTls` for the realm request. */
