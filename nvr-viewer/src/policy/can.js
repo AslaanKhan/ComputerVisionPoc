@@ -15,6 +15,12 @@ import { isFreshAuth, platformCan } from './platform.js';
 import { getPlatformRole } from './roles.js';
 
 const DAY_MS = 86400e3;
+/**
+ * When several sleeping grants hold the asked permission, the reason closest to working now is given:
+ * a grant refused only for the network would work at once from an allowed one; a schedule comes back by
+ * itself; a validity window may never come back.
+ */
+const SLEEP_REASON_ORDER = Object.freeze(['IP_NOT_ALLOWED', 'OUTSIDE_SCHEDULE', 'OUTSIDE_VALIDITY']);
 /** The feature an API key or guest link principal needs, on top of the permission's own. */
 const PRINCIPAL_FEATURE = Object.freeze({ apiKey: 'api.keys', guest: 'sharing.guestLinks' });
 
@@ -68,19 +74,15 @@ export function can(principal, perm, res, ctx, snap) {
 
   const sources = collectSources(principal, path, ctx, snap)
     .map((s) => ({ ...s, state: evaluateSource(s, ctx, snap) }));
-  const active = sources.filter((s) => s.state.active);
-  // Sees nothing here (now): don't reveal that it exists, nor what the org's plan holds.
-  if (active.length === 0) return deny('NOT_FOUND');
+  // Holds nothing here, not even a sleeping grant: don't reveal that it exists, nor the org's plan.
+  if (sources.length === 0) return deny('NOT_FOUND');
 
   const featureDenied = checkFeature(snap, PRINCIPAL_FEATURE[principal.kind] ?? null) ?? checkFeature(snap, P.feature);
   if (featureDenied) return featureDenied;
 
-  const granting = active.filter((s) => s.perms.has(perm));
-  if (granting.length === 0) {
-    // e.g. OUTSIDE_SCHEDULE when a grant for this permission exists but is asleep now.
-    const sleeping = sources.find((s) => !s.state.active && s.perms.has(perm));
-    return deny(sleeping?.state.code ?? 'PERMISSION_DENIED');
-  }
+  const granting = sources.filter((s) => s.state.active && s.perms.has(perm));
+  // Their own grant for this permission is asleep: tell them why (it reveals nothing they don't hold).
+  if (granting.length === 0) return deny(sleepingReason(sources, perm) ?? 'PERMISSION_DENIED');
 
   return modeDenial(principal, P, ctx) ?? allow(obligationsFor(principal, granting, ctx, snap));
 }
@@ -102,6 +104,11 @@ function assertInputs(principal, ctx, snap) {
   if (!principal || typeof principal.kind !== 'string') throw new TypeError('can: principal is required');
   if (!ctx || !Number.isFinite(ctx.now)) throw new TypeError('can: ctx.now must be a finite number (ms)');
   if (!snap || !snap.org || !snap.entitlements) throw new TypeError('can: a policy snapshot is required');
+}
+
+function sleepingReason(sources, perm) {
+  const codes = new Set(sources.filter((s) => !s.state.active && s.perms.has(perm)).map((s) => s.state.code));
+  return SLEEP_REASON_ORDER.find((code) => codes.has(code)) ?? null;
 }
 
 // May this support session write? Only when elevated, and never for a role that enters read-only only.

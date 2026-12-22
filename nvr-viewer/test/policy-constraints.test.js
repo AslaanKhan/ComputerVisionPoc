@@ -104,20 +104,27 @@ test('can: grant validity, schedules and IP lists (table)', () => {
   const cases = [
     ['inside the validity', { validFrom: NOW - DAY, validUntil: NOW + DAY }, 'ALLOW'],
     ['open-ended validity', { validFrom: new Date(NOW - DAY).toISOString(), validUntil: null }, 'ALLOW'],
-    ['not started yet', { validFrom: NOW + MIN }, 'NOT_FOUND'],
-    ['ended exactly now', { validUntil: NOW }, 'NOT_FOUND'],
-    ['an unreadable end', { validUntil: 'tomorrow' }, 'NOT_FOUND'],
+    ['not started yet', { validFrom: NOW + MIN }, 'OUTSIDE_VALIDITY'],
+    ['ended exactly now', { validUntil: NOW }, 'OUTSIDE_VALIDITY'],
+    ['an unreadable end', { validUntil: 'tomorrow' }, 'OUTSIDE_VALIDITY'],
     ['inside the schedule', { schedule: { tz: 'Asia/Kolkata', windows: [{ days: [2], from: '11:00', to: '13:00' }] } },
       'ALLOW'],
-    ['outside the schedule', { schedule: night }, 'NOT_FOUND'],
+    ['outside the schedule', { schedule: night }, 'OUTSIDE_SCHEDULE'],
     ['from an allowed network', { ipAllow: ['203.0.113.0/24'] }, 'ALLOW'],
-    ['from elsewhere', { ipAllow: ['198.51.100.0/24'] }, 'NOT_FOUND'],
-    ['an empty IP list allows nowhere', { ipAllow: [] }, 'NOT_FOUND'],
+    ['from elsewhere', { ipAllow: ['198.51.100.0/24'] }, 'IP_NOT_ALLOWED'],
+    ['an empty IP list allows nowhere', { ipAllow: [] }, 'IP_NOT_ALLOWED'],
   ];
   for (const [name, extra, want] of cases) {
     const snap = snapshot({ userId: 'u-g', grants: [grant('user', 'u-g', cam, 'guard', extra)] });
     assert.equal(outcome(can(user('u-g'), 'live.view', REF.cam11, ctx(), snap)), want, name);
   }
+  // A sleeping grant tells its own holder why (decision 2026-12-22); a stranger still learns nothing.
+  const asleep = snapshot({ userId: 'u-g', grants: [grant('user', 'u-g', cam, 'guard', { schedule: night })] });
+  assert.equal(can(user('u-g'), 'live.view', REF.cam11, ctx(), asleep).status, 403);
+  assert.equal(outcome(can(user('u-stranger'), 'live.view', REF.cam11, ctx(), asleep)), 'NOT_FOUND');
+  assert.equal(outcome(can(user('u-g'), 'live.view', REF.cam21, ctx(), asleep)), 'NOT_FOUND', 'not where the grant is');
+  assert.equal(outcome(can(user('u-g'), 'settings.write', REF.cam11, ctx(), asleep)), 'PERMISSION_DENIED',
+    'a sleeping grant without the permission: plain denial');
   // When another right is active here, the sleeping grant's reason is given instead of a bare denial.
   const reasons = [
     [{ validFrom: NOW + MIN }, 'OUTSIDE_VALIDITY'],
@@ -131,12 +138,36 @@ test('can: grant validity, schedules and IP lists (table)', () => {
   }
 });
 
+test('can: several sleeping grants: the reason closest to working now wins (IP, then schedule, then validity)', () => {
+  const cam = { type: 'camera', id: 'cam-1-1' };
+  const rec = { type: 'recorder', id: 'rec-1' };
+  const ip = { ipAllow: ['198.51.100.0/24'] };
+  const sched = { schedule: night };
+  const valid = { validFrom: NOW + DAY };
+  const cases = [
+    [[valid, sched, ip], 'IP_NOT_ALLOWED'],
+    [[ip, valid, sched], 'IP_NOT_ALLOWED'],
+    [[valid, sched], 'OUTSIDE_SCHEDULE'],
+    [[sched, valid], 'OUTSIDE_SCHEDULE'],
+    [[valid, { validUntil: NOW - DAY }], 'OUTSIDE_VALIDITY'],
+  ];
+  for (const [extras, want] of cases) {
+    const grants = extras.map((extra, i) => grant('user', 'u-g', i % 2 ? rec : cam, 'guard', extra));
+    assert.equal(can(user('u-g'), 'live.view', REF.cam11, ctx(), snapshot({ userId: 'u-g', grants })).code, want,
+      JSON.stringify(extras));
+  }
+  // Only sleeping grants that hold the permission give a reason.
+  const grants = [grant('user', 'u-g', cam, 'live_only', ip), grant('user', 'u-g', rec, 'guard', sched)];
+  assert.equal(can(user('u-g'), 'ptz.control', REF.cam11, ctx(), snapshot({ userId: 'u-g', grants })).code,
+    'OUTSIDE_SCHEDULE');
+});
+
 test('can: IPv6 clients against a grant IP list', () => {
   const grants = [grant('user', 'u-g', { type: 'org', id: ORG.id }, 'viewer', { ipAllow: ['2001:db8::/48'] })];
   const snap = snapshot({ userId: 'u-g', grants });
   assert.equal(outcome(can(user('u-g'), 'live.view', REF.cam21, ctx({ ip: '2001:db8:0:1::9' }), snap)), 'ALLOW');
-  assert.equal(outcome(can(user('u-g'), 'live.view', REF.cam21, ctx({ ip: '2001:db8:1::9' }), snap)), 'NOT_FOUND');
-  assert.equal(outcome(can(user('u-g'), 'live.view', REF.cam21, ctx({ ip: undefined }), snap)), 'NOT_FOUND');
+  assert.equal(outcome(can(user('u-g'), 'live.view', REF.cam21, ctx({ ip: '2001:db8:1::9' }), snap)), 'IP_NOT_ALLOWED');
+  assert.equal(outcome(can(user('u-g'), 'live.view', REF.cam21, ctx({ ip: undefined }), snap)), 'IP_NOT_ALLOWED');
 });
 
 test('can: the org IP allow list applies to members too', () => {
@@ -144,7 +175,7 @@ test('can: the org IP allow list applies to members too', () => {
   const snap = snapshot({ userId: 'u-own', role: 'owner', org: { security } });
   assert.equal(outcome(can(user('u-own'), 'live.view', REF.cam11, ctx({ ip: '10.9.8.7' }), snap)), 'ALLOW');
   assert.equal(outcome(can(user('u-own'), 'live.view', REF.cam11, ctx({ ip: '::ffff:10.9.8.7' }), snap)), 'ALLOW');
-  assert.equal(outcome(can(user('u-own'), 'live.view', REF.cam11, ctx(), snap)), 'NOT_FOUND');
+  assert.equal(outcome(can(user('u-own'), 'live.view', REF.cam11, ctx(), snap)), 'IP_NOT_ALLOWED');
   const none = snapshot({ userId: 'u-own', role: 'owner', org: { security: { ipAllowlist: null } } });
   assert.equal(outcome(can(user('u-own'), 'live.view', REF.cam11, ctx(), none)), 'ALLOW');
 });

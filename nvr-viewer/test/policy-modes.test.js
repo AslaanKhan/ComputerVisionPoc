@@ -143,7 +143,7 @@ test('API keys: their scopes on the org node, optionally limited to sites', () =
     ['limited to the north site: south', key({ siteIds: ['site-north'] }), 'live.view', REF.cam21, 'NOT_FOUND'],
     ['limited to a site: not the org node', key({ siteIds: ['site-north'] }), 'recorders.read', REF.org, 'NOT_FOUND'],
     ['a key of another org', key({ orgId: 'org-other' }), 'live.view', REF.cam11, 'NOT_FOUND'],
-    ['an expired key', key({ expiresAt: NOW }), 'live.view', REF.cam11, 'NOT_FOUND'],
+    ['an expired key', key({ expiresAt: NOW }), 'live.view', REF.cam11, 'OUTSIDE_VALIDITY'],
     ['never a platform permission', key(), 'platform.diagnostics', null, 'PERMISSION_DENIED'],
     ['never a sensitive permission (it cannot step up)', key(), 'apiKeys.manage', REF.org, 'PERMISSION_DENIED'],
   ];
@@ -151,7 +151,7 @@ test('API keys: their scopes on the org node, optionally limited to sites', () =
   const off = snapshot({ org: { planKey: 'pro' } });
   assert.equal(can(key(), 'live.view', REF.cam11, ctx(), off).code, 'NOT_IN_PLAN', 'api.keys off in the plan');
   const ip = snapshot({ org: { security: { ipAllowlist: ['10.0.0.0/8'] } } });
-  assert.equal(can(key(), 'live.view', REF.cam11, ctx(), ip).code, 'NOT_FOUND', 'the org IP list applies');
+  assert.equal(can(key(), 'live.view', REF.cam11, ctx(), ip).code, 'IP_NOT_ALLOWED', 'the org IP list applies');
 });
 
 test('guest links: the link\'s permissions on its resource only, its own window and network', () => {
@@ -166,8 +166,9 @@ test('guest links: the link\'s permissions on its resource only, its own window 
     ['a view link covers its cameras', link({ resource: undefined, resources: [REF.cam11, REF.cam21] }), 'live.view',
       REF.cam21, 'ALLOW'],
     ['a link of another org', link({ orgId: 'org-other' }), 'live.view', REF.cam11, 'NOT_FOUND'],
-    ['an expired link', link({ validUntil: NOW - 1 }), 'live.view', REF.cam11, 'NOT_FOUND'],
-    ['from a network the link does not allow', link({ ipAllow: ['10.0.0.0/8'] }), 'live.view', REF.cam11, 'NOT_FOUND'],
+    ['an expired link', link({ validUntil: NOW - 1 }), 'live.view', REF.cam11, 'OUTSIDE_VALIDITY'],
+    ['from a network the link does not allow', link({ ipAllow: ['10.0.0.0/8'] }), 'live.view', REF.cam11,
+      'IP_NOT_ALLOWED'],
     ['a link whose resource is gone', link({ resource: REF.missingRec }), 'live.view', REF.cam11, 'NOT_FOUND'],
   ];
   for (const [name, principal, perm, ref, want] of cases) assert.equal(outcome(can(principal, perm, ref, ctx(), snap)), want, name);
