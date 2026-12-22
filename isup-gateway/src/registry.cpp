@@ -8,6 +8,7 @@
 #include "HCISUPCMS.h"
 #include "alarm.h"
 #include "live.h"
+#include "log_safe.h"
 #include "playback.h"
 #include "talk.h"
 
@@ -99,6 +100,22 @@ bool isVersion5(const BYTE* v) {
     return v[0] == '5' || v[0] == 5;
 }
 
+// Anyone on the internet can trigger the lines written before a device has proved its key,
+// with any ID: they go through this limiter (once a minute per kind and ID, and a cap over all).
+LogLimiter g_preAuthLog;
+
+void logPreAuth(const char* kind, const std::string& id, const std::string& line) {
+    unsigned long suppressed = 0;
+    if (!g_preAuthLog.allow(std::string(kind) + '\n' + id, logClockS(), suppressed)) return;
+    printf("%s%s\n", line.c_str(), suppressedNote(suppressed).c_str());
+}
+
+std::string protocolText(const BYTE* v) {
+    char buf[8];
+    snprintf(buf, sizeof(buf), "%02x%02x%02x", v[0], v[1], v[2]);
+    return buf;
+}
+
 void onSessionKey(void* out) {
     auto* info = (NET_EHOME_DEV_REG_INFO_V12*)out;
     NET_EHOME_DEV_SESSIONKEY key;
@@ -127,14 +144,14 @@ BOOL onOnline(LONG userId, void* out, void* in) {
     bool own = false;
     bool known = keyFor(id, key, own);
     if (!isVersion5(v) || !known) {
-        printf("registration refused: %s (protocol %02x%02x%02x, %s)\n", id.c_str(), v[0], v[1], v[2],
-               known ? "not ISUP 5.0" : "no ISUP key for this device");
+        logPreAuth("refused", id, "registration refused: " + logSafe(id) + " (protocol " + protocolText(v) + ", " +
+                                      (known ? "not ISUP 5.0" : "no ISUP key for this device") + ")");
         return FALSE;
     }
     std::string ip(info->struDevAdd.szIP);
     g_ctx->registry->online(id, userId, ip, fieldString(info->sDeviceSerial, NET_EHOME_SERIAL_LEN));
-    printf("device online: %s (userId %ld) from %s, protocol %02x%02x%02x\n", id.c_str(), (long)userId,
-           ip.c_str(), v[0], v[1], v[2]);
+    printf("device online: %s (userId %ld) from %s, protocol %s\n", logSafe(id).c_str(), (long)userId,
+           logSafe(ip, LOG_ADDRESS_CHARS).c_str(), protocolText(v).c_str());
     auto* srv = (NET_EHOME_SERVER_INFO*)in;
     if (srv) {
         srv->dwKeepAliveSec = 15;
@@ -167,13 +184,15 @@ BOOL CALLBACK onRegister(LONG userId, DWORD type, void* out, DWORD, void* in, DW
             std::string key;
             bool own = false;
             if (!keyFor(id, key, own)) {
-                printf("registration refused: %s has no ISUP key (add it in NVR Viewer)\n", id.c_str());
+                logPreAuth("refused", id, "registration refused: " + logSafe(id) + " has no ISUP key (add it in NVR Viewer)");
                 return FALSE;
             }
-            printf("registration: %s checked against %s\n", id.c_str(), own ? "its own key" : "the shared ISUP_KEY");
+            logPreAuth("checked", id, "registration: " + logSafe(id) + " checked against " +
+                                      (own ? "its own key" : "the shared ISUP_KEY"));
             // The key is only ever handed to the SDK, never logged.
             if (!giveKey(in, inLen, key)) {
-                printf("registration refused: %s has a key longer than this SDK accepts; use a shorter key\n", id.c_str());
+                logPreAuth("refused", id, "registration refused: " + logSafe(id) +
+                                          " has a key longer than this SDK accepts; use a shorter key");
                 return FALSE;
             }
             break;
@@ -189,7 +208,7 @@ BOOL CALLBACK onRegister(LONG userId, DWORD type, void* out, DWORD, void* in, DW
             closeDeviceTalks(userId);
             break;
         case ENUM_DEV_DAS_EHOMEKEY_ERROR:
-            printf("device rejected: wrong ISUP key\n");
+            logPreAuth("wrong key", "", "device rejected: wrong ISUP key");
             break;
         default: break;
     }

@@ -10,6 +10,7 @@
 #include "HCISUPCMS.h"
 #include "HCISUPStream.h"
 #include "isapi.h"
+#include "log_safe.h"
 
 namespace {
 
@@ -88,13 +89,20 @@ std::shared_ptr<IsupTalk> pendingFor(const std::string& deviceId, long sessionId
     return match;
 }
 
+// Anyone who reaches the voice port can trigger "link refused": at most once a minute.
+LogLimiter g_refusedLog;
+
 BOOL CALLBACK onNewLink(LONG linkHandle, NET_EHOME_VOICETALK_NEWLINK_CB_INFO* info, void*) {
     if (!info) return FALSE;
     std::string deviceId((const char*)info->szDeviceID, strnlen((const char*)info->szDeviceID, NET_EHOME_DEVICEID_LEN));
     Key key;
     auto t = pendingFor(deviceId, (long)info->lSessionID, key);
     if (!t) {
-        printf("talk link refused: no single pending talk for session %ld\n", (long)info->lSessionID);
+        unsigned long suppressed = 0;
+        if (g_refusedLog.allow("talk link", logClockS(), suppressed)) {
+            printf("talk link refused: no single pending talk for session %ld%s\n", (long)info->lSessionID,
+                   suppressedNote(suppressed).c_str());
+        }
         return FALSE;
     }
     {
@@ -156,7 +164,7 @@ void IsupTalk::close() {
     if (link >= 0) NET_ESTREAM_StopVoiceTalk(link);
     // After the device went offline its userId may already belong to another device.
     if (wasOnline) NET_ECMS_StopVoiceTalkWithStmServer(userId, sessionId);
-    printf("talk stop (device %s)\n", deviceId.c_str());
+    printf("talk stop (device %s)\n", logSafe(deviceId).c_str());
 }
 
 bool waitForLink(IsupTalk& t) {
@@ -246,7 +254,7 @@ std::shared_ptr<TalkLink> IsupTalkBackend::open(const std::string& deviceId, int
     NET_EHOME_PUSHVOICE_OUT pout;
     memset(&pout, 0, sizeof(pout));
     pout.dwSize = sizeof(pout);
-    printf("talk start %s channel %d (session %ld)\n", deviceId.c_str(), channel, t->sessionId);
+    printf("talk start %s channel %d (session %ld)\n", logSafe(deviceId).c_str(), channel, t->sessionId);
     if (!NET_ECMS_StartPushVoiceStream(userId, &pin, &pout)) {
         error = "the recorder refused to push talk, error " + std::to_string(NET_ECMS_GetLastError());
     } else if (!waitForLink(*t)) {

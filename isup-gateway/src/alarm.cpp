@@ -7,6 +7,7 @@
 #include <mutex>
 #include <set>
 #include "HCISUPAlarm.h"
+#include "log_safe.h"
 
 namespace {
 
@@ -72,8 +73,9 @@ void noteIgnored(unsigned type) {
 void logEvent(const GatewayEvent& e) {
     int n = ++g_logged;
     if (n > LOG_FIRST_EVENTS && n % LOG_EVERY_EVENTS != 0) return;
-    printf("event #%d: %s %s %s channel %d (%s)\n", n, e.deviceId.empty() ? "?" : e.deviceId.c_str(), e.type.c_str(),
-           e.state.c_str(), e.channel, e.rawType.c_str());
+    // Every field here comes from the recorder's alarm (any bytes): cleaned and cut short.
+    printf("event #%d: %s %s %s channel %d (%s)\n", n, e.deviceId.empty() ? "?" : logSafe(e.deviceId).c_str(),
+           logSafe(e.type).c_str(), logSafe(e.state).c_str(), e.channel, logSafe(e.rawType).c_str());
 }
 
 BOOL CALLBACK onAlarm(LONG, NET_EHOME_ALARM_MSG* msg, void*) {

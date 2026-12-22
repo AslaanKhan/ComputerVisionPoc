@@ -28,6 +28,7 @@
 #include "events_api.h"
 #include "isapi.h"
 #include "live.h"
+#include "log_safe.h"
 #include "playback.h"
 #include "registry.h"
 #include "snapshot.h"
@@ -144,7 +145,7 @@ void handleLive(const Config& cfg, const Registry& registry, const httplib::Requ
     if (openSessionCount() >= MAX_LIVE_SESSIONS) return sendError(res, 429, "too many live streams");
     auto s = openLive(cfg, req.matches[1], userId, channel, streamType, error);
     if (!s) return sendError(res, 502, error);
-    printf("live start %s/%d (session %ld)\n", std::string(req.matches[1]).c_str(), streamId, s->sessionId);
+    printf("live start %s/%d (session %ld)\n", logSafe(req.matches[1].str()).c_str(), streamId, s->sessionId);
 
     auto idleMs = std::make_shared<int>(0);
     res.set_chunked_content_provider(
@@ -186,8 +187,8 @@ void handlePlayback(const Config& cfg, const Registry& registry, const httplib::
     auto s = openPlayback(cfg, req.matches[1], userId, channel, start, end, MAX_PLAYBACK_SESSIONS, error, status);
     if (!s) return sendError(res, status, error);
     res.status = 200;
-    printf("playback start %s/%d %s (session %ld)\n", std::string(req.matches[1]).c_str(), channel,
-           req.get_param_value("start").c_str(), s->sessionId);
+    printf("playback start %s/%d %s (session %ld)\n", logSafe(req.matches[1].str()).c_str(), channel,
+           logSafe(req.get_param_value("start")).c_str(), s->sessionId);
 
     auto idleMs = std::make_shared<int>(0);
     res.set_chunked_content_provider(

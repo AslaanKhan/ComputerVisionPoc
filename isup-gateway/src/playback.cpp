@@ -8,6 +8,7 @@
 #include "HCISUPPublic.h"
 #include "HCISUPCMS.h"
 #include "HCISUPStream.h"
+#include "log_safe.h"
 
 namespace {
 
@@ -99,6 +100,9 @@ bool linkMatches(const NET_EHOME_PLAYBACK_NEWLINK_CB_INFO* info, const std::shar
     return info->dwChannelNo == 0 || (int)info->dwChannelNo == s->channel;
 }
 
+// Anyone who reaches the playback port can trigger "link refused": at most once a minute.
+LogLimiter g_refusedLog;
+
 BOOL CALLBACK onNewLink(LONG linkHandle, NET_EHOME_PLAYBACK_NEWLINK_CB_INFO* info, void*) {
     if (!info) return FALSE;
     std::shared_ptr<PlaybackSession> s;
@@ -107,8 +111,11 @@ BOOL CALLBACK onNewLink(LONG linkHandle, NET_EHOME_PLAYBACK_NEWLINK_CB_INFO* inf
         std::lock_guard<std::mutex> lock(g_mu);
         s = g_pending;
         if (!s || !linkMatches(info, s)) {
-            printf("playback link refused: no pending playback for session %ld, channel %u\n",
-                   (long)info->lSessionID, (unsigned)info->dwChannelNo);
+            unsigned long suppressed = 0;
+            if (g_refusedLog.allow("playback link", logClockS(), suppressed)) {
+                printf("playback link refused: no pending playback for session %ld, channel %u%s\n",
+                       (long)info->lSessionID, (unsigned)info->dwChannelNo, suppressedNote(suppressed).c_str());
+            }
             return FALSE;
         }
         std::lock_guard<std::mutex> slock(s->mu);

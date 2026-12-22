@@ -266,6 +266,7 @@ sh scripts/run-tests.sh     # builds the build stage, then compiles and runs eve
 | `ws_talk_test` | SHA-1/base64/handshake (RFC 6455 vectors), frame codec, G.711, TwoWayAudio parser, talk request checks, whole talk sessions against a fake recorder over a real socket | nothing |
 | `playback_time_test` | playback time parsing and struct layouts | SDK headers |
 | `sdk_layout_test` | SDK struct offsets the events and talk code rely on; the alarm address written into the registration reply | SDK headers |
+| `log_safe_test` | log lines: device-chosen text kept printable and cut to 32 characters; lines anyone can trigger before proving a key written once a minute per ID, with a cap over all IDs and bounded memory | nothing |
 
 No test contacts a recorder. Playback, events and talk against a real recorder are not covered:
 the first events log `event #n: ...`, and the first talk logs the recorder's codec and the size

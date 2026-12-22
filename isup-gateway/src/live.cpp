@@ -8,6 +8,7 @@
 #include "HCISUPPublic.h"
 #include "HCISUPCMS.h"
 #include "HCISUPStream.h"
+#include "log_safe.h"
 
 namespace {
 
@@ -59,13 +60,20 @@ std::shared_ptr<LiveSession> pendingFor(const std::string& deviceId, long sessio
     return match;
 }
 
+// Anyone who reaches the video port can trigger "link refused": at most once a minute.
+LogLimiter g_refusedLog;
+
 BOOL CALLBACK onNewLink(LONG linkHandle, NET_EHOME_NEWLINK_CB_MSG* msg, void*) {
     if (!msg) return FALSE;
     std::string deviceId((const char*)msg->szDeviceID, strnlen((const char*)msg->szDeviceID, MAX_DEVICE_ID_LEN));
     Key key;
     auto s = pendingFor(deviceId, (long)msg->iSessionID, key);
     if (!s) {
-        printf("stream link refused: no single pending session %ld\n", (long)msg->iSessionID);
+        unsigned long suppressed = 0;
+        if (g_refusedLog.allow("stream link", logClockS(), suppressed)) {
+            printf("stream link refused: no single pending session %ld%s\n", (long)msg->iSessionID,
+                   suppressedNote(suppressed).c_str());
+        }
         return FALSE;
     }
     {
