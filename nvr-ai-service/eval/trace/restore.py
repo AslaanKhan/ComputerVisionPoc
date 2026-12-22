@@ -25,6 +25,7 @@ import torch
 THIRD = Path(__file__).resolve().parents[3] / 'nvr-lab-testset' / 'trace-sim' / 'thirdparty' / 'restore-weights'
 WEIGHTS = {'esrgan': 'RealESRGAN_x4plus.pth', 'gfpgan': 'GFPGANv1.4.pth', 'codeformer': 'codeformer.pth'}
 LABEL = 'AI-enhanced (guessed detail)'
+_INSTALLED = False
 
 
 def classic(bgr: np.ndarray) -> np.ndarray:
@@ -50,9 +51,12 @@ def fusion(aligned_bgr: list[np.ndarray]) -> np.ndarray:
 
 class Generative:
     def __init__(self, name: str, device: str = 'cuda'):
+        global _INSTALLED
         import spandrel  # noqa: PLC0415
         import spandrel_extra_arches  # noqa: PLC0415
-        spandrel_extra_arches.install()
+        if not _INSTALLED:
+            spandrel_extra_arches.install()
+            _INSTALLED = True
         self.name = name
         self.model = spandrel.ModelLoader(device=device).load_from_file(str(THIRD / WEIGHTS[name])).eval()
         self.device = device
@@ -70,7 +74,12 @@ class Generative:
 
 
 def labelled(bgr: np.ndarray, text: str = LABEL) -> np.ndarray:
+    """Stamp the label in a bar sized to the picture so it stays readable when the picture is shown small."""
     out = bgr.copy()
-    cv2.rectangle(out, (0, 0), (out.shape[1], 18), (0, 0, 0), -1)
-    cv2.putText(out, text, (3, 13), cv2.FONT_HERSHEY_SIMPLEX, 0.38, (0, 255, 255), 1, cv2.LINE_AA)
+    w = out.shape[1]
+    scale = w / 560
+    bar = max(18, int(w / 11))
+    cv2.rectangle(out, (0, 0), (w, bar), (0, 0, 0), -1)
+    cv2.putText(out, text, (int(w * 0.02), int(bar * 0.72)), cv2.FONT_HERSHEY_SIMPLEX, scale, (0, 255, 255),
+                max(1, int(scale * 2)), cv2.LINE_AA)
     return out

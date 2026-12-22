@@ -1,0 +1,63 @@
+{
+ "_note": "Seconds digits of the burned-in OSD clock, 1920x1080 pixels [x1, y1, x2, y2], read from first keyframes of 21 Dec clips",
+ "service-area": [
+  545,
+  58,
+  602,
+  97
+ ],
+ "office-entry": [
+  497,
+  63,
+  554,
+  102
+ ],
+ "lift-area": [
+  342,
+  58,
+  402,
+  90
+ ],
+ "conference-room-18": [
+  497,
+  63,
+  554,
+  102
+ ],
+ "hr": [
+  497,
+  63,
+  554,
+  102
+ ],
+ "outside-washroom": [
+  342,
+  58,
+  402,
+  90
+ ],
+ "conference-room-outside-13": [
+  497,
+  63,
+  554,
+  102
+ ],
+ "pentry-area": [
+  497,
+  63,
+  554,
+  102
+ ],
+ "outside-sales-cabin": [
+  497,
+  63,
+  554,
+  102
+ ],
+ "accounts": [
+  333,
+  52,
+  369,
+  80
+ ]
+}

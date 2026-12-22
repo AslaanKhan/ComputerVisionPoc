@@ -1,0 +1,42 @@
+{
+ "service-area": [
+  "20261221/service-area-chunks/service-area-095500.mp4",
+  3
+ ],
+ "office-entry": [
+  "20261221/office-entry-095500.mp4",
+  2
+ ],
+ "lift-area": [
+  "20261221/lift-area-095500.mp4",
+  1
+ ],
+ "conference-room-18": [
+  "20261221/conference-room-18-095500.mp4",
+  0
+ ],
+ "hr": [
+  "20261221/hr-095500.mp4",
+  58
+ ],
+ "outside-washroom": [
+  "20261221/outside-washroom-095500.mp4",
+  2
+ ],
+ "pentry-area": [
+  "20261221/pentry-area-095500.mp4",
+  1
+ ],
+ "conference-room-outside-13": [
+  "20261221/conference-room-outside-13-095500.mp4",
+  59
+ ],
+ "accounts": [
+  "20261221/accounts-095500.mp4",
+  2
+ ],
+ "outside-sales-cabin": [
+  "20261221/outside-sales-cabin-095500.mp4",
+  59
+ ]
+}

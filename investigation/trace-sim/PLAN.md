@@ -83,6 +83,11 @@ Growth if it goes well: 22 (overlap with 13), 10, 25, 11, 27, 5.
 **Cost:** 30 exports x 25 min / 3 at once = about 4 h 10 min of wall time; about 300 MB per export, about 9 GB in all
 on this PC. W1 (10 cameras) is ready about 100 min after the start, so phase 2 can begin on W1 while W2/W3 download.
 
+**Phase 2 finding, Service area (cam 1):** its long ISUP exports loop (the playback restarts every ~40-65 s; a
+25-min file held 09:54:59-09:56:04 over and over). Cam 1 is therefore exported as 30 s chunks every 26 s
+(`--chunk-cams 1 --chunk-s 30 --chunk-step 26`, 90 s pad, no slack), and a file whose media is shorter than
+0.6 x its wall time is marked `looped`. The 4 s overlap between chunks is merged by box overlap in `link.dedupe_chunks`.
+
 **Timing truth:** each MP4's first frame is only near the asked start: a still named 01:08:34.55 from the asked
 start shows 01:08:33 on its OSD, so files are off by 1-2 s. Phase 2 aligns every file to the recorder clock from the
 burned-in OSD clock (`12-21-2026 Mon HH:MM:SS`, top left, about y 55-100 px; its x position differs per camera):

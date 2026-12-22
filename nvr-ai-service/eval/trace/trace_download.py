@@ -52,6 +52,8 @@ MIN_VM_FREE = 5 * 1024 ** 3
 MIN_CLIP_BYTES = 200_000
 FAILS_BEFORE_STOP = 4
 BUSY_RETRIES = 40
+CHUNK_PAD_S = 90             # a chunk asks for this much more than it records
+MIN_MEDIA_SHARE = 0.6        # media shorter than this share of the wall time: the playback restarted (loop)
 
 
 def pid_alive(pid: int) -> bool:
@@ -123,8 +125,8 @@ class Runner:
                 api.json('DELETE', f'/clips/{clip_id}')
                 break
             except vm.ApiError as err:
-                if err.code == 'NOT_FOUND':
-                    break
+                if err.code == 'NOT_FOUND' or err.status == 404:
+                    break                      # already gone (a failed export leaves no file)
                 time.sleep(5)
             except requests.RequestException:
                 time.sleep(5)
@@ -135,7 +137,7 @@ class Runner:
 
     def start_export(self, api: vm.Api, job: dict) -> dict:
         start = datetime.strptime(job['start'], '%Y-%m-%dT%H:%M:%S')
-        ask = min(job['secs'] + PAD_S, MAX_EXPORT_S)
+        ask = min(job['secs'] + (CHUNK_PAD_S if job.get('chunk') else PAD_S), MAX_EXPORT_S)
         body = {'camera': int(job['cam'].split(':')[1]), 'start': job['start'],
                 'end': (start + timedelta(seconds=ask)).strftime('%Y-%m-%dT%H:%M:%S')}
         for _ in range(BUSY_RETRIES):
@@ -154,7 +156,7 @@ class Runner:
         clip_id = clip['id']
         self.note(clip_id, job)
         try:
-            wall = job['secs'] + START_SLACK_S
+            wall = job['secs'] + (0 if job.get('chunk') else START_SLACK_S)
             while time.time() - t0 < wall:
                 time.sleep(min(POLL_S, max(1.0, wall - (time.time() - t0))))
                 view = api.json('GET', f'/clips/{clip_id}')
@@ -167,20 +169,25 @@ class Runner:
                 return {**rec, 'status': 'failed', 'clip_id': clip_id, 'error': view.get('error') or 'too small',
                         'wall_s': round(time.time() - t0)}
             slug = self.cams[job['cam']]['slug']
-            dest = VIDEO / job['start'][:10].replace('-', '') / f"{slug}-{job['start'][11:].replace(':', '')}.mp4"
+            folder = VIDEO / job['start'][:10].replace('-', '')
+            if job.get('chunk'):
+                folder = folder / f"{slug}-chunks"
+            dest = folder / f"{slug}-{job['start'][11:].replace(':', '')}.mp4"
             size = api.download(f'/clips/{clip_id}/file', dest)
         finally:
             self.cleanup(api, clip_id)
         secs = media_seconds(dest)
-        return {**rec, 'status': 'done', 'clip_id': clip_id, 'file': str(dest.relative_to(OUT)).replace('\\', '/'),
+        wall_s = time.time() - t0
+        status = 'done' if secs >= MIN_MEDIA_SHARE * min(job['secs'], wall_s) else 'looped'
+        return {**rec, 'status': status, 'chunk': bool(job.get('chunk')), 'clip_id': clip_id, 'file': str(dest.relative_to(OUT)).replace('\\', '/'),
                 'size': size, 'media_s': round(secs, 1), 'wall_s': round(time.time() - t0)}
 
     def after(self, api: vm.Api, rec: dict) -> None:
         vm.append_jsonl(DONE, {**rec, 't': datetime.now().isoformat(timespec='seconds')})
-        vm.log(LOG, f"{rec['cam']} {rec['start']} {rec['status']} {rec.get('size', 0) // (1 << 20)}MB "
+        vm.log(LOG, f"{rec['cam']} {rec['start']}{' chunk' if rec.get('chunk') else ''} {rec['status']} {rec.get('size', 0) // (1 << 20)}MB "
                     f"media {rec.get('media_s', 0)}s wall {rec.get('wall_s', 0)}s {rec.get('error', '')}")
         with self.lock:
-            self.fails = self.fails + 1 if rec['status'] == 'failed' else 0
+            self.fails = self.fails + 1 if rec['status'] in ('failed', 'looped') else 0
             fails = self.fails
         health = api.health(vm.HIK)
         if health != 'online':
@@ -219,7 +226,8 @@ class Runner:
                 self.after(api, rec)
 
 
-def make_jobs(day: str, windows: list[str], cams: list[str]) -> list[dict]:
+def make_jobs(day: str, windows: list[str], cams: list[str], chunk_cams: set[str] = frozenset(),
+              chunk_s: int = 30, chunk_step: int = 26) -> list[dict]:
     jobs = []
     for wi, w in enumerate(windows):
         a, b = w.split('-')
@@ -229,6 +237,12 @@ def make_jobs(day: str, windows: list[str], cams: list[str]) -> list[dict]:
             raise SystemExit(f'window {w}: length must be 1-29 min')
         for c in cams:
             key = f'{vm.HIK}:{c}'
+            if c in chunk_cams:
+                for k in range(0, secs, chunk_step):
+                    at = start + timedelta(seconds=k)
+                    jobs.append({'key': f"{key}|{at.isoformat()}|c", 'cam': key, 'start': at.strftime('%Y-%m-%dT%H:%M:%S'),
+                                 'secs': chunk_s, 'window': wi, 'chunk': True})
+                continue
             jobs.append({'key': f"{key}|{start.isoformat()}", 'cam': key, 'start': start.strftime('%Y-%m-%dT%H:%M:%S'),
                          'secs': secs, 'window': wi})
     return jobs
@@ -242,6 +256,9 @@ def main() -> None:
     ap.add_argument('--workers', type=int, default=WORKERS)
     ap.add_argument('--stop', action='store_true')
     ap.add_argument('--retry-failed', action='store_true')
+    ap.add_argument('--chunk-cams', default='', help='cameras saved as short overlapping pieces (playback loops otherwise)')
+    ap.add_argument('--chunk-s', type=int, default=30)
+    ap.add_argument('--chunk-step', type=int, default=26)
     args = ap.parse_args()
     STATE.mkdir(parents=True, exist_ok=True)
     if args.stop:
@@ -257,8 +274,10 @@ def main() -> None:
     cams = vm.load_json(vm.OUT / 'cameras.json')
     finished = {r['key']: r['status'] for r in vm.read_jsonl(DONE)}
     skip = {'done'} if args.retry_failed else {'done', 'failed'}
-    jobs = [j for j in make_jobs(args.day, [w for w in args.windows.split(',') if w], [c for c in args.cams.split(',') if c])
+    jobs = [j for j in make_jobs(args.day, [w for w in args.windows.split(',') if w], [c for c in args.cams.split(',') if c],
+                                 {c for c in args.chunk_cams.split(',') if c}, args.chunk_s, args.chunk_step)
             if finished.get(j['key']) not in skip]
+    jobs.sort(key=lambda j: (j['window'], 0 if j.get('chunk') else 1))
     runner = Runner(cams, jobs)
     try:
         with vm.Api(TUNNEL_PORTS[0]) as api:

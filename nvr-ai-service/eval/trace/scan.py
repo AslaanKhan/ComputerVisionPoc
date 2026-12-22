@@ -25,10 +25,16 @@ ROOT = Path(__file__).resolve().parents[3]
 SIM = ROOT / 'nvr-lab-testset' / 'trace-sim'
 KEEP_CROPS = 8             # body crops kept per tracklet
 CROP_EVERY_S = 0.6         # at most one body crop candidate per track per this many seconds
-FACE_EVERY_S = 0.2
+FACE_EVERY_S = 0.2          # entrance camera
+FACE_EVERY_OTHER_S = 1.0    # other cameras (desk bays hold many seated people)
+GOOD_FACES = 5
 MIN_BODY_H = 60            # px: smaller people are tracked but get no re-ID crop
 FACE_MIN_BODY_H = 140      # px: no face search on people shorter than this (head < ~40 px)
 EDGE = 4                   # px: a box touching the frame edge is cut off
+CARRIED = (27, 28, 31, 33, 73, 77)   # backpack, umbrella, handbag, suitcase, laptop, cell phone: crops kept for search
+OBJ_MIN_SCORE = 0.5
+OBJ_EVERY_S = 10.0         # one crop per object place (class + ~80 px cell) per this many seconds
+OBJ_CROP_PX = 112
 
 
 @dataclass
@@ -79,7 +85,7 @@ def body_quality(crop: np.ndarray, box, w: int, h: int) -> float:
 def keep_best(cands: list[Cand], new: Cand) -> None:
     cands.append(new)
     if len(cands) > KEEP_CROPS:
-        cands.remove(min(cands, key=lambda c: c.quality))
+        cands.pop(min(range(len(cands)), key=lambda i: cands[i].quality))
 
 
 def crop_of(img: np.ndarray, box) -> np.ndarray:
@@ -94,6 +100,7 @@ def scan(path: Path, cam: int, start_clock: float, detector, level: str, fps_wan
     tracker = Tracker()
     extra: dict[int, TrackCues] = {}
     objects = []
+    obj_last: dict = {}
     timing = {'decode': 0.0, 'detect': 0.0, 'track': 0.0, 'crops': 0.0, 'faces': 0.0, 'reid': 0.0}
     batch, n_frames, media_s = [], 0, 0.0
     t_dec = time.perf_counter()
@@ -107,12 +114,23 @@ def scan(path: Path, cam: int, start_clock: float, detector, level: str, fps_wan
             n_frames += 1
             people = d[d[:, 5] == 1] if len(d) else d
             for o in (d[d[:, 5] != 1] if len(d) else []):
-                objects.append({'t': start_clock + rel, 'fi': fi, 'box': o[:4].tolist(), 'score': float(o[4]), 'cls': int(o[5])})
+                rec = {'t': start_clock + rel, 'fi': fi, 'box': o[:4].tolist(), 'score': float(o[4]), 'cls': int(o[5])}
+                if int(o[5]) in CARRIED and o[4] >= OBJ_MIN_SCORE:
+                    cell = (int(o[5]), int((o[0] + o[2]) / 160), int((o[1] + o[3]) / 160))
+                    if start_clock + rel - obj_last.get(cell, -1e9) >= OBJ_EVERY_S:
+                        obj_last[cell] = start_clock + rel
+                        crop = crop_of(img, o)
+                        if crop.size:
+                            scale = OBJ_CROP_PX / max(crop.shape[:2])
+                            rec['crop'] = cv2.resize(crop, (max(1, int(crop.shape[1] * scale)), max(1, int(crop.shape[0] * scale)))) if scale < 1 else crop
+                            rec['hist'] = cues.colour_hist(rec['crop'], (0.0, 1.0))
+                objects.append(rec)
             t1 = time.perf_counter()
             updated = tracker.step(people, start_clock + rel, fi)
             timing['track'] += time.perf_counter() - t1
             if level != 'detect':
-                add_cues(img, updated, start_clock + rel, extra, faces if level == 'full' else None, timing)
+                add_cues(img, updated, start_clock + rel, extra, faces if level == 'full' else None, timing,
+                         FACE_EVERY_S if cam == 1 else FACE_EVERY_OTHER_S)
         batch.clear()
 
     for rel, fi, img in frames(path, every):
@@ -130,7 +148,7 @@ def scan(path: Path, cam: int, start_clock: float, detector, level: str, fps_wan
             'media_s': media_s, 'frames': n_frames, 'timing': timing, 'tracks': out_tracks, 'objects': objects}
 
 
-def add_cues(img, updated, t, extra, faces, timing) -> None:
+def add_cues(img, updated, t, extra, faces, timing, face_every: float) -> None:
     h, w = img.shape[:2]
     for tr in updated:
         box = tr.box
@@ -143,7 +161,8 @@ def add_cues(img, updated, t, extra, faces, timing) -> None:
                 keep_best(cue.crops, Cand(t, body_quality(crop, box, w, h), crop))
                 cue.last_crop_t = t
         timing['crops'] += time.perf_counter() - t0
-        if faces is not None and bh >= FACE_MIN_BODY_H and t - cue.last_face_t >= FACE_EVERY_S:
+        enough = len(cue.faces) >= GOOD_FACES and min(cues.face_quality(f) for f in cue.faces) > 2.0
+        if faces is not None and not enough and bh >= FACE_MIN_BODY_H and t - cue.last_face_t >= face_every:
             t1 = time.perf_counter()
             f = faces.in_person(img, box)
             cue.last_face_t = t
@@ -151,7 +170,7 @@ def add_cues(img, updated, t, extra, faces, timing) -> None:
                 f['t'] = t
                 cue.faces.append(f)
                 if len(cue.faces) > 5:
-                    cue.faces.remove(min(cue.faces, key=cues.face_quality))
+                    cue.faces.pop(min(range(len(cue.faces)), key=lambda i: cues.face_quality(cue.faces[i])))
             timing['faces'] += time.perf_counter() - t1
 
 
