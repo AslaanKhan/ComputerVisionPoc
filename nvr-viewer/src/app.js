@@ -6,6 +6,7 @@ import { createStaticHandler } from './web/static.js';
 import { createStreamEnsurer } from './web/routes.js';
 import { appRoutes } from './web/app-routes.js';
 import { guardRoutes } from './web/access.js';
+import { loggablePath } from './web/log-path.js';
 import { createRequestContexts } from './web/context.js';
 import { identityRoutes } from './web/identity-routes.js';
 import { checkRequest, createProxyGuard, isUpgradeAllowed } from './web/guard.js';
@@ -136,7 +137,7 @@ export function createApp({
         fail(res, 400, err.message, { code: 'BAD_REQUEST' });
         return;
       }
-      logger.error(`${req.method} ${url.pathname} failed: ${err.stack ?? err}`);
+      logger.error(`${req.method} ${loggablePath(url.pathname)} failed: ${err.stack ?? err}`);
       if (!res.headersSent) fail(res, 500, 'Something went wrong in the app. Try again; if it keeps happening, check the app log.', { code: 'INTERNAL' });
       else res.end();
     }

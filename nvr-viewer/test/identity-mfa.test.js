@@ -154,3 +154,16 @@ test('a wrong code at confirm keeps TOTP off', async () => {
   assert.deepEqual([bad.status, bad.body.code], [401, 'INVALID_CODE']);
   assert.equal((await c.call('GET', '/api/me')).body.data.user.mfa.totp, false);
 });
+
+test('amr names the first step as it was: a provider sign-in finished with TOTP is oidc + otp', async () => {
+  const { secret } = await withTotp('ola@example.com');
+  clock = T0 + 15 * 60e3;
+  const c = w.client();
+  await signIn(c, 'ola@example.com');
+  // The challenge as the OIDC callback makes it (src/identity/oidc/oidc.js): its first step recorded.
+  await w.t.admin.query("update app.auth_challenges set challenge = 'oidc' where kind = 'mfa_pending' and used_at is null");
+  assert.equal((await c.call('POST', '/api/auth/mfa', { code: totpCodeAt(secret, clock) })).status, 200);
+  const { rows } = await w.t.admin.query(`select s.amr from app.sessions s join app.users u on u.id = s.user_id
+    where u.email = 'ola@example.com' order by s.created_at desc limit 1`);
+  assert.deepEqual(rows[0].amr, ['oidc', 'otp']);
+});

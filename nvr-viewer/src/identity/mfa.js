@@ -18,6 +18,14 @@ const PLACE = (userId) => ({ table: 'totp_credentials', rowId: userId, column: '
 const sha256 = (token) => createHash('sha256').update(token, 'utf8').digest();
 
 /** A refusal the routes turn into an answer. */
+/**
+ * How a sign-in waiting for its second factor began, for the session's amr (spec §10.3): an mfa_pending row
+ * keeps 'oidc' in its challenge column when a Google or Microsoft sign-in made it; a password one leaves it empty.
+ * @param {{ challenge?: string|null }} row
+ * @returns {'oidc'|'pwd'}
+ */
+export const firstStepOf = (row) => (row?.challenge === 'oidc' ? 'oidc' : 'pwd');
+
 export class MfaError extends Error {
   /** @param {'NO_SETUP'|'ALREADY_SET_UP'|'INVALID_CODE'|'MFA_EXPIRED'|'MFA_REQUIRED'|'RATE_LIMITED'} code @param {number} [retryAfter] */
   constructor(code, retryAfter = 0) {
@@ -158,7 +166,7 @@ export function createMfa({ sys, orgKeys, sessions, throttle, audit = NO_AUDIT, 
   /** The live pending challenge of a cookie token (and counts one attempt), or null. */
   const takeAttempt = (mfaToken) => auth(async (q) => (await q.query(`update app.auth_challenges set attempts = attempts + 1
     where token_hash = $1 and kind = 'mfa_pending' and used_at is null and expires_at > $2 and attempts < $3
-    returning id, user_id, attempts`, [sha256(mfaToken), new Date(now()), MFA_MAX_ATTEMPTS])).rows[0] ?? null);
+    returning id, user_id, attempts, challenge`, [sha256(mfaToken), new Date(now()), MFA_MAX_ATTEMPTS])).rows[0] ?? null);
 
   /**
    * Finishes a sign-in waiting for its second factor.
@@ -178,7 +186,7 @@ export function createMfa({ sys, orgKeys, sessions, throttle, audit = NO_AUDIT, 
       await audit.write({ action: 'auth.mfa', outcome: 'denied', userId, ip: ip ?? null });
       throw new MfaError(challenge.attempts >= MFA_MAX_ATTEMPTS ? 'MFA_EXPIRED' : 'INVALID_CODE');
     }
-    const amr = ['pwd', recoveryCode !== undefined ? 'recovery' : 'otp'];
+    const amr = [firstStepOf(challenge), recoveryCode !== undefined ? 'recovery' : 'otp'];
     const made = await auth(async (q) => {
       const spent = await q.query('update app.auth_challenges set used_at = $2 where id = $1 and used_at is null', [challenge.id, new Date(now())]);
       if (!spent.rowCount) throw new MfaError('MFA_EXPIRED');

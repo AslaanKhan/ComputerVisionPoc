@@ -6,7 +6,7 @@
 // The pending sign-in is the 'mfa_pending' challenge sign-in.js wrote: each try counts an attempt (5 at
 // most), and it is spent in the same transaction that makes the session (amr pwd + webauthn).
 import { createHash } from 'node:crypto';
-import { MfaError } from './mfa.js';
+import { MfaError, firstStepOf } from './mfa.js';
 import { MFA_MAX_ATTEMPTS, NO_AUDIT } from './sign-in.js';
 import { PasskeyError } from './webauthn.js';
 
@@ -40,7 +40,7 @@ export function createPasskeyHooks({ sys, passkeys, sessions, audit = NO_AUDIT, 
 
   const takeAttempt = (mfaToken) => auth(async (q) => (await q.query(`update app.auth_challenges set attempts = attempts + 1
     where token_hash = $1 and kind = 'mfa_pending' and used_at is null and expires_at > $2 and attempts < $3
-    returning id, user_id, attempts`, [sha256(mfaToken), new Date(now()), MFA_MAX_ATTEMPTS])).rows[0] ?? null);
+    returning id, user_id, attempts, challenge`, [sha256(mfaToken), new Date(now()), MFA_MAX_ATTEMPTS])).rows[0] ?? null);
 
   /**
    * @param {{ mfaToken: string|null, webauthn: object, ip?: string, userAgent?: string }} input
@@ -54,7 +54,7 @@ export function createPasskeyHooks({ sys, passkeys, sessions, audit = NO_AUDIT, 
       await audit.write({ action: 'auth.mfa', outcome: 'denied', userId, method: 'passkey', ip: ip ?? null });
       throw new MfaError(challenge.attempts >= MFA_MAX_ATTEMPTS ? 'MFA_EXPIRED' : 'INVALID_CODE');
     }
-    const amr = ['pwd', 'webauthn'];
+    const amr = [firstStepOf(challenge), 'webauthn'];
     const made = await auth(async (q) => {
       const spent = await q.query('update app.auth_challenges set used_at = $2 where id = $1 and used_at is null', [challenge.id, new Date(now())]);
       if (!spent.rowCount) throw new MfaError('MFA_EXPIRED');

@@ -172,8 +172,9 @@ export function createOidc({ sys, config, sessions, throttle, audit = NO_AUDIT, 
     const methods = mfaMethods(factors, passkeysOn());
     if (methods.includes('totp') || methods.includes('passkey')) {
       const mfaToken = randomBytes(32).toString('base64url');
-      await q.query(`insert into app.auth_challenges (kind, user_id, token_hash, expires_at) values ('mfa_pending', $1, $2, $3)`,
-        [userId, sha256(mfaToken), new Date(now() + MFA_CHALLENGE_MS)]);
+      // challenge 'oidc': the session made after the second factor says amr ['oidc', …] (mfa.js firstStepOf).
+      await q.query(`insert into app.auth_challenges (kind, user_id, token_hash, expires_at, challenge)
+        values ('mfa_pending', $1, $2, $3, 'oidc')`, [userId, sha256(mfaToken), new Date(now() + MFA_CHALLENGE_MS)]);
       return { status: 'mfa', mfaToken, methods };
     }
     const kind = factors.required ? 'setup' : 'user';
