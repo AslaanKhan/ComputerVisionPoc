@@ -312,7 +312,7 @@ export function buildRoutes({
   store, service, media, views, autoConnectPort = 0, isupPort = 0,
   reachability = createReachabilityLog(), cameraTally = createCameraTally(), ptz = createPtzControl({ service }),
   playback = createPlaybackStreams({ media }), rpcConsole = false, lab = false, phoneLinks = () => [],
-  lifecycle = createRecorderLifecycle(), allowLocalRecorders = allowLoopbackRecorders(),
+  lifecycle = createRecorderLifecycle(), allowLocalRecorders = allowLoopbackRecorders(), playbackOwners = undefined,
 }) {
   const recorderOpts = { allowLoopback: allowLocalRecorders };
   // Recorders at another site are logged by the Auto Connect listener (connect/disconnect) instead.
@@ -530,7 +530,7 @@ export function buildRoutes({
       },
     },
     ...ptzRoutes(findNvr, ptz),
-    ...recordingRoutes({ findNvr, service, media, playback, sendIsapiError }),
+    ...recordingRoutes({ findNvr, service, media, playback, sendIsapiError, owners: playbackOwners }),
     ...eventRoutes({ findNvr, service, sendIsapiError }),
     ...healthRoutes({ findNvr, service, sendIsapiError }),
     {

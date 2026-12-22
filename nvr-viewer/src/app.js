@@ -7,6 +7,9 @@ import { createStreamEnsurer } from './web/routes.js';
 import { appRoutes } from './web/app-routes.js';
 import { guardRoutes } from './web/access.js';
 import { loggablePath } from './web/log-path.js';
+import { createMediaAccess } from './web/media-access.js';
+import { createSessionOwners } from './web/list-filter.js';
+import { MEDIA_PUBLIC_PATH } from './media/go2rtc.js';
 import { createRequestContexts } from './web/context.js';
 import { identityRoutes } from './web/identity-routes.js';
 import { checkRequest, createProxyGuard, isUpgradeAllowed } from './web/guard.js';
@@ -91,6 +94,7 @@ export function createApp({
   const live = createLiveTools({ store, service, media, logger, liveStats, warmSecs });
   // Recordings' play sessions: shared by the routes that open them and the player proxy.
   const playback = createPlaybackStreams({ media });
+  const playbackOwners = createSessionOwners();
   const ensureStream = createStreamEnsurer({ store, service, media, playback });
   const contexts = createRequestContexts({
     features: { rpcConsole, cpplusWrites, lab }, ipOf: (req) => clientIp(req, { trusted: proxyGuard.isTrusted(req) }),
@@ -103,8 +107,10 @@ export function createApp({
   const route = createRouter(guardRoutes([...(identity ? identityRoutes(identity) : []), ...appRoutes({
     store, service, media, views, autoConnectPort, isupPort, logger, playback, ensureStream, rpcConsole, lab, phoneLinks,
     settingsChanges, alerts, allowLocalRecorders, clips, clipMaxSecs, exportNotes, evidence, bookmarks, tours, previews,
-    live, warmSecs,
+    live, warmSecs, playbackOwners,
   })], { contexts, audit, logger }));
+  // Media and talk upgrades are judged like routes (spec §9.4); play sessions are known by who opened them.
+  const mediaAccess = createMediaAccess({ contexts, owners: playbackOwners, audit, logger });
   const serveStatic = createStaticHandler(publicDir);
   const proxy = createMediaProxy(media, { ensureStream, stats: live.stats, keeper: live.keeper });
   // index.html with its <base href> set so a sub-path deployment loads assets/API correctly.
@@ -128,6 +134,10 @@ export function createApp({
     }
     try {
       if (req.method === 'GET' && url.pathname === '/') { serveIndex(res); return; }
+      if (url.pathname.startsWith(`${MEDIA_PUBLIC_PATH}/`) && !(await mediaAccess.mayLoadPlayer(req))) {
+        fail(res, 401, 'Sign in to continue.', { code: 'UNAUTHENTICATED' });
+        return;
+      }
       if (proxy.handleRequest(req, res, url)) return;
       if (await route(req, res, url)) return;
       if (req.method === 'GET' && !url.pathname.startsWith('/api/') && (await serveStatic(res, url.pathname))) return;
@@ -150,8 +160,15 @@ export function createApp({
       proxy.refuseUpgrade(socket, '403 Forbidden');
       return;
     }
-    if (alerts?.talk?.handleUpgrade(req, socket, head, url)) return;
-    proxy.handleUpgrade(req, socket, head, url);
+    mediaAccess.judge(req, url).then((verdict) => {
+      if (!verdict.ok) { proxy.refuseUpgrade(socket, verdict.status); return; }
+      verdict.lease(socket);
+      if (alerts?.talk?.handleUpgrade(req, socket, head, url)) return;
+      proxy.handleUpgrade(req, socket, head, url);
+    }).catch((err) => {
+      logger.error(`upgrade ${loggablePath(url.pathname)} failed: ${err?.message ?? err}`);
+      proxy.refuseUpgrade(socket, '500 Internal Server Error');
+    });
   });
 
   playback.start();

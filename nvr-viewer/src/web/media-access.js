@@ -1,0 +1,153 @@
+// Media WebSocket and talk upgrades judged like routes (user-management spec §9.4, T3.9 and T3.10).
+//   live      /media/api/ws?src=nvr_<pid>_<streamId>           live.view on the camera, live.hd for a main stream
+//   playback  /media/api/ws?src=nvr_<pid>_pb_<ch>_<start>_<tag> playback.view, and the play session is this auth
+//                                                              session's (or exports.manage)
+//   talk      /api/nvrs/<pid>/talk/<ch>                        talk.use on the camera
+// Before the upgrade: a signed-in principal (401), the rights (403), an X-Nvr-Org out of reach (404) and, for
+// media, limit.concurrentStreams per org (429). After it, a lease: the decision's `until` and the session's end
+// close the socket, and every 30 s the principal is judged again; a WebSocket close frame 4401 (signed out) or
+// 4403 (access ended) tells the player why. The legacy principal (sign-in off) goes through as today.
+// Not built yet: closing on a WebRTC offer when live.lowLatency is off (spec §9.4 step 6).
+import { allows, ownerKeyOf, refOf } from './list-filter.js';
+import { limitOf } from '../tenancy/limits.js';
+import { MEDIA_PUBLIC_PATH } from '../media/go2rtc.js';
+import { TALK_PATH_RE } from '../alerts/talk-proxy.js';
+
+const WS_PATH = `${MEDIA_PUBLIC_PATH}/api/ws`;
+const LIVE_SRC = /^nvr_(?<pid>[a-f0-9]{8})_(?<stream>\d{3,5})$/;
+const PLAYBACK_SRC = /^nvr_(?<pid>[a-f0-9]{8})_pb_(?<ch>\d{1,3})_\d{9,11}_[a-f0-9]{6}$/;
+const SIGNED_IN = new Set(['user', 'guest', 'apiKey']);
+/** How often an open socket's principal is judged again. */
+export const RECHECK_MS = 30_000;
+const MAX_REASON_BYTES = 120;
+
+/** A server-to-client WebSocket close frame (unmasked) with a code and a short reason. */
+export function closeFrame(code, reason) {
+  const text = Buffer.from(String(reason)).subarray(0, MAX_REASON_BYTES);
+  return Buffer.concat([Buffer.from([0x88, 2 + text.length, (code >> 8) & 0xff, code & 0xff]), text]);
+}
+
+/**
+ * What an upgrade asks for, or null when it is none of these (the proxies refuse it themselves).
+ * @param {URL} url
+ */
+export function targetOf(url) {
+  const talk = TALK_PATH_RE.exec(url.pathname);
+  if (talk) return { kind: 'talk', recorderId: talk[1], cameraNo: Number(talk[2]) };
+  if (url.pathname !== WS_PATH) return null;
+  const src = url.searchParams.get('src') ?? '';
+  const live = LIVE_SRC.exec(src)?.groups;
+  if (live) {
+    const stream = Number(live.stream);
+    return { kind: 'live', src, recorderId: live.pid, cameraNo: Math.floor(stream / 100), main: stream % 100 === 1 };
+  }
+  const pb = PLAYBACK_SRC.exec(src)?.groups;
+  return pb ? { kind: 'playback', src, recorderId: pb.pid, cameraNo: Number(pb.ch) } : null;
+}
+
+/** The permissions a target needs, the first one's decision giving the lease's `until`. */
+const permsOf = (target) => {
+  if (target.kind === 'talk') return ['talk.use'];
+  if (target.kind === 'playback') return ['playback.view'];
+  return target.main ? ['live.view', 'live.hd'] : ['live.view'];
+};
+
+/**
+ * @param {{ contexts: { forRequest: (req: object) => Promise<object> },
+ *   owners: ReturnType<typeof import('./list-filter.js').createSessionOwners>,
+ *   audit?: { write: (entry: object) => Promise<void> }|null, logger?: { error: (m: string) => void }, now?: () => number }} deps
+ */
+export function createMediaAccess({ contexts, owners, audit = null, logger = null, now = Date.now }) {
+  const open = new Map(); // org id -> open media sockets
+  /** The request's context now, or null when it cannot be had (forRequest may answer at once or later). */
+  const fresh = (req) => Promise.resolve().then(() => contexts.forRequest(req)).catch(() => null);
+
+  /** null when the context may use the target, else 4401 / 4403 with the status line to refuse an upgrade. */
+  function refusal(context, target) {
+    if (!SIGNED_IN.has(context.principal?.kind)) return { code: 4401, status: '401 Unauthorized', reason: 'signed out' };
+    if (context.orgRefused) return { code: 4403, status: '404 Not Found', reason: 'access ended' };
+    const ok = permsOf(target).every((perm) => allows(context, perm, target.recorderId, target.cameraNo))
+      && (target.kind !== 'playback' || owners.has(target.src, ownerKeyOf(context))
+        || allows(context, 'exports.manage', target.recorderId, target.cameraNo));
+    return ok ? null : { code: 4403, status: '403 Forbidden', reason: 'access ended' };
+  }
+
+  /** When access ends on its own: the decision's until, the session's absolute end; null when open-ended. */
+  function endsAt(context, target) {
+    const decision = context.can(permsOf(target)[0], refOf(context, target.recorderId, target.cameraNo));
+    const ends = [decision?.obligations?.until, context.session?.absoluteExpiresAt].filter(Number.isFinite);
+    return ends.length ? Math.min(...ends) : null;
+  }
+
+  const orgOf = (context) => context.snap?.org.id ?? null;
+  const overLimit = (context) => {
+    const limit = limitOf(context.snap?.entitlements, 'limit.concurrentStreams');
+    return limit !== null && (open.get(orgOf(context)) ?? 0) >= limit;
+  };
+
+  function auditTalk(context, target, action, details = {}) {
+    if (!audit) return;
+    Promise.resolve(audit.write({ principal: context.principal, orgId: orgOf(context), action, outcome: 'success', resourceType: 'camera',
+      resourceId: `${target.recorderId}#${target.cameraNo}`, ip: context.ip ?? null, requestId: context.requestId, details }))
+      .catch((err) => logger?.error(`audit write failed for ${action}: ${err?.code ?? err?.message}`));
+  }
+
+  /** Holds the socket to the access it was opened with. */
+  function leaseFor(req, context, target) {
+    return (socket) => {
+      const org = orgOf(context);
+      const counted = target.kind !== 'talk';
+      if (counted) open.set(org, (open.get(org) ?? 0) + 1);
+      const startedAt = now();
+      if (target.kind === 'talk') auditTalk(context, target, 'talk.start');
+      const close = (code, reason) => {
+        if (socket.destroyed || socket.ended) return;
+        socket.write(closeFrame(code, reason));
+        socket.end();
+      };
+      const recheck = setInterval(async () => {
+        const current = await fresh(req);
+        const no = current ? refusal(current, target) : { code: 4401, reason: 'signed out' };
+        if (no) close(no.code, no.reason);
+      }, RECHECK_MS);
+      const ends = endsAt(context, target);
+      const timer = ends === null ? null : setTimeout(() => close(4403, 'access ended'), Math.max(0, ends - now()));
+      socket.on('close', () => {
+        clearInterval(recheck);
+        if (timer) clearTimeout(timer);
+        if (counted) open.set(org, Math.max(0, (open.get(org) ?? 1) - 1));
+        if (target.kind === 'talk') auditTalk(context, target, 'talk.end', { seconds: Math.round((now() - startedAt) / 1000) });
+      });
+    };
+  }
+
+  const PASS = Object.freeze({ ok: true, lease: () => {} });
+
+  return Object.freeze({
+    /**
+     * @returns {Promise<{ ok: true, lease: (socket: import('node:stream').Duplex) => void } | { ok: false, status: string }>}
+     */
+    async judge(req, url) {
+      const target = targetOf(url);
+      if (!target) return PASS;
+      let context;
+      try {
+        context = await contexts.forRequest(req);
+      } catch (err) {
+        if (err?.code === 'RATE_LIMITED') return { ok: false, status: '429 Too Many Requests' };
+        throw err;
+      }
+      if (context.principal?.kind === 'legacy') return PASS;
+      const no = refusal(context, target);
+      if (no) return { ok: false, status: no.status };
+      if (target.kind !== 'talk' && overLimit(context)) return { ok: false, status: '429 Too Many Requests' };
+      return { ok: true, lease: leaseFor(req, context, target) };
+    },
+
+    /** The player page and its scripts need someone signed in (spec §9.4 step 7). */
+    async mayLoadPlayer(req) {
+      const context = await fresh(req);
+      return Boolean(context) && (context.principal?.kind === 'legacy' || SIGNED_IN.has(context.principal?.kind));
+    },
+  });
+}

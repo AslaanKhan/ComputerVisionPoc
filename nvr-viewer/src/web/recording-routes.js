@@ -42,8 +42,7 @@ const toSegment = ({ start, end, type }) => ({ start: formatClock(start), end: f
  *   sendIsapiError: (res: object, err: unknown) => void }} deps
  * @returns {import('./http-utils.js').Route[]}
  */
-export function recordingRoutes({ findNvr, service, media, playback, sendIsapiError }) {
-  const owners = createSessionOwners();
+export function recordingRoutes({ findNvr, service, media, playback, sendIsapiError, owners = createSessionOwners() }) {
   const SESSION_OR_MANAGE = sessionOrManage(owners);
 
   /**
