@@ -105,10 +105,10 @@ export function createRequestQueue({
     queued.forEach((job) => { closeAll(job.transfer); job.reject(err); });
   }
 
-  /** How long the oldest request in the worker has waited for its answer (0 when none). */
+  /** How long the oldest request in the worker has waited for its answer (0 when none); slow `keep` ones (loading) left out. */
   function oldestMs() {
     let oldest = Infinity;
-    for (const job of inFlight.values()) oldest = Math.min(oldest, job.sentAt);
+    for (const job of inFlight.values()) if (!keep(job.message)) oldest = Math.min(oldest, job.sentAt);
     return oldest === Infinity ? 0 : now() - oldest;
   }
 

@@ -103,7 +103,8 @@ export function createLooks({ video, settings, filtered, people, room, onSeen, w
       // Only naming rests: the room scan and the motion steps carry on.
       const at = performance.now();
       const restMs = pause.failed(at);
-      if (restMs) movers.note = `Naming moving things paused (${err.message}); trying again in ${Math.round(restMs / 1000)} s.`;
+      movers.note = restMs ? `Naming moving things paused (${err.message}); trying again in ${Math.round(restMs / 1000)} s.`
+        : `Naming moving things failed (${err.message}); trying again.`;
       movers.nextAt = at + restMs;
     }
     return true;

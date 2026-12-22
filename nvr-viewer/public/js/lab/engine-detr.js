@@ -21,7 +21,7 @@ const QUIET = 3; // ONNX Runtime's "errors only": its notes about which steps ru
 export const MAX_BATCH = 4; // pictures in one WebGPU run (the service takes up to 8)
 // A WebGPU run normally takes 0.2–0.4 s (1.4 s the first time). One that has not finished after this never
 // will (a lost graphics device): it is abandoned, the model is marked broken, and the worker is replaced.
-export const GPU_RUN_LIMIT_MS = 15000;
+export const GPU_RUN_LIMIT_MS = 8000; // below the page's 12 s limit for a look, so this watchdog speaks first
 export { DEFAULT_CHOICE };
 
 /**

@@ -25,37 +25,59 @@ const defaultWorker = () => new Worker(new URL('./timer-worker.js', import.meta.
  * @param {{ makeWorker?: () => { postMessage: Function, onmessage: Function | null } }} [options]
  * @returns {Timers}
  */
-export function createBackgroundTimers({ makeWorker = defaultWorker } = {}) {
+export function createBackgroundTimers({ makeWorker = defaultWorker, now = () => performance.now() } = {}) {
   let worker;
   try {
     worker = makeWorker();
   } catch {
     return pageTimers;
   }
-  const due = new Map(); // id → { fn, repeat }
+  const due = new Map(); // id → { fn, repeat, ms, at, handle }: handle set once on the page's own timers
   let nextId = 1;
-  worker.onmessage = ({ data: id }) => {
+  let onPage = false; // the worker failed (could not load, or errored): the page's own timers took over
+
+  const fire = (id) => {
     const timer = due.get(id);
     if (!timer) return;
-    if (!timer.repeat) due.delete(id);
+    if (timer.repeat) timer.at = now() + timer.ms; else due.delete(id);
     timer.fn();
   };
+  const arm = (id, timer, ms) => {
+    timer.handle = timer.repeat ? pageTimers.setInterval(() => fire(id), timer.ms) : pageTimers.setTimeout(() => fire(id), ms);
+  };
+  // A worker that fails would leave every timer silent (and the lab's turns waiting for good): move them
+  // to the page's own timers, each with the time it had left.
+  worker.onerror = (e) => {
+    e?.preventDefault?.();
+    if (onPage) return;
+    onPage = true;
+    for (const [id, timer] of due) arm(id, timer, Math.max(0, timer.at - now()));
+  };
+  worker.onmessage = ({ data: id }) => { if (!onPage) fire(id); };
+
   const start = (fn, ms, repeat) => {
     const id = nextId++;
-    due.set(id, { fn, repeat });
-    worker.postMessage({ type: repeat ? 'every' : 'once', id, ms });
+    const timer = { fn, repeat, ms, at: now() + ms, handle: null };
+    due.set(id, timer);
+    if (onPage) arm(id, timer, ms); else worker.postMessage({ type: repeat ? 'every' : 'once', id, ms });
     return id;
   };
   const clear = (id) => {
-    if (!due.delete(id)) return;
-    worker.postMessage({ type: 'clear', id });
+    const timer = due.get(id);
+    if (!timer) return;
+    due.delete(id);
+    if (timer.handle !== null) {
+      if (timer.repeat) pageTimers.clearInterval(timer.handle); else pageTimers.clearTimeout(timer.handle);
+    } else {
+      worker.postMessage({ type: 'clear', id });
+    }
   };
   return Object.freeze({
     setTimeout: (fn, ms) => start(fn, ms, false),
     clearTimeout: clear,
     setInterval: (fn, ms) => start(fn, ms, true),
     clearInterval: clear,
-    inWorker: true,
+    get inWorker() { return !onPage; },
   });
 }
 

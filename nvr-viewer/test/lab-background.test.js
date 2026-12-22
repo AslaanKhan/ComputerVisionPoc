@@ -36,6 +36,24 @@ test('background timers: the page\'s own timers where no worker can be made', ()
   assert.equal(timers.inWorker, false);
 });
 
+test('background timers: a worker that fails hands its timers to the page, with the time they had left', async () => {
+  const w = fakeTimerWorker();
+  let clock = 0;
+  const timers = createBackgroundTimers({ makeWorker: () => w, now: () => clock });
+  let fired = 0;
+  timers.setTimeout(() => { fired += 1; }, 30);
+  clock = 20;
+  w.onerror({ preventDefault() {} }); // e.g. the worker script could not load
+  assert.equal(timers.inWorker, false);
+  await new Promise((r) => { setTimeout(r, 40); });
+  assert.equal(fired, 1, 'fired on the page instead (after the 10 ms it had left)');
+  let ticks = 0;
+  const id = timers.setInterval(() => { ticks += 1; }, 5);
+  await new Promise((r) => { setTimeout(r, 30); });
+  timers.clearInterval(id);
+  assert.ok(ticks >= 2);
+});
+
 test('followFrames polls a hidden page on the worker timer, only when the video moved', () => {
   globalThis.document = { hidden: true };
   try {

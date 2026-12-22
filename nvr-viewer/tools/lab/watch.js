@@ -98,7 +98,7 @@ function makeTile(cam) {
   const frame = el('iframe', { title: `${cam.name ?? cam.camera} live`, allow: 'autoplay' });
   const line = el('p', { textContent: 'Waiting for the video…' });
   const node = el('article', { className: 'watch-tile' }, el('h2', { textContent: cam.name ?? cam.camera }), frame, line);
-  const tile = { cam, frame, line, node, runner: null, state: 'starting', message: '', lastTime: -1, movedAt: Date.now(), lastRun: null };
+  const tile = { cam, frame, line, node, runner: null, state: 'starting', message: '', lastTime: -1, movedAt: Date.now(), lastRun: null, beforeStall: null };
   frame.addEventListener('load', () => { if (frame.src) onFrameLoad(tile); });
   return tile;
 }
@@ -113,12 +113,16 @@ function checkStuck(tile) {
   if (t !== tile.lastTime) {
     tile.lastTime = t;
     tile.movedAt = Date.now();
-    if (tile.state === 'stalled') setState(tile, tile.lastRun?.state ?? 'starting', tile.lastRun?.text ?? 'The picture moves again…');
+    if (tile.state === 'stalled') {
+      const back = tile.lastRun ?? tile.beforeStall; // the runner's newest word, else what the tile said before
+      setState(tile, back.state, back.text);
+    }
     return;
   }
   const stillMs = Date.now() - tile.movedAt;
-  if (tile.state === 'starting' || tile.state === 'no-video') return; // not playing yet: the minute below still applies
+  if (!['running', 'degraded', 'stalled'].includes(tile.state)) return; // not analysing (starting, no video, error)
   if (stillMs >= STALLED_MS && stillMs < STUCK_MS) {
+    if (tile.state !== 'stalled') tile.beforeStall = { state: tile.state, text: tile.message };
     setState(tile, 'stalled', `The picture has not moved for ${Math.round(stillMs / 1000)} s; nothing is being analysed. Reconnecting after ${STUCK_MS / 1000} s.`);
   }
 }

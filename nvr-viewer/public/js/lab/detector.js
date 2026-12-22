@@ -15,9 +15,12 @@ const FACE_CROP_WIDTH = 1280; // face close-ups keep their full size up to this:
 // How long the worker may take to answer. Normal answers take 0.05–0.4 s (TensorRT) or 0.2–1.4 s (WebGPU);
 // a room scan is five looks; the first face look loads the face models.
 export const ANSWER_MS = Object.freeze({ detect: 12000, scan: 30000, faces: 20000, choose: LOAD_TIMEOUT_MS });
+const FIRST_FACES_MS = 120000; // the first face look downloads and loads the face models (about 40 MB)
 const MAX_IN_FLIGHT = 8; // as many as labs may hold a turn at once (lab-shared.js NATIVE_TURN_SLOTS)
 const MAX_WAITING = 4; // past this the oldest waiting look is dropped: its frame is old by now
-const RESTART_FIRST_MS = 2000; // a failed restart is tried again after this, doubling up to RESTART_MAX_MS
+// A failed restart, or a restart of a worker that never answered since the last one (stuck again at
+// once), waits this long first, doubling up to RESTART_MAX_MS; an answer resets it.
+const RESTART_FIRST_MS = 2000;
 const RESTART_MAX_MS = 60000;
 
 /**
@@ -61,11 +64,15 @@ export function createDetector({
   let restarting = false;
   let retryTimer = null;
   let restartMs = RESTART_FIRST_MS;
+  let wanted = choice; // the detector asked for last (kept across restarts)
+  let answered = true; // whether the current worker has answered anything yet
+  let facesLoaded = false; // the face models load on the first face look: it gets longer
+  const limitOf = (type) => (type === 'faces' && !facesLoaded ? FIRST_FACES_MS : answerMs[type] ?? ANSWER_MS.detect);
   const health = { state: 'loading', backend: '', serviceUp: null, lastAnswerAt: 0, restarts: 0, reason: '' };
   const queue = createRequestQueue({
     send: (message, transfer) => worker.postMessage(message, transfer),
-    maxInFlight: MAX_IN_FLIGHT, maxWaiting: MAX_WAITING, timeoutMs: (type) => answerMs[type] ?? ANSWER_MS.detect,
-    onStuck: (type) => restart(`no answer to a ${type} request in ${Math.round((answerMs[type] ?? 0) / 1000)} s`),
+    maxInFlight: MAX_IN_FLIGHT, maxWaiting: MAX_WAITING, timeoutMs: limitOf,
+    onStuck: (type) => restart(`no answer to a ${type} request in ${Math.round(limitOf(type) / 1000)} s`),
     keep: (message) => message.type === 'choose', now, setTimer, clearTimer,
   });
 
@@ -74,6 +81,9 @@ export function createDetector({
     const ok = data.type === 'result';
     if (ok) {
       health.lastAnswerAt = now();
+      answered = true;
+      restartMs = RESTART_FIRST_MS;
+      if (data.faces) facesLoaded = true;
       if (data.backend) { health.backend = data.backend; onBackend(data.backend); }
       if (data.serviceUp !== undefined) health.serviceUp = data.serviceUp;
     }
@@ -106,7 +116,10 @@ export function createDetector({
     });
   }
 
-  /** Throws the worker away and loads a new one with the same detector; tried again later if that fails. */
+  /**
+   * Throws the worker away and loads a new one with the same detector. A worker stuck again before it ever
+   * answered, or one that cannot load, is tried again later, each time after a longer wait.
+   */
   function restart(reason) {
     if (restarting || closed) return;
     restarting = true;
@@ -114,7 +127,18 @@ export function createDetector({
     queue.failAll(new StuckError(`the detection worker is being restarted: ${reason}`));
     try { worker?.terminate(); } catch { /* already gone */ }
     worker = null;
-    boot(info?.choice ?? choice).then((ready) => {
+    const waitMs = answered ? 0 : restartMs;
+    if (waitMs) {
+      health.reason = `${reason}; it was stuck again at once, so the next try is in ${Math.round(waitMs / 1000)} s`;
+      restartMs = Math.min(RESTART_MAX_MS, restartMs * 2);
+    }
+    retryTimer = setTimer(() => { retryTimer = null; reload(reason); }, waitMs);
+  }
+
+  function reload(reason) {
+    if (closed) return;
+    answered = false;
+    boot(wanted).then((ready) => {
       if (closed) { worker?.terminate(); return; }
       info = ready;
       restarting = false;
@@ -122,7 +146,7 @@ export function createDetector({
     }, (err) => {
       if (closed) return;
       health.reason = `${reason}; loading again failed (${err.message}), trying in ${Math.round(restartMs / 1000)} s`;
-      retryTimer = setTimer(() => { retryTimer = null; restarting = false; restart(reason); }, restartMs);
+      retryTimer = setTimer(() => { retryTimer = null; reload(reason); }, restartMs);
       restartMs = Math.min(RESTART_MAX_MS, restartMs * 2);
     });
   }
@@ -132,7 +156,7 @@ export function createDetector({
       closeAll(transfer);
       return Promise.reject(new StuckError(health.state === 'closed' ? 'closed' : `the detection worker is restarting (${health.reason})`));
     }
-    return queue.ask(message, transfer).then((answer) => { restartMs = RESTART_FIRST_MS; return answer; });
+    return queue.ask(message, transfer);
   }
 
   const api = Object.freeze({
@@ -144,12 +168,13 @@ export function createDetector({
     async choose(next) {
       const { ready: now } = await ask({ type: 'choose', choice: next }, []);
       info = now;
+      wanted = next;
     },
     /** The whole picture (unless `whole` is false) and close-ups, as one merged list. */
     async detect(video, { width, crops, cropWidth, evenLight, whole = true, size }) {
       if (health.state !== 'ok') return ask({ type: 'detect' }, []); // fails at once, before cutting pictures
-      const cuts = await Promise.all(crops.map((c) => closeUp(video, c, cropWidth)));
-      const jobs = whole ? [await wholePicture(video, width), ...cuts] : cuts;
+      const cuts = crops.map((c) => closeUp(video, c, cropWidth));
+      const jobs = await cutAll(whole ? [wholePicture(video, width), ...cuts] : cuts);
       return ask({ type: 'detect', jobs, evenLight, keepCutPeople: !whole, size }, jobs.map((j) => j.bitmap));
     },
     /** Scans one picture (handed over: do not use the bitmap afterwards) for the room inventory. */
@@ -163,7 +188,7 @@ export function createDetector({
      */
     async faces(video, { minFaceSide, crops }) {
       if (health.state !== 'ok') return ask({ type: 'faces' }, []);
-      const jobs = await Promise.all(crops.map((c) => closeUp(video, c, FACE_CROP_WIDTH, c.source)));
+      const jobs = await cutAll(crops.map((c) => closeUp(video, c, FACE_CROP_WIDTH, c.source)));
       return ask({ type: 'faces', jobs, minFaceSide, frameWidth: video.videoWidth, frameHeight: video.videoHeight },
         jobs.map((j) => j.bitmap));
     },
@@ -184,6 +209,15 @@ export function createDetector({
     health.state = 'ok';
     return api;
   });
+}
+
+/** All the pictures, or the first error with the ones already cut closed (a source frame may be closed meanwhile). */
+async function cutAll(cuts) {
+  const done = await Promise.allSettled(cuts);
+  const failed = done.find((d) => d.status === 'rejected');
+  if (!failed) return done.map((d) => d.value);
+  closeAll(done.filter((d) => d.status === 'fulfilled').map((d) => d.value.bitmap));
+  throw failed.reason;
 }
 
 /** The whole frame, scaled down to `width` (the detector then stretches it to the chosen size, 640 by default). */

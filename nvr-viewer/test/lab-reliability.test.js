@@ -11,6 +11,11 @@ import { backendOf } from '../public/js/lab/room-scan.js';
 
 const never = () => new Promise(() => {});
 const wait = (ms) => new Promise((r) => { setTimeout(r, ms); });
+/** Waits until `cond()` holds (up to 2 s), for steps that go through several timers and messages. */
+async function until(cond) {
+  for (let i = 0; i < 200 && !cond(); i += 1) await wait(10);
+  assert.ok(cond(), 'condition not met in time');
+}
 
 /** Fake timers: `run(ms)` fires what is due by then. */
 function clockTimers() {
@@ -132,7 +137,7 @@ test('detector: a worker that stops answering is replaced with the same detector
   assert.equal(made[0].terminated, true, 'the stuck worker is thrown away');
   assert.equal(d.health().state, 'restarting');
   await assert.rejects(d.scan(bitmap(), { evenLight: false, grid: 2 }), /restarting/, 'nothing is asked of it meanwhile');
-  await wait(5);
+  await until(() => d.health().state === 'ok');
   assert.equal(made.length, 2);
   assert.deepEqual(made[1].posted[0], { type: 'init', choice });
   const h = d.health();
@@ -157,9 +162,36 @@ test('detector: a worker that says a model run is stuck is replaced at once', as
   const p = d.scan(bitmap(), { evenLight: false, grid: 2 }); // scans answer nothing here
   made[0].onmessage({ data: { type: 'unhealthy', reason: 'a WebGPU run did not finish in 15 s' } });
   await assert.rejects(p, (err) => isStuck(err) && /WebGPU run/.test(err.message));
-  await wait(5);
+  await until(() => d.health().state === 'ok');
   assert.equal(made.length, 2);
   assert.equal(d.health().state, 'ok');
+  d.close();
+});
+
+test('detector: a worker stuck again before it ever answered is restarted only after a wait', async () => {
+  const { made, make } = fakeWorkers((w, m) => { if (m.type === 'init') w.reply(readyFor(m)); }); // scans never answered
+  const d = await createDetector({ makeWorker: make, answerMs: { scan: 20 } });
+  await assert.rejects(d.scan(bitmap(), { evenLight: false, grid: 2 }));
+  await until(() => d.health().state === 'ok');
+  assert.equal(made.length, 2, 'the first restart is at once: the worker had answered before (loading)');
+  await assert.rejects(d.scan(bitmap(), { evenLight: false, grid: 2 }), (err) => isStuck(err) && /did not answer/.test(err.message));
+  await wait(200);
+  assert.equal(made.length, 2, 'stuck again without one answer: the next restart waits');
+  assert.match(d.health().reason, /stuck again at once, so the next try is in 2 s/);
+  assert.equal(d.health().state, 'restarting');
+  d.close();
+});
+
+test('detector: a detector chosen later is the one a restart loads', async () => {
+  const { made, make } = fakeWorkers((w, m) => {
+    if (m.type === 'init') w.reply(readyFor({ choice: null })); // e.g. fell back to MediaPipe: no choice
+    if (m.type === 'choose') w.reply({ type: 'result', id: m.id, ready: readyFor({ choice: null }) });
+  });
+  const d = await createDetector({ choice: { model: 'rfdetr', size: 640 }, makeWorker: make, answerMs: { scan: 20 } });
+  await d.choose({ model: 'dfine', size: 640 });
+  await assert.rejects(d.scan(bitmap(), { evenLight: false, grid: 2 }));
+  await until(() => made.length === 2 && made[1].posted.length > 0);
+  assert.deepEqual(made[1].posted[0], { type: 'init', choice: { model: 'dfine', size: 640 } });
   d.close();
 });
 
@@ -169,7 +201,7 @@ test('detector: a late answer after a timeout frees its face thumbnails', async 
   const p = d.scan(bitmap(), { evenLight: false, grid: 2 });
   const sent = made[0].posted.find((m) => m.type === 'scan');
   await assert.rejects(p);
-  await wait(5);
+  await until(() => d.health().state === 'ok');
   const thumb = bitmap();
   made[1].onmessage({ data: { type: 'result', id: 999, faces: [{ thumb }] } });
   assert.ok(thumb.closed, 'an answer nobody waits for has its thumbnails closed');

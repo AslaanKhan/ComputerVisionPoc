@@ -18,6 +18,7 @@ let items = [];
 let current = null; // the recording loaded in the video
 let runner = null;
 let stopOverlay = () => {};
+let labTurn = 0; // each switch of the lab box; a runner that finishes loading after a newer switch is stopped
 let names = new Map(); // camera key → name
 let lastNearbyAt = 0;
 
@@ -192,6 +193,8 @@ function drawNearby(t) {
 }
 
 async function setLab(on) {
+  labTurn += 1;
+  const mine = labTurn;
   stopOverlay();
   stopOverlay = () => {};
   try { runner?.stop(); } catch { /* already stopped */ }
@@ -205,11 +208,13 @@ async function setLab(on) {
   }
   const [nvrId, cameraNo] = camera().split(':');
   try {
-    runner = await createLabRunner({
+    const made = await createLabRunner({
       video, camera: { nvrId, cameraNo: Number(cameraNo), name: names.get(camera()) ?? '' }, store: false, source: 'replay',
       wallClock: () => playingAt() ?? Date.now(),
-      onStatus: (text) => { $('lab-status').textContent = text; },
+      onStatus: (text) => { if (mine === labTurn) $('lab-status').textContent = text; },
     });
+    if (mine !== labTurn) { made.stop(); return; } // switched off (or on again) while it loaded
+    runner = made;
     runner.setKeepEveryFrame?.($('every-frame').checked);
     const shown = runner;
     if (typeof shown.scene === 'function') stopOverlay = startOverlay(video, $('overlay'), () => shown.scene());
