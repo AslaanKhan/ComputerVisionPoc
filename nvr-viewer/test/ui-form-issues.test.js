@@ -71,3 +71,12 @@ test('a dialog shows the server\'s field messages under the fields', async () =>
     dom.restore();
   }
 });
+
+test('refusalText: a refused save as one line, each issue led by what it is about', async () => {
+  const { refusalText } = await import('../public/js/form-issues.js');
+  const err = refused([{ path: 'views.0.name', message: 'Use at most 40 characters.' }, { path: '', message: 'Something else.' }]);
+  err.message = "These views couldn't be saved.";
+  const label = (path) => (path.at(-1) === 'name' ? 'View name' : null);
+  assert.equal(refusalText(err, label), "These views couldn't be saved. View name: Use at most 40 characters. Something else.");
+  assert.equal(refusalText(new Error('Offline.')), 'Offline.', 'no issues: the message alone');
+});

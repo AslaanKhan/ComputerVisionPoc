@@ -35,6 +35,7 @@ test('validateTours: refuses bad ids, names, times, steps and duplicates', () =>
   assert.equal(bad([TOUR, TOUR]).ok, false);
   const errors = bad([{ ...TOUR, secs: 1000 }]).errors;
   assert.match(errors[0], /^tours\.0\.secs: must be 600 seconds or less$/);
+  assert.deepEqual(bad([{ ...TOUR, secs: 1000 }]).issues, [{ path: 'tours.0.secs', message: 'Must be 600 seconds or less.' }]);
   assert.equal(validateTours(null).ok, false);
 });
 
@@ -43,7 +44,10 @@ test('missingTargets: only new or changed tours must point at things that exist'
   const good = { ...TOUR, steps: [{ kind: 'view', id: 'all' }, { kind: 'view', id: 'shop' }, { kind: 'recorder', id: '0a1b2c3d' }] };
   assert.deepEqual(missingTargets([good], [], known), []);
   const gone = { ...TOUR, steps: [{ kind: 'view', id: 'yard' }, { kind: 'recorder', id: 'deadbeef' }] };
-  assert.equal(missingTargets([gone], [], known).length, 2);
+  assert.deepEqual(missingTargets([gone], [], known), [
+    { path: 'tours.0.steps.0', message: 'That saved view does not exist any more.' },
+    { path: 'tours.0.steps.1', message: 'That recorder is not in this app any more.' },
+  ]);
   // Saved before the view was deleted, and not changed now: kept (the step is skipped when it plays).
   assert.deepEqual(missingTargets([gone], [gone], known), []);
 });
@@ -101,9 +105,10 @@ test('PUT /api/tours refuses a malformed body and steps that point at nothing', 
   const malformed = await send('PUT', '/api/tours', { tours: [{ ...TOUR, secs: 'soon' }] });
   assert.equal(malformed.status, 400);
   assert.equal(malformed.body.code, 'VALIDATION');
+  assert.equal(malformed.body.details.issues[0].path, 'tours.0.secs');
   const missing = await send('PUT', '/api/tours', { tours: [{ ...TOUR, steps: [{ kind: 'recorder', id: 'deadbeef' }] }] });
   assert.equal(missing.status, 400);
-  assert.match(missing.body.details[0], /recorder is not in this app/);
+  assert.deepEqual(missing.body.details.issues, [{ path: 'tours.0.steps.0', message: 'That recorder is not in this app any more.' }]);
   assert.equal((await send('PUT', '/api/tours', { nope: true })).status, 400);
 });
 

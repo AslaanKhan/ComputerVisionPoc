@@ -3,7 +3,7 @@
  * and "Show QR" to open the saved view on a phone.
  */
 import { confirmDialog, promptDialog, toggleMenu } from './ui-kit.js';
-import { viewMenuItems } from './views.js';
+import { viewMenuItems, viewSaveError } from './views.js';
 import { ALL_VIEW_ID } from './wall.js';
 import { withView } from './wall-state.js';
 import { caps } from './caps.js';
@@ -34,7 +34,7 @@ export function createViewActions({ viewStore, getState, setWall, arranged, show
       const view = await viewStore.saveAs(name, { shape: now.shape, tiles: now.list });
       setWall({ ...getState().wall, enlarged: null, viewId: view.id, dirty: false, shape: view.shape, layout: view.layout, tiles: view.tiles });
     } catch (err) {
-      showMessage('error', `Could not save the view: ${err.message}`);
+      showMessage('error', `Could not save the view: ${viewSaveError(err)}`);
     }
   }
 
@@ -44,7 +44,7 @@ export function createViewActions({ viewStore, getState, setWall, arranged, show
       await viewStore.update(view.id, { shape: now.shape, tiles: now.list });
       setWall({ ...getState().wall, dirty: false });
     } catch (err) {
-      showMessage('error', `Could not save the view: ${err.message}`);
+      showMessage('error', `Could not save the view: ${viewSaveError(err)}`);
     }
   }
 

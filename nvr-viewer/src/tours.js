@@ -1,6 +1,7 @@
 // Wall tours: the live wall moves through saved views and recorders' cameras on a timer.
 // Stored as JSON next to the saved views; replaced as a whole like them.
 import { z } from 'zod';
+import { plainIssues } from './plain-issues.js';
 
 export const MAX_TOURS = 20;
 export const MAX_TOUR_STEPS = 30;
@@ -49,11 +50,12 @@ const issuesOf = (error) => error.issues.map((issue) => `${issue.path.join('.') 
 /**
  * Validates an untrusted `PUT /api/tours` body (its shape; what the steps point at is checked by the route).
  * @param {unknown} input
- * @returns {{ ok: true, value: readonly Tour[] } | { ok: false, errors: string[] }}
+ * @returns {{ ok: true, value: readonly Tour[] } | { ok: false, errors: string[], issues: import('./plain-issues.js').Issue[] }}
+ *   errors: "path: message" lines; issues: the same as the standard VALIDATION details.issues (§12.9)
  */
 export function validateTours(input) {
   const result = bodySchema.safeParse(input ?? {});
-  if (!result.success) return { ok: false, errors: issuesOf(result.error) };
+  if (!result.success) return { ok: false, errors: issuesOf(result.error), issues: plainIssues(result.error) };
   return { ok: true, value: Object.freeze(result.data.tours.map(freezeTour)) };
 }
 
@@ -66,15 +68,16 @@ export const sameTour = (a, b) => Boolean(a && b) && a.name === b.name && a.secs
  * earlier are left alone: a view deleted since then is skipped when the tour plays.
  * @param {readonly Tour[]} next @param {readonly Tour[]} previous
  * @param {{ hasView: (id: string) => boolean, hasRecorder: (id: string) => boolean }} known
- * @returns {string[]} problems, in plain words
+ * @returns {import('./plain-issues.js').Issue[]} problems, in plain words (the standard VALIDATION issues)
  */
 export function missingTargets(next, previous, { hasView, hasRecorder }) {
   const before = new Map(previous.map((t) => [t.id, t]));
   return next.flatMap((tour, i) => {
     if (sameTour(before.get(tour.id), tour)) return [];
     return tour.steps.flatMap((step, j) => {
-      if (step.kind === 'view' && step.id !== ALL_VIEW_ID && !hasView(step.id)) return [`tours.${i}.steps.${j}: that saved view does not exist any more`];
-      if (step.kind === 'recorder' && !hasRecorder(step.id)) return [`tours.${i}.steps.${j}: that recorder is not in this app any more`];
+      const path = `tours.${i}.steps.${j}`;
+      if (step.kind === 'view' && step.id !== ALL_VIEW_ID && !hasView(step.id)) return [{ path, message: 'That saved view does not exist any more.' }];
+      if (step.kind === 'recorder' && !hasRecorder(step.id)) return [{ path, message: 'That recorder is not in this app any more.' }];
       return [];
     });
   });

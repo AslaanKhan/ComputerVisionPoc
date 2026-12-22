@@ -2,6 +2,7 @@
 // of one recorder. Stored as JSON next to the recorder list. The built-in "All cameras"
 // view is computed in the browser and is never stored here.
 import { z } from 'zod';
+import { plainIssues } from './plain-issues.js';
 import { MAX_SHAPE_TILES, sanitizeShape, shapeCount } from '../public/js/shapes.js';
 
 export const VIEW_LAYOUTS = Object.freeze([1, 4, 9, 16]);
@@ -80,11 +81,12 @@ const issuesOf = (error) => error.issues.map((issue) => `${issue.path.join('.') 
 /**
  * Validates an untrusted `PUT /api/views` body.
  * @param {unknown} input
- * @returns {{ ok: true, value: readonly View[] } | { ok: false, errors: string[] }}
+ * @returns {{ ok: true, value: readonly View[] } | { ok: false, errors: string[], issues: import('./plain-issues.js').Issue[] }}
+ *   errors: "path: message" lines; issues: the same as the standard VALIDATION details.issues (§12.9)
  */
 export function validateViews(input) {
   const result = bodySchema.safeParse(input ?? {});
-  if (!result.success) return { ok: false, errors: issuesOf(result.error) };
+  if (!result.success) return { ok: false, errors: issuesOf(result.error), issues: plainIssues(result.error) };
   return { ok: true, value: Object.freeze(result.data.views.map(freezeView)) };
 }
 

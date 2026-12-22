@@ -3,6 +3,7 @@
 import { el } from '../dom.js';
 import { icon } from '../icons.js';
 import { ALL_VIEW_ID } from '../wall.js';
+import { refusalText } from '../form-issues.js';
 import { DEFAULT_TOUR_SECS, MAX_TOUR_STEPS, MAX_TOURS, TOUR_SECS, kioskLink, stepLabel, tourIdFor } from './tour-model.js';
 
 /**
@@ -40,6 +41,28 @@ export function withSavedTour(tours, draft) {
   const tour = { id, name: name.slice(0, 40), secs: draft.secs, skipOffline: draft.skipOffline, steps: draft.steps.slice(0, MAX_TOUR_STEPS) };
   const next = draft.id ? tours.map((t) => (t.id === id ? tour : t)) : [...tours, tour];
   return { tours: next, id };
+}
+
+/** What the tour window calls each field, by a refused field's name (§12.9 details.issues paths). */
+const TOUR_PARTS = Object.freeze({ name: 'Name', secs: 'Show each screen for', skipOffline: 'Skip cameras that are offline', steps: 'What to show' });
+
+/**
+ * Why a tour couldn't be saved: the server's message and what it refused, a step by its place and name.
+ * Pure, for tests.
+ * @param {unknown} err @param {{ index: number, steps: TourStep[], ctx: { views: object[], nvrs: object[] } }} draft
+ *   index: the tour's place in the list sent; steps: its steps as sent
+ * @returns {string}
+ */
+export function tourSaveError(err, { index, steps, ctx }) {
+  return refusalText(err, (path) => {
+    const [, at, part, j] = path;
+    if (Number(at) !== index) return null;
+    if (part === 'steps' && /^\d+$/.test(j ?? '') && steps[Number(j)]) {
+      const label = stepLabel(steps[Number(j)], ctx);
+      return `Step ${Number(j) + 1} (${label ? `“${label}”` : 'a deleted view or recorder'})`;
+    }
+    return TOUR_PARTS[part] ?? null;
+  });
 }
 
 /**
@@ -126,7 +149,8 @@ export function openTourEditor({ tours, ctx, startId = NEW, save, start, locatio
     try {
       await save(result.tours);
     } catch (err) {
-      error.textContent = `The tour was not saved: ${err.message}`;
+      const index = result.tours.findIndex((t) => t.id === result.id);
+      error.textContent = `The tour was not saved: ${tourSaveError(err, { index, steps: result.tours[index]?.steps ?? [], ctx })}`;
       return;
     }
     dialog.close();

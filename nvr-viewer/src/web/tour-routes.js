@@ -48,8 +48,8 @@ export function tourRoutes({ tours, views = null, store }) {
       handler: async ({ req, res, context }) => {
         if (!tours) return fail(res, 503, NOT_SET_UP, { code: 'NOT_SET_UP' });
         const result = validateTours(await readJson(req));
-        const bad = (details) => fail(res, 400, "These tours couldn't be saved. Please check them and try again.", { code: 'VALIDATION', details });
-        if (!result.ok) return bad(result.errors);
+        const bad = (issues) => fail(res, 400, "These tours couldn't be saved. Please check them and try again.", { code: 'VALIDATION', details: { issues } });
+        if (!result.ok) return bad(result.issues);
         const viewIds = new Set(((await views?.list()) ?? []).map((v) => v.id));
         const recorders = await knownRecorders(result.value, store);
         const missing = missingTargets(result.value, await tours.list(), {

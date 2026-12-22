@@ -1,6 +1,18 @@
 import { createListSaver } from './list-save.js';
 import { ALL_VIEW_ID, isLayout, sanitizeTiles, viewIdFor } from './wall.js';
 import { isCustom, legacyChoice, sanitizeShape, shapeCount } from './shapes.js';
+import { refusalText } from './form-issues.js';
+
+/** What each part of a saved view is called, by the last word of a refused field's path. */
+const VIEW_PARTS = Object.freeze({ name: 'View name', layout: 'Layout', shape: 'Layout', tiles: 'Cameras', cameraNo: 'Cameras', nvrId: 'Cameras' });
+
+/**
+ * Why a view couldn't be saved: the server's message and what it refused (§12.9 details.issues).
+ * @param {unknown} err @returns {string}
+ */
+export function viewSaveError(err) {
+  return refusalText(err, (path) => VIEW_PARTS[path.filter((p) => !/^\d+$/.test(p)).at(-1)] ?? null);
+}
 
 /** The server keeps at most this many saved views. */
 export const MAX_VIEWS = 30;

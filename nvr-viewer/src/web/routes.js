@@ -285,7 +285,7 @@ function viewRoutes(views) {
       handler: async ({ req, res, context }) => {
         const result = validateViews(await readJson(req));
         if (!result.ok) {
-          return fail(res, 400, "These views couldn't be saved. Please check them and try again.", { code: 'VALIDATION', details: result.errors });
+          return fail(res, 400, "These views couldn't be saved. Please check them and try again.", { code: 'VALIDATION', details: { issues: result.issues } });
         }
         const merged = mergeViews(context, await views.list(), result.value);
         if (merged.error) return fail(res, 403, merged.error, { code: 'PERMISSION_DENIED' });

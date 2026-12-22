@@ -67,7 +67,11 @@ test('PUT /api/views rejects invalid views with details and keeps the old list',
   assert.equal(bad.body.success, false);
   assert.equal(bad.body.code, 'VALIDATION');
   assert.match(bad.body.error, /couldn't be saved/);
-  assert.match(bad.body.details.join('\n'), /views\.0\.tiles/);
+  // §12.9: the standard shape, one {path, message} per problem.
+  const { issues } = bad.body.details;
+  assert.ok(issues.length > 0);
+  assert.ok(issues.some((i) => /^views\.0\.tiles/.test(i.path)), JSON.stringify(issues));
+  assert.ok(issues.every((i) => typeof i.message === 'string' && i.message));
   assert.equal((await send('GET', '/api/views')).body.data.views.length, 1);
 });
 

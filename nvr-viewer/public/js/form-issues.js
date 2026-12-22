@@ -69,3 +69,16 @@ export function showIssues(container, err) {
     return false;
   });
 }
+
+/**
+ * A refused save as one line, for a window without a message under each field: the error, then each
+ * issue led by the name `label` gives its path (no name: the issue alone). Pure, for tests.
+ * @param {unknown} err @param {(path: string[]) => string|null} [label] @returns {string}
+ */
+export function refusalText(err, label = () => null) {
+  const lines = issuesOf(err).map((i) => {
+    const what = label(i.path);
+    return what ? `${what}: ${i.message}` : i.message;
+  });
+  return [String(err?.message ?? ''), ...new Set(lines)].filter(Boolean).join(' ');
+}

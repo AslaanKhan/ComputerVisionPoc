@@ -27,3 +27,11 @@ test('no "Show QR" for All cameras, an unsaved arrangement, or without a handler
   assert.ok(!items(null, { onShare: noop }).some((i) => /QR/.test(i.label)));
   assert.ok(!items('front-door').some((i) => /QR/.test(i.label)));
 });
+
+test('a refused view save says which part of the view the server refused (§12.9 details.issues)', async () => {
+  const { viewSaveError } = await import('../public/js/views.js');
+  const err = Object.assign(new Error("These views couldn't be saved. Please check them and try again."), {
+    code: 'VALIDATION', details: { issues: [{ path: 'views.2.name', message: 'Use at most 40 characters.' }, { path: 'views.2.tiles.0.cameraNo', message: 'Use 256 or less.' }] },
+  });
+  assert.equal(viewSaveError(err), "These views couldn't be saved. Please check them and try again. View name: Use at most 40 characters. Cameras: Use 256 or less.");
+});

@@ -173,3 +173,15 @@ test('tour editor: the choices and saving a draft', () => {
   const full = Array.from({ length: 20 }, (_, i) => ({ ...made.tours[0], id: `t-${i}` }));
   assert.match(withSavedTour(full, draft).error, /up to 20/);
 });
+
+test('a refused tour save names the step the server refused (§12.9 details.issues)', async () => {
+  const { tourSaveError } = await import('../public/js/tours/tour-editor.js');
+  const steps = [{ kind: 'view', id: 'all' }, { kind: 'recorder', id: 'gone1234' }];
+  const err = Object.assign(new Error("These tours couldn't be saved. Please check them and try again."), {
+    code: 'VALIDATION',
+    details: { issues: [{ path: 'tours.1.steps.1', message: 'That recorder is not in this app any more.' }, { path: 'tours.1.secs', message: 'Must be 600 seconds or less.' }] },
+  });
+  assert.equal(tourSaveError(err, { index: 1, steps, ctx: ctx() }),
+    "These tours couldn't be saved. Please check them and try again. Step 2 (a deleted view or recorder): That recorder is not in this app any more. Show each screen for: Must be 600 seconds or less.");
+  assert.equal(tourSaveError(new Error('Offline.'), { index: 0, steps, ctx: ctx() }), 'Offline.');
+});
