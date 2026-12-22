@@ -16,7 +16,9 @@ import { TenancyError, fromDeny, rethrowDb } from './errors.js';
 /**
  * @typedef {{ write: (entry: AuditEntry, q?: import('../db/tx.js').Queryable) => Promise<void>|void }} Audit
  * @typedef {{ orgId: string, action: string, outcome?: 'success'|'denied'|'failure', resourceType?: string,
- *   resourceId?: string, actorUserId?: string|null, requestId?: string|null, details?: Record<string, unknown> }} AuditEntry
+ *   resourceId?: string, actorUserId?: string|null, requestId?: string|null, details?: Record<string, unknown>,
+ *   principal?: import('../policy/can.js').Principal, ip?: string|null }} AuditEntry
+ *   principal: the audit module (src/audit) reads the actor kind and support session from it.
  */
 /** @typedef {{ db: import('../db/tx.js').Db, audit?: Audit }} Deps */
 
@@ -110,8 +112,8 @@ export async function runInOrg(deps, actor, { write, unique }, fn) {
  */
 export async function audited(deps, actor, q, entry) {
   await (deps.audit ?? NO_AUDIT).write({
-    outcome: 'success', ...entry, orgId: orgIdOf(actor), actorUserId: userIdOf(actor),
-    requestId: actor.ctx.requestId ?? null,
+    outcome: 'success', ...entry, orgId: orgIdOf(actor), principal: actor.principal, actorUserId: userIdOf(actor),
+    ip: actor.ctx.ip ?? null, requestId: actor.ctx.requestId ?? null,
   }, q);
 }
 
