@@ -383,3 +383,8 @@ sudo docker compose logs --since 5m nvr-viewer | grep -iE 'auto connect|waiting 
 - Checked: gateway `/health` = `{"ok":true,"playback":true,"events":false,"talk":false}`; app `/api/alerts` events false, talk false; no listener on 7663/7664; a Hikvision snapshot through the new gateway (200, 5.7 s, deleted); nvr-viewer and Caddy untouched. Disk 22 GB free.
 - Rollback: `sudo docker tag isup-gateway:vm-20261221 isup-gateway:latest && sudo cp -p compose.yaml.bak-20261222T091742Z compose.yaml && sudo docker compose up -d isup-gateway`.
 - PD4–PD6 (turning events or talk on, security-group rules, recorder writes) not done; each needs its own approval.
+
+### 2026-12-22 09:45–09:50 UTC: app fixes deploy (user approved)
+- Backup `/root/nvr-backup-20261222T094503Z/`. Image `nvr-viewer:vm-20261222c` (= `:latest`) from `git archive 3d5e63f:nvr-viewer` (tests 1432/1432 on a clean copy): tile toolbar "More" menu (e935f85), AI lab server-controlled and off (d093ca0, `NVR_APP_LAB` unset), export progress fix (b3185ae), CP Plus fast-playback fallback and real certificate range (3d5e63f), settings wording (7304975). CSP theme hash unchanged.
+- `docker compose up -d nvr-viewer` at 09:45:50; healthy; NVR001 signed in at 09:46:01. `/api/status` shows `lab.enabled false`; `/nvr/lab-findings/stats` 404; page has no "AI Lab". No compose, Caddy, gateway or volume change. Build folder and cache removed.
+- Rollback: `sudo docker tag nvr-viewer:vm-20261222b nvr-viewer:latest && sudo docker compose up -d nvr-viewer`.
