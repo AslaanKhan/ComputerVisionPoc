@@ -986,6 +986,7 @@ and nothing in the app depends on the table being unpartitioned.
 as role `nvr_owner`, and records each in `app.schema_migrations(version, name, sha256, applied_at)`. The runner:
 - takes `pg_advisory_lock(4242)`;
 - refuses to run if an applied file's checksum has changed;
+- refuses a file not applied yet whose number is below the newest applied one (gaps between numbers are fine);
 - has no "down" migrations (rollback is a restore, §15.4).
 
 | File | Content |

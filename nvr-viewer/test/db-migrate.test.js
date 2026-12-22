@@ -79,6 +79,27 @@ test('refuses to run when an applied file was changed, renamed or removed', asyn
   await assert.rejects(migrate({ driver, dir }), /applied as 0002_colour\.sql/);
 });
 
+// Review L3: a file numbered below one already applied would run after it, out of the order it was written
+// for. Gaps between numbers are fine.
+test('a new file numbered below the newest applied one is refused, and nothing is applied; gaps are fine', async () => {
+  // Arrange
+  await unlink(path.join(dir, '0002_colour.sql'));
+  await writeFile(path.join(dir, '0005_later.sql'), 'create table app.later (id int);');
+  assert.deepEqual(await migrate({ driver, dir }), { applied: ['0001_widgets.sql', '0005_later.sql'], current: 5 });
+  await writeFile(path.join(dir, '0002_colour.sql'), TWO);
+  await writeFile(path.join(dir, '0006_next.sql'), 'create table app.next (id int);');
+
+  // Act
+  const err = await migrate({ driver, dir }).catch((e) => e);
+
+  // Assert
+  assert.equal(err?.name, 'MigrationError');
+  assert.match(err.message, /0002_colour\.sql is numbered below 0005_later\.sql, which is already applied/);
+  assert.deepEqual((await applied()).map((r) => r.version), [1, 5], 'not even 0006 ran');
+  await unlink(path.join(dir, '0002_colour.sql'));
+  assert.deepEqual(await migrate({ driver, dir }), { applied: ['0006_next.sql'], current: 6 });
+});
+
 test('a failing migration rolls back completely; earlier ones stay applied', async () => {
   await writeFile(path.join(dir, '0002_colour.sql'), `alter table app.widgets add column colour text;\nselect * from nowhere;`);
   await assert.rejects(migrate({ driver, dir }), /0002_colour\.sql failed: .*nowhere/);

@@ -96,6 +96,22 @@ function verifyApplied(appliedRows, files) {
   }
 }
 
+/**
+ * The files not applied yet, in order. One numbered below the newest applied migration is refused: it was
+ * written for an older schema and would run after newer ones. Gaps between numbers are fine.
+ */
+function pendingOf(appliedRows, files) {
+  const done = new Set(appliedRows.map((r) => r.version));
+  const newest = appliedRows.reduce((top, r) => (r.version > (top?.version ?? -1) ? r : top), null);
+  const pending = files.filter((f) => !done.has(f.version));
+  const early = newest && pending.find((f) => f.version < newest.version);
+  if (early) {
+    throw new MigrationError(`${early.name} is numbered below ${newest.name}, which is already applied: `
+      + 'renumber it above the newest applied migration');
+  }
+  return pending;
+}
+
 /** Takes the runner's session lock, retrying until the deadline; a stuck runner never blocks for ever. */
 async function takeLock(s, timeoutMs, retryMs) {
   const deadline = Date.now() + timeoutMs;
@@ -141,9 +157,8 @@ export async function migrate({
       await bootstrap(s, role, readerIds);
       const rows = (await s.query('select version, name, sha256 from app.schema_migrations order by version')).rows;
       verifyApplied(rows, files);
-      const done = new Set(rows.map((r) => r.version));
       const applied = [];
-      for (const file of files.filter((f) => !done.has(f.version))) {
+      for (const file of pendingOf(rows, files)) {
         await applyOne(s, role, file);
         log?.info?.(`migration applied: ${file.name}`);
         applied.push(file.name);
