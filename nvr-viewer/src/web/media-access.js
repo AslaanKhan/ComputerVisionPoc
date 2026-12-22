@@ -20,6 +20,8 @@ const PLAYBACK_SRC = /^nvr_(?<pid>[a-f0-9]{8})_pb_(?<ch>\d{1,3})_\d{9,11}_[a-f0-
 const SIGNED_IN = new Set(['user', 'guest', 'apiKey']);
 /** How often an open socket's principal is judged again. */
 export const RECHECK_MS = 30_000;
+/** How long a close frame may take to go out before the connection is dropped anyway. */
+export const CLOSE_GRACE_MS = 2_000;
 const MAX_REASON_BYTES = 120;
 
 /** Sockets whose player may not use WebRTC (live.lowLatency does not hold): the media proxy guards them. */
@@ -107,10 +109,17 @@ export function createMediaAccess({ contexts, owners, audit = null, logger = nul
       if (target.kind !== 'talk' && !allows(context, 'live.lowLatency', target.recorderId, target.cameraNo)) noWebrtc.add(socket);
       const startedAt = now();
       if (target.kind === 'talk') auditTalk(context, target, 'talk.start');
+      // The app's http.Server allows half-open connections, so end() alone would leave the client's side
+      // open (a talk client could go on sending audio). Send the close frame once, then drop the connection
+      // as soon as it has gone out, or after CLOSE_GRACE_MS if it cannot.
+      let closing = false;
       const close = (code, reason) => {
-        if (socket.destroyed || socket.ended) return;
-        socket.write(closeFrame(code, reason));
-        socket.end();
+        if (closing || socket.destroyed) return;
+        closing = true;
+        if (socket.writableEnded) { socket.destroy(); return; }
+        const drop = setTimeout(() => socket.destroy(), CLOSE_GRACE_MS);
+        drop.unref?.();
+        socket.end(closeFrame(code, reason), () => { clearTimeout(drop); socket.destroy(); });
       };
       const recheck = setInterval(async () => {
         const current = await fresh(req);

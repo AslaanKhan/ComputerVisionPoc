@@ -39,8 +39,11 @@ afterEach(() => leased.splice(0).forEach((s) => s.emit('close')));
 function fakeSocket() {
   const s = new EventEmitter();
   leased.push(s);
-  Object.assign(s, { written: [], ended: false, write(b) { this.written.push(Buffer.from(b)); return true; },
-    end() { this.ended = true; this.emit('close'); }, destroy() { this.ended = true; this.emit('close'); } });
+  // As a net.Socket: end(chunk, cb) writes the chunk, then calls back once it has gone out.
+  Object.assign(s, { written: [], ended: false, destroyed: false, writableEnded: false,
+    write(b) { this.written.push(Buffer.from(b)); return true; },
+    end(chunk, cb) { if (chunk) this.written.push(Buffer.from(chunk)); this.ended = true; this.writableEnded = true; cb?.(); },
+    destroy() { if (this.destroyed) return; this.destroyed = true; this.ended = true; this.emit('close'); } });
   return s;
 }
 
