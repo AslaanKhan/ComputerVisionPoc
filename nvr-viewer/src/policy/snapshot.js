@@ -10,7 +10,7 @@ import { buildSnapshot, versionKey } from './snapshot-build.js';
 
 /** @typedef {import('../features/sync.js').Queryable} Queryable */
 
-const ORG_COLUMNS = 'id, kind, status, plan_key, parent_org_id, security, policy_version::text as policy_version';
+const ORG_COLUMNS = 'id, name, kind, status, plan_key, parent_org_id, security, policy_version::text as policy_version';
 
 async function readOrgs(q, orgId) {
   const { rows } = await q.query(`select ${ORG_COLUMNS} from app.orgs

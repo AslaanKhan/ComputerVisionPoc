@@ -108,7 +108,8 @@ export function buildSnapshot(rows, { orgId, userId, now }) {
     : { membership: null, subjectOrgPerms: frozenMap([]), grants: Object.freeze([]), groupIds: frozenSet([]) };
 
   const snapshot = Object.freeze({
-    org: Object.freeze({ id: orgRow.id, kind: orgRow.kind, status: orgRow.status, planKey: orgRow.plan_key,
+    org: Object.freeze({ id: orgRow.id, name: orgRow.name ?? null, kind: orgRow.kind, status: orgRow.status,
+      planKey: orgRow.plan_key,
       parentOrgId: orgRow.parent_org_id ?? null, security: orgRow.security ?? {} }),
     entitlements: entitlementsOf(orgRow, rows, now, parent),
     tree,

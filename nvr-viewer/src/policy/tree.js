@@ -13,7 +13,12 @@
  *   recorders?: { id: string, publicId?: string, siteId: string }[],
  *   cameras?: { id: string, recorderId: string, cameraNo: number }[] }} TreeInput
  */
-/** @typedef {{ orgId: string, pathOf(ref: ResourceRef|null|undefined): readonly TreeNode[] | null }} ResourceTree */
+/**
+ * @typedef {{ orgId: string, pathOf(ref: ResourceRef|null|undefined): readonly TreeNode[] | null,
+ *   recorders: readonly Readonly<{ id: string, publicId?: string, siteId: string }>[],
+ *   cameras: readonly Readonly<{ id: string, recorderId: string, cameraNo: number }>[] }} ResourceTree
+ *   recorders, cameras: every one in the org, for listings (the capability document).
+ */
 
 const node = (type, id) => Object.freeze({ type, id });
 
@@ -76,6 +81,8 @@ export function buildTree({ orgId, sites = [], recorders = [], cameras = [] }) {
 
   return Object.freeze({
     orgId,
+    recorders: Object.freeze(recorders.map((r) => Object.freeze({ id: r.id, publicId: r.publicId, siteId: r.siteId }))),
+    cameras: Object.freeze(cameras.map((c) => Object.freeze({ id: c.id, recorderId: c.recorderId, cameraNo: c.cameraNo }))),
     pathOf(ref) {
       if (!ref || ref.orgId !== orgId) return null;
       const path = lookup(ref);

@@ -43,7 +43,7 @@ const ref = (cameraNo) => ({ type: 'camera', orgId: ORG, recorderId: 'a1b2c3d4',
 
 test('snapshot: org, entitlements from the database plan, tree and membership', () => {
   const { snapshot, versions } = buildSnapshot(rows(), { orgId: ORG, userId: USER, now: NOW });
-  assert.deepEqual(snapshot.org, { id: ORG, kind: 'business', status: 'active', planKey: 'biz', parentOrgId: null,
+  assert.deepEqual(snapshot.org, { id: ORG, name: null, kind: 'business', status: 'active', planKey: 'biz', parentOrgId: null,
     security: { ipAllowlist: null } });
   assert.equal(snapshot.entitlements.get('live.hd').enabled, true);
   assert.equal(snapshot.entitlements.get('live.ptz').enabled, false, 'a key missing from the plan rows is off');

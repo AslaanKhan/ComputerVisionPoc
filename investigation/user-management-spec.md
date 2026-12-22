@@ -1742,6 +1742,16 @@ when the org changes or the server's `X-Nvr-Policy` response header (a hash of t
 }
 ```
 
+As built (`src/policy/capabilities.js`, T3.14, 2026-12-22): `buildCapabilities({principal, snap, ctx, versions, user,
+orgName, staffName, usage})` builds it from `can()` itself, node by node, so the two never disagree. A permission
+counts as held when `can()` allows it or only asks for step-up; writes masked by a read-only support session and
+permissions behind an off feature are not held. Details: `version` and the `X-Nvr-Policy` header are
+`policyVersion(versions)` (16 hex characters; `legacyPolicyVersion(snap)` with auth off); `visible` is `null` when
+everything is visible; `constraints.until` is in ms since the epoch (the next lapse, or a grant of theirs
+starting); `support.writeAllowed` is the effective value; platform-only features are left out for customer orgs;
+one addition: `platformPerms`, the platform permissions usable here (`[]` for everyone but staff). With auth off
+the document allows everything the server allows today.
+
 The client helper (`public/js/caps.js`) is `caps.can(perm, { nvrId, cameraNo })`. It does the same union over
 org → recorder → camera, but **only to hide controls**. The server always decides. Schedules are evaluated on the
 server; the document reflects "now", and `until` tells the UI when to reload it.

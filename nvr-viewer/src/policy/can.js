@@ -137,10 +137,15 @@ function sleepingReason(sources, perm) {
   return SLEEP_REASON_ORDER.find((code) => codes.has(code)) ?? null;
 }
 
-// May this support session write (§11.2, §11.3)? Only when elevated, and only while the staff record and
-// its role both still hold the elevation permission: platform.impersonate.write for an impersonation (Super
-// Admin only), platform.orgs.enter.write for an enter session, never for a role that enters read-only.
-function supportWrites(principal) {
+/**
+ * May this support session write (§11.2, §11.3)? Only when elevated, and only while the staff record and
+ * its role both still hold the elevation permission: platform.impersonate.write for an impersonation (Super
+ * Admin only), platform.orgs.enter.write for an enter session, never for a role that enters read-only.
+ * Exported for the capability document.
+ * @param {Principal} principal
+ * @returns {boolean}
+ */
+export function supportWrites(principal) {
   const { support, staff } = principal;
   if (!support?.writeAllowed) return false;
   if (support.mode === 'impersonate') return staffHolds(staff, 'platform.impersonate.write');

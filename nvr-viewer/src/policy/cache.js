@@ -33,7 +33,7 @@ export function createSnapshotCache({ load, fetchVersions, maxEntries = DEFAULT_
   maxAgeMs = DEFAULT_MAX_AGE_MS, clock = Date.now }) {
   /** @type {Map<string, Built & { builtAt: number }>} insertion order = least recently used first */
   const entries = new Map();
-  /** @type {Map<string, Promise<import('./can.js').PolicySnapshot>>} */
+  /** @type {Map<string, Promise<Built>>} */
   const pending = new Map();
 
   function remember(key, entry) {
@@ -46,7 +46,7 @@ export function createSnapshotCache({ load, fetchVersions, maxEntries = DEFAULT_
     const now = clock();
     const built = await load({ orgId, userId, now });
     remember(key, { ...built, builtAt: now });
-    return built.snapshot;
+    return built;
   }
 
   async function lookup(key, orgId, userId) {
@@ -55,27 +55,35 @@ export function createSnapshotCache({ load, fetchVersions, maxEntries = DEFAULT_
       const current = await fetchVersions(Object.keys(entry.versions.orgs), userId);
       if (sameVersions(entry.versions, current)) {
         remember(key, entry);
-        return entry.snapshot;
+        return entry;
       }
     }
     entries.delete(key);
     return build(key, orgId, userId);
   }
 
+  /**
+   * The snapshot with the versions it was built from (for the X-Nvr-Policy header, capabilities.js).
+   * @param {{ principalKey: string, orgId: string, userId: string|null }} input  principalKey: 'user:<id>',
+   *   'support:<id>', 'key:<id>' or 'link:<id>'; userId: the subject user (the target of an impersonation)
+   * @returns {Promise<Built>}
+   */
+  function getBuilt({ principalKey, orgId, userId }) {
+    const key = `${principalKey}|${orgId}`;
+    const inFlight = pending.get(key);
+    if (inFlight) return inFlight;
+    const promise = lookup(key, orgId, userId).finally(() => pending.delete(key));
+    pending.set(key, promise);
+    return promise;
+  }
+
   return Object.freeze({
+    getBuilt,
     /**
-     * @param {{ principalKey: string, orgId: string, userId: string|null }} input  principalKey: 'user:<id>',
-     *   'support:<id>', 'key:<id>' or 'link:<id>'; userId: the subject user (the target of an impersonation)
+     * @param {Parameters<typeof getBuilt>[0]} input
      * @returns {Promise<import('./can.js').PolicySnapshot>}
      */
-    get({ principalKey, orgId, userId }) {
-      const key = `${principalKey}|${orgId}`;
-      const inFlight = pending.get(key);
-      if (inFlight) return inFlight;
-      const promise = lookup(key, orgId, userId).finally(() => pending.delete(key));
-      pending.set(key, promise);
-      return promise;
-    },
+    get: async (input) => (await getBuilt(input)).snapshot,
     clear() { entries.clear(); },
     get size() { return entries.size; },
   });
