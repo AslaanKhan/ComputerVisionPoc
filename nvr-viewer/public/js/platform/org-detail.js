@@ -19,6 +19,8 @@ import { editOverride as changeOverride } from './override-dialog.js';
 import { enterDialog, viewAsDialog } from './support-dialogs.js';
 import { breakGlassDialog } from './break-glass-dialog.js';
 import { deleteOrgDialog, restoreOrgDialog } from './org-delete-dialog.js';
+import { moveOrgDialog } from './org-move-dialog.js';
+import { canHaveParent } from './org-admin-model.js';
 
 const USAGE_NAMES = Object.freeze({ recorders: 'Recorders', cameras: 'Cameras', members: 'Members', views: 'Views',
   guestLinks: 'Guest links', apiKeys: 'API keys', customerOrgs: 'Customer orgs' });
@@ -93,6 +95,7 @@ export function createOrgDetail(root, { api, caps, orgId, parentName = null, onB
       live && caps.can('platform.impersonate') ? button('View as…', viewAs) : null,
       live && org.security?.supportApprovalRequired === true && caps.can('platform.breakGlass') ? button('Break glass…', breakGlass, 'btn-danger') : null,
       manage && !pending ? button('Change plan…', changePlan) : null,
+      manage && !pending && canHaveParent(org.kind) ? button('Move…', moveOrg) : null,
       manage && live ? button('Suspend…', () => setStatus('suspended'), 'btn-danger') : null,
       manage && org.status === 'suspended' ? button('Restore…', () => setStatus('active')) : null,
       manage && pending ? button('Restore…', restoreDeleted) : null,
@@ -125,6 +128,19 @@ export function createOrgDetail(root, { api, caps, orgId, parentName = null, onB
       await breakGlassDialog({ api, org, members });
     } catch (err) {
       message.error(err?.message || 'Break glass didn\'t open. Try again.');
+    }
+  }
+
+  /** Under an integrator, or back to the top level (org-move-dialog.js). */
+  async function moveOrg() {
+    message.clear();
+    try {
+      const moved = await moveOrgDialog({ api, org });
+      if (!moved) return;
+      parent = moved.parentName;
+      await refresh(parent ? `${org.name} is now a customer of ${parent}.` : `${org.name} is now a top-level organisation.`);
+    } catch (err) {
+      message.error(err?.message || 'The list of integrators didn\'t load. Try again.');
     }
   }
 

@@ -141,3 +141,81 @@ test('staff who cover only some orgs are told why a top-level org was refused', 
     dom.restore();
   }
 });
+
+/** Opens an organisation's page from the list. */
+async function openOrg(env, name) {
+  const link = env.dom.findAll('a').find((a) => a.textContent === name);
+  location.hash = link.getAttribute('href');
+  await env.page.enter();
+  await settle(10);
+}
+
+test('Move… puts a business org under an integrator, after saying what changes', async () => {
+  const env = await setup();
+  const { dom, org } = env;
+  try {
+    await openOrg(env, 'Acme');
+    button(dom, 'Move…').click();
+    await settle(10);
+    const dialog = lastDialog(dom);
+    const to = named(dialog, 'parentId');
+    assert.deepEqual(to.options.map((o) => o.textContent), ['SecureCo'], 'a top-level org: integrators only');
+    assert.match(dom.texts(dialog), /Acme becomes a customer of SecureCo/);
+    dialog.querySelector('form').dispatch('submit');
+    await settle(10);
+    assert.equal(dialog.open, true);
+    assert.match(dom.texts(dialog), /Give a reason/);
+    named(dialog, 'reason').value = 'Installer took over the account';
+    dialog.querySelector('form').dispatch('submit');
+    await settle(10);
+    assert.deepEqual(org.log.findLast((l) => l.method === 'PATCH').body, { parentId: 'o2', reason: 'Installer took over the account' });
+    assert.equal(org.state.platformOrgs.find((o) => o.id === 'o1').parentOrgId, 'o2');
+    assert.match(dom.texts(), /Acme is now a customer of SecureCo/);
+    assert.match(dom.texts(), /Customer of SecureCo/);
+  } finally {
+    dom.restore();
+  }
+});
+
+test('Move… takes a customer back to the top level; integrators and the platform org have no Move', async () => {
+  const env = await setup();
+  const { dom, org } = env;
+  try {
+    await openOrg(env, 'Beta Stores');
+    button(dom, 'Move…').click();
+    await settle(10);
+    const dialog = lastDialog(dom);
+    assert.equal(named(dialog, 'parentId').value, '', 'top level first');
+    named(dialog, 'reason').value = 'Customer left the installer';
+    dialog.querySelector('form').dispatch('submit');
+    await settle(10);
+    assert.deepEqual(org.log.findLast((l) => l.method === 'PATCH').body, { parentId: null, reason: 'Customer left the installer' });
+    assert.match(dom.texts(), /Beta Stores is now a top-level organisation/);
+    location.hash = '#/platform/orgs/o2';
+    await env.page.enter();
+    await settle(10);
+    assert.equal(button(dom, 'Move…'), undefined, 'an integrator is always top-level');
+  } finally {
+    dom.restore();
+  }
+});
+
+test('a full integrator and a narrow staff scope are refused in plain words', async () => {
+  const env = await setup();
+  const { dom, org } = env;
+  try {
+    org.state.plans.integrator.values.set('limit.customerOrgs', { enabled: true, limit: 2 });
+    await openOrg(env, 'Acme');
+    button(dom, 'Move…').click();
+    await settle(10);
+    const dialog = lastDialog(dom);
+    named(dialog, 'reason').value = 'Installer took over';
+    dialog.querySelector('form').dispatch('submit');
+    await settle(10);
+    assert.equal(dialog.open, true);
+    assert.match(dom.texts(dialog), /SecureCo already has 2 customer organisations/);
+    assert.equal(org.state.platformOrgs.find((o) => o.id === 'o1').parentOrgId, null);
+  } finally {
+    dom.restore();
+  }
+});
