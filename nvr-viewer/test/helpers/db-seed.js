@@ -50,3 +50,19 @@ export async function failure(fn) {
   }
   throw new Error('expected a failure, but it succeeded');
 }
+
+/** @returns {Promise<string>} */
+export async function seedUser(admin, email) {
+  return (await one(admin, 'insert into app.users (email, display_name) values ($1, $2) returning id', [email, email.split('@')[0]])).id;
+}
+
+/**
+ * A signed-in user session (expiring in a day). token is a short marker, not a real token hash.
+ * @returns {Promise<string>}
+ */
+export async function seedSession(admin, userId, token) {
+  return (await one(admin, `insert into app.sessions (token_hash, kind, user_id, auth_at, security_version,
+      idle_expires_at, absolute_expires_at)
+    values (convert_to($1, 'utf8'), 'user', $2, now(), 1, now() + interval '1 day', now() + interval '1 day')
+    returning id`, [token, userId])).id;
+}
