@@ -144,9 +144,10 @@ export function createMockAuthServer(opts = {}) {
       state.stepUpFresh = true; // just signed in, as the server's authAt
     }
     delete state.invites[decodeURIComponent(m[1])];
-    state.joined.push(inv.org.id);
+    const share = inv.kind === 'share'; // a share invitation gives access and joins nothing
+    if (!share) state.joined.push(inv.org.id);
     const needsMfa = inv.requireMfa && !me().totp;
-    return ok({ orgId: inv.org.id, next: needsMfa ? 'mfa_setup' : 'done' });
+    return ok({ orgId: share ? null : inv.org.id, next: needsMfa ? 'mfa_setup' : 'done' });
   };
   const passkeyRoute = (method, path, body) => {
     const id = /^api\/me\/passkeys\/([^/]+)$/.exec(path)?.[1];
