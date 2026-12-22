@@ -18,6 +18,7 @@ import { citext } from '@electric-sql/pglite/contrib/citext';
 import { createPgliteDriver } from '../../src/db/pglite-adapter.js';
 import { createDatabase, SYSTEM_CALLERS } from '../../src/db/tx.js';
 import { migrate, listMigrations, checkSchema } from '../../src/db/migrate.js';
+import { openPgTestDb } from './test-db-pg.js';
 
 /** Bump when the template's setup (roles, grants, options) changes, to invalidate cached templates. */
 const HARNESS_VERSION = 1;
@@ -27,6 +28,8 @@ const APP_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..'
 const APP_MIGRATIONS = path.join(APP_ROOT, 'src', 'db', 'migrations');
 const PGLITE_VERSION = JSON.parse(readFileSync(path.join(APP_ROOT, 'node_modules', '@electric-sql', 'pglite', 'package.json'), 'utf8')).version;
 const EXTENSIONS = Object.freeze({ citext });
+/** Set by scripts/test-pg.js (npm run test:pg): a superuser URL of a throwaway Postgres 18 server. */
+const PG_URL = process.env.NVR_TEST_DB_URL || null;
 
 /** The roles of spec §3.1, without logins (PGlite has one superuser connection). */
 const ROLES_SQL = `
@@ -134,11 +137,16 @@ function testSystem(systemFor) {
  */
 
 /**
- * A database with every migration applied, private to the caller. Close it when done.
+ * A database with every migration applied, private to the caller. Close it when done. Under
+ * NVR_TEST_DB_URL it is a fresh database on that real server (pglite is then null).
  * @param {{ migrationsDir?: string }} [options] migrationsDir: defaults to src/db/migrations
  * @returns {Promise<TestDb>}
  */
 export async function openTestDb({ migrationsDir = APP_MIGRATIONS } = {}) {
+  if (PG_URL) {
+    const template = `nvrt_tpl_${path.basename(await templatePath(migrationsDir), '.tgz').slice(0, 24)}`;
+    return openPgTestDb({ url: PG_URL, template, migrationsDir, testSystem });
+  }
   const pglite = await PGlite.create({ loadDataDir: new Blob([await loadTemplate(migrationsDir)]), extensions: EXTENSIONS });
   const driver = createPgliteDriver(pglite, { closeWithDb: true });
   const database = createDatabase({ app: driver });

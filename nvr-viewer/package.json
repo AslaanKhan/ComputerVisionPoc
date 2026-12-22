@@ -11,6 +11,7 @@
     "setup": "node scripts/setup-go2rtc.js",
     "start": "node src/server.js",
     "test": "node test/run.js",
+    "test:pg": "node scripts/test-pg.js",
     "test:coverage": "node --test --experimental-test-coverage \"test/*.test.js\"",
     "icons": "node scripts/build-icons.js",
     "vision": "node scripts/setup-vision.js",

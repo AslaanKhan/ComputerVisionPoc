@@ -1,0 +1,23 @@
+# The Docker test tier (spec §14.1): a throwaway Postgres 18 for `npm run test:pg`.
+# scripts/test-pg.js starts it under a unique project name, reads the random host port, runs the
+# integration tests and always removes it (container and volumes). Nothing here is kept: the data
+# directory is a tmpfs, and durability settings are off for speed.
+services:
+  postgres:
+    image: postgres:18-alpine
+    environment:
+      POSTGRES_PASSWORD: ${NVR_TEST_PG_PASSWORD:?set by scripts/test-pg.js}
+      POSTGRES_DB: nvr
+    ports:
+      - "127.0.0.1::5432"   # a random free port on the loopback interface only
+    tmpfs:
+      - /var/lib/postgresql
+    command: ["postgres", "-c", "fsync=off", "-c", "synchronous_commit=off", "-c", "full_page_writes=off",
+      "-c", "max_connections=300"]
+    mem_limit: 1g
+    healthcheck:
+      # Over TCP: the image's first-start init server listens on the socket only, so this waits for the real one.
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U postgres -d nvr"]
+      interval: 1s
+      timeout: 3s
+      retries: 60
