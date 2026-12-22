@@ -32,6 +32,7 @@ import { orgRoutes } from '../web/org-routes.js';
 import { memberRoutes } from '../web/member-routes.js';
 import { roleRoutes } from '../web/role-routes.js';
 import { siteRoutes } from '../web/site-routes.js';
+import { recorderSiteRoutes } from '../web/recorder-site-routes.js';
 import { groupRoutes } from '../web/group-routes.js';
 import { grantRoutes } from '../web/grant-routes.js';
 import { auditRoutes } from '../web/audit-routes.js';
@@ -69,11 +70,13 @@ export function createPlatformCore({ caps, audit, outbox, orgKeys, publicUrl }) 
 /** The tenancy services and their routes (§6, §7). */
 function tenancyRoutes({ db, caps, audit, platformAudit }) {
   const deps = { db, audit };
+  const sites = createSitesService(deps);
   return [
     ...orgRoutes({ orgs: createTenancyOrgs(deps) }),
     ...memberRoutes({ members: createMembersService(deps), mfaSummary: createMfaSummary({ sys: caps['src/identity/mfa-summary.js'] }) }),
     ...roleRoutes({ roles: createRolesService(deps) }),
-    ...siteRoutes({ sites: createSitesService(deps) }),
+    ...siteRoutes({ sites }),
+    ...recorderSiteRoutes({ sites }), // PUT /api/nvrs/:id/site: a recorder moved to another site of its org
     ...groupRoutes({ groups: createGroupsService(deps) }),
     ...grantRoutes({ grants: createGrantsService(deps), shared: createSharedWithMe({ db }) }),
     ...auditRoutes({ auditLog: createAuditLog(deps), platformAudit }),

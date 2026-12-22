@@ -56,6 +56,9 @@ export function createReachabilityLog({ logger = defaultLogger, now = Date.now }
       setState(nvr.id, answering);
     },
 
+    /** What the last check of a recorder found, or null before any. @param {string} id */
+    state: (id) => states.get(id) ?? null,
+
     /** Forgets a removed recorder. @param {string} id */
     forget(id) {
       if (!states.has(id)) return;

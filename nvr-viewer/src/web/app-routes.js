@@ -23,8 +23,9 @@ import { allowLoopbackRecorders } from '../recorder-address.js';
  *   lab?: boolean, phoneLinks?: () => unknown[], settingsChanges?: object|null, alerts?: object|null,
  *   allowLocalRecorders?: boolean, clips?: object|null, clipMaxSecs?: number, exportNotes?: object|null,
  *   evidence?: object|null, bookmarks?: object|null, tours?: object|null, previews?: object|null,
- *   live: { stats: object, keeper: object|null }, warmSecs?: number, meter?: object|null }} deps
- *   meter: the plan's export minutes and storage for saved video (Postgres; src/tenancy/usage-meter.js)
+ *   live: { stats: object, keeper: object|null }, warmSecs?: number, meter?: object|null, reachability?: object }} deps
+ *   meter: the plan's export minutes and storage for saved video (Postgres; src/tenancy/usage-meter.js);
+ *   reachability: what each recorder's last health check found (shared with the fleet view's status)
  * @returns {import('./http-utils.js').Route[]}
  */
 export function appRoutes({
@@ -32,6 +33,7 @@ export function appRoutes({
   rpcConsole = false, lab = false, phoneLinks = () => [], settingsChanges = null, alerts = null,
   allowLocalRecorders = allowLoopbackRecorders(), clips = null, clipMaxSecs, exportNotes = null,
   evidence = null, bookmarks = null, tours = null, previews = null, live, warmSecs = 0, playbackOwners = undefined, meter = null,
+  reachability = createReachabilityLog({ logger }),
 }) {
   const findNvr = async (res, id) => {
     const nvr = await store.get(id);
@@ -40,7 +42,7 @@ export function appRoutes({
   };
   return [
     ...buildRoutes({
-      store, service, media, views, autoConnectPort, isupPort, reachability: createReachabilityLog({ logger }), playback, rpcConsole, lab, phoneLinks,
+      store, service, media, views, autoConnectPort, isupPort, reachability, playback, rpcConsole, lab, phoneLinks,
       lifecycle: createRecorderLifecycle({ settingsChanges, alerts }), allowLocalRecorders, playbackOwners,
     }),
     ...clipRoutes({ store, service, clips, ensureStream, playback, clipMaxSecs, notes: exportNotes, meter }),

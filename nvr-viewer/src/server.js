@@ -35,6 +35,8 @@ import { createSessions } from './identity/sessions.js';
 import { runInScope, currentScope } from './web/request-scope.js';
 import { withCameraBook } from './compose/camera-book.js';
 import { createUsageMeter } from './tenancy/usage-meter.js';
+import { createReachabilityLog } from './reachability.js';
+import { createRecorderStatus } from './compose/recorder-status.js';
 import { legacySnapshot } from './web/legacy-snapshot.js';
 import { createPostgresStack } from './compose/postgres-stack.js';
 import { ORG_SERVICE_MODULES } from './compose/org-services.js';
@@ -54,7 +56,7 @@ export const CAPABILITY_MODULES = Object.freeze([
   'src/identity/step-up.js', 'src/identity/throttle.js', 'src/identity/recovery.js', 'src/identity/webauthn.js',
   'src/identity/email/worker.js', 'src/crypto/org-keys.js', 'src/policy/snapshot.js', 'src/repos/recorders.pg.js',
   'src/platform/support-sessions.js', 'src/platform/approvals.js', 'src/platform/bootstrap.js',
-  'src/repos/live-alerts.pg.js', 'src/repos/cameras.pg.js', 'scripts/migrate-json-to-pg.js', 'src/tenancy/share-links.js',
+  'src/repos/live-alerts.pg.js', 'src/repos/cameras.pg.js', 'src/repos/recorder-transfer.js', 'scripts/migrate-json-to-pg.js', 'src/tenancy/share-links.js',
   'src/platform/org-deletion.js', 'src/identity/passkey-hooks.js', 'src/identity/oidc/oidc.js', ...ORG_SERVICE_MODULES,
 ]);
 
@@ -134,7 +136,10 @@ async function main() {
   const authMode = readAuthMode(process.env);
   authMode.warnings.forEach((w) => logger.warn(w));
   // The storage switch (§2.4): Postgres opens, checks itself and builds its services before anything else.
-  const pg = readStorageConfig(process.env).storage === 'postgres' ? await startPostgres(authMode) : null;
+  // The fleet view's online status (an integrator's customers): known once the connectors below exist.
+  const fleet = { status: null };
+  const fleetStatus = async (ids) => (fleet.status ? fleet.status(ids) : new Map());
+  const pg = readStorageConfig(process.env).storage === 'postgres' ? await startPostgres(authMode, fleetStatus) : null;
   if (!pg) await warnIfMigrated(CONFIG.dataDir, logger);
   // Proxy trust next, so a missing secret stops the start before anything runs (NVR_APP_TRUST_PROXY).
   const proxyTrust = readProxySettings(process.env);
@@ -180,6 +185,9 @@ async function main() {
   const nvrService = createNvrService({ timeoutMs: CONFIG.isapiTimeoutMs, isup, cpplus, cpplusVideo, cpplusPlayback });
   // Postgres: every camera list read from a recorder is noted in app.cameras (with no request too).
   const service = pg ? withCameraBook(nvrService, { cameras: repos.cameras, logger }) : nvrService;
+  // What each recorder's last health check found: logged on change, and the fleet view's status.
+  const reachability = createReachabilityLog({ logger });
+  if (pg) fleet.status = createRecorderStatus({ recorders: () => pg.stack.roots.recorders.allForScheduler(), reachability, cpplus, isup });
   // Settings changes with a backup, a read-back and undo; CP Plus only with NVR_APP_CPPLUS_WRITES=1.
   const settingsChanges = createSettingsChangeService({ service, backups: repos.settingsBackups, cpplusWrites: CONFIG.cpplusWrites, logger });
   if (CONFIG.cpplusWrites) logger.info('CP Plus settings can be changed (NVR_APP_CPPLUS_WRITES=1).');
@@ -232,7 +240,7 @@ async function main() {
     isupPort: isup.enabled ? CONFIG.isupPort : 0,
     allowedHosts: CONFIG.allowedHosts, basePath: CONFIG.basePath,
     clips, clipMaxSecs: CONFIG.clipMaxSecs, rpcConsole: CONFIG.rpcConsole, cpplusWrites: CONFIG.cpplusWrites, lab: CONFIG.lab, warmSecs: CONFIG.warmSecs, previews, settingsChanges, alerts,
-    bookmarks, evidence, exportNotes, tours, proxyTrust, identity: pg?.stack.identity ?? null, legacyOrgId: pg?.legacyOrgId ?? null, audit: pg?.stack.audit ?? null, meter,
+    bookmarks, evidence, exportNotes, tours, proxyTrust, identity: pg?.stack.identity ?? null, legacyOrgId: pg?.legacyOrgId ?? null, audit: pg?.stack.audit ?? null, meter, reachability,
     // For "Show QR" on a page opened at localhost: addresses a phone on this network could open,
     // worked out per request (adapters come and go). Off unless NVR_APP_PHONE_LINKS=1.
     phoneLinks: () => phoneLinks({
@@ -282,7 +290,7 @@ async function main() {
  * Postgres mode: the database (openPostgres) and its services; the legacy principal's rows live in
  * legacyOrgId; the work done at startup (evidence records, saved-video notes) runs once in each org's scope.
  */
-async function startPostgres(authMode) {
+async function startPostgres(authMode, fleetStatus) {
   const opened = await openPostgres(process.env);
   const { legacyOrgId, platformOrgId } = opened.ids;
   if (!legacyOrgId && authMode.mode !== 'required') {
@@ -290,7 +298,7 @@ async function startPostgres(authMode) {
   }
   const stack = createPostgresStack({
     db: opened.database.db, caps: opened.caps, orgKeys: opened.orgKeys, env: process.env, dataDir: CONFIG.dataDir,
-    platformOrgId, authRequired: authMode.mode === 'required', totpForPasskey: authMode.totpForPasskey, logger,
+    platformOrgId, authRequired: authMode.mode === 'required', totpForPasskey: authMode.totpForPasskey, logger, fleetStatus,
   });
   const { entitlements } = legacySnapshot({ rpcConsole: CONFIG.rpcConsole, cpplusWrites: CONFIG.cpplusWrites, lab: CONFIG.lab, now: Date.now() });
   const startupOrgs = await startupScopes(opened.serverSys, entitlements);

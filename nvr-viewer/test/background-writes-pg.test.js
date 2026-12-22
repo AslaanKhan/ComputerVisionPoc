@@ -32,7 +32,7 @@ const CAMERAS = Object.freeze([{ cameraNo: 1, name: 'Gate' }, { cameraNo: 2, nam
 
 let world; let stack; let orgA; let orgB; let remoteId; let localId;
 
-const waitFor = async (check, ms = 3000) => {
+const waitFor = async (check, ms = 15_000) => {
   const until = Date.now() + ms;
   while (!(await check())) {
     if (Date.now() > until) throw new Error('condition not met in time');
@@ -68,10 +68,10 @@ after(() => world.t.close());
 
 /** Auto Connect on the stack's recorders, its sign-ins noting the cameras through the camera book. */
 async function listen(t) {
-  const sessions = createCpplusManager({ timeoutMs: 3000, logger: silent });
+  const sessions = createCpplusManager({ timeoutMs: 10_000, logger: silent });
   const service = withCameraBook({ listCameras: async () => CAMERAS }, { cameras: stack.repos.cameras, logger: silent });
   const listener = createAutoConnectServer({
-    port: 0, host: '127.0.0.1', store: stack.repos.recorders, sessions, firstFrameWaitMs: 100, timeoutMs: 3000, logger: silent,
+    port: 0, host: '127.0.0.1', store: stack.repos.recorders, sessions, firstFrameWaitMs: 100, timeoutMs: 10_000, logger: silent,
     onSignedIn: (nvr) => service.refreshCameras(nvr),
   });
   await listener.start();

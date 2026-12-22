@@ -28,13 +28,17 @@ import { createShareLinks } from '../tenancy/share-links.js';
 import { createGuestCookies, guestSource, shareRoutes } from '../web/share-routes.js';
 import { guestRoutes } from '../web/guest-routes.js';
 import { createJobs, JOB_EVERY_MS } from './jobs.js';
+import { createRecorderTransfer } from '../repos/recorder-transfer.js';
+import { transferRoutes } from '../web/transfer-routes.js';
 
 /**
  * @typedef {Readonly<Record<string, import('../db/tx.js').SystemDb>>} Caps  one capability per module path
  * @typedef {{ db: import('../db/tx.js').Db, caps: Caps, orgKeys: import('../crypto/org-keys.js').OrgKeys,
  *   env: Record<string, string|undefined>, dataDir: string, platformOrgId: string|null, authRequired: boolean,
  *   totpForPasskey: boolean, logger: { info: Function, warn: Function, error: Function }, now?: () => number,
- *   hasher?: ReturnType<typeof createPasswordHasher> }} StackInput
+ *   hasher?: ReturnType<typeof createPasswordHasher>,
+ *   fleetStatus?: ((publicIds: string[]) => Promise<Map<string, { online: boolean }>>)|null }} StackInput
+ *   fleetStatus: whether each recorder is online now (server.js, src/compose/recorder-status.js), for the fleet view
  */
 
 /** An audit sink for the identity services: a failed audit write is logged, never fails a sign-in. */
@@ -130,6 +134,18 @@ function withOrgServices(built, input) {
   });
 }
 
+/**
+ * POST /api/nvrs/:id/transfer (T7.7): a recorder moved to another org. The target org's snapshot comes from
+ * the policy cache; a move drops the recorders' read cache.
+ */
+function withTransfer(identity, { caps, orgKeys, audit, policy, roots }) {
+  const transfer = createRecorderTransfer({
+    sys: caps['src/repos/recorder-transfer.js'], orgKeys, audit, onMoved: () => roots.recorders.dropCache(),
+  });
+  const targetSnapshot = ({ orgId, userId }) => policy.cache.get({ principalKey: `user:${userId}`, orgId, userId });
+  return Object.freeze({ ...identity, extraRoutes: [...identity.extraRoutes, ...transferRoutes({ transfer, targetSnapshot })] });
+}
+
 /** The jobs of §11, §10: throttle and challenge clean-up, support sessions and approvals that ran out. */
 function buildJobs({ core, identity, passkeys, logger, now }) {
   const jobs = [
@@ -168,9 +184,10 @@ export function createPostgresStack(input) {
     : {};
   const identity = built.identity
     ? withOrgServices(built, { ...input, audit, outbox: mail.outbox, delivers: mail.delivers, core, publicUrl, now }) : null;
-  const jobs = buildJobs({ core, identity, passkeys: built.passkeys ?? null, logger, now });
+  const routed = identity ? withTransfer(identity, { caps, orgKeys, audit, policy, roots }) : null;
+  const jobs = buildJobs({ core, identity: routed, passkeys: built.passkeys ?? null, logger, now });
   return Object.freeze({
-    roots, repos, audit, policy, identity, jobs,
+    roots, repos, audit, policy, identity: routed, jobs,
     start() { mail?.worker.start(); jobs.start(); },
     stop() { mail?.worker.stop(); jobs.stop(); },
   });
