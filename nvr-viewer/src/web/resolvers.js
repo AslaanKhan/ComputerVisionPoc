@@ -74,6 +74,16 @@ export const clipParam = (name) => ({ params, context }) => {
 };
 
 /**
+ * @param {string} name path parameter of a saved video's id
+ * @returns {Resolver} The video itself: a leaf under its camera (policy/tree.js). Rights on the camera or above
+ *   reach it; a clip guest link reaches only its own clip.
+ */
+export const clipItemParam = (name) => (arg) => {
+  const camera = clipParam(name)(arg);
+  return camera ? { ...camera, type: 'clip', clipId: arg.params[name] } : null;
+};
+
+/**
  * A row looked up by id, then its camera.
  * @param {string} name @param {() => ({ [k: string]: Function }|null)} source  @param {string} method
  * @returns {Resolver}

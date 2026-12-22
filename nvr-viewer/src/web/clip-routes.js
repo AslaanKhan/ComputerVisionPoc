@@ -11,7 +11,7 @@ import {
 } from '../clips/clip-sources.js';
 import { SAVE_LEAD_SECS } from '../cpplus/start-trim.js';
 import { playbackStreamName } from '../recordings/playback-streams.js';
-import { ORG, cameraFromBody, clipParam } from './resolvers.js';
+import { ORG, cameraFromBody, clipItemParam, clipParam } from './resolvers.js';
 import { BODY_CAMERA } from './body-camera.js';
 import { clipCamera, filterItems } from './list-filter.js';
 
@@ -226,7 +226,9 @@ export function clipRoutes({
     { method: 'POST', pattern: new RegExp(`^/api/nvrs/${NVR}/exports$`), access: { perm: 'exports.create', resource: cameraFromBody(BODY_CAMERA.export), also: ['playback.view'] }, handler: withClips(startExport) },
     { method: 'GET', pattern: new RegExp(`^/api/clips/${CLIP}$`), access: { perm: 'exports.read', resource: clipParam('clip') }, handler: withClips(status) },
     { method: 'POST', pattern: new RegExp(`^/api/clips/${CLIP}/stop$`), access: { perm: 'exports.read', resource: clipParam('clip'), owner: CREATOR_OR_MANAGE, audit: 'clip.stop' }, handler: withClips(stop) },
-    { method: 'GET', pattern: new RegExp(`^/api/clips/${CLIP}/file$`), access: { perm: 'exports.read', resource: clipParam('clip'), also: downloadPerm }, handler: withClips(file) },
+    // The file (§9.3): exports.download, or exports.read to play it inline; ?download=1 needs exports.download.
+    // Judged on the clip itself, so a clip guest link reaches its own clip only.
+    { method: 'GET', pattern: new RegExp(`^/api/clips/${CLIP}/file$`), access: { perm: 'exports.download', anyOf: ['exports.read'], resource: clipItemParam('clip'), also: downloadPerm }, handler: withClips(file) },
     { method: 'DELETE', pattern: new RegExp(`^/api/clips/${CLIP}$`), access: { perm: 'exports.read', resource: clipParam('clip'), owner: CREATOR_OR_MANAGE, audit: 'clip.delete' }, handler: withClips(remove) },
   ];
 }
