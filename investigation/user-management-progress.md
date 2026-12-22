@@ -1,0 +1,77 @@
+# User management: where we are (saved 2026-12-22)
+
+**Working mode from now on (the user's instruction):**
+- One thing at a time, with at most two streams: the main thread and one sub-agent.
+- Dev work only for now.
+- Each part of the module is tested once it is finished: that part's own test files, not the whole suite.
+- The full `npm test` / `npm run test:pg` and the VM deploy come after all parts are done.
+
+The build itself (M0–M7 in `user-management-tasks.md`) is finished. What follows are the fixes from the five independent reviews (code, security and screens-vs-server) and the screens the plan expects that were never built.
+
+## Done (committed)
+
+| Area | Done |
+|---|---|
+| Sign-in | Platform staff must use a second factor (`705bd14`). Require-2FA on every request, members and outsiders (`21156e4`). Password change counts against the sign-in throttle (`52ec259`). An org admin's reset link is refused for someone another org shares with (`118f599`). |
+| Access and video | Exports, playback, previews and events keep to the playback window (`a751904`). Recorder connection details only for recorders.manage (`0ec25e7`). Previews list only the caller's recorders (`ddbd929`). Per-org caps on alert listeners and talk (`800cef7`). Evidence exporter named from the account (`32b13c2`). X-Nvr-Org can't move a support session (`5bef1a7`). |
+| Platform and permissions | Only membership-held rights can be given; no self-grants; weakening and revoking need the rights (`3bf16d4`). Tighter recorder transfer (`dbb315d`). Every support-session read audited (`4a24233`). Only all-org staff change plans (`8d7ad0a`). Support session ends with its sign-in (`92ca1ad`). |
+| Database | The JSON migration moves data only into the MoreYeahs org it made; slug reserved (`d46d584`). |
+| Screens vs server | View as and break glass (`364ef7e`). View guest links by slug (`8bbd933`). SSO lock-out (`1b32a06`). OIDC second step (`540ea86`). Blocked-network notice (`7e337a2`). Sharing/groups pickers (`c9e1e60`). CIDR host bits (`873dd4a`). Groups ESCALATION (`18f6f00`). Views/tours VALIDATION issues (`e6830eb`). |
+| New screens | New organisation (`5bbf6b5`), Move organisation (`fbf0b2a`), API keys (`143dcc1`), Platform audit log (`ca1de4b`). |
+| Earlier today | PATCH /api/me refuses impersonation (`fbe1c17`). One-session deploy plan (`8db029b`, vm-footprint §15.4a). |
+
+## In progress (uncommitted in the working tree; finish these first)
+
+| Item | Files |
+|---|---|
+| Role editor shows field errors (screens item 13) | `public/js/org/role-editor.js`, `roles-page.js`, `test/ui-roles.test.js`, `test/helpers/mock-envelope.js`, `test/helpers/mock-org-server.js` |
+| Integrator customer pages | `public/js/org/org-api.js` (createChild, setChildOverride, clearChildOverride, fleet), new `customer-dialogs.js`, new `customers-model.js` |
+| Email change cancelled by reset or sign-out-everywhere (sign-in item 5) | new `test/identity-review-email-change.test.js` (the test only; the fix is not written) |
+
+## Remaining, in the proposed order (one part at a time)
+
+1. **Platform and permissions**
+   - **HIGH:** a suspended member keeps camera access through group grants, and through direct grants when the org shares outside (`src/policy/rights.js`, `snapshot.js`, `tenancy/members.js`).
+   - Members of a suspended or deleting org keep grants other orgs gave that org.
+   - Elevate must honour the org's approval.
+   - The capability document only for live grants or members; break-glass notice for members only.
+   - Integrator customer plans capped at the integrator's limits.
+2. **Sign-in**
+   - Email change cancelled on reset or sign-out-everywhere (test written).
+   - No control characters in names or email subjects.
+   - Passkey removal honours require-2FA.
+   - A removed member's API keys revoked.
+3. **Access and video**
+   - View guest links keep the cameras they were made with.
+   - The creator can stop their own clip and edit their own bookmark.
+   - Revoked sockets fully closed.
+   - The stream lease taken only after the proxy accepts.
+   - Rate limits on PTZ and the camera list.
+   - The `NVR_APP_BLOCK_PRIVATE_TARGETS` setting, off by default.
+4. **Database hardening**
+   - Usage limits reserved up front (parallel exports can't overshoot).
+   - tx-guard quoted identifiers.
+   - Audit insert policy.
+   - Migrations refused out of order.
+   - `shared_with_me()` checks the subject org's status.
+   - SYSTEM_CALLERS listed per file.
+5. **Screens vs server (remaining)**
+   - Role editor (in progress).
+   - Audit CSV day rounding; plan limit "Off".
+   - Reason caps of 500; VALIDATION issues in the platform overrides/orgs.
+   - Evidence guest-link wording; setup page name prefill.
+   - The test mocks brought in line with the real server (auth, org, platform).
+6. **Missing screens**
+   - Integrator customer pages (in progress): create customer, overrides, fleet.
+   - Recorder transfer.
+   - Linked sign-ins (hidden until a domain exists).
+7. **Then:**
+   - a short second check of the security fixes;
+   - the full test runs;
+   - the one-session VM deploy (§15.4a in `vm-footprint.md`), with the user's approval of the exact steps.
+
+**Not in scope:**
+- T7.5 `live.audio`;
+- T7.6 self-service sign-up (invitation-only);
+- the T7.7 gateway parts;
+- domain, email provider, passkeys and OIDC configuration.
