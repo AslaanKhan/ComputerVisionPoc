@@ -2460,6 +2460,27 @@ are in the caller's `orgPerms`. The server still checks (§7.3).
 
 Rows with `actor.kind` `staff` or `impersonation` are shown as "Platform support".
 
+`outcome` is `success` or `failure` in these answers: a refusal, `denied` in the log itself, is answered as
+`failure`. `GET /api/platform/audit` takes the same query and answers the same shape (platform-visible rows of
+the staff member's orgs). Empty query parameters are ignored.
+
+**Org, grants (server as built, DB lane)**
+
+| Route | Request | Answer | Codes |
+|---|---|---|---|
+| `GET /api/orgs/:org` | – | `{id, slug, name, kind, plan, status, parent: {id}\|null, security}` | `NOT_FOUND` (no right in the org) |
+| `PATCH /api/orgs/:org` | `{name?, security?: {require2fa?, sessionIdleHours?, ipAllowlist?, supportApprovalRequired?, supportEmails?}}`; `null` clears a key | the org | `VALIDATION`, `NOT_IN_PLAN`, step-up |
+| `GET /api/orgs/:org/grants?resource=<type>:<id>&subject=<type>:<id>` | – | `[grant]` with subject, resource and role names | `VALIDATION` |
+| `POST /api/orgs/:org/grants` | as §12.3 | `201` the grant | `PERMISSION_DENIED`, `NOT_IN_PLAN`, `VALIDATION` |
+| `PATCH /api/orgs/:org/grants/:id` | as §12.3 | the grant | as POST, `NOT_FOUND` |
+| `DELETE /api/orgs/:org/grants/:id` | – | `204` | `NOT_FOUND` |
+
+`security.supportEmails` (default on; `false` turns off the "support session started" emails to the Owners
+and Admins). `GET /api/me/shared` lists live grants of other orgs to the person or to an org they are an active
+member of; `cameras` are the camera numbers the app knows of each recorder (all of them for a site or recorder
+share). `GET /api/orgs/:org/sites` is open to anyone signed in to the org and lists only the sites where the
+caller has `recorders.read`. A member's `lastActiveAt` is `null` until the sessions side provides it.
+
 **Invitations (public; the page `#/invite?token=…`)**
 
 | Route | Request | Answer | Codes |
@@ -2528,7 +2549,7 @@ in the page), because the shell keeps only `#/<section>/<page>` in the address.
 
 | Route | Request | Answer |
 |---|---|---|
-| `POST /api/platform/support-sessions/:id/elevate` | `{reason (1–200)}` | `{}` (any); the UI then reads the capability document again; step-up as §11.2 |
+| `POST /api/platform/support-sessions/:id/elevate` | `{reason (1–500)}` | `{}` (any); the UI then reads the capability document again; step-up as §11.2 |
 | `POST /api/platform/support-sessions/:id/end` | `{}` | `{}` (any); the UI reloads at `#/home` |
 
 `:id` is the capability document's `support.id`; without it the banner shows no buttons.
