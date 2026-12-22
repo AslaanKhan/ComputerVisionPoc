@@ -250,10 +250,10 @@ export function clipRoutes({
     { method: 'POST', pattern: new RegExp(`^/api/nvrs/${NVR}/clips$`), access: { perm: 'clips.record', resource: cameraFromBody(BODY_CAMERA.liveClip) }, handler: withClips(startLive) },
     { method: 'POST', pattern: new RegExp(`^/api/nvrs/${NVR}/exports$`), access: { perm: 'exports.create', resource: cameraFromBody(BODY_CAMERA.export), also: ['playback.view'] }, handler: withClips(startExport) },
     { method: 'GET', pattern: new RegExp(`^/api/clips/${CLIP}$`), access: { perm: 'exports.read', resource: clipParam('clip') }, handler: withClips(status) },
-    { method: 'POST', pattern: new RegExp(`^/api/clips/${CLIP}/stop$`), access: { perm: 'exports.read', resource: clipParam('clip'), owner: CREATOR_OR_MANAGE, audit: 'clip.stop' }, handler: withClips(stop) },
+    { method: 'POST', pattern: new RegExp(`^/api/clips/${CLIP}/stop$`), access: { perm: 'exports.read', resource: clipParam('clip'), owner: CREATOR_OR_MANAGE, audit: 'clip.stop', write: true }, handler: withClips(stop) },
     // The file (§9.3): exports.download, or exports.read to play it inline; ?download=1 needs exports.download.
     // Judged on the clip itself, so a clip guest link reaches its own clip only.
     { method: 'GET', pattern: new RegExp(`^/api/clips/${CLIP}/file$`), access: { perm: 'exports.download', anyOf: ['exports.read'], resource: clipItemParam('clip'), also: downloadPerm }, handler: withClips(file) },
-    { method: 'DELETE', pattern: new RegExp(`^/api/clips/${CLIP}$`), access: { perm: 'exports.read', resource: clipParam('clip'), owner: CREATOR_OR_MANAGE, audit: 'clip.delete' }, handler: withClips(remove) },
+    { method: 'DELETE', pattern: new RegExp(`^/api/clips/${CLIP}$`), access: { perm: 'exports.read', resource: clipParam('clip'), owner: CREATOR_OR_MANAGE, audit: 'clip.delete', write: true }, handler: withClips(remove) },
   ];
 }

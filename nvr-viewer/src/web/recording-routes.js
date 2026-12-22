@@ -209,9 +209,9 @@ export function recordingRoutes({ findNvr, service, media, playback, sendIsapiEr
     { method: 'GET', pattern: new RegExp(`^/api/nvrs/${ID}/recordings/support$`), access: { perm: 'playback.view', resource: recorderParam('id') }, handler: support },
     { method: 'GET', pattern: new RegExp(`^/api/nvrs/${ID}/recordings$`), access: { perm: 'playback.view', resource: recorderParam('id'), filter: true }, handler: search },
     { method: 'GET', pattern: new RegExp(`^/api/nvrs/${ID}/recordings/calendar$`), access: { perm: 'playback.view', resource: cameraFromQuery('id', validateCalendarQuery) }, handler: calendar },
-    { method: 'POST', pattern: new RegExp(`^/api/nvrs/${ID}/playback$`), access: { perm: 'playback.view', resource: cameraFromBody(BODY_CAMERA.playback) }, handler: startPlayback },
+    { method: 'POST', pattern: new RegExp(`^/api/nvrs/${ID}/playback$`), access: { perm: 'playback.view', resource: cameraFromBody(BODY_CAMERA.playback), write: false }, handler: startPlayback },
     { method: 'GET', pattern: new RegExp(`^/api/nvrs/${ID}/playback/(?<stream>[A-Za-z0-9_]{1,64})$`), access: { perm: 'playback.view', resource: playbackCamera, owner: SESSION_OR_MANAGE }, handler: playbackStatus },
-    { method: 'DELETE', pattern: new RegExp(`^/api/nvrs/${ID}/playback/(?<stream>[A-Za-z0-9_]{1,64})$`), access: { perm: 'playback.view', resource: playbackCamera, owner: SESSION_OR_MANAGE }, handler: stopPlayback },
-    { method: 'POST', pattern: new RegExp(`^/api/nvrs/${ID}/playback/(?<stream>[A-Za-z0-9_]{1,64})/control$`), access: { perm: 'playback.view', resource: playbackCamera, owner: SESSION_OR_MANAGE }, handler: controlPlayback },
+    { method: 'DELETE', pattern: new RegExp(`^/api/nvrs/${ID}/playback/(?<stream>[A-Za-z0-9_]{1,64})$`), access: { perm: 'playback.view', resource: playbackCamera, owner: SESSION_OR_MANAGE, write: false }, handler: stopPlayback },
+    { method: 'POST', pattern: new RegExp(`^/api/nvrs/${ID}/playback/(?<stream>[A-Za-z0-9_]{1,64})/control$`), access: { perm: 'playback.view', resource: playbackCamera, owner: SESSION_OR_MANAGE, write: false }, handler: controlPlayback },
   ];
 }

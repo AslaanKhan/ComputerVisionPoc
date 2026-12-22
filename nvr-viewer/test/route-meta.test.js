@@ -153,6 +153,14 @@ test('2: every write is audited by access.js or its own service, or is on the re
   assert.deepEqual(stale, [], 'these are audited now or gone: take them off UNAUDITED_WRITES');
 });
 
+test('2c: a permission route that changes something with a read permission says whether it writes', () => {
+  // access.js gives a route a write scope (the org its writes go to) only for a write permission or write: true.
+  // A non-GET route whose permission is a read must decide: write: true (it changes stored data) or false.
+  const undecided = routes.filter(isWrite).filter((r) => r.access?.perm && !getPermission(r.access.perm).isWrite
+    && typeof r.access.write !== 'boolean').map(keyOf);
+  assert.deepEqual(undecided, []);
+});
+
 test('2b: the known audit gaps are closed', () => {
   const open = routes.filter(isWrite).filter((r) => AUDIT_GAPS[keyOf(r)] && !r.access?.selfAudit && !r.access?.audit
     && !(r.access?.perm && shouldAudit({ perm: r.access.perm }))).map(keyOf);

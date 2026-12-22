@@ -28,7 +28,7 @@ export function rpcRoute({ findNvr, service, sendIsapiError, enabled }) {
     // The access layer refuses first when the legacy features have the console off (same answer);
     // the handler still checks the flag itself.
     // Audited as recorder.rpc with the method name only: never its params, the reply or any credential.
-    access: { perm: 'platform.diagnostics', resource: PLATFORM, feature: 'tools.rpcConsole', whenOff: Object.freeze({ status: 404, code: 'NOT_FOUND', error: OFF }), audit: 'recorder.rpc' },
+    access: { perm: 'platform.diagnostics', resource: PLATFORM, feature: 'tools.rpcConsole', whenOff: Object.freeze({ status: 404, code: 'NOT_FOUND', error: OFF }), audit: 'recorder.rpc', write: false }, // asks the recorder; nothing stored here changes
     handler: async ({ req, res, params, context }) => {
       if (!enabled) return fail(res, 404, OFF, { code: 'NOT_FOUND' });
       const nvr = await findNvr(res, params.id);

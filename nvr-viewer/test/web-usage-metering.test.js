@@ -156,9 +156,9 @@ test('a finished evidence pack adds its size; deleting it gives the bytes back',
   assert.equal(await counter('storage_bytes', 'all'), before);
 });
 
-// DELETE /api/clips/:clip is declared with exports.read (+ owner or exports.manage), so access.js gives it a
-// read-only scope: the meter has no write org there and the bytes stay counted. Needs a write scope (lane A).
-test('deleting a saved video gives its bytes back', { todo: 'DELETE /api/clips runs with a read-only scope (access.js scopeFor)' }, async () => {
+// DELETE /api/clips/:clip is declared with exports.read (+ owner or exports.manage) and write: true, so it
+// runs with a write scope and the meter gives the bytes back.
+test('deleting a saved video gives its bytes back', async () => {
   // Arrange
   const before = await counter('storage_bytes', 'all');
 

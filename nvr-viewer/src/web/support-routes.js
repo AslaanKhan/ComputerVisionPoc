@@ -42,7 +42,8 @@ export function supportRoutes({ sessions, integrators, cookies }) {
     },
     {
       method: 'POST', pattern: LIST,
-      access: { perm: 'platform.orgs.enter', resource: PLATFORM, selfAudit: true, noSupport: true },
+      // write: false: the service writes through its own system capability, not the request's org scope.
+      access: { perm: 'platform.orgs.enter', resource: PLATFORM, selfAudit: true, noSupport: true, write: false },
       handler: personRoute({ noSupport: true }, async ({ req, res, context }) => {
         const body = await anyBody(req, res);
         if (!body) return undefined;

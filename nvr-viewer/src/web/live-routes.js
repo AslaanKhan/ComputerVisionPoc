@@ -39,7 +39,7 @@ export function liveRoutes({ store, stats, keeper = null, warmSecs = 0, presence
     },
     {
       method: 'POST', pattern: /^\/api\/live-stats$/,
-      access: { perm: 'live.view', resource: cameraFromBody(BODY_CAMERA.liveReport) },
+      access: { perm: 'live.view', resource: cameraFromBody(BODY_CAMERA.liveReport), write: false }, // telemetry in memory
       handler: async ({ req, res }) => {
         const result = await readParsed(req, BODY_CAMERA.liveReport.parse);
         if (result.error) return fail(res, 400, result.error, { code: 'VALIDATION' });
@@ -51,7 +51,7 @@ export function liveRoutes({ store, stats, keeper = null, warmSecs = 0, presence
     },
     {
       method: 'POST', pattern: /^\/api\/live-presence$/,
-      access: { perm: 'live.lowLatency', resource: cameraFromBody(BODY_CAMERA.presence) },
+      access: { perm: 'live.lowLatency', resource: cameraFromBody(BODY_CAMERA.presence), write: false }, // presence in memory
       handler: async ({ req, res }) => {
         const result = await readParsed(req, BODY_CAMERA.presence.parse);
         if (result.error) return fail(res, 400, result.error, { code: 'VALIDATION' });

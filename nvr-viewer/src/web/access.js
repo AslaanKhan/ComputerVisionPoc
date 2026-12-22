@@ -84,6 +84,7 @@ function checkPermFields(access) {
     if (!Array.isArray(access.anyOf)) throw new Error('access.anyOf must be a list');
     access.anyOf.forEach(getPermission);
   }
+  if (access.write !== undefined && typeof access.write !== 'boolean') throw new Error('access.write must be true or false');
 }
 
 /**
@@ -233,7 +234,7 @@ async function runPerm(route, arg, context, deps) {
     await auditRequest(deps, { access, arg, context, ref, outcome: 'denied' });
     return sendDeny(arg.res, decision, null);
   }
-  const scope = scopeFor(context, access.perm, ref);
+  const scope = scopeFor(context, access, ref);
   const { notes, noteAudit } = auditNotes();
   try {
     // recheck: a long-lived answer (the alert stream) judges its principal again with fresh rights.
@@ -279,17 +280,18 @@ function kindDeny(kind, principal) {
 
 /**
  * The database scope of the handler (§9.1, §4.2): orgIds = the active org and the resource's org; writeOrgId =
- * the resource's org (else the active one) when the permission writes. The legacy principal's comes with its
- * context (the one org its rows live in).
- * @param {import('./context.js').RequestContext} context @param {string|null} perm
+ * the resource's org (else the active one) when the permission writes, or the route says write: true. The
+ * legacy principal's comes with its context (the one org its rows live in).
+ * @param {import('./context.js').RequestContext} context @param {{ perm: string, write?: boolean }|null} access
  * @param {import('../policy/tree.js').ResourceRef|null} ref
  * @returns {import('./context.js').DbScope}
  */
-function scopeFor(context, perm, ref) {
+function scopeFor(context, access, ref) {
   if (context.scope) return context.scope;
   const active = context.snap?.org.id ?? null;
   const resOrg = ref?.orgId ?? null;
-  const writes = perm !== null && getPermission(perm).isWrite;
+  // A write permission writes; a route with a read permission that changes stored data says write: true.
+  const writes = access !== null && (typeof access.write === 'boolean' ? access.write : getPermission(access.perm).isWrite);
   return Object.freeze({
     orgIds: Object.freeze([...new Set([active, resOrg].filter(Boolean))]),
     writeOrgId: writes ? resOrg ?? active : null,
