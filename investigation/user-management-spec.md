@@ -2481,6 +2481,32 @@ member of; `cameras` are the camera numbers the app knows of each recorder (all 
 share). `GET /api/orgs/:org/sites` is open to anyone signed in to the org and lists only the sites where the
 caller has `recorders.read`. A member's `lastActiveAt` is `null` until the sessions side provides it.
 
+**Sharing: the share dialog and the Sharing tab** (T6.5; `public/js/share/*`; Share… on each site and recorder of
+`#/settings/sites`, and `#/settings/sharing`; both need `grants.manage` and the feature `sharing.grants`)
+- The UI reads `GET /api/orgs/:org/grants` without filters and works out "people with access" itself: the
+  resource's own grants (Change…, Remove), then those on its recorder, its site and the whole org, marked "from
+  recorder …", "from site …", "from the whole organisation" (changed where they were given). It reads each grant
+  as `{id, subject: {type, id, name, email?}, resource: {type, id, name}, role: {id, name}, validFrom, validUntil,
+  schedule, ipAllow, playbackMaxDays, note}`; a `null` subject name reads "Someone outside your organisation".
+- **Assumed, not built yet:** `GET /api/nvrs` items carry `uuid` (the recorder's id, which grants use) when sign-in
+  is on, and `GET /api/nvrs/:id/cameras` items carry `uuid` (the camera's id). A recorder without `uuid` has no
+  Share…; a recorder's cameras without `uuid` are not offered in "What to share".
+- Create: `POST /api/orgs/:org/grants {subject: {type: 'user'|'group', id}, resource: {type: 'org'|'site'|'recorder'|
+  'camera', id}, roleId, validFrom?, validUntil?, schedule?: {tz, windows: [{days, from: 'HH:00', to: 'HH:00'|'24:00'}]},
+  ipAllow?, playbackMaxDays?, note?}`. Empty conditions are left out (never sent as `null` on create). For the
+  org, `resource.id` is the org's id. The grid sends whole hours, one window per stretch with all the days that
+  share it (at most 28); a stretch through midnight is two windows. The time zone starts as the site's.
+- Change: `PATCH /api/orgs/:org/grants/:id` sends every field (`roleId`, `validFrom`, `validUntil`, `schedule`,
+  `ipAllow`, `playbackMaxDays`, `note`), `null` for each condition that is off. Remove: `DELETE` (`204`).
+- Schedules and dates need `sharing.schedules`, address lists `sharing.ipAllowlist`; without them those parts show
+  "Not in your plan" and are not sent. (The server checks only `schedule` against `sharing.schedules` today, not
+  `validFrom`/`validUntil`; the catalogue's wording covers both, so the UI follows it.)
+- **Assumed, not built yet:** "Someone else, by email address" (only with `sharing.crossOrg` and `grants.crossOrg`)
+  sends `POST /api/orgs/:org/share-email {email, resource, roleId, …the same conditions}` → `201 {grant}` when the
+  address has an account, or `201 {invitation: {id, email, link, expiresAt}}` when it has none; the UI shows
+  `invitation.link` to copy (no email provider yet). Sharing with another organisation is not offered yet.
+- "How far back" offers no limit, 1, 7, 30 or 90 days (an existing other value is kept as a choice).
+
 **Invitations (public; the page `#/invite?token=…`)**
 
 | Route | Request | Answer | Codes |
