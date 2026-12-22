@@ -112,8 +112,15 @@ export function createStaffService(deps) {
   const run = (fn) => deps.sys.system('platform-console', fn);
   const passkeysAvailable = deps.passkeysAvailable === true;
 
-  /** With passkeys live, a Super Admin must have one; until then it is only a warning. */
+  /**
+   * Staff always use a second factor (security review): TOTP or a passkey first. With passkeys live, a Super
+   * Admin must have a passkey; until then that is only a warning.
+   */
   const checkFactor = (target, key) => {
+    if (!target.hasTotp && !target.hasPasskey) {
+      throw refuse('SECOND_FACTOR_REQUIRED', 409, undefined,
+        'This person must turn on two-step sign-in (an authenticator app or a passkey) before they can be staff.');
+    }
     if (key === SUPER && passkeysAvailable && !target.hasPasskey) {
       throw refuse('PASSKEY_REQUIRED', 409, undefined, 'A Super Admin needs a passkey first.');
     }
@@ -146,9 +153,10 @@ export function createStaffService(deps) {
         notSelf(actor, user.id);
         if (await readStaff(q, user.id)) throw refuse('ALREADY_STAFF', 409, undefined, 'This person is already staff.');
         await requireOrgs(q, body.orgs);
-        const factors = (await q.query(`select exists (select 1 from app.webauthn_credentials where user_id = $1) as has_passkey`,
-          [user.id])).rows[0];
-        checkFactor({ hasPasskey: factors.has_passkey }, body.roleKey);
+        const factors = (await q.query(`select exists (select 1 from app.webauthn_credentials where user_id = $1) as has_passkey,
+            exists (select 1 from app.totp_credentials where user_id = $1 and confirmed_at is not null) as has_totp`,
+        [user.id])).rows[0];
+        checkFactor({ hasPasskey: factors.has_passkey, hasTotp: factors.has_totp }, body.roleKey);
         await q.query(`insert into app.platform_staff (user_id, platform_role_id, org_scope, granted_by, note)
             values ($1, $2, $3, $4, $5)
           on conflict (user_id) do update set platform_role_id = excluded.platform_role_id, org_scope = excluded.org_scope,
@@ -176,7 +184,7 @@ export function createStaffService(deps) {
           orgs: body.orgs ?? (body.orgScope === 'all' ? undefined : before.orgs.map(({ orgId, includeChildren }) => ({ orgId, includeChildren }))) };
         parseInput(z.any().superRefine((v, ctx) => scopeRule(v, ctx)), next);
         if (before.roleKey === SUPER && next.roleKey !== SUPER) await keepSuperAdmins(q, userId);
-        if (next.roleKey !== before.roleKey) checkFactor(before, next.roleKey);
+        checkFactor(before, next.roleKey === before.roleKey ? null : next.roleKey);
         await requireOrgs(q, next.orgs);
         await q.query(`update app.platform_staff set platform_role_id = $2, org_scope = $3, note = coalesce($4, note)
           where user_id = $1`, [userId, await roleId(q, next.roleKey), next.orgScope, body.note ?? null]);

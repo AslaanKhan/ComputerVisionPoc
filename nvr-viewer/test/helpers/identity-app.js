@@ -21,6 +21,7 @@ import { ORG, PLATFORM } from '../../src/web/resolvers.js';
 import { syncCatalogue } from '../../src/policy/sync.js';
 import { loadSnapshot, fetchVersions } from '../../src/policy/snapshot.js';
 import { createSnapshotCache } from '../../src/policy/cache.js';
+import { totpCodeAt } from '../../src/identity/totp.js';
 
 export const PASSWORD = 'correct horse battery staple 42';
 
@@ -105,8 +106,21 @@ export async function openIdentityApp({ now = Date.now, totpForPasskey = true, h
   }
 
   let homeOrg = null;
-  /** A user with a password; with member, the Owner of the org 'home'; with staff, a platform role. Returns the id. */
-  async function addUser(email, { password = PASSWORD, status = 'active', member = false, staff = null } = {}) {
+  /** Each user's TOTP secret and unused recovery codes, when addUser set TOTP up. */
+  const factors = new Map();
+
+  /** Sets TOTP up for a user through the service (at the app clock); keeps the secret and the recovery codes. */
+  async function enrolTotp(email, userId) {
+    const { secret } = await identity.mfa.startTotp(userId);
+    const recoveryCodes = await identity.mfa.confirmTotp(userId, totpCodeAt(secret, now()));
+    factors.set(email, { userId, secret, recoveryCodes: [...recoveryCodes] });
+  }
+
+  /**
+   * A user with a password; with member, the Owner of the org 'home'; with staff, a platform role. Staff
+   * must use a second factor, so they get TOTP unless totp: false. Returns the id.
+   */
+  async function addUser(email, { password = PASSWORD, status = 'active', member = false, staff = null, totp = Boolean(staff) } = {}) {
     const id = await seedUser(t.admin, email);
     await t.admin.query('update app.users set status = $2 where id = $1', [id, status]);
     await t.admin.query('insert into app.password_credentials (user_id, phc) values ($1, $2)', [id, await hasher.hash(password)]);
@@ -118,11 +132,31 @@ export async function openIdentityApp({ now = Date.now, totpForPasskey = true, h
       await t.admin.query(`insert into app.platform_staff (user_id, platform_role_id, org_scope, granted_by)
         select $1, r.id, 'all', $1 from app.roles r where r.key = $2 and r.org_id is null`, [id, staff]);
     }
+    if (totp) await enrolTotp(email, id);
     return id;
   }
 
+  /**
+   * A signed-in client. A user with TOTP finishes with one of their recovery codes (amr pwd + recovery), so
+   * any number of sign-ins work at a frozen clock; passkey-only actions still need a TOTP step-up.
+   */
+  async function signIn(email, password = PASSWORD) {
+    const c = client();
+    const first = await c.call('POST', '/api/auth/sign-in', { email, password });
+    if (first.body?.data?.next !== 'mfa') {
+      if (first.status !== 200) throw new Error(`sign-in of ${email} failed: ${JSON.stringify(first.body)}`);
+      return c;
+    }
+    const f = factors.get(email);
+    if (!f) throw new Error(`${email} has a second factor the test helper does not know`);
+    if (f.recoveryCodes.length === 0) f.recoveryCodes.push(...await identity.mfa.regenerateRecoveryCodes(f.userId));
+    const done = await c.call('POST', '/api/auth/mfa', { recoveryCode: f.recoveryCodes.shift() });
+    if (done.status !== 200) throw new Error(`the second step of ${email} failed: ${JSON.stringify(done.body)}`);
+    return c;
+  }
+
   return {
-    t, identity, base, client, addUser, notified, audited, platformOrg,
+    t, identity, base, client, addUser, signIn, totpOf: (email) => factors.get(email) ?? null, notified, audited, platformOrg,
     close: async () => { server.close(); await t.close(); },
   };
 }

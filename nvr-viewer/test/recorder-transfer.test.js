@@ -232,7 +232,7 @@ test('platform staff with platform.orgs.manage may be the target side, with no p
   await addMember(t.admin, B.org, 'staffer@platform.test', 'admin');
   const [{ id: staffer }] = await rows("select id from app.users where email = 'staffer@platform.test'");
   const actor = await actorFor(t, B.org, staffer);
-  const withStaff = { ...actor, principal: { ...actor.principal, staff: staff('super_admin') }, targetSnapshot: (await actorFor(t, A.org, staffer)).snapshot };
+  const withStaff = { ...actor, principal: { ...actor.principal, amr: ['pwd', 'otp'], staff: staff('super_admin') }, targetSnapshot: (await actorFor(t, A.org, staffer)).snapshot };
 
   // Act
   const back = await transfer.transferRecorder({ recorderId: PUB, toOrgId: A.org, toSiteId: A.site, actor: withStaff });

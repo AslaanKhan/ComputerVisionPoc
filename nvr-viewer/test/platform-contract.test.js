@@ -97,6 +97,8 @@ test('6: staff edits keep includeChildren per org, and an empty list for a list-
   const staff = createStaffService({ sys: sys('staff.js'), audit, passkeysAvailable: false });
   const superA = await actor('super');
   const padmin = world.ids.users.padmin;
+  // Staff must have a second factor before their record changes.
+  await t.admin.query(`insert into app.totp_credentials (user_id, secret_ciphertext, confirmed_at) values ($1, '\\x00', now())`, [padmin]);
   const updated = await staff.update(superA, padmin, { orgs: [{ orgId: world.ids.orgs.secureco, includeChildren: false },
     { orgId: world.ids.orgs.solo, includeChildren: true }] });
   const byOrg = Object.fromEntries(updated.orgs.map((o) => [o.orgId, o.includeChildren]));

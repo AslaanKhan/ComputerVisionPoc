@@ -197,8 +197,10 @@ export function createSessions({ sys, now = Date.now, idleMs = IDLE_MS, absolute
   const SHARES_WITH_USER = `exists (select 1 from app.grants g join app.orgs o on o.id = g.org_id
       where g.org_id = $3 and o.status = 'active' and g.revoked_at is null
         and (g.valid_from is null or g.valid_from <= $4) and (g.valid_until is null or g.valid_until > $4)
-        and (g.subject_user_id = $2 or g.subject_org_id in (select m.org_id from app.memberships m
-                                                             where m.user_id = $2 and m.status = 'active')))`;
+        and ((g.subject_user_id = $2 and not exists (select 1 from app.memberships sm
+               where sm.org_id = $3 and sm.user_id = $2 and sm.status <> 'active'))
+          or g.subject_org_id in (select m.org_id from app.memberships m join app.orgs so on so.id = m.org_id
+                                  where m.user_id = $2 and m.status = 'active' and so.status = 'active')))`;
 
   /**
    * Switches a live session's active org, only to an active org where the user is an active member.

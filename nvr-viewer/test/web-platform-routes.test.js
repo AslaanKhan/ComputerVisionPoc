@@ -3,7 +3,7 @@
 // except one real support session, which shows the cookie rotation and the banner's routes end to end.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { openIdentityApp, PASSWORD } from './helpers/identity-app.js';
+import { openIdentityApp } from './helpers/identity-app.js';
 import { seedOrg, seedMembership, ownerRole } from './helpers/db-seed.js';
 import { platformRoutes } from '../src/web/platform-routes.js';
 import { auditRoutes } from '../src/web/audit-routes.js';
@@ -53,11 +53,8 @@ before(async () => {
 });
 after(() => w.close());
 
-async function signedIn(email) {
-  const c = w.client();
-  assert.equal((await c.call('POST', '/api/auth/sign-in', { email, password: PASSWORD })).status, 200);
-  return c;
-}
+/** Signed in; staff finish the sign-in with their second factor (the helper's recovery code). */
+const signedIn = (email) => w.signIn(email);
 const reset = () => { calls.length = 0; answers.clear(); clock = T0; };
 const last = (name) => calls.filter((c) => c.name === name).at(-1);
 const sessionCookie = (res) => res.headers.getSetCookie().find((line) => line.startsWith(`${w.identity.cookies.names.session}=`));

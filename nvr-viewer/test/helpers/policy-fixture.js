@@ -78,4 +78,5 @@ export function support(mode, extra = {}) {
     breakGlass: false, ...(mode === 'impersonate' ? { targetUserId: 'u-view' } : {}), ...extra };
 }
 
-export const staffUser = (roleKey, extra = {}) => user('u-staff', { staff: staff(roleKey), ...extra });
+/** A staff member signed in with TOTP (staff always use a second factor; platformCan refuses a password alone). */
+export const staffUser = (roleKey, extra = {}) => user('u-staff', { staff: staff(roleKey), amr: ['pwd', 'otp'], ...extra });

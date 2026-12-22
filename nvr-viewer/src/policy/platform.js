@@ -18,6 +18,19 @@ export const PASSKEY_PERMS = frozenSet(['platform.breakGlass', 'platform.killSwi
   'platform.staff.manage']);
 
 /**
+ * The amr entries that mean a second factor was used: a TOTP code, a passkey (two factors on its own), or a
+ * recovery code (the second step of a sign-in, spec §10.3). A password or a provider sign-in alone is not.
+ */
+export const SECOND_FACTOR_AMR = frozenSet(['otp', 'webauthn', 'recovery']);
+
+/**
+ * Was the session (or its latest step-up) made with a second factor?
+ * @param {readonly string[]|undefined} amr
+ * @returns {boolean}
+ */
+export const hasSecondFactor = (amr) => Array.isArray(amr) && amr.some((m) => SECOND_FACTOR_AMR.has(m));
+
+/**
  * @typedef {{ roleKey: string, platformPerms: ReadonlySet<string>, orgScope: 'all'|'list',
  *   orgs: ReadonlyMap<string, boolean> }} StaffScope  orgs: org id -> include its children
  */
@@ -73,6 +86,11 @@ export function platformCan(principal, perm, ctx) {
   const staff = principal.kind === 'user' ? principal.staff : undefined;
   if (!staff || principal.support?.mode === 'impersonate') return deny('PERMISSION_DENIED');
   if (!staffHolds(staff, perm)) return deny('PERMISSION_DENIED');
+  // Staff must use a second factor (security review): a password-only session holds no platform permission,
+  // whatever the role, until a step-up with one.
+  if (!hasSecondFactor(principal.amr)) {
+    return PASSKEY_PERMS.has(perm) ? passkeyDenial(principal, ctx) : deny('STEP_UP_REQUIRED', { method: 'totp' });
+  }
   if (P.isSensitive && !isFreshAuth(principal, ctx.now)) return deny('STEP_UP_REQUIRED');
   if (PASSKEY_PERMS.has(perm)) return passkeyDenial(principal, ctx);
   return allow();

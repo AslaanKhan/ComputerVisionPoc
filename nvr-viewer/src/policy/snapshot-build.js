@@ -79,11 +79,17 @@ function userPart(rows, orgId, userId) {
   const membership = userId && own
     ? Object.freeze({ userId, status: own.status, roleId: own.role_id, perms: roles.get(own.role_id) ?? frozenSet([]) })
     : null;
+  // Only an active membership of an active org passes an org grant on (a suspended or deleting org's
+  // people keep nothing other orgs gave it).
+  const orgStatus = new Map(rows.orgs.map((o) => [o.id, o.status]));
   const subjectOrgPerms = frozenMap(rows.memberships
-    .filter((m) => m.org_id !== orgId && m.status === 'active')
+    .filter((m) => m.org_id !== orgId && m.status === 'active' && orgStatus.get(m.org_id) === 'active')
     .map((m) => [m.org_id, roles.get(m.role_id) ?? frozenSet([])]));
   const grants = Object.freeze(rows.grants.map((g) => grantOf(g, roles)));
-  return { membership, subjectOrgPerms, grants, groupIds: frozenSet(rows.groupIds) };
+  // The snapshot depends on every subject org it read, used or not, so a status change there is seen.
+  const subjectOrgIds = Object.freeze([...new Set(rows.memberships.filter((m) => m.org_id !== orgId)
+    .map((m) => m.org_id))]);
+  return { part: { membership, subjectOrgPerms, grants, groupIds: frozenSet(rows.groupIds) }, subjectOrgIds };
 }
 
 /**
@@ -104,8 +110,9 @@ export function buildSnapshot(rows, { orgId, userId, now }) {
     recorders: rows.recorders.map((r) => ({ id: r.id, publicId: r.public_id, siteId: r.site_id })),
     cameras: rows.cameras.map((c) => ({ id: c.id, recorderId: c.recorder_id, cameraNo: Number(c.camera_no) })),
   });
-  const user = userId ? userPart(rows, orgId, userId)
-    : { membership: null, subjectOrgPerms: frozenMap([]), grants: Object.freeze([]), groupIds: frozenSet([]) };
+  const { part: user, subjectOrgIds } = userId ? userPart(rows, orgId, userId)
+    : { part: { membership: null, subjectOrgPerms: frozenMap([]), grants: Object.freeze([]), groupIds: frozenSet([]) },
+      subjectOrgIds: [] };
 
   const snapshot = Object.freeze({
     org: Object.freeze({ id: orgRow.id, name: orgRow.name ?? null, kind: orgRow.kind, status: orgRow.status,
@@ -115,7 +122,7 @@ export function buildSnapshot(rows, { orgId, userId, now }) {
     tree,
     ...user,
   });
-  const dependsOn = [orgId, parentRow?.id, ...user.subjectOrgPerms.keys()].filter(Boolean);
+  const dependsOn = [orgId, parentRow?.id, ...subjectOrgIds].filter(Boolean);
   const orgs = Object.freeze(Object.fromEntries(rows.orgs.filter((o) => dependsOn.includes(o.id))
     .map((o) => [o.id, versionKey(o)])));
   const versions = Object.freeze({ orgs, platform: Number(rows.platformVersion),

@@ -33,7 +33,7 @@ const ANSWERS = Object.freeze({
   INVALID_RECOVERY_CODE: [401, "That recovery code didn't work. Each code works once."],
   NO_SETUP: [409, 'Start setting up two-step sign-in again.'],
   ALREADY_SET_UP: [409, 'Two-step sign-in is already on. Remove it first to set it up again.'],
-  MFA_REQUIRED: [409, 'An organisation you belong to requires two-step sign-in, so it stays on.'],
+  MFA_REQUIRED: [409, 'An organisation you belong to, or your staff role, requires two-step sign-in, so it stays on.'],
 });
 
 /** Answers an MfaError; rethrows anything else. */

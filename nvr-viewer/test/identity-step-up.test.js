@@ -11,16 +11,15 @@ const T0 = Date.parse('2026-12-22T10:00:00Z');
 const STALE = 11 * 60_000;
 const SID = 'nvr_sid';
 
-/** A signed-in client for a new user, with TOTP set up when asked; the clock is set to T0 first. */
+/**
+ * A signed-in client for a new member; with totp, a Super Admin with TOTP on (staff always use a second
+ * factor), signed in with a recovery code. The clock is set to T0 first.
+ */
 async function signedIn(w, setClock, email, { totp = false } = {}) {
   setClock(T0);
-  await w.addUser(email, { member: true, staff: 'super_admin' });
-  const c = w.client();
-  assert.equal((await c.call('POST', '/api/auth/sign-in', { email, password: PASSWORD })).status, 200);
-  if (!totp) return { c, secret: null };
-  const secret = (await c.call('POST', '/api/me/mfa/totp', {})).body.data.secret;
-  assert.equal((await c.call('POST', '/api/me/mfa/totp/confirm', { code: totpCodeAt(secret, T0) })).status, 200);
-  return { c, secret };
+  await w.addUser(email, { member: true, staff: totp ? 'super_admin' : null });
+  const c = await w.signIn(email);
+  return { c, secret: totp ? w.totpOf(email).secret : null };
 }
 
 /** The session row behind a client's cookie. */
@@ -55,8 +54,9 @@ describe('with TOTP standing in for passkeys (the default)', () => {
     assert.deepEqual((await sessionOf(w, c)).amr, ['pwd']);
   });
 
-  test('without TOTP a passkey-only action still asks, naming TOTP as the way', async () => {
-    const { c } = await signedIn(w, setClock, 'kai@example.com');
+  test('a staff session without a second factor (made before staff needed one) is asked for TOTP', async () => {
+    const { c } = await signedIn(w, setClock, 'kai@example.com', { totp: true });
+    await w.t.admin.query("update app.sessions set amr = '{pwd}' where token_hash = $1", [hashToken(c.jar.get(SID))]);
     const res = await c.call('POST', '/api/probe/kill-switch', {});
     assert.equal(res.status, 401);
     assert.equal(res.body.code, 'STEP_UP_REQUIRED');

@@ -16,7 +16,7 @@ function support(mode, extra = {}) {
     breakGlass: false, ...(mode === 'impersonate' ? { targetUserId: 'u-view' } : {}), ...extra };
 }
 
-const staffUser = (roleKey, extra = {}) => user('u-staff', { staff: staff(roleKey), ...extra });
+const staffUser = (roleKey, extra = {}) => user('u-staff', { amr: ['pwd', 'otp'], staff: staff(roleKey), ...extra });
 
 test('support "enter": the platform role rights, read-only until elevated (table)', () => {
   const snap = snapshot();
@@ -45,8 +45,8 @@ test('support "enter": the platform role rights, read-only until elevated (table
       'live.view', REF.cam11, 'NOT_FOUND'],
     ['an expired session gives nothing', staffUser('support', { support: support('enter', { expiresAt: NOW }) }),
       'live.view', REF.cam11, 'NOT_FOUND'],
-    ['no staff record, no rights', user('u-staff', { support: support('enter') }), 'live.view', REF.cam11, 'NOT_FOUND'],
-    ['an unknown platform role, no rights', user('u-staff', { staff: { ...staff('support'), roleKey: 'janitor' },
+    ['no staff record, no rights', user('u-staff', { amr: ['pwd', 'otp'], support: support('enter') }), 'live.view', REF.cam11, 'NOT_FOUND'],
+    ['an unknown platform role, no rights', user('u-staff', { amr: ['pwd', 'otp'], staff: { ...staff('support'), roleKey: 'janitor' },
       support: support('enter') }), 'live.view', REF.cam11, 'NOT_FOUND'],
   ];
   for (const [name, principal, perm, ref, want] of cases) assert.equal(outcome(can(principal, perm, ref, ctx(), snap)), want, name);
@@ -81,7 +81,7 @@ test('support "enter": all orgs vs a chosen list (with or without the children)'
   for (const [name, st, snapInput, want] of cases) {
     const snap = snapshot({ ...snapInput, entitlementInput: snapInput.org
       ? { parent: snapshot({ org: { id: 'org-int', kind: 'integrator', planKey: 'integrator' } }).entitlements } : {} });
-    const p = user('u-staff', { staff: st, support: support('enter') });
+    const p = user('u-staff', { amr: ['pwd', 'otp'], staff: st, support: support('enter') });
     assert.equal(outcome(can(p, 'live.view', REF.cam11, ctx(), snap)), want, name);
   }
 });
@@ -218,7 +218,7 @@ test('platformCan (table)', () => {
       'PERMISSION_DENIED'],
     ['nothing platform while impersonating', staffUser('super_admin', { support: support('impersonate') }),
       'platform.orgs.read', 'PERMISSION_DENIED'],
-    ['a permission the role does not hold, even if the record claims it', user('u-staff', { staff: { ...staff('billing'),
+    ['a permission the role does not hold, even if the record claims it', user('u-staff', { amr: ['pwd', 'otp'], staff: { ...staff('billing'),
       platformPerms: new Set(['platform.killSwitch']) }, ...passkey }), 'platform.killSwitch', 'PERMISSION_DENIED'],
     ['an API key is never staff', { kind: 'apiKey', staff: staff('super_admin') }, 'platform.orgs.read',
       'PERMISSION_DENIED'],
@@ -230,7 +230,7 @@ test('platformCan (table)', () => {
 });
 
 test('platformCanForOrg and staffCoversOrg: all orgs vs a chosen list', () => {
-  const listed = user('u-staff', { staff: staff('support', { orgScope: 'list', orgs: [['org-int', true], ['o-b', false]] }) });
+  const listed = user('u-staff', { amr: ['pwd', 'otp'], staff: staff('support', { orgScope: 'list', orgs: [['org-int', true], ['o-b', false]] }) });
   const cases = [
     ['all orgs', staffUser('support'), { id: 'org-any' }, 'ALLOW'],
     ['a listed org', listed, { id: 'o-b' }, 'ALLOW'],

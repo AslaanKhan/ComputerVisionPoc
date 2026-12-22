@@ -10,7 +10,7 @@
 
 import { isOnPath } from './tree.js';
 import { getPlatformRole } from './roles.js';
-import { staffCoversOrg, staffHolds } from './platform.js';
+import { hasSecondFactor, staffCoversOrg, staffHolds } from './platform.js';
 import { PERMISSIONS } from './permissions.js';
 import { frozenSet, ownValue } from './frozen.js';
 
@@ -90,7 +90,8 @@ export function supportSessionFor(principal, ctx, snap) {
   const live = s && s.orgId === snap.org.id && Number.isFinite(s.expiresAt) && ctx.now < s.expiresAt;
   if (!live) return null;
   if (isIntegratorEntry(s)) return integratorCovers(s, snap.org) ? s : null;
-  return staffCoversOrg(principal.staff, snap.org) ? s : null;
+  // Platform staff act through a support session only with a second factor (as platformCan asks).
+  return staffCoversOrg(principal.staff, snap.org) && hasSecondFactor(principal.amr) ? s : null;
 }
 
 /** An integrator's own people entering a customer org (§6.4, T7.1), not platform staff. */
@@ -170,13 +171,18 @@ export function userSources(userId, path, snap) {
 // A grant works only while the org has the sharing feature behind it (decision 2026-12-22): user and
 // group grants need sharing.grants; org grants, and user grants to someone who is not a member here, need
 // sharing.crossOrg. Membership roles are not grants and keep working.
+// A suspended member keeps nothing: their group grants and their own user grants here are dead (a user
+// grant to a member is never a cross-org grant, even while the membership is suspended).
 function sharingAllows(g, userId, snap) {
   const on = (key) => snap.entitlements.get(key)?.enabled === true;
   if (g.subjectType === 'org') return on('sharing.crossOrg');
   if (!on('sharing.grants')) return false;
+  const m = snap.membership?.userId === userId ? snap.membership : null;
+  const active = m?.status === 'active';
+  if (g.subjectType === 'group') return active;
   if (g.subjectType !== 'user') return true;
-  const m = snap.membership;
-  return (m?.status === 'active' && m.userId === userId) || on('sharing.crossOrg');
+  if (m) return active;
+  return on('sharing.crossOrg');
 }
 
 function grantPerms(g, userId, snap) {

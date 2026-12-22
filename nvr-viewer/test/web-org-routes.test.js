@@ -3,7 +3,7 @@
 // groups, grants, "shared with me", the audit log and its CSV export, and the catalogues.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { openIdentityApp, PASSWORD } from './helpers/identity-app.js';
+import { openIdentityApp } from './helpers/identity-app.js';
 import { roleId } from './helpers/tenancy-fixture.js';
 import { seedOrg, seedSite, seedRecorder, seedCamera, seedMembership } from './helpers/db-seed.js';
 import { createAudit } from '../src/audit/audit.js';
@@ -45,12 +45,8 @@ function laneRoutes({ t }) {
   ];
 }
 
-const signedIn = async (email) => {
-  const c = app.client();
-  const res = await c.call('POST', '/api/auth/sign-in', { email, password: PASSWORD });
-  assert.equal(res.status, 200, JSON.stringify(res.body));
-  return c;
-};
+/** Signed in; staff finish the sign-in with their second factor (the helper's recovery code). */
+const signedIn = (email) => app.signIn(email);
 
 before(async () => {
   app = await openIdentityApp({ extraRoutes: laneRoutes });

@@ -7,8 +7,8 @@
 //      part was wrong;
 //   4. a second factor is needed when the user has TOTP or passkeys: an mfa_pending challenge (5 min,
 //      5 attempts) is made and its token goes in the __Host-nvr_mfa cookie -> 'mfa';
-//      an org of theirs requires 2FA and they have none: a limited 'setup' session that may only set up
-//      TOTP (mfa.js promotes it once TOTP is confirmed) -> 'mfa_setup';
+//      an org of theirs requires 2FA (or they are platform staff) and they have none: a limited 'setup'
+//      session that may only set up TOTP (mfa.js promotes it once TOTP is confirmed) -> 'mfa_setup';
 //      otherwise a new session -> 'done'.
 // PASSWORD_HASH_BUSY (too many hashes waiting) is thrown through: the route answers 503.
 // Audit is a stub until T3.11: `audit.write(event)` gets no email, password or token.
@@ -37,7 +37,8 @@ const sha256 = (token) => createHash('sha256').update(token, 'utf8').digest();
 export const NO_AUDIT = Object.freeze({ write: () => {} });
 
 /**
- * What a user has for a second factor, and whether an org of theirs requires one.
+ * What a user has for a second factor, and whether one is required: an org of theirs requires 2FA, or they
+ * are platform staff (staff always use a second factor; security review).
  * @param {import('../db/tx.js').Queryable} q @param {string} userId
  */
 export async function secondFactors(q, userId) {
@@ -45,9 +46,11 @@ export async function secondFactors(q, userId) {
       exists (select 1 from app.totp_credentials where user_id = $1 and confirmed_at is not null) as totp,
       (select count(*)::int from app.webauthn_credentials where user_id = $1) as passkeys,
       exists (select 1 from app.recovery_codes where user_id = $1 and used_at is null) as recovery,
-      exists (select 1 from app.memberships m join app.orgs o on o.id = m.org_id
-              where m.user_id = $1 and m.status = 'active' and o.status = 'active'
-                and (o.security->>'require2fa') = 'true') as required`, [userId]);
+      (exists (select 1 from app.memberships m join app.orgs o on o.id = m.org_id
+               where m.user_id = $1 and m.status = 'active' and o.status = 'active'
+                 and (o.security->>'require2fa') = 'true')
+        or exists (select 1 from app.platform_staff ps where ps.user_id = $1 and ps.revoked_at is null)
+        or exists (select 1 from app.users u where u.id = $1 and u.is_platform_staff)) as required`, [userId]);
   return Object.freeze({ totp: row.totp, passkeys: row.passkeys, recovery: row.recovery, required: row.required });
 }
 

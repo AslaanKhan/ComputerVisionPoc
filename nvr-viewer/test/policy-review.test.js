@@ -17,7 +17,7 @@ const outcome = (d) => (d.allow ? 'ALLOW' : d.code);
 
 test('H1: a platform permission through can() respects the staff scope and the resource', () => {
   const snap = snapshot();
-  const listed = user('u-staff', { staff: staff('platform_admin', { orgScope: 'list', orgs: [['org-other', true]] }) });
+  const listed = user('u-staff', { amr: ['pwd', 'otp'], staff: staff('platform_admin', { orgScope: 'list', orgs: [['org-other', true]] }) });
   const admin = staffUser('platform_admin');
   const cases = [
     ['an org outside the staff list', listed, 'platform.orgs.manage', REF.org, snap, 'NOT_FOUND'],
@@ -56,7 +56,7 @@ test('M2: support sessions need the permission in both the staff record and the 
   const owner = snapshot({ userId: 'u-view', role: 'admin' });
   const record = (roleKey, perms) => ({ ...staff(roleKey), platformPerms: new Set(perms) });
   const cases = [
-    ['a billing record claiming impersonation gets nothing', user('u-staff', {
+    ['a billing record claiming impersonation gets nothing', user('u-staff', { amr: ['pwd', 'otp'],
       staff: record('billing', ['platform.orgs.read', 'platform.impersonate', 'platform.impersonate.write']),
       support: support('impersonate', { writeAllowed: true }) }), 'settings.write', REF.rec1, 'NOT_FOUND'],
     ['support never writes while impersonating', staffUser('support', {
@@ -65,14 +65,14 @@ test('M2: support sessions need the permission in both the staff record and the 
       support: support('impersonate', { writeAllowed: true }) }), 'settings.write', REF.rec1, 'SUPPORT_READ_ONLY'],
     ['super admin may write while impersonating', staffUser('super_admin', {
       support: support('impersonate', { writeAllowed: true }) }), 'settings.write', REF.rec1, 'ALLOW'],
-    ['the write permission revoked from the record: read-only at once', user('u-staff', {
+    ['the write permission revoked from the record: read-only at once', user('u-staff', { amr: ['pwd', 'otp'],
       staff: record('super_admin', ['platform.orgs.read', 'platform.impersonate']),
       support: support('impersonate', { writeAllowed: true }) }), 'settings.write', REF.rec1, 'SUPPORT_READ_ONLY'],
     ['support may write in an elevated enter session', staffUser('support', {
       support: support('enter', { writeAllowed: true }) }), 'ptz.control', REF.cam11, 'ALLOW'],
     ['platform admin may write in an enter session', staffUser('platform_admin', {
       support: support('enter', { writeAllowed: true }) }), 'ptz.control', REF.cam11, 'ALLOW'],
-    ['enter writes need platform.orgs.enter.write, not platform.orgs.manage', user('u-staff', {
+    ['enter writes need platform.orgs.enter.write, not platform.orgs.manage', user('u-staff', { amr: ['pwd', 'otp'],
       staff: record('platform_admin', ['platform.orgs.read', 'platform.orgs.enter', 'platform.orgs.manage',
         'platform.impersonate.write']),
       support: support('enter', { writeAllowed: true }) }), 'ptz.control', REF.cam11, 'SUPPORT_READ_ONLY'],
@@ -80,7 +80,7 @@ test('M2: support sessions need the permission in both the staff record and the 
   for (const [name, p, perm, ref, want] of cases) assert.equal(outcome(can(p, perm, ref, ctx(), owner)), want, name);
   // Billing never writes, even with a record claiming the permission and an Owner membership of its own.
   const ownSnap = snapshot({ userId: 'u-staff', role: 'owner' });
-  const billing = user('u-staff', {
+  const billing = user('u-staff', { amr: ['pwd', 'otp'],
     staff: record('billing', ['platform.orgs.read', 'platform.orgs.enter', 'platform.orgs.enter.write']),
     support: support('enter', { writeAllowed: true }) });
   assert.equal(can(billing, 'ptz.control', REF.cam11, ctx(), ownSnap).code, 'SUPPORT_READ_ONLY');

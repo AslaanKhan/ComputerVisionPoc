@@ -3,7 +3,7 @@
 // sessions, principal sources (API keys, guests), and the legacy principal's scope.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { openIdentityApp, PASSWORD } from './helpers/identity-app.js';
+import { openIdentityApp } from './helpers/identity-app.js';
 import { seedOrg, seedMembership, ownerRole } from './helpers/db-seed.js';
 import { createRequestContexts, NO_ORG_POLICY } from '../src/web/context.js';
 
@@ -31,11 +31,8 @@ before(async () => {
 });
 after(() => w.close());
 
-async function signedIn(email) {
-  const c = w.client();
-  assert.equal((await c.call('POST', '/api/auth/sign-in', { email, password: PASSWORD })).status, 200);
-  return c;
-}
+/** Signed in; staff finish the sign-in with their second factor (the helper's recovery code). */
+const signedIn = (email) => w.signIn(email);
 
 test('the session\'s org is used, and the handler runs in the decision\'s scope', async () => {
   clock = T0;

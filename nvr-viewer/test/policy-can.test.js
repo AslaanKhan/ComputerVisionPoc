@@ -100,7 +100,7 @@ test('can: grant subjects must match: user, group, org (intersected with the use
   const cases = [
     ['user grant for someone else', { userId: 'u-y', grants }, 'u-y', 'recorders.read', REF.rec1, 'NOT_FOUND'],
     ['user grant for this user', { userId: 'u-x', grants }, 'u-x', 'recorders.read', REF.rec1, 'ALLOW'],
-    ['group member gets the group grant', { userId: 'u-y', groupIds: ['grp-night'], grants }, 'u-y', 'ptz.control',
+    ['group member gets the group grant', { userId: 'u-y', role: 'viewer', groupIds: ['grp-night'], grants }, 'u-y', 'ptz.control',
       REF.cam21, 'ALLOW'],
     ['not in the group: nothing', { userId: 'u-z', grants }, 'u-z', 'ptz.control', REF.cam21, 'NOT_FOUND'],
     ['org grant: grant ∩ the user\'s partner role', { userId: 'u-p', grants, subjectOrgPerms: partnerOperator }, 'u-p',

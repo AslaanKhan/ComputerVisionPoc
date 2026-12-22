@@ -132,8 +132,11 @@ test('cache over the real database: every bump trigger is seen on the next reque
   await change('update app.platform_state set version = version + 1');
 
   await change(`update app.memberships set status = 'suspended' where org_id = $1 and user_id = $2`, [w.acme, w.view]);
-  assert.equal(await ask(w.view, 'live.view'), 'ALLOW', 'still the live.view grant');
-  assert.equal(await ask(w.view, 'playback.view'), 'PERMISSION_DENIED', 'membership suspended: its role is gone');
+  // A suspended member keeps nothing here: their role is gone, and so is their own grant (review 2026-12-22).
+  assert.equal(await ask(w.view, 'live.view'), 'NOT_FOUND', 'membership suspended: the grant is gone too');
+  assert.equal(await ask(w.view, 'playback.view'), 'NOT_FOUND', 'membership suspended: its role is gone');
+  await change(`update app.memberships set status = 'active' where org_id = $1 and user_id = $2`, [w.acme, w.view]);
+  assert.equal(await ask(w.view, 'live.view'), 'ALLOW', 'active again');
 
   await change(`update app.orgs set status = 'suspended' where id = $1`, [w.acme]);
   assert.equal(await ask(w.view, 'live.view'), 'ORG_SUSPENDED', 'org status (no trigger: the version key has it)');

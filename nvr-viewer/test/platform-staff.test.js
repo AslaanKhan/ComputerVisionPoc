@@ -18,6 +18,11 @@ before(async () => {
   const deps = { sys: t.systemFor('src/platform/staff.js'), audit: { write: (e) => { audit.push(e); } } };
   service = createStaffService(deps);
   withPasskeys = createStaffService({ ...deps, passkeysAvailable: true });
+  // Staff must use a second factor: the people these tests make (or change) staff have TOTP on.
+  for (const name of ['my-admin', 'my-installer', 'sec-owner', 'support', 'padmin']) {
+    await t.admin.query(`insert into app.totp_credentials (user_id, secret_ciphertext, confirmed_at) values ($1, '\\x00', now())`,
+      [world.ids.users[name]]);
+  }
 });
 after(async () => { await t?.close(); });
 
