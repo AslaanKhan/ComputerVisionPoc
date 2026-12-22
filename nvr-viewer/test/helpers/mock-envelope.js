@@ -13,8 +13,17 @@ export const fail = (status, code, error, details) => {
   return { status, body: { success: false, data: null, error, code, ...(shown ? { details: shown } : {}) } };
 };
 
-/** 400 VALIDATION in the standard shape: details.issues [{path, message}], the first message as the error. */
+/**
+ * 400 VALIDATION in the standard shape: details.issues [{path, message}], the first message as the error (as a
+ * service's own refusal, src/tenancy/errors.js invalid(path, message)).
+ */
 export const invalid = (issues) => fail(400, 'VALIDATION', issues[0].message, { issues });
+
+/** 400 VALIDATION from a schema (fromZod, parseBody): the general words as the error, each field's issue in details. */
+export const schemaInvalid = (issues) => fail(400, 'VALIDATION', 'Some details are not valid.', { issues });
+
+/** 403 NOT_IN_PLAN for a feature the plan leaves out (fromDeny: details.feature; the server's words). */
+export const notInPlan = (feature) => fail(403, 'NOT_IN_PLAN', 'The request was refused.', { feature });
 
 /** 204, no body. */
 export const noContent = () => ({ status: 204, body: null });

@@ -1,7 +1,7 @@
 // The org's side of support for the org mock (spec §11.2, §11.4, §12.3; UI contract §12.9), shaped like
 // src/tenancy/orgs.js, src/platform/org-support.js and src/platform/approvals.js answer them. For UI
 // tests only; nothing under public/ imports it.
-import { fail, ok } from './mock-envelope.js';
+import { fail, notInPlan, ok, schemaInvalid } from './mock-envelope.js';
 
 const MINUTE = 60_000;
 const SECURITY_KEYS = new Set(['require2fa', 'sessionIdleHours', 'ipAllowlist', 'supportApprovalRequired', 'supportEmails']);
@@ -22,10 +22,11 @@ export function orgSupportState(now = Date.now()) {
     orgSupportSessions: [
       { id: 'os-live', staffUserId: 'u-sam', orgId: 'o1', mode: 'enter', targetUserId: null, reason: 'Recorder offline since this morning',
         ticketRef: 'T-881', writeAllowed: false, writeElevatedAt: null, approvalRequestId: null, breakGlass: false,
-        startedAt: at(-5), expiresAt: at(55), endedAt: null, endedReason: null, via: 'platform' },
+        startedAt: at(-5), expiresAt: at(55), endedAt: null, endedReason: null, via: 'platform', staffName: 'Sam Support', targetName: null },
       { id: 'os-old', staffUserId: 'u-int', orgId: 'o1', mode: 'impersonate', targetUserId: 'u3', reason: 'Set up the new camera for Priya',
         ticketRef: null, writeAllowed: true, writeElevatedAt: at(-2870), approvalRequestId: null, breakGlass: false,
-        startedAt: at(-2880), expiresAt: at(-2760), endedAt: at(-2760), endedReason: 'expired', via: 'integrator' },
+        startedAt: at(-2880), expiresAt: at(-2760), endedAt: at(-2760), endedReason: 'expired', via: 'integrator',
+        staffName: 'Ines Okafor', targetName: 'Priya Shah' },
     ],
   };
 }
@@ -39,8 +40,10 @@ function orgHandlers(state) {
     ['PATCH', /^api\/orgs\/(o\d)$/, (m, body) => {
       if (!holds(state, ['org.settings'])) return fail(403, 'PERMISSION_DENIED', 'You can\'t do that here.');
       const security = body.security ?? {};
-      if (Object.keys(security).some((k) => !SECURITY_KEYS.has(k))) return fail(400, 'VALIDATION', 'Check the settings.');
-      if (state.refuseOrgPatch) return fail(403, 'FEATURE_OFF', 'Your plan doesn\'t include this.');
+      // orgs.js securitySchema is strict; a setting the plan leaves out is fromDeny's NOT_IN_PLAN.
+      const extra = Object.keys(security).filter((k) => !SECURITY_KEYS.has(k));
+      if (extra.length) return schemaInvalid(extra.map((k) => ({ path: `security.${k}`, message: 'This field is not accepted.' })));
+      if (state.refuseOrgPatch) return notInPlan('support.approvalRequired');
       state.orgSecurity = { ...state.orgSecurity, ...security };
       return ok(view(m[1]));
     }],
@@ -65,7 +68,9 @@ function supportHandlers(state) {
       if (!s) return fail(404, 'NOT_FOUND', 'Not found.');
       const ended = { ...s, endedAt: new Date().toISOString(), endedReason: 'revoked_by_org' };
       state.orgSupportSessions = state.orgSupportSessions.map((x) => (x.id === s.id ? ended : x));
-      return ok(ended);
+      // org-support.js end answers the row's view, without the names the list adds.
+      const { staffName, targetName, ...view } = ended;
+      return ok(view);
     }],
     ['GET', /^api\/orgs\/o\d\/approval-requests$/, () => (holds(state, ['support.approve'])
       ? ok(state.approvalRequests) : fail(403, 'PERMISSION_DENIED', 'You can\'t do that here.'))],

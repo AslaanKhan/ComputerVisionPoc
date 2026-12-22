@@ -6,7 +6,7 @@
 // - GET /api/nvrs/:id/cameras items carry `uuid` (the camera's id for grants);
 // - POST /api/orgs/:org/share-email {email, resource, roleId, …} → 201 {grant} for an existing account,
 //   or 201 {invitation: {id, email, link, expiresAt}} when the address has no account yet.
-import { fail, noContent, ok } from './mock-envelope.js';
+import { fail, invalid, noContent, notInPlan, ok, schemaInvalid } from './mock-envelope.js';
 
 const cam = (nvrId, cameraNo, name, uuid) => ({ cameraNo, name, uuid, online: true, sub: { stream: `nvr_${nvrId}_${cameraNo}02`, codec: 'H264' } });
 export const CAMERAS = Object.freeze({
@@ -58,12 +58,13 @@ function view(state, g) {
 
 const FIELDS = ['roleId', 'validFrom', 'validUntil', 'schedule', 'ipAllow', 'playbackMaxDays', 'note'];
 
+/** grants.js: its own refusals name their field (invalid(path, message)); a schedule off the plan is NOT_IN_PLAN. */
 function checkBody(state, body) {
-  if (!state.roles.some((r) => r.id === body.roleId)) return fail(400, 'VALIDATION', 'That role does not exist here.');
+  if (!state.roles.some((r) => r.id === body.roleId)) return invalid([{ path: 'roleId', message: 'That role does not exist here.' }]);
   if (body.validFrom && body.validUntil && Date.parse(body.validUntil) <= Date.parse(body.validFrom)) {
-    return fail(400, 'VALIDATION', 'The grant must end after it starts.');
+    return invalid([{ path: 'validUntil', message: 'The grant must end after it starts.' }]);
   }
-  if (state.refuseSchedules && body.schedule) return fail(403, 'NOT_IN_PLAN', 'Your plan doesn\'t include this.');
+  if (state.refuseSchedules && body.schedule) return notInPlan('sharing.schedules');
   return null;
 }
 
@@ -79,8 +80,10 @@ export function sharingHandlers(state) {
     ['GET', /^api\/nvrs\/([^/]+)\/cameras$/, (m) => ok({ cameras: CAMERAS[m[1]] ?? [], media: { running: true, url: '/media' } })],
     ['GET', /^api\/orgs\/o\d\/grants$/, () => ok({ items: state.grants.map((g) => view(state, g)) })],
     ['POST', /^api\/orgs\/o\d\/grants$/, (m, body) => {
-      if (!body.subject?.id || !body.resource?.type) return fail(400, 'VALIDATION', 'Choose who and what to share.');
-      if (body.subject.type === 'org' && body.subject.id === state.activeOrg) return fail(400, 'VALIDATION', 'Give your own org a role, not a grant.');
+      // createGrantSchema: subject and resource are required, each its own issue.
+      const missing = ['subject', 'resource'].filter((k) => !body[k]?.id || !body[k]?.type);
+      if (missing.length) return schemaInvalid(missing.map((path) => ({ path, message: 'This is required.' })));
+      if (body.subject.type === 'org' && body.subject.id === state.activeOrg) return invalid([{ path: 'subject', message: 'Give your own org a role, not a grant.' }]);
       const refused = checkBody(state, body);
       if (refused) return refused;
       const { subject, resource, ...fields } = body;
@@ -89,7 +92,9 @@ export function sharingHandlers(state) {
     ['PATCH', /^api\/orgs\/o\d\/grants\/([^/]+)$/, (m, body) => {
       const grant = state.grants.find((g) => g.id === m[1]);
       if (!grant) return fail(404, 'NOT_FOUND', 'Not found.');
-      if (Object.keys(body).some((k) => !FIELDS.includes(k))) return fail(400, 'VALIDATION', 'Only the conditions and the role can change.');
+      // patchGrantSchema is strict: each other key is its own issue.
+      const extra = Object.keys(body).filter((k) => !FIELDS.includes(k));
+      if (extra.length) return schemaInvalid(extra.map((path) => ({ path, message: 'This field is not accepted.' })));
       const refused = checkBody(state, { ...grant, ...body });
       if (refused) return refused;
       const changed = { ...grant, ...body };

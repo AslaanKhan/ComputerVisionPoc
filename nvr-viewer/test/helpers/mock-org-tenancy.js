@@ -4,7 +4,7 @@
 // Assumed where no route is built yet (listed in the UI lane's report and in §12.9):
 // - GET /api/nvrs items carry siteId and uuid (the recorder's id for grants) when sign-in is on;
 // - PUT /api/nvrs/:id/site { siteId } moves a recorder (:id is the public id) → { id, siteId }.
-import { fail, noContent, ok } from './mock-envelope.js';
+import { fail, noContent, ok, schemaInvalid } from './mock-envelope.js';
 
 const MAX_SITE_NAME = 80;
 const MAX_GROUP_NAME = 60;
@@ -27,14 +27,22 @@ export function tenancyState() {
 const siteView = (state, s) => ({ ...s, recorderCount: state.recorders.filter((r) => r.siteId === s.id).length });
 const groupView = (state, g) => ({ ...g, memberCount: state.members.filter((m) => m.groups.some((x) => x.id === g.id)).length });
 const nameTaken = (list, name, id) => list.some((x) => x.id !== id && x.name.toLowerCase() === name.toLowerCase());
-const badName = (name, max) => typeof name !== 'string' || !name.trim() || name.trim().length > max;
+/** A name's issue as plainIssues words it (plainName: trimmed, 1..max), or null. */
+const nameIssue = (name, max) => {
+  if (typeof name !== 'string' || !name.trim()) return { path: 'name', message: 'This is required.' };
+  return name.trim().length > max ? { path: 'name', message: `Use at most ${max} characters.` } : null;
+};
+/** sites.js createSchema: the name and a known time zone, each its own issue. */
+const siteIssues = (body) => [nameIssue(body.name, MAX_SITE_NAME),
+  body.timezone ? null : { path: 'timezone', message: 'This is required.' }].filter(Boolean);
 
 function siteHandlers(state) {
   const findSite = (id) => state.sites.find((s) => s.id === id);
   return [
     ['GET', /^api\/orgs\/o\d\/sites$/, () => ok({ items: state.sites.map((s) => siteView(state, s)) })],
     ['POST', /^api\/orgs\/o\d\/sites$/, (m, body) => {
-      if (badName(body.name, MAX_SITE_NAME) || !body.timezone) return fail(400, 'VALIDATION', 'Check the name and time zone.');
+      const issues = siteIssues(body);
+      if (issues.length) return schemaInvalid(issues);
       if (nameTaken(state.sites, body.name)) return fail(409, 'NAME_TAKEN', 'That name is already taken.');
       const site = { id: `s${++state.nextId}`, name: body.name.trim(), timezone: body.timezone, address: body.address ?? null, createdAt: '2026-12-22T10:00:00.000Z' };
       state.sites = [...state.sites, site];
@@ -43,7 +51,9 @@ function siteHandlers(state) {
     ['PATCH', /^api\/orgs\/o\d\/sites\/([^/]+)$/, (m, body) => {
       const site = findSite(m[1]);
       if (!site) return fail(404, 'NOT_FOUND', 'Not found.');
-      if (!Object.keys(body).length) return fail(400, 'VALIDATION', 'Nothing to change.');
+      if (!Object.keys(body).length) return schemaInvalid([{ path: '', message: 'Nothing to change.' }]);
+      const issue = body.name === undefined ? null : nameIssue(body.name, MAX_SITE_NAME);
+      if (issue) return schemaInvalid([issue]);
       if (body.name !== undefined && nameTaken(state.sites, body.name, site.id)) return fail(409, 'NAME_TAKEN', 'That name is already taken.');
       const next = { ...site, ...body };
       state.sites = state.sites.map((s) => (s.id === site.id ? next : s));
@@ -79,7 +89,8 @@ function groupHandlers(state) {
   return [
     ['GET', /^api\/orgs\/o\d\/groups$/, () => ok({ items: state.groups.map((g) => groupView(state, g)) })],
     ['POST', /^api\/orgs\/o\d\/groups$/, (m, body) => {
-      if (badName(body.name, MAX_GROUP_NAME)) return fail(400, 'VALIDATION', 'Check the name.');
+      const issue = nameIssue(body.name, MAX_GROUP_NAME);
+      if (issue) return schemaInvalid([issue]);
       if (nameTaken(state.groups, body.name)) return fail(409, 'NAME_TAKEN', 'That name is already taken.');
       const group = { id: `g${++state.nextId}`, name: body.name.trim(), description: body.description ?? '' };
       state.groups = [...state.groups, group];
@@ -88,6 +99,8 @@ function groupHandlers(state) {
     ['PATCH', /^api\/orgs\/o\d\/groups\/([^/]+)$/, (m, body) => {
       const group = findGroup(m[1]);
       if (!group) return fail(404, 'NOT_FOUND', 'Not found.');
+      const issue = body.name === undefined ? null : nameIssue(body.name, MAX_GROUP_NAME);
+      if (issue) return schemaInvalid([issue]);
       if (body.name !== undefined && nameTaken(state.groups, body.name, group.id)) return fail(409, 'NAME_TAKEN', 'That name is already taken.');
       const next = { ...group, ...body };
       state.groups = state.groups.map((g) => (g.id === group.id ? next : g));
@@ -101,7 +114,7 @@ function groupHandlers(state) {
     }],
     ['PUT', /^api\/orgs\/o\d\/groups\/([^/]+)\/members$/, (m, body) => {
       if (!findGroup(m[1])) return fail(404, 'NOT_FOUND', 'Not found.');
-      if (!Array.isArray(body.userIds)) return fail(400, 'VALIDATION', 'userIds must be a list.');
+      if (!Array.isArray(body.userIds)) return schemaInvalid([{ path: 'userIds', message: body.userIds === undefined ? 'This is required.' : 'This is not the right kind of value.' }]);
       // groups.js: a grant to the group above the caller's own rights is assertCanGive's ESCALATION.
       if (state.refuseGroupMembers) return fail(403, 'ESCALATION', 'You can only give permissions you have yourself.', { missing: ['ptz.control'] });
       setMembers(m[1], body.userIds);

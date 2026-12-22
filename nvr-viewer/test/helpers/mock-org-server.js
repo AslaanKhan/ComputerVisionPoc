@@ -9,68 +9,23 @@
 // - roles carry updatedAt, sent back in If-Match on PATCH (409 STALE when it moved on);
 // - /api/permissions items carry the server's description.
 
-import { fail, invalid, ok } from './mock-envelope.js';
+import { fail, invalid, ok, schemaInvalid } from './mock-envelope.js';
 import { tenancyHandlers, tenancyState } from './mock-org-tenancy.js';
 import { orgSupportHandlers, orgSupportState } from './mock-org-support.js';
 import { sharingHandlers, sharingState } from './mock-org-sharing.js';
 import { linksHandlers, linksState } from './mock-org-links.js';
 import { platformHandlers, platformState } from './mock-platform.js';
 import { extraHandlers, extraState } from './mock-org-extras.js';
+import { ORG_PERMISSION_KEYS, PERMISSIONS as REAL_PERMISSIONS } from '../../src/policy/permissions.js';
 
-// [key, level, feature, write, sensitive, description] — spec §7.1
-const PERMISSION_ROWS = [
-  ['recorders.read', 'recorder', null, false, false, 'See the recorder in lists, its status and overview'],
-  ['live.view', 'camera', 'live.view', false, false, 'Watch live (sub stream), snapshot, live problems'],
-  ['live.hd', 'camera', 'live.hd', false, false, 'Watch the main stream'],
-  ['live.lowLatency', 'camera', 'live.lowLatency', false, false, 'Low-latency live video (WebRTC)'],
-  ['live.audio', 'camera', 'live.audio', false, false, 'Hear sound'],
-  ['ptz.control', 'camera', 'live.ptz', true, false, 'Move and zoom the camera'],
-  ['talk.use', 'camera', 'live.talk', true, false, 'Two-way talk'],
-  ['clips.record', 'camera', 'live.clips', true, false, 'Record a clip from live'],
-  ['playback.view', 'camera', 'recordings.playback', false, false, 'Recordings, calendar, playback'],
-  ['previews.view', 'camera', 'recordings.previews', false, false, 'Timeline pictures'],
-  ['events.view', 'recorder', 'recordings.events', false, false, 'The recorder event log'],
-  ['exports.create', 'camera', 'recordings.export', true, false, 'Save a recording as MP4'],
-  ['exports.read', 'camera', 'recordings.export', false, false, 'List, see and play saved videos'],
-  ['exports.download', 'camera', 'recordings.export', false, false, 'Download a saved video'],
-  ['exports.manage', 'org', 'recordings.export', true, false, 'Stop or delete anyone\'s saved videos'],
-  ['evidence.create', 'camera', 'recordings.evidence', true, false, 'Make an evidence pack'],
-  ['evidence.read', 'camera', 'recordings.evidence', false, false, 'List and see evidence packs'],
-  ['evidence.download', 'camera', 'recordings.evidence', false, false, 'Download an evidence pack'],
-  ['bookmarks.read', 'camera', 'recordings.bookmarks', false, false, 'See bookmarks'],
-  ['bookmarks.write', 'camera', 'recordings.bookmarks', true, false, 'Add bookmarks, and edit or delete one\'s own'],
-  ['health.view', 'recorder', 'health.recorder', false, false, 'Health and disks'],
-  ['settings.read', 'recorder', 'settings.read', false, false, 'Read settings, changes, backups'],
-  ['settings.write', 'recorder', 'settings.write', true, false, 'Change settings, undo'],
-  ['settings.backup', 'recorder', 'settings.backup', true, false, 'Take a backup'],
-  ['settings.restore', 'recorder', 'settings.backup', true, true, 'Restore a backup'],
-  ['alerts.view', 'recorder', 'alerts.live', false, false, 'Live alerts'],
-  ['alerts.manage', 'recorder', 'alerts.live', true, false, 'Turn alerts on or off, triggers'],
-  ['views.read', 'org', 'live.views', false, false, 'See shared views and tours'],
-  ['views.manage', 'org', 'live.views', true, false, 'Change shared views'],
-  ['tours.manage', 'org', 'live.tours', true, false, 'Change shared tours'],
-  ['recorders.manage', 'site', null, true, false, 'Add, edit and remove recorders'],
-  ['recorders.reconnect', 'recorder', 'tools.reconnect', true, false, 'Reconnect'],
-  ['sites.manage', 'org', 'org.sites', true, false, 'Create, rename and delete sites'],
-  ['members.read', 'org', null, false, false, 'See the member list'],
-  ['members.manage', 'org', 'members.invite', true, false, 'Invite, remove, change roles'],
-  ['groups.manage', 'org', 'members.groups', true, false, 'Groups and their members'],
-  ['roles.manage', 'org', 'roles.custom', true, false, 'Custom roles'],
-  ['grants.manage', 'org', 'sharing.grants', true, false, 'Share inside the organisation'],
-  ['shareLinks.manage', 'org', 'sharing.guestLinks', true, false, 'Guest links'],
-  ['audit.read', 'org', 'audit.log', false, false, 'The organisation\'s audit log'],
-  ['apiKeys.manage', 'org', 'api.keys', true, true, 'API keys'],
-  ['org.settings', 'org', null, true, true, 'The organisation\'s name and security settings'],
-  ['customers.manage', 'org', 'integrator.customers', true, false, 'Create and manage customer organisations'],
-  ['org.owner', 'org', null, true, true, 'Transfer ownership, delete the organisation'],
-  ['grants.crossOrg', 'org', 'sharing.crossOrg', true, true, 'Share with people and organisations outside this one'],
-  ['support.approve', 'org', 'support.approvalRequired', true, true, 'Approve platform support access, end support sessions'],
-];
-
-const FEATURES_OFF = new Set(['live.talk', 'api.keys', 'integrator.customers']); // the business plan's gaps here
-export const PERMISSIONS = Object.freeze(PERMISSION_ROWS.map(([key, level, feature, write, sensitive, description]) => Object.freeze({
-  key, level, feature, write, sensitive, description, entitled: !feature || !FEATURES_OFF.has(feature),
-})));
+// The org permissions as GET /api/permissions gives them (src/web/permission-routes.js), from the real
+// catalogue so the two cannot drift; `entitled` is false for the features this org's plan leaves out.
+const FEATURES_OFF = new Set(['live.talk', 'api.keys', 'integrator.customers', 'ai.lab']); // the business plan's gaps here
+export const PERMISSIONS = Object.freeze(ORG_PERMISSION_KEYS.map((key) => {
+  const p = REAL_PERMISSIONS[key];
+  return Object.freeze({ key, level: p.level, feature: p.feature, write: p.isWrite, sensitive: p.isSensitive,
+    entitled: !p.feature || !FEATURES_OFF.has(p.feature), description: p.description });
+}));
 const ALL = PERMISSIONS.filter((p) => p.entitled).map((p) => p.key);
 const VIEWER = ['recorders.read', 'live.view', 'live.hd', 'live.lowLatency', 'live.audio', 'playback.view', 'previews.view',
   'events.view', 'exports.read', 'bookmarks.read', 'views.read', 'alerts.view'];
@@ -167,6 +122,7 @@ export function createMockOrgServer({ auth, orgPerms = ALL, platformPerms = [], 
   const findRole = (id) => state.roles.find((r) => r.id === id);
   const invitationAnswer = (inv) => ({ ...inv, emailed, ...(emailed ? {} : { link: `http://nvr.test/#/invite?token=invite_token_${inv.id}_0123456789` }) });
 
+  const NOT_AN_INTEGRATOR = fail(409, 'NOT_AN_INTEGRATOR', 'Only an integrator has customer orgs.');
   const handlers = [
     ['GET', /^api\/me\/capabilities$/, () => (state.noOrg ? fail(404, 'NOT_FOUND', 'Not found.') : ok(capabilities()))],
     ['PUT', /^api\/me\/active-org$/, (m, { orgId }) => {
@@ -175,11 +131,13 @@ export function createMockOrgServer({ auth, orgPerms = ALL, platformPerms = [], 
       return ok({ capabilities: capabilities() });
     }],
     ['GET', /^api\/me\/shared$/, () => ok({ items: [{ org: { id: 'o3', name: 'Beta Stores' }, recorders: [{ id: 'b1', name: 'Shop floor', cameras: [1] }] }] })],
-    ['GET', /^api\/orgs\/(o\d)\/children$/, (m) => (m[1] === 'o2' ? ok({ items: [{ org: state.orgs.o1 }, { org: state.orgs.o3 }] }) : fail(403, 'PERMISSION_DENIED', 'You can\'t do that here.'))],
+    // integrators.js: only an integrator lists or enters customers (409); a customer not its own is NOT_FOUND.
+    ['GET', /^api\/orgs\/(o\d)\/children$/, (m) => (m[1] === 'o2' ? ok({ items: [{ org: state.orgs.o1 }, { org: state.orgs.o3 }] }) : NOT_AN_INTEGRATOR)],
     ['POST', /^api\/orgs\/(o\d)\/children\/(o\d)\/enter$/, (m, body) => {
-      if (m[1] !== 'o2' || m[2] !== 'o3') return fail(403, 'PERMISSION_DENIED', 'You can\'t do that here.');
+      if (m[1] !== 'o2') return NOT_AN_INTEGRATOR;
+      if (m[2] !== 'o3') return fail(404, 'NOT_FOUND', 'Not found.');
+      if (String(body?.reason ?? '').trim().length < 10) return schemaInvalid([{ path: 'reason', message: 'Use at least 10 characters.' }]);
       if (state.support) return fail(409, 'SUPPORT_SESSION_ACTIVE', 'Leave the current organisation first.');
-      if (String(body?.reason ?? '').trim().length < 10) return fail(400, 'VALIDATION', 'Check the reason.');
       state.support = { id: 'ss-int', mode: 'enter', via: 'integrator', staffName: 'Ana Khan', expiresAt: new Date(Date.now() + 3_600_000).toISOString(), writeAllowed: false };
       state.activeOrg = m[2];
       return ok({ session: { id: 'ss-int', orgId: m[2], mode: 'enter', via: 'integrator' } }, 201);
@@ -196,9 +154,14 @@ export function createMockOrgServer({ auth, orgPerms = ALL, platformPerms = [], 
     ['POST', /^api\/orgs\/o\d\/members\/([^/]+)\/reset-link$/, () => ok({ link: 'http://nvr.test/#/reset?token=reset_token_from_admin_0123456789', expiresAt: Date.parse('2026-12-23T10:00:00Z') })],
     ['GET', /^api\/orgs\/o\d\/invitations$/, () => ok({ items: state.invitations, nextCursor: null })],
     ['POST', /^api\/orgs\/o\d\/invitations$/, (m, { email, roleId, groupIds = [] }) => {
-      if (!/^[^@\s]+@[^@\s]+$/.test(String(email ?? ''))) return fail(400, 'VALIDATION', 'Check the email address.');
+      // invitations.js createSchema: every field's issue at once; then a role not in the org (no field).
+      const issues = [
+        ...(/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(String(email ?? '').trim()) ? [] : [{ path: 'email', message: email ? 'Type a valid email address.' : 'This is required.' }]),
+        ...(roleId ? [] : [{ path: 'roleId', message: 'This is required.' }]),
+      ];
+      if (issues.length) return schemaInvalid(issues);
       const r = findRole(roleId);
-      if (!r) return fail(400, 'VALIDATION', 'Pick a role.');
+      if (!r) return fail(400, 'VALIDATION', 'That role does not exist here.');
       const groups = groupIds.map((id) => state.groups.find((g) => g.id === id)).filter(Boolean).map((g) => ({ id: g.id, name: g.name }));
       const inv = { id: `i${++state.nextId}`, email, role: { id: r.id, name: r.name }, groups, createdAt: '2026-12-22T10:00:00.000Z', expiresAt: '2026-12-29T10:00:00.000Z' };
       state.invitations = [...state.invitations, inv];
@@ -230,7 +193,7 @@ export function createMockOrgServer({ auth, orgPerms = ALL, platformPerms = [], 
       state.roles = state.roles.filter((r) => r.id !== m[1]);
       return { status: 204, body: null };
     }],
-    ['GET', /^api\/permissions$/, () => ok({ items: PERMISSIONS })],
+    ['GET', /^api\/permissions$/, () => ok(PERMISSIONS)],
     ['GET', /^api\/orgs\/o\d\/audit$/, (m, b, init, query) => {
       const start = Number(query.get('cursor') ?? 0);
       const action = query.get('action');

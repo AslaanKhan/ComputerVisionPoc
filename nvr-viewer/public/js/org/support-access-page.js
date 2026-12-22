@@ -51,7 +51,8 @@ export function createSupportAccessPage(root, { api, caps, now = Date.now }) {
   let data = { org: null, sessions: [], requests: [], names: new Map() };
   const orgId = () => caps.current()?.org?.id;
   const canApprove = () => caps.can('support.approve') || caps.can('org.owner');
-  const named = (p) => ({ ...p, targetName: data.names.get(p.targetUserId) });
+  // A session comes with the server's names (targetName); a request's payload has only the id: the member list names it.
+  const named = (p) => ({ ...p, targetName: p.targetName ?? data.names.get(p.targetUserId) });
   const page = (children) => root.replaceChildren(el('div', { className: 'page org-page' }, children));
 
   async function load() {

@@ -4,7 +4,7 @@
 // Assumed where no route is built yet (listed in the UI lane's report and in §12.9):
 // - link items may carry resource.name;
 // - GET /api/guest/link (a guest only) → {kind, label, expiresAt, clip?: {name, url}}.
-import { fail, noContent, ok } from './mock-envelope.js';
+import { fail, noContent, ok, schemaInvalid } from './mock-envelope.js';
 
 const HOUR = 3_600_000;
 /** A saved view's row id: GET /api/views names views by slug (`id`), a link row by this uuid. */
@@ -37,6 +37,19 @@ export function linksState(now = Date.now()) {
   };
 }
 
+/** share-link-rows.js createLinkSchema's issues, as plainIssues words them. */
+function linkIssues(body) {
+  const issues = [];
+  if (!body.resource?.id) issues.push({ path: 'resource.id', message: 'This is required.' });
+  if (!body.permissions?.length) issues.push({ path: 'permissions', message: 'Choose at least 1.' });
+  if (!body.validUntil) issues.push({ path: 'validUntil', message: 'This is required.' });
+  if (body.password !== undefined && String(body.password).length < 8) issues.push({ path: 'password', message: 'Use at least 8 characters.' });
+  if (!issues.length && body.validFrom && Date.parse(body.validUntil) <= Date.parse(body.validFrom)) {
+    issues.push({ path: 'validUntil', message: 'The link must end after it starts.' });
+  }
+  return issues;
+}
+
 /** @param {object} state the org mock's state */
 export function linksHandlers(state) {
   return [
@@ -44,7 +57,8 @@ export function linksHandlers(state) {
     ['GET', /^api\/guest\/link$/, () => (state.guestLink ? ok(state.guestLink) : fail(404, 'NOT_FOUND', 'Not found.'))],
     ['GET', /^api\/orgs\/o\d\/share-links$/, () => ok(state.links)],
     ['POST', /^api\/orgs\/o\d\/share-links$/, (m, body) => {
-      if (!body.resource?.id || !body.permissions?.length || !body.validUntil) return fail(400, 'VALIDATION', 'Check the link.');
+      const issues = linkIssues(body);
+      if (issues.length) return schemaInvalid(issues);
       if (state.refuseLinks) return fail(409, 'LIMIT_REACHED', 'You have as many guest links as your plan allows.');
       const resource = storedResource(state, body.resource);
       if (!resource) return fail(400, 'VALIDATION', 'That camera, view, clip or evidence pack does not exist here.');

@@ -47,10 +47,10 @@ test('the page shows the setting, the waiting request with the member\'s name, a
     assert.match(text, /Sam Support: View as Ravi Mehta, read-only, 30 minutes/);
     assert.match(text, /Ravi cannot see the lobby camera/);
     assert.match(text, /Denied .*Not this week/);
-    assert.match(text, /Platform support: Look around, read-only, 1 hour.*Live now, until/s);
-    assert.match(text, /Your integrator: View as Priya Shah, can change things.*Time ran out/s);
-    assert.ok(button(dom, 'End the session of Platform support'));
-    assert.equal(button(dom, 'End the session of Your integrator'), undefined, 'an ended session has no End');
+    assert.match(text, /Sam Support · Platform support: Look around, read-only, 1 hour.*Live now, until/s);
+    assert.match(text, /Ines Okafor · Your integrator: View as Priya Shah, can change things.*Time ran out/s);
+    assert.ok(button(dom, 'End the session of Sam Support · Platform support'));
+    assert.equal(button(dom, 'End the session of Ines Okafor · Your integrator'), undefined, 'an ended session has no End');
   } finally {
     dom.restore();
   }
@@ -82,7 +82,7 @@ test('a refused save puts the switch back and says why', async () => {
     input.dispatch('change');
     await settle(10);
     assert.equal(switches(dom)[1].checked, true);
-    assert.match(dom.texts(), /Your plan doesn't include this/);
+    assert.match(dom.texts(), /Not in your plan/, 'NOT_IN_PLAN in the app\'s words');
   } finally {
     dom.restore();
   }
@@ -96,7 +96,7 @@ test('without the feature the approval switch is off with "Not in your plan", an
     assert.match(dom.texts(), /Not in your plan/);
     assert.equal(org.log.some((l) => l.path.endsWith('approval-requests')), false);
     assert.doesNotMatch(dom.texts(), /Requests for access/);
-    assert.ok(button(dom, 'End the session of Platform support'), 'an Owner can still end a session');
+    assert.ok(button(dom, 'End the session of Sam Support · Platform support'), 'an Owner can still end a session');
   } finally {
     dom.restore();
   }
@@ -141,7 +141,7 @@ test('deny without a note sends an empty body', async () => {
 test('End now ends a live session after a confirm', async () => {
   const { dom, org } = await mount();
   try {
-    button(dom, 'End the session of Platform support').click();
+    button(dom, 'End the session of Sam Support · Platform support').click();
     await settle();
     lastDialog(dom).querySelector('form').dispatch('submit');
     await settle(10);
@@ -153,11 +153,21 @@ test('End now ends a live session after a confirm', async () => {
   }
 });
 
+test('without members.read the sessions still name who was viewed as: the server names them', async () => {
+  const { dom, org } = await mount({ orgPerms: ['audit.read'] });
+  try {
+    assert.equal(org.log.some((l) => l.path.endsWith('/members')), false, 'no member list is asked for');
+    assert.match(dom.texts(), /Ines Okafor · Your integrator: View as Priya Shah/);
+  } finally {
+    dom.restore();
+  }
+});
+
 test('audit.read only: sessions are listed without End, the setting cannot be changed', async () => {
   const { dom, org } = await mount({ orgPerms: ['members.read', 'audit.read'] });
   try {
     assert.match(dom.texts(), /Live now/);
-    assert.equal(button(dom, 'End the session of Platform support'), undefined);
+    assert.equal(button(dom, 'End the session of Sam Support · Platform support'), undefined);
     assert.ok(switches(dom).every((s) => s.disabled));
     assert.equal(org.log.some((l) => l.path.endsWith('approval-requests')), false);
   } finally {

@@ -114,6 +114,24 @@ test('sites: a taken name keeps the dialog open with the reason', async () => {
   }
 });
 
+test('sites: the server\'s refusal of a field shows under that field (details.issues at "name")', async () => {
+  const { dom, org } = await mount(createSitesPage, '#/settings/sites');
+  try {
+    button(dom, 'Add site').click();
+    await settle();
+    const dialog = lastDialog(dom);
+    const name = dialog.querySelector('[name="site-name"]');
+    name.value = 'W'.repeat(81); // past maxlength, which a browser enforces and the fake DOM does not
+    await submit(dom, dialog);
+    assert.equal(dialog.open, true);
+    assert.equal(dialog.querySelector('.field-issue')?.textContent, 'Use at most 80 characters.');
+    assert.equal(name.getAttribute('aria-invalid'), 'true');
+    assert.equal(org.state.sites.length, 2);
+  } finally {
+    dom.restore();
+  }
+});
+
 test('sites: moving a recorder sends the new site and says where it went', async () => {
   const { dom, org } = await mount(createSitesPage, '#/settings/sites');
   try {
@@ -171,6 +189,23 @@ test('groups: list with members; a new group sends its name, then its members', 
     ]);
     assert.match(dom.texts(), /Night guards is created/);
     assert.match(dom.texts(), /1 member: Priya Shah/);
+  } finally {
+    dom.restore();
+  }
+});
+
+test('groups: the server\'s refusal of the name shows under the name field', async () => {
+  const { dom } = await mount(createGroupsPage, '#/settings/groups');
+  try {
+    button(dom, 'New group').click();
+    await settle();
+    const dialog = lastDialog(dom);
+    const name = dialog.querySelector('[name="group-name"]');
+    name.value = 'G'.repeat(61);
+    await submit(dom, dialog);
+    assert.equal(dialog.open, true);
+    assert.equal(dialog.querySelector('.field-issue')?.textContent, 'Use at most 60 characters.');
+    assert.equal(name.getAttribute('aria-invalid'), 'true');
   } finally {
     dom.restore();
   }
