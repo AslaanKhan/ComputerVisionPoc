@@ -4,7 +4,7 @@
 /**
  * @typedef {'NOT_FOUND'|'FEATURE_DISABLED_PLATFORM'|'NOT_IN_PLAN'|'PARENT_CEILING'|'PERMISSION_DENIED'|
  *   'OUTSIDE_SCHEDULE'|'OUTSIDE_VALIDITY'|'IP_NOT_ALLOWED'|'SUPPORT_READ_ONLY'|'STEP_UP_REQUIRED'|
- *   'ORG_SUSPENDED'|'LIMIT_REACHED'|'PLAYBACK_TOO_OLD'} DenyCode
+ *   'ORG_SUSPENDED'|'LIMIT_REACHED'|'PLAYBACK_TOO_OLD'|'MFA_SETUP_REQUIRED'} DenyCode
  */
 /**
  * @typedef {Readonly<{ playbackFrom: number|null, playbackTo?: number|null, until: number|null,
@@ -33,6 +33,8 @@ export const DENY_STATUS = Object.freeze({
   ORG_SUSPENDED: 403,
   LIMIT_REACHED: 409,
   PLAYBACK_TOO_OLD: 403,
+  // The org requires 2FA and this session has none (src/web/two-factor-gate.js).
+  MFA_SETUP_REQUIRED: 403,
 });
 
 /**

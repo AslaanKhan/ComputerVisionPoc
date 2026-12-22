@@ -14,6 +14,7 @@ import { buildCapabilities } from '../policy/capabilities.js';
 import { LEGACY_PRINCIPAL } from './context.js';
 import { parseBody, userOnly } from './auth-http.js';
 import { sendGuestCapabilities } from './guest-routes.js';
+import { MFA_SETUP_REQUIRED_TEXT, twoFactorGate } from './two-factor-gate.js';
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const ActiveOrg = z.object({ orgId: z.string().regex(UUID_RE) }).strict();
@@ -46,6 +47,17 @@ export async function documentFor({ account, policy }, context, orgId) {
 }
 
 /**
+ * "Shared with me" into an org that requires 2FA, from a session without a second factor (two-factor-gate.js):
+ * refused. A member may switch; their requests there are then the setup session's.
+ */
+async function sharedOrgNeeds2fa({ policy }, principal, orgId) {
+  if (!policy) return false;
+  const built = await policy.cache.getBuilt({ principalKey: `user:${principal.userId}`, orgId, userId: principal.userId })
+    .catch((err) => { if (err?.code === 'NOT_FOUND') return null; throw err; });
+  return twoFactorGate(principal, built?.snapshot ?? null) === 'refuse';
+}
+
+/**
  * @param {CapabilityRouteDeps} deps
  * @returns {import('./http-utils.js').Route[]}
  */
@@ -60,6 +72,9 @@ export function capabilityRoutes(deps) {
     const body = await parseBody(req, res, ActiveOrg);
     if (!body) return;
     const { userId, sessionId } = context.principal;
+    if (await sharedOrgNeeds2fa(deps, context.principal, body.orgId)) {
+      return fail(res, 403, MFA_SETUP_REQUIRED_TEXT, { code: 'MFA_SETUP_REQUIRED' });
+    }
     if (!(await deps.sessions.setActiveOrg(sessionId, userId, body.orgId))) return fail(res, 404, 'Not found.', { code: 'NOT_FOUND' });
     const session = { ...context.session, activeOrgId: body.orgId };
     const doc = await documentFor(deps, { ...context, session, snap: null, versions: null }, body.orgId);

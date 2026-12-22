@@ -1523,7 +1523,8 @@ session was opened in write mode, and it can't be elevated. An unknown platform 
 Deny codes: `NOT_FOUND` (404: no right at all here, so existence is not revealed), `FEATURE_DISABLED_PLATFORM`,
 `NOT_IN_PLAN`, `PARENT_CEILING`, `PERMISSION_DENIED`, `OUTSIDE_SCHEDULE`, `OUTSIDE_VALIDITY`,
 `IP_NOT_ALLOWED`, `SUPPORT_READ_ONLY`, `STEP_UP_REQUIRED` (401), `ORG_SUSPENDED`, `LIMIT_REACHED` (409),
-`PLAYBACK_TOO_OLD`. All the others are 403.
+`PLAYBACK_TOO_OLD`, `MFA_SETUP_REQUIRED` (the org requires 2FA and this session has no second factor). All
+the others are 403.
 
 - `support.orgId` is the org the support session is for: it gives nothing in any other org.
 - `playbackTo` is set only for a guest link with a stretch of recordings.
@@ -2029,6 +2030,11 @@ POST /api/auth/sign-in {email, password}
      create auth_challenges(kind 'mfa_pending', 5 min, max 5 attempts) -> 200 {"next": "mfa", "methods": [...]}
      and set the cookie __Host-nvr_mfa (HttpOnly, Secure, SameSite=Strict, Max-Age 300)
      (an org requiring 2FA from a user without it -> {"next": "mfa_setup"}: they may only set up 2FA)
+  every request checks it too (src/web/two-factor-gate.js), since an org can turn it on after a session began
+     and someone can join one while signed in: in an org that requires 2FA, a session whose amr has no second
+     factor (otp, webauthn, recovery) is, for a member, the setup session there (only TOTP setup; confirming it
+     makes the session a full one); for anyone else acting there (Shared with me, X-Nvr-Org) the org's
+     permissions answer 403 MFA_SETUP_REQUIRED, and PUT /api/me/active-org into it is refused the same way
   else: create the session -> 200 {"next": "done"} and Set-Cookie __Host-nvr_sid
 POST /api/auth/mfa {code} | {webauthnResponse}   with the __Host-nvr_mfa cookie -> the session
 POST /api/auth/passkey/options -> WebAuthn authentication options (usernameless, discoverable credentials)

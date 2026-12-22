@@ -22,6 +22,7 @@ import { deny } from '../policy/decision.js';
 import { runInScope } from './request-scope.js';
 import { shouldAudit } from '../audit/audit.js';
 import { ownerKeyOf } from './list-filter.js';
+import { MFA_SETUP_REQUIRED_TEXT } from './two-factor-gate.js';
 
 /** Plain words for each deny code; the code itself goes in the body for the page. */
 const DENY_TEXT = Object.freeze({
@@ -39,6 +40,7 @@ const DENY_TEXT = Object.freeze({
   LIMIT_REACHED: 'Your plan limit has been reached.',
   PLAYBACK_TOO_OLD: 'Recordings that old are outside your access.',
   UNAUTHENTICATED: 'Sign in to continue.',
+  MFA_SETUP_REQUIRED: MFA_SETUP_REQUIRED_TEXT,
 });
 
 /**

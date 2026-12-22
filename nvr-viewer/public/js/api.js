@@ -8,6 +8,7 @@ const POLICY_WORDS = Object.freeze({
   NOT_IN_PLAN: 'Not in your plan. Ask an owner of your organisation about upgrading.',
   SUPPORT_READ_ONLY: 'You\'re in a read-only support session, so changes can\'t be made here.',
   ESCALATION: 'You can\'t give more access than you have.',
+  MFA_SETUP_REQUIRED: 'This organisation requires two-step sign-in. Turn it on in Your account (top right), then try again.',
 });
 
 /** Seconds from a Retry-After header, or 0. @param {Response} res */
