@@ -2756,7 +2756,7 @@ other (an org they don't reach is `404`, and `customers.manage` is still needed 
 | Route | Request | Answer | Codes |
 |---|---|---|---|
 | `GET /api/orgs/:org/children` | – | `[{org: {id, slug, name, kind, plan, status, parentOrgId, …}, usage: {recorders, cameras, members}}]` | `NOT_IN_PLAN`, `NOT_AN_INTEGRATOR` |
-| `POST /api/orgs/:org/children` | `{name, slug, kind: 'business'\|'personal', plan, ownerEmail}` | `201 {org, invitation: {id, email, link, expiresAt}}` (show `link`: no email provider yet) | `VALIDATION`, `LIMIT_REACHED`, `409 NAME_TAKEN` (the slug) |
+| `POST /api/orgs/:org/children` | `{name, slug, kind: 'business'\|'personal', plan, ownerEmail}` | `201 {org, invitation: {id, email, link, expiresAt}}` (show `link`: no email provider yet) | `VALIDATION`, `LIMIT_REACHED`, `409 NAME_TAKEN` (the slug), `409 ABOVE_PARENT` `{limits: [{key, name, plan, yours}]}` (a plan limit above the integrator's own; `null` is unlimited) |
 | `PUT /api/orgs/:org/children/:child/overrides/:key` | `{on?, limit?, reason, expiresAt?, confirm?}` | the changes | `ABOVE_PARENT`, `SET_BY_PLATFORM`, `CONFIRMATION_REQUIRED` |
 | `DELETE /api/orgs/:org/children/:child/overrides/:key` | – | `204` | |
 | `POST /api/orgs/:org/children/:child/enter` | `{reason (10–500), minutes?, write?}` | `201 {session}` and the new session cookie; the UI reloads at `#/home` | `STEP_UP_REQUIRED` (write), `ORG_SUSPENDED` |

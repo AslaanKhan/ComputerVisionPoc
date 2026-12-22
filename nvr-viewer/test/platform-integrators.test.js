@@ -52,6 +52,20 @@ test('customer orgs: list with usage, create under the integrator (limit), top-l
   assert.equal(made.org.parentOrgId, id('secureco'));
   assert.match(made.invitation.link, /#\/invite\?token=/);
   assert.equal(await code(service.createChild(sec, { name: 'X', slug: 'x-1', kind: 'business', plan: 'internal', ownerEmail: 'x@x.test' })), 'VALIDATION');
+
+  // A customer never gets more than the integrator has (review fix): Enterprise has no recorder, camera or
+  // member limit, SecureCo's integrator plan has 25 / 256 / 100. Refused, and nothing is created.
+  const above = await service.createChild(sec, { name: 'Big', slug: 'big-co', kind: 'business', plan: 'enterprise', ownerEmail: 'b@x.test' })
+    .then(() => null, (err) => err);
+  assert.equal(above?.code, 'ABOVE_PARENT');
+  const over = above.details.limits.map((l) => l.key);
+  for (const key of ['limit.recorders', 'limit.cameras', 'limit.members', 'limit.storageGb']) assert.ok(over.includes(key), key);
+  assert.ok(!over.includes('limit.customerOrgs'), 'a customer has no customers of its own: not compared');
+  assert.deepEqual(above.details.limits.find((l) => l.key === 'limit.recorders'), { key: 'limit.recorders', name: 'Recorders', plan: null, yours: 25 });
+  assert.match(above.message, /more than your own plan/);
+  assert.equal((await t.admin.query("select count(*)::int as n from app.orgs where slug = 'big-co'")).rows[0].n, 0);
+  const fits = await service.createChild(sec, { name: 'Big', slug: 'big-co', kind: 'business', plan: 'pro', ownerEmail: 'b@x.test' });
+  assert.equal(fits.org.planKey, 'pro', 'a plan within the integrator\'s own is fine');
   await t.admin.query(`insert into app.org_feature_overrides (org_id, feature_key, enabled, limit_value, reason, set_by)
     values ($1, 'limit.customerOrgs', true, 3, 'cap', $2)`, [id('secureco'), world.ids.users.super]);
   assert.equal(await code(service.createChild(sec, { name: 'D', slug: 'delta', kind: 'business', plan: 'pro', ownerEmail: 'd@x.test' })),

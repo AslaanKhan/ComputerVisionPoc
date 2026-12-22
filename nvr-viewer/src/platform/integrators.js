@@ -67,6 +67,33 @@ async function refusePlatformOverrides(q, orgId, keys) {
   }
 }
 
+/** The limits compared when an integrator picks a customer's plan: a customer has no customers of its own. */
+const CAPPED_LIMITS = Object.freeze(Object.values(FEATURES)
+  .filter((f) => f.kind === 'limit' && f.key !== 'limit.customerOrgs').map((f) => f.key));
+
+/** A limit as one number: null is unlimited, off is 0. */
+const maxOf = (e) => (!e || e.enabled === false ? 0 : (e.limit ?? null));
+
+/**
+ * The plan's limits that are above the integrator's own (review fix: a reseller override is capped by the
+ * parent, so a plan must be too, or an integrator could hand out Enterprise). Empty when the plan fits.
+ * @param {import('../db/tx.js').Queryable} q
+ * @param {string} planKey
+ * @param {ReadonlyMap<string, { enabled: boolean, limit?: number|null }>} own  the integrator's entitlements
+ */
+async function limitsAboveParent(q, planKey, own) {
+  const { rows } = await q.query(`select feature_key, enabled, limit_value::text as limit_value from app.plan_features
+    where plan_key = $1 and feature_key = any($2::text[])`, [planKey, CAPPED_LIMITS]);
+  const plan = new Map(rows.map((r) => [r.feature_key,
+    { enabled: r.enabled, limit: r.limit_value === null ? null : Number(r.limit_value) }]));
+  return CAPPED_LIMITS.flatMap((key) => {
+    const yours = maxOf(own.get(key));
+    const given = maxOf(plan.get(key));
+    const above = yours !== null && (given === null || given > yours);
+    return above ? [Object.freeze({ key, name: FEATURES[key].name, plan: given, yours })] : [];
+  });
+}
+
 /**
  * @param {import('./common.js').PlatformDeps & { publicUrl?: string,
  *   invitations?: { inviteOwner: typeof createOwnerInvitation } }} deps  sys: the capability of this module
@@ -97,8 +124,14 @@ export function createIntegratorService(deps) {
       return run(async (q) => {
         await requireOrgPlan(q, body.plan);
         const parentId = kind === 'integrator' ? orgIdOf(actor) : null;
-        if (parentId) await requireParent(q, parentId, actor.ctx.now);
-        else await checkLimit(q, { orgId: orgIdOf(actor), key: 'limit.customerOrgs', entitlements: actor.snapshot.entitlements });
+        if (parentId) {
+          await requireParent(q, parentId, actor.ctx.now);
+          const limits = await limitsAboveParent(q, body.plan, actor.snapshot.entitlements);
+          if (limits.length) {
+            throw refuse('ABOVE_PARENT', 409, { limits },
+              'This plan gives more than your own plan has. Choose a smaller plan, or ask us to raise your limits.');
+          }
+        } else await checkLimit(q, { orgId: orgIdOf(actor), key: 'limit.customerOrgs', entitlements: actor.snapshot.entitlements });
         const org = await q.query(`insert into app.orgs (slug, name, kind, plan_key, parent_org_id, created_by)
             values ($1, $2, $3, $4, $5, $6) returning ${ORG_COLUMNS}`,
         [body.slug, body.name, body.kind, body.plan, parentId, actor.principal.userId]).then((r) => toOrg(r.rows[0]), (err) => rethrowDb(err));
