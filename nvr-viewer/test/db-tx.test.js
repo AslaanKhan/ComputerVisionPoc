@@ -2,7 +2,7 @@
 // Roles and a tenant table are set up by hand here; test/helpers/test-db.js builds them from migrations.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { PGlite } from '@electric-sql/pglite';
+import { openBlankPglite } from './helpers/test-db.js';
 import { createPgliteDriver } from '../src/db/pglite-adapter.js';
 import { createDb, SYSTEM_REASONS } from '../src/db/tx.js';
 
@@ -13,7 +13,7 @@ const USER = '0190f0c0-0000-7000-8000-0000000000aa';
 let pglite; let db;
 
 before(async () => {
-  pglite = await PGlite.create();
+  pglite = await openBlankPglite();
   await pglite.exec(`
     create role nvr_owner nologin;
     create role nvr_app nologin noinherit;

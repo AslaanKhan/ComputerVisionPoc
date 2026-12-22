@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { PGlite } from '@electric-sql/pglite';
+import { openBlankPglite } from './helpers/test-db.js';
 import { createPgliteDriver } from '../src/db/pglite-adapter.js';
 import { migrate, checkSchema, listMigrations, MIGRATION_LOCK_ID } from '../src/db/migrate.js';
 
@@ -23,7 +23,7 @@ beforeEach(async () => {
   dir = await mkdtemp(path.join(tmpdir(), 'nvr-migrate-'));
   await writeFile(path.join(dir, '0001_widgets.sql'), ONE);
   await writeFile(path.join(dir, '0002_colour.sql'), TWO);
-  pglite = await PGlite.create();
+  pglite = await openBlankPglite();
   await pglite.exec(`create role nvr_owner nologin; create role nvr_app nologin noinherit;
     do $$ begin execute format('grant create on database %I to nvr_owner', current_database()); end $$;`);
   driver = createPgliteDriver(pglite);
