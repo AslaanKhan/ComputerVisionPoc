@@ -792,7 +792,7 @@ select app.tenant_rls('app.approval_requests');
 create table app.org_keys (
   org_id      uuid not null references app.orgs(id) on delete cascade,
   version     int not null,
-  wrapped_dek bytea not null,  -- AES-256-GCM(master key, DEK), AAD "org:<id>:v<version>"
+  wrapped_dek bytea not null,  -- AES-256-GCM(master key, DEK), AAD "nvr:dek:<org id>:v<version>"
   kek_id      text not null,   -- 'file:v1' now; 'kms:<key arn>' later
   created_at  timestamptz not null default now(),
   retired_at  timestamptz,
@@ -802,7 +802,7 @@ grant select, insert, update on app.org_keys to nvr_system;  -- nvr_app: no acce
 ```
 
 The ciphertext format (`bytea`) is `0x01 | key version (u32) | iv (12 bytes) | tag (16 bytes) | ciphertext`. The
-AAD binds the value to its place, `"<table>:<row id>:<column>"`, so a ciphertext copied to another row or org does
+AAD binds the value to its place, `"nvr:field:<org id>:<table>:<row id>:<column>"`, so a ciphertext copied to another row or org does
 not decrypt. Decrypted data keys are cached in memory for 10 minutes.
 
 Deleting an org deletes its `org_keys` rows, so its secrets become unreadable at once, even in backups

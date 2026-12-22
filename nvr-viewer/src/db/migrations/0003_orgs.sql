@@ -77,7 +77,7 @@ select app.tenant_rls('app.sites');
 create table app.org_keys (
   org_id      uuid not null references app.orgs(id) on delete cascade,
   version     int not null check (version > 0),
-  wrapped_dek bytea not null,  -- AES-256-GCM(master key, DEK), AAD "org:<id>:v<version>"
+  wrapped_dek bytea not null,  -- AES-256-GCM(master key, DEK), AAD "nvr:dek:<org id>:v<version>"
   kek_id      text not null,   -- 'file:v1' now; 'kms:<key arn>' later
   created_at  timestamptz not null default now(),
   retired_at  timestamptz,
