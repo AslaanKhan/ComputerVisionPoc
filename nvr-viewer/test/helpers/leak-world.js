@@ -38,10 +38,12 @@ const SEEDERS = Object.freeze({
     created_at) values ($1, $2, $3, 'time', 'applied', $4, $5)`, [`${c.marker}-sc`, c.org, c.recorder.id, randomBytes(8), iso(c.at)]),
   settings_snapshots: ({ q, c }) => q(`insert into app.settings_snapshots (id, org_id, recorder_id, document_ciphertext, created_at)
     values ($1, $2, $3, $4, $5)`, [`${c.marker}-ss`, c.org, c.recorder.id, randomBytes(8), iso(c.at)]),
-  tours: ({ q, c }) => q(`insert into app.tours (org_id, slug, name, secs, steps) values ($1, $2, $2, 10, '[]')`, [c.org, c.marker]),
+  tours: ({ q, c }) => q(`insert into app.tours (org_id, slug, name, secs, steps) values ($1, $2, $2, 10, $3)`,
+    [c.org, c.marker, JSON.stringify([{ kind: 'recorder', id: c.recorder.publicId }])]),
   usage_counters: ({ q, c }) => q(`insert into app.usage_counters (org_id, metric, period) values ($1, 'emails', 'all')
     on conflict do nothing`, [c.org]),
-  views: ({ q, c }) => q(`insert into app.views (org_id, slug, name, layout, tiles) values ($1, $2, $2, 4, '[]')`, [c.org, c.marker]),
+  views: ({ q, c }) => q(`insert into app.views (org_id, slug, name, layout, tiles) values ($1, $2, $2, 1, $3)`,
+    [c.org, c.marker, JSON.stringify([{ nvrId: c.recorder.publicId, cameraNo: 1 }])]),
   api_keys: ({ q, c }) => q(`insert into app.api_keys (org_id, name, prefix, secret_hash, scopes, created_by)
     values ($1, $2, $3, $4, '{recorders.read}', $5)`, [c.org, c.marker, `l${c.key.slice(0, 7)}`, randomBytes(32), c.owner]),
   share_links: ({ q, c }) => q(`insert into app.share_links (org_id, token_hash, resource_type, camera_id, permissions, valid_from,
