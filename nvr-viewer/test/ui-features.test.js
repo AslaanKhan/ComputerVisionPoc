@@ -109,12 +109,20 @@ test('without platform.features.manage the matrix is read-only', async () => {
   }
 });
 
+/** Opens an organisation from the list as the browser would: its link, then its own address. */
+async function openFromList(env, page, name) {
+  const link = env.dom.findAll('a').find((a) => a.textContent === name);
+  link.click();
+  location.hash = link.getAttribute('href');
+  await page.enter();
+}
+
 async function openOverride(orgName, featureName) {
   const env = await setup();
   const page = createOrgsPage(env.dom.body, { api: env.api, caps: env.caps });
   await page.enter();
   await settle();
-  env.dom.findAll('button').find((b) => b.textContent === orgName).click();
+  await openFromList(env, page, orgName);
   await settle(10);
   env.dom.findAll('button').find((b) => b.getAttribute('aria-label') === `Change ${featureName} for ${orgName}`).click();
   await settle();
@@ -128,7 +136,7 @@ test('override: a switch the integrator lacks is explained', async () => {
     const page = createOrgsPage(env.dom.body, { api: env.api, caps: env.caps });
     await page.enter();
     await settle();
-    env.dom.findAll('button').find((b) => b.textContent === 'Beta Stores').click();
+    await openFromList(env, page, 'Beta Stores');
     await settle(10);
     env.dom.findAll('button').find((b) => b.getAttribute('aria-label') === 'Change Saved views for Beta Stores').click();
     await settle();
@@ -145,7 +153,7 @@ test('override: a dependency blocked by a kill switch says why and keeps the dia
     const page = createOrgsPage(env.dom.body, { api: env.api, caps: env.caps });
     await page.enter();
     await settle();
-    env.dom.findAll('button').find((b) => b.textContent === 'Acme').click();
+    await openFromList(env, page, 'Acme');
     await settle(10);
     env.dom.findAll('button').find((b) => b.getAttribute('aria-label') === 'Change Custom layouts for Acme').click();
     await settle();

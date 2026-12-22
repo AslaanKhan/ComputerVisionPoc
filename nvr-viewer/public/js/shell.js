@@ -4,7 +4,7 @@
  * and shows panels, so the live wall keeps its tiles. Sections hear enter(sub) and leave().
  */
 import {
-  SECTION_TITLES, allowedRoute, parseRoute, routeHash, sameRoute,
+  SECTION_TITLES, allowedRoute, isItemHash, parseRoute, routeHash, sameRoute,
 } from './router.js';
 import { parseDeepLink } from './deep-link.js';
 import { parseRecordingsLink } from './recordings-link.js';
@@ -56,7 +56,7 @@ export function createShell({ sections, onLink = () => undefined, onRecordingsLi
     if (moment) onRecordingsLink(moment);
     const wanted = parseRoute(location.hash);
     const next = allowedRoute(wanted, lab, isSignedIn());
-    if (!sameRoute(wanted, next) || location.hash !== routeHash(next)) {
+    if (!sameRoute(wanted, next) || (location.hash !== routeHash(next) && !isItemHash(location.hash))) {
       history.replaceState(history.state, '', routeHash(next)); // fix the address without a history entry
     }
     if (route && sameRoute(route, next)) return;

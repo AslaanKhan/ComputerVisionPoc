@@ -1,13 +1,15 @@
 /**
  * Platform console › Organisations (spec §11.7): search and filter, the integrator tree (customers
  * listed under their integrator), plan, status and light usage; a row opens the organisation's page
- * (org-detail.js). Staff see only the orgs their scope covers; the server filters.
+ * (org-detail.js) at its own address, #/platform/orgs/<id>, so staff can link to it. Staff see only
+ * the orgs their scope covers; the server filters.
  */
 import { el } from '../dom.js';
 import { icon } from '../icons.js';
 import { messageLine } from '../auth/form-kit.js';
 import { uniqueId } from '../dialog-helpers.js';
 import { planName } from '../org/org-switcher.js';
+import { platformOrgHash, platformOrgOf } from '../router.js';
 import { createOrgDetail } from './org-detail.js';
 
 const KINDS = [['', 'Any kind'], ['business', 'Business'], ['personal', 'Personal'], ['integrator', 'Integrator'], ['platform', 'Platform']];
@@ -53,6 +55,8 @@ export function createOrgsPage(root, { api, caps }) {
   let orgs = [];
   let nextCursor = null;
   let detail = null;
+  let loaded = false;
+  const parents = new Map(); // org id → its integrator's name, from the list
   const page = (children) => root.replaceChildren(el('div', { className: 'page org-page plat-page' }, children));
 
   async function load(more = false) {
@@ -62,10 +66,17 @@ export function createOrgsPage(root, { api, caps }) {
   }
 
   async function enter() {
-    if (detail) return detail.enter();
+    const id = platformOrgOf(location.hash);
+    if (id) {
+      if (detail?.orgId !== id) detail = createOrgDetail(root, { api, caps, orgId: id, parentName: parents.get(id) ?? null, onBack: back });
+      return detail.enter();
+    }
+    detail = null;
+    if (loaded) { render(); return undefined; } // back from an organisation: the list as it was, filters kept
     page([el('p', { className: 'muted', text: 'Loading organisations…' })]);
     try {
       await load();
+      loaded = true;
       render();
     } catch (err) {
       page([el('p', { className: 'auth-message error', text: err.message })]);
@@ -77,7 +88,7 @@ export function createOrgsPage(root, { api, caps }) {
     return el('div', { className: 'plat-org-row' }, [
       icon(org.kind === 'integrator' ? 'tree-structure' : 'buildings', { size: 18 }),
       el('div', { className: 'plat-org-text' }, [
-        el('button', { className: 'plat-org-name', text: org.name, attrs: { type: 'button' }, on: { click: () => openOrg(org) } }),
+        el('a', { className: 'plat-org-name', text: org.name, attrs: { href: platformOrgHash(org.id) }, on: { click: () => parents.set(org.id, org.parentName ?? null) } }),
         el('span', { className: 'muted', text: `${planName(org.planKey)} · ${usageLine(org)}` }),
       ]),
       status,
@@ -128,10 +139,8 @@ export function createOrgsPage(root, { api, caps }) {
     ])]);
   }
 
-  function openOrg(org) {
-    detail = createOrgDetail(root, { api, caps, orgId: org.id, parentName: org.parentName, onBack: () => { detail = null; render(); } });
-    detail.enter();
-  }
+  /** Back to the list: the console's own address (the list shows as it was). */
+  function back() { location.hash = '#/platform'; }
 
   return Object.freeze({ enter });
 }

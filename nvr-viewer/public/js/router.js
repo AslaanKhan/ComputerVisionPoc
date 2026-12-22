@@ -37,6 +37,21 @@ export function parseRoute(hash) {
   return { section, sub: SUB_PATTERN.test(sub) ? sub : '' };
 }
 
+/**
+ * Addresses that name one item under a page, kept as they are rather than tidied to the page's own:
+ * "#/platform/orgs/<id>", one organisation in the platform console (platform/platform-start.js).
+ */
+const PLATFORM_ORG_HASH = /^#\/platform\/orgs\/([A-Za-z0-9_-]{1,64})$/;
+
+/** The organisation a console address names, or null. @param {string} hash */
+export const platformOrgOf = (hash) => PLATFORM_ORG_HASH.exec(String(hash ?? ''))?.[1] ?? null;
+
+/** The console address of one organisation. @param {string} id */
+export const platformOrgHash = (id) => `#/platform/orgs/${id}`;
+
+/** @param {string} hash */
+export const isItemHash = (hash) => platformOrgOf(hash) !== null;
+
 /** @param {Route} route @returns {string} the hash for a route, e.g. "#/lab/replay" */
 export function routeHash({ section, sub = '' }) {
   return `#/${section}${sub ? `/${sub}` : ''}`;

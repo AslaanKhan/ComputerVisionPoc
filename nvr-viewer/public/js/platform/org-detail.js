@@ -39,12 +39,15 @@ export function createOrgDetail(root, { api, caps, orgId, parentName = null, onB
   let rows = [];
   let catalogue = null;
   let byKey = new Map();
+  let parent = parentName;
   const page = (children) => root.replaceChildren(el('div', { className: 'page org-page plat-page' }, children));
 
   async function load() {
     const [o, ents, cat] = await Promise.all([api.org(orgId), api.entitlements(orgId), catalogue ? Promise.resolve(catalogue) : api.features()]);
     org = o;
     rows = ents;
+    // Opened from its own address, the list's parent name is not known: ask for the integrator's.
+    if (!parent && o.parentOrgId) parent = await api.org(o.parentOrgId).then((p) => p?.name ?? null, () => null);
     catalogue = cat;
     byKey = catalogueMap(cat.features ?? []);
   }
@@ -98,7 +101,7 @@ export function createOrgDetail(root, { api, caps, orgId, parentName = null, onB
   }
 
   function header() {
-    const facts = [org.kind[0].toUpperCase() + org.kind.slice(1), `${planName(org.planKey)} plan`, STATUS_WORDS[org.status] ?? org.status, parentName ? `Customer of ${parentName}` : null, org.slug].filter(Boolean);
+    const facts = [org.kind[0].toUpperCase() + org.kind.slice(1), `${planName(org.planKey)} plan`, STATUS_WORDS[org.status] ?? org.status, parent ? `Customer of ${parent}` : null, org.slug].filter(Boolean);
     return el('section', { className: 'home-block', attrs: { 'aria-labelledby': 'plat-org-title' } }, [
       el('div', { className: 'home-block-head' }, [el('h2', { text: org.name, attrs: { id: 'plat-org-title' } }), actions()]),
       el('p', { className: 'muted', text: facts.join(' · ') }),
@@ -189,5 +192,5 @@ export function createOrgDetail(root, { api, caps, orgId, parentName = null, onB
     if (answer) await refresh(suspend ? `${org.name} is suspended.` : `${org.name} is active again.`);
   }
 
-  return Object.freeze({ enter });
+  return Object.freeze({ enter, orgId });
 }

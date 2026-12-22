@@ -5,6 +5,7 @@ import { createCaps } from '../public/js/caps.js';
 import { createPlatformApi } from '../public/js/platform/platform-api.js';
 import { isStaff, platformPageOf, startPlatform } from '../public/js/platform/platform-start.js';
 import { createOrgsPage, orgTree, usageLine } from '../public/js/platform/orgs-page.js';
+import { isItemHash, parseRoute, platformOrgHash, platformOrgOf } from '../public/js/router.js';
 import {
   alsoChanges, blockSentence, catalogueMap, effectSentence, firstBlock, limitText, needsSentence, reachable, sourceText, valueText,
 } from '../public/js/platform/feature-effects.js';
@@ -123,10 +124,40 @@ async function openOrg(name, opts) {
   const page = createOrgsPage(env.dom.body, { api: createPlatformApi(env.request), caps: env.caps });
   await page.enter();
   await settle();
-  env.dom.findAll('button').find((b) => b.textContent === name).click();
+  const link = env.dom.findAll('a').find((a) => a.textContent === name);
+  link.click();
+  location.hash = link.getAttribute('href'); // what the browser does; the console then enters the page again
+  await page.enter();
   await settle(10);
-  return env;
+  return { ...env, page };
 }
+
+test('each organisation has its own console address, kept by the app and opened directly', async () => {
+  assert.equal(platformOrgOf('#/platform/orgs/0193f3a0-1111-7000-8000-000000000001'), '0193f3a0-1111-7000-8000-000000000001');
+  assert.equal(platformOrgOf('#/platform/orgs/'), null);
+  assert.equal(platformOrgOf('#/platform/orgs/a/b'), null);
+  assert.equal(platformOrgOf('#/platform/orgs/<x>'), null);
+  assert.equal(isItemHash(platformOrgHash('o3')), true);
+  assert.equal(isItemHash('#/settings/members'), false);
+  assert.deepEqual(parseRoute('#/platform/orgs/o3'), { section: 'platform', sub: 'orgs' });
+  assert.equal(platformPageOf('#/platform/orgs/o3'), '', 'the Organisations tab');
+
+  const env = await setup({ hash: '#/platform/orgs/o3' });
+  try {
+    const page = createOrgsPage(env.dom.body, { api: createPlatformApi(env.request), caps: env.caps });
+    await page.enter();
+    await settle(10);
+    assert.match(env.dom.texts(), /Beta Stores/);
+    assert.match(env.dom.texts(), /Customer of SecureCo/, 'the integrator\'s name is asked for when the list was not seen');
+    env.dom.findAll('button').find((b) => /Organisations/.test(env.dom.texts(b))).click();
+    assert.equal(location.hash, '#/platform');
+    await page.enter();
+    await settle(10);
+    assert.match(env.dom.texts(), /Gamma Retail/, 'the list');
+  } finally {
+    env.dom.restore();
+  }
+});
 
 test('an org page shows plan, override, effective value and source', async () => {
   const { dom } = await openOrg('Beta Stores');
