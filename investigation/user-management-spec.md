@@ -1160,19 +1160,28 @@ feature (Phase 3).
 effective(org, key):
   f = catalogue[key]                                  # unknown key -> error at startup, never at runtime
   if platformSwitches[key] == off                  -> OFF ('FEATURE_DISABLED_PLATFORM')
-  if f.platform_only and org.kind != 'platform'    -> OFF
+  if f.platform_only and org.kind != 'platform'    -> OFF (source 'platformOnly'; the code is NOT_IN_PLAN)
   base = planFeatures[org.plan][key] ?? {enabled:false}
-  o = overrides[org][key] where not expired
+  o = overrides[org][key] where not expired           # an expiry that can't be read counts as passed
   v = o ?? base                                       # an override replaces the plan's value
   if org.parent and not effective(parent, key).enabled -> OFF ('PARENT_CEILING')
-  for r in f.requires: if not effective(org, r).enabled -> OFF ('REQUIRES_<r>')
+  for r in f.requires: if not effective(org, r).enabled -> OFF (source 'requires', naming r)
+                                                      # r off for ANY reason (plan, override, kill switch,
+                                                      # platform-only, parent, its own requires) -> OFF
   limits: value = v.limit_value (null = unlimited); a child's limit is its own (not pooled), but a parent's
           `reseller.*` limits cap how much it can hand out (§6.4)
 ```
 
 `entitlements(org)` computes this for every key once per snapshot (§8.4). The result is a frozen
-`Map<key, {enabled, limit, source: 'plan'|'override'|'killswitch'|'parent'|'requires'}>`. The `source` lets the UI
-explain why something is off.
+`Map<key, {enabled, limit, source: 'plan'|'override'|'killswitch'|'platformOnly'|'parent'|'requires'}>`. The
+`source` lets the UI explain why something is off: `killswitch` maps to `FEATURE_DISABLED_PLATFORM`, `parent` to
+`PARENT_CEILING`, and every other source to `NOT_IN_PLAN`.
+
+Limit values (as built in `src/features/entitlements.js`):
+- a limit that resolves **off** has the value **0** (nothing allowed); switches carry no value (`null`);
+- an override of a limit with `limit_value` **null** means unlimited; an override that gives no value keeps the
+  plan's value;
+- a limit missing from a plan is 0.
 
 ### 6.2 The catalogue
 
@@ -1254,7 +1263,7 @@ nothing and reveals nothing. Plans: **F** Free, **P** Pro, **B** Business, **I**
 | `support.approvalRequired` | the org setting "support access needs our approval" | ○ | ○ | ○ | ○ | ● | ○ |
 | `api.keys` | `/api/orgs/:org/api-keys*`, API-key authentication; limit `limit.apiKeys` | ○ | ○ | ● | ● | ● | ● |
 | `api.webhooks` | later | ○ | ○ | ○ | ● | ● | ● |
-| `integrator.customers` | `POST /api/orgs/:org/children`, entering child orgs as the integrator; limit `limit.customerOrgs` | ○ | ○ | ○ | ● | ○ | ○ |
+| `integrator.customers` | `POST /api/orgs/:org/children`, entering child orgs as the integrator; limit `limit.customerOrgs` | ○ | ○ | ○ | ● | ○ | ● |
 | `integrator.transfer` | hand a recorder to a customer org (Phase 3) | ○ | ○ | ○ | ● | ○ | ○ |
 | `whiteLabel` | branding (later) | ○ | ○ | ○ | ● | ● | ○ |
 | `ai.lab` | the AI lab (`#/lab`, the lab server); **platform_only** | ○ | ○ | ○ | ○ | ○ | ● |
@@ -1266,6 +1275,23 @@ platform permission):
 |---|---|
 | `tools.rpcConsole` | `POST /api/nvrs/:id/rpc` (also still needs `NVR_APP_RPC_CONSOLE=1`) |
 | `tools.diagnostics` | `GET /api/logs`, `GET /api/diagnostics`, `GET /api/live-stats` (all hold data from every org) |
+
+**Dependencies** (`requires`; decided 2026-12-22, see §6.5): a switch is on only if every switch it requires is
+on.
+
+| Key | Requires |
+|---|---|
+| `settings.writeCpplus` | `settings.write` |
+| `audit.export` | `audit.log` |
+| `sharing.schedules` | `sharing.grants` |
+| `sharing.crossOrg` | `sharing.grants` |
+| `recordings.evidence` | `recordings.export` |
+| `live.customLayouts` | `live.views` |
+
+**The internal plan** (decided 2026-12-22): `integrator.customers` is on, so the platform org's Owners and Admins
+hold `customers.manage`, and `limit.customerOrgs` is unlimited there. `support.approvalRequired` stays off for the
+platform org, so nobody there holds `support.approve`. `ai.lab` is on in the plan, and the running app still
+follows `NVR_APP_LAB` (§9.2).
 
 **Limits** (`kind = 'limit'`; the value applies when the feature is on):
 
@@ -1282,7 +1308,7 @@ platform permission):
 | `limit.guestLinks` | count | active share links | 0 | 10 | 100 | 100 | ∞ | ∞ |
 | `limit.guestLinkDays` | days | longest share-link life | 0 | 7 | 30 | 30 | 365 | ∞ |
 | `limit.apiKeys` | count | active API keys | 0 | 0 | 5 | 20 | 50 | ∞ |
-| `limit.customerOrgs` | count | child orgs | 0 | 0 | 0 | 50 | 0 | 0 |
+| `limit.customerOrgs` | count | child orgs | 0 | 0 | 0 | 50 | 0 | ∞ |
 | `audit.retentionDays` | days | audit rows kept | 30 | 90 | 365 | 365 | 730 | 730 |
 
 The plan values above are **placeholders for the business to set** (open question Q4). The mechanism doesn't
@@ -1311,6 +1337,39 @@ depend on them.
 - An integrator may adjust its children's switches **only downward** from what it has itself (a `reseller`
   override API with the same table, `set_by` = the integrator user, refused above the parent's own effective
   value). In v1 only platform staff set overrides; the reseller API comes with the integrator milestone (M7).
+
+### 6.5 Dependencies: switches that change together (decision 2026-12-22)
+
+The user's rule: dependent switches are enabled together, and the screen says so before the click. The code is in
+`src/features/graph.js` and `src/features/dependencies.js`.
+
+- **Shown before the click.** Every catalogue entry carries `requires` and `requiredBy` (both direct).
+  `toggleEffects(key)` gives `{onAlsoTurnsOn, offAlsoTurnsOff}` (transitive), so the admin screen can say
+  "turning this on also turns on Sharing".
+- **Turning a switch on** also turns on everything it requires, transitively (`requiresClosure`).
+- **Turning a switch off** also turns off everything that requires it, transitively (`dependentsOf`). This is the
+  symmetric case: the result lists those switches, so the UI can warn before saving.
+- **The planner** `planToggle({current, key, on, ceiling})` is pure. On success it returns
+  `{ok: true, next, changes, needsConfirmation}`:
+  - `next` is the whole new switch state;
+  - `changes` lists every switch it changed automatically, each as `{key, on, reason: 'required'|'dependent',
+    cause}`;
+  - `needsConfirmation` is true when `changes` is not empty.
+- **All or nothing.** When turning on, if the switch or anything it requires is blocked, the whole change is
+  refused: `{ok: false, code: 'FEATURE_BLOCKED'|'REQUIRED_FEATURE_BLOCKED', blocker, blockedBy}`.
+  - The blocks are a kill switch, `platformOnly` (for any org but the platform org) and the parent's ceiling.
+  - `ceilingFor({orgKind, switchedOff, parent})` builds them.
+  - Turning off is never refused.
+- **The platform console** (T4.3) runs the planner on the org's current values and writes one override per changed
+  switch, in one transaction, with the same reason.
+- **Checked at load** (the app does not start otherwise):
+  - every `requires` key exists;
+  - there are no cycles;
+  - every built-in plan already satisfies its `requires` (no switch on with something it needs off).
+- **Entitlements stay safe on their own.** Whatever the stored overrides say, a feature whose requirement is off
+  for any reason resolves off (§6.1). The cascade only keeps the stored values tidy.
+- **Limits with `requires`** (none today): the limit's on/off flag cascades like a switch, and its value is left as
+  it was. A limit that resolves off counts as 0.
 
 ---
 
@@ -1393,6 +1452,10 @@ support session. "S" means sensitive: it needs a fresh sign-in within 10 minutes
 | `platform.diagnostics` | | logs, diagnostics, live-stats across orgs, the RPC console |
 | `platform.breakGlass` | S | break-glass entry into an org that requires approval |
 
+In `src/policy/permissions.js`, platform permissions are stored with `level: 'org'` (the `resource_level` column
+has no platform value) and no feature. The write flag (W) is set on `orgs.manage`, `orgs.delete`,
+`impersonate.write`, `features.manage`, `killSwitch`, `staff.manage` and `breakGlass`.
+
 ### 7.3 Built-in roles
 
 Org role templates (`org_id` null, `is_builtin` true). Orgs can't edit them, but can copy them into custom roles.
@@ -1415,8 +1478,12 @@ Platform roles (`scope = 'platform'`):
 | **Super Admin** | all of §7.2 | as Admin (`org.owner` and `billing.manage` only with step-up) |
 | **Platform Admin** | all except `platform.staff.manage`, `platform.killSwitch` and `platform.breakGlass` | as Admin, without `org.owner` |
 | **Support** | `platform.orgs.read`, `platform.orgs.enter`, `platform.impersonate`, `platform.audit.read`, `platform.diagnostics` | as Operator, **read-only** unless elevated |
-| **Billing** | `platform.orgs.read`, `platform.billing` | `members.read` only |
-| **Read-only auditor** | `platform.orgs.read`, `platform.audit.read` | read-only Viewer plus `audit.read` |
+| **Billing** | `platform.orgs.read`, `platform.orgs.enter`, `platform.billing` | `members.read` only, **always read-only** |
+| **Read-only auditor** | `platform.orgs.read`, `platform.orgs.enter`, `platform.audit.read` | Viewer plus `audit.read`, **always read-only** |
+
+Billing and the auditor may enter an org, read-only only (decision 2026-12-22). Their roles carry
+`enterReadOnly`, so an enter session by either is masked with `SUPPORT_READ_ONLY` on every write, even if the
+session was opened in write mode, and it can't be elevated. An unknown platform role is treated the same way.
 
 **No escalation, ever:**
 - You can grant, invite with, or put into a custom role only permissions you hold yourself, at that resource.
@@ -1437,22 +1504,28 @@ Platform roles (`scope = 'platform'`):
 /** @typedef {{
  *   kind: 'legacy'|'user'|'guest'|'apiKey',
  *   userId?: string, sessionId?: string, authAt?: number, amr?: string[],
- *   support?: { id: string, mode: 'enter'|'impersonate', staffUserId: string, targetUserId?: string,
- *               writeAllowed: boolean, expiresAt: number, breakGlass: boolean },
+ *   support?: { id: string, orgId: string, mode: 'enter'|'impersonate', staffUserId: string,
+ *               targetUserId?: string, writeAllowed: boolean, expiresAt: number, breakGlass: boolean },
  *   staff?: { roleKey: string, platformPerms: Set<string>, orgScope: 'all'|'list', orgs: Map<string, boolean> },
- *   apiKey?: { id: string, orgId: string, scopes: Set<string>, siteIds?: string[] },
- *   shareLink?: { id: string, orgId: string, resource: ResourceRef, perms: Set<string>,
+ *   apiKey?: { id: string, orgId: string, scopes: Set<string>, siteIds?: string[], expiresAt?: number },
+ *   shareLink?: { id: string, orgId: string, resource?: ResourceRef, resources?: ResourceRef[],
+ *                 perms: Set<string>, validFrom?: number, validUntil?: number, ipAllow?: string[],
  *                 playbackFrom?: number, playbackTo?: number },
  * }} Principal */
 /** @typedef {{ now: number, ip: string, requestId: string }} Context */
-/** @typedef {{ allow: true, obligations: { playbackFrom?: number, until?: number, readOnly?: boolean } }
- *          | { allow: false, code: DenyCode, status: 401|403|404, feature?: string }} Decision */
+/** @typedef {{ allow: true, obligations: { playbackFrom: number|null, playbackTo?: number, until: number|null,
+ *                                             readOnly: boolean } }
+ *          | { allow: false, code: DenyCode, status: 401|403|404|409, feature?: string,
+ *              method?: 'passkey' }} Decision */
 ```
 
 Deny codes: `NOT_FOUND` (404: no right at all here, so existence is not revealed), `FEATURE_DISABLED_PLATFORM`,
 `NOT_IN_PLAN`, `PARENT_CEILING`, `PERMISSION_DENIED`, `OUTSIDE_SCHEDULE`, `OUTSIDE_VALIDITY`,
-`IP_NOT_ALLOWED`, `SUPPORT_READ_ONLY`, `STEP_UP_REQUIRED` (401), `ORG_SUSPENDED`, `LIMIT_REACHED`,
-`PLAYBACK_TOO_OLD`.
+`IP_NOT_ALLOWED`, `SUPPORT_READ_ONLY`, `STEP_UP_REQUIRED` (401), `ORG_SUSPENDED`, `LIMIT_REACHED` (409),
+`PLAYBACK_TOO_OLD`. All the others are 403.
+
+- `support.orgId` is the org the support session is for: it gives nothing in any other org.
+- `playbackTo` is set only for a guest link with a stretch of recordings.
 
 ### 8.2 The algorithm
 
@@ -1461,46 +1534,53 @@ loaded before (§8.4). That makes it cheap to call per camera when filtering lis
 exhaustively.
 
 ```
-can(principal, perm, res, ctx, snap):
+can(principal, perm, res, ctx, snap):                   # as built in src/policy/can.js
   P = PERMISSIONS[perm]                                  # unknown perm -> throw (programming error)
 
   # 0. Who and where
-  if principal.kind == 'legacy': return ALLOW(features from env)        # JSON mode / auth off (§2.2)
+  if principal.kind == 'legacy': return feature(P) on ? ALLOW (no obligations) : DENY its code  # §9.2
   if snap.org.status == 'suspended' and not principal.support: return DENY ORG_SUSPENDED (403)
   if P.scope == 'platform': return platformCan(principal, perm, ctx)      # §8.3
 
-  # 1. Layer 1 + 2: the feature, judged on the org that OWNS the resource
-  if P.feature:
-     e = snap.entitlements.get(P.feature)
-     if not e.enabled: return DENY (e.source == 'killswitch' ? FEATURE_DISABLED_PLATFORM
-                                    : e.source == 'parent' ? PARENT_CEILING : NOT_IN_PLAN), 403
-
-  # 2. Layer 3: the person's rights at this resource
+  # 1. Where is it, and does this principal hold anything there?
   path = snap.tree.pathOf(res)          # [org, site, recorder, camera], from the snapshot's resource index
-  if path is null: return DENY NOT_FOUND                    # the resource is not in this org
+  if path is null: return DENY NOT_FOUND                    # not in this org (or a camera without a row)
+  sources = rightsAt(principal, path, snap)                 # active AND sleeping sources (below)
+  if sources is empty: return DENY NOT_FOUND                # holds nothing here: existence is not revealed,
+                                                            # nor the org's plan
 
-  rights = rightsAt(principal, path, ctx, snap)             # -> Map<perm, Constraint[]>  (below)
-  if rights.size == 0: return DENY NOT_FOUND                # sees nothing here: don't reveal existence
-  c = rights.get(perm)
-  if not c: return DENY firstFailedConstraintCode(principal, perm, path, ctx, snap) ?? PERMISSION_DENIED, 403
-                                        # e.g. OUTSIDE_SCHEDULE when a grant exists but is asleep now
+  # 2. Layers 1 + 2: the feature, judged on the org that OWNS the resource
+  for f in [principal feature (api.keys for an API key, sharing.guestLinks for a guest link), P.feature]:
+     e = snap.entitlements.get(f)
+     if not e.enabled: return DENY (killswitch ? FEATURE_DISABLED_PLATFORM : parent ? PARENT_CEILING
+                                    : NOT_IN_PLAN), 403, {feature: f}
 
-  # 3. Support session mode
-  if principal.support and P.is_write and not principal.support.writeAllowed: return DENY SUPPORT_READ_ONLY
-  if principal.support?.mode == 'impersonate' and P.is_sensitive: return DENY PERMISSION_DENIED  # never
+  # 3. Layer 3: an active source holding the permission
+  granting = sources where active now and perm in perms
+  if granting is empty:
+     return DENY sleepingReason(sources, perm) ?? PERMISSION_DENIED, 403
+        # sleepingReason: the codes of the sleeping sources that hold perm, in the order
+        # IP_NOT_ALLOWED, then OUTSIDE_SCHEDULE, then OUTSIDE_VALIDITY (the first one present wins)
 
-  # 4. Step-up
-  if P.is_sensitive and ctx.now - principal.authAt > 10 min: return DENY STEP_UP_REQUIRED (401)
+  # 4. Support session mode
+  if principal.support and P.is_write and not supportWrites(principal): return DENY SUPPORT_READ_ONLY
+        # supportWrites: writeAllowed, and never for an "enter" by a role with enterReadOnly (§7.3)
+  if P.is_sensitive:
+     if principal.support?.mode == 'impersonate': return DENY PERMISSION_DENIED          # never
+     if principal.kind in ('apiKey', 'guest'): return DENY PERMISSION_DENIED             # they can't step up
+     if ctx.now - principal.authAt > 10 min: return DENY STEP_UP_REQUIRED (401)
 
-  # 5. Obligations from the winning constraints (union semantics: the most generous active grant wins)
-  maxDays = max(c.playbackMaxDays ?? ∞), then min with snap.entitlements['limit.playbackDays']
-  until   = max(c.until)  (the earliest moment this right could lapse: end of the validity, the schedule
-                           window, the support session or the session; media sockets close then, §9.4)
-  return ALLOW { playbackFrom: maxDays == ∞ ? null : ctx.now - maxDays*86400e3, until }
+  # 5. Obligations from the granting sources (union semantics: the most generous active source wins)
+  maxDays = min(max(c.playbackMaxDays ?? ∞), snap.entitlements['limit.playbackDays'] (off = 0))
+  until   = max(c.until), null if any source is open-ended; then min with principal.support.expiresAt
+            (a source's until is the earlier of its valid_until and the end of its schedule window)
+  playbackFrom = maxDays == ∞ ? null : ctx.now - maxDays*86400e3
+  guest link: playbackFrom = max(playbackFrom, link.playbackFrom); playbackTo = link.playbackTo
+  return ALLOW { playbackFrom, playbackTo?, until, readOnly: support and not supportWrites(principal) }
 ```
 
 **`rightsAt(principal, path, ctx, snap)`** collects permission sets from every source that applies, each with its
-constraints, and keeps only those **active now**:
+constraints, and marks each one **active now** or sleeping (with the reason):
 
 | Source | Applies when | Gives |
 |---|---|---|
@@ -1508,10 +1588,10 @@ constraints, and keeps only those **active now**:
 | User grant | `subject_user_id = userId`, and the grant's node is on `path` | the grant role's permissions |
 | Group grant | the subject group is in the user's groups **in the grant's org** | same |
 | Org grant | the subject org is one where the user is an active member | grant role ∩ **the user's own role in the subject org** (the receiving org decides who among its people uses it) |
-| Staff "enter" | `principal.support.mode == 'enter'` and the staff member's org scope covers `snap.org` (directly, or through `include_children` on its parent) | the platform role's "rights when entering" (§7.3) on the org node |
-| Impersonation | `mode == 'impersonate'` | **the target user's** rights, computed by this same function with `userId = targetUserId`, then the support mask in step 3 |
-| API key | `principal.apiKey.orgId == snap.org.id`, and `site_ids` is empty or contains the path's site | `scopes`, on the org node |
-| Share link | `principal.shareLink.resource` is on `path` (a view link: the view's cameras, resolved at load) | `perms` |
+| Staff "enter" | `principal.support.mode == 'enter'`, `support.orgId == snap.org.id`, the session has not expired, the staff member holds `platform.orgs.enter`, and their org scope covers `snap.org` (directly, or through `include_children` on its parent) | the platform role's "rights when entering" (§7.3) on the org node, until the session ends; the staff member's own membership and grants there count too |
+| Impersonation | `mode == 'impersonate'`, the same session checks, and the staff member holds `platform.impersonate` | **the target user's** rights only, computed by this same function with `userId = targetUserId`, then the support masks in step 4 |
+| API key | `principal.apiKey.orgId == snap.org.id`, and `site_ids` is empty or contains the path's site (a key limited to sites holds nothing on the org node) | `scopes` (org permissions only), on the org node; the key's `expires_at` acts as a `valid_until` |
+| Share link | `principal.shareLink.resource` (or one of `resources`, for a view link: the view's cameras, resolved at load) is on `path` | `perms` ∩ {`live.view`, `playback.view`, `exports.download`, `evidence.download`}; the link's validity and `ip_allow` act like a grant's |
 
 Each grant is active now when all of these hold:
 1. `valid_from <= now < valid_until` (nulls are open ends);
@@ -1523,22 +1603,46 @@ Each grant is active now when all of these hold:
 An org whose `security.ipAllowlist` is set applies the same IP check to every source except platform staff, who
 are audited instead.
 
+Rules settled while building `src/policy` (2026-12-22):
+- **Unreadable input fails closed.** A date that can't be read makes the grant invalid; a schedule that can't be
+  read (an unknown time zone, a bad time, a day outside 1–7, a window whose start equals its end) never matches;
+  an empty IP list allows nowhere, for grants and for the org setting. The settings and grants APIs (T6.3) must
+  refuse empty lists so nobody locks themselves out.
+- **Schedules:** days are ISO weekdays (1 Monday … 7 Sunday); `to` may be `24:00`. In zones that change their
+  clocks, the `until` of a window can be off by the size of the change on that day; long-lived connections
+  re-check every 30 s anyway.
+- **Restrictions survive losing their feature.** Schedules and IP lists still apply if the org loses
+  `sharing.schedules` or `sharing.ipAllowlist`: they only ever narrow access.
+- **"View as" checks IPs too.** The target's grant IP lists and the org IP list are checked against the staff
+  member's own address; only "enter" (the staff source) is exempt.
+- **Sleeping grants tell their holder why** (decision 2026-12-22). When every right someone holds at a resource is
+  asleep, they get the reason (`OUTSIDE_VALIDITY`, `OUTSIDE_SCHEDULE`, `IP_NOT_ALLOWED`), not `NOT_FOUND`: it is
+  their own grant, so nothing leaks. Someone who holds nothing there still gets `NOT_FOUND`. A sleeping grant
+  that doesn't hold the asked permission gives `PERMISSION_DENIED`. With several sleeping grants, the reason
+  closest to working now wins: a grant refused only for the network would work at once from an allowed one; a
+  schedule comes back by itself; a validity window may never come back.
+- **Cameras need a row.** A camera is found by uuid or by recorder + `camera_no`; one without a `cameras` row is
+  `NOT_FOUND`, so the camera upsert (T1.7) and the snapshot loader (T3.1) must make sure the rows exist.
+
 Inheritance is just "the grant's node is an ancestor-or-self of the resource". There are no deny rules, so order
 doesn't matter, and the union is the answer.
 
 ### 8.3 Platform permissions
 
 ```
-platformCan(principal, perm, ctx):
-  if not principal.staff or principal.support?.mode == 'impersonate': DENY PERMISSION_DENIED
-  if perm not in principal.staff.platformPerms: DENY PERMISSION_DENIED
+platformCan(principal, perm, ctx):                       # as built in src/policy/platform.js
+  if principal.kind != 'user' or not principal.staff or principal.support?.mode == 'impersonate':
+     DENY PERMISSION_DENIED
+  if perm not in principal.staff.platformPerms or perm not in PLATFORM_ROLES[staff.roleKey].platformPerms:
+     DENY PERMISSION_DENIED                  # the staff record and its built-in role must both hold it
   if PERMISSIONS[perm].is_sensitive and ctx.now - principal.authAt > 10 min: DENY STEP_UP_REQUIRED
   if perm in {platform.breakGlass, platform.killSwitch, platform.staff.manage} and 'webauthn' not in principal.amr:
      DENY STEP_UP_REQUIRED (with {method: 'passkey'})
   ALLOW
 ```
 
-Org-targeted platform actions (enter, impersonate) also check the staff member's org scope against the target org.
+Org-targeted platform actions (enter, impersonate, break-glass) use `platformCanForOrg`, which also checks the
+staff member's org scope against the target org: an org outside the scope is `NOT_FOUND`.
 
 ### 8.4 Snapshots, caching and invalidation
 
@@ -1654,7 +1758,7 @@ In JSON mode, or Postgres mode with `NVR_APP_AUTH=off`, `context.js` returns the
 snapshot: one org, every org permission, and features computed from today's env flags:
 - `settings.writeCpplus` from `NVR_APP_CPPLUS_WRITES`;
 - `tools.rpcConsole` and `tools.diagnostics` on (as today; the RPC route also checks `NVR_APP_RPC_CONSOLE`);
-- `ai.lab` on.
+- `ai.lab` from `NVR_APP_LAB` (the lab stays server-controlled, as today).
 
 So all routes go through `access.js` from milestone M0, and behaviour is unchanged.
 
@@ -2031,6 +2135,8 @@ scope for the first release; the table exists so that nothing has to move later.
     (§11.4), or break-glass (§11.6).
 - It creates `support_sessions`, links it to the auth session, rotates the session id, and switches
   `active_org_id`. The rights are those of the platform role "when entering" (§7.3), **read-only** until elevated.
+- **Billing and the auditor** may enter too, but only ever read-only: their sessions can't be elevated, and
+  `can()` masks every write with `SUPPORT_READ_ONLY` even if a session was opened in write mode (§7.3).
 - **Write elevation:** `POST /api/platform/support-sessions/:id/elevate {reason}` needs
   `platform.impersonate.write` (for enter mode, `platform.orgs.manage` is enough) plus step-up. It sets
   `write_allowed`.
@@ -2439,3 +2545,38 @@ A **meta-test** fails when a route has no `access` declaration, or when a `filte
 - **Q5:** **per-customer limits.** Each org's limits apply to that org alone; an integrator's own limits do not pool its customers.
 - **Q1 (domain):** not decided yet. Until there is one: TOTP only, passkeys and passkey break-glass deferred.
 - **Q4 (plans):** the §6.2 values stay as placeholders; every switch stays editable per org.
+
+### 16.4 Decisions on the policy engine (user, 2026-12-22)
+
+- **Billing and the Read-only auditor can enter an org, read-only only** (§7.3, §11.2). Both roles hold
+  `platform.orgs.enter`; their enter sessions are always masked with `SUPPORT_READ_ONLY`.
+- **Sleeping grants give their holder the real reason** (§8.2): `OUTSIDE_VALIDITY`, `OUTSIDE_SCHEDULE` or
+  `IP_NOT_ALLOWED` instead of `NOT_FOUND`, chosen in that documented order; no grant at all is still `NOT_FOUND`.
+- **Five more `requires` links** (§6.2): `audit.export` → `audit.log`; `sharing.schedules` and `sharing.crossOrg`
+  → `sharing.grants`; `recordings.evidence` → `recordings.export`; `live.customLayouts` → `live.views`.
+- **Dependent switches turn on together** (§6.5): turning one on turns on what it needs, turning one off turns off
+  what needs it, the UI is told first, and a blocked dependency refuses the whole change.
+- **The internal plan turns on `customers.manage`** (via `integrator.customers`, with no customer-org limit);
+  `support.approve` stays off for the platform org; `ai.lab` / `lab.use` follow `NVR_APP_LAB` (§6.2, §9.2).
+
+Also recorded from the M0 build (the code is safer than or more precise than the first draft):
+1. The feature layer is checked only after "does this principal hold anything here", so someone with no rights at
+   a resource gets `NOT_FOUND`, not the org's plan (§8.2).
+2. A support session gives rights only in its own org (`support.orgId`) while it lasts, and only while the staff
+   member still holds `platform.orgs.enter` (or `platform.impersonate`) and is in scope (§8.1, §8.2).
+3. API keys and guest links never use a sensitive permission (`PERMISSION_DENIED`: they can't step up); they also
+   need `api.keys` or `sharing.guestLinks` on, and a link carries at most four permissions (§8.2).
+4. `platformCan` needs the permission in both the staff record and its built-in role; an org outside a staff
+   member's scope is `NOT_FOUND` (§8.3).
+5. Unreadable dates, schedules and IP entries fail closed; an empty IP list allows nowhere (§6.1, §8.2).
+6. Schedules and IP lists keep applying after the org loses the feature that set them (§8.2).
+7. "View as" checks the org and grant IP lists against the staff member's address; "enter" is exempt (§8.2).
+8. Shapes: the `platformOnly` entitlement source; a limit that is off is 0; platform permissions at level `org`;
+   `playbackTo` on guest-link decisions; `LIMIT_REACHED` is 409 and `STEP_UP_REQUIRED` 401 (§6.1, §7.2, §8.1).
+
+Still open:
+- **Customer orgs under the platform org.** The org depth rule (§3.4, `check_org_parent`) lets only a top-level
+  integrator have children, so `customers.manage` in the platform org can't create child orgs as written.
+  Recommendation: orgs the platform creates are top-level orgs (staff already reach every org through §11), and
+  `customers.manage` there covers creating and managing them; the alternative is to let the platform org be a
+  parent in the trigger. To decide before T7.1.
