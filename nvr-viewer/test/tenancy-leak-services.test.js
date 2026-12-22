@@ -5,7 +5,7 @@ import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { randomBytes, createSecretKey } from 'node:crypto';
 import { openTestDb } from './helpers/test-db.js';
-import { buildLeakWorld } from './helpers/leak-world.js';
+import { buildLeakWorld, ROUTE_IDS } from './helpers/leak-world.js';
 import { DAY, IPS } from './fixtures/tenancy.js';
 import { readSnapshot } from '../src/policy/snapshot.js';
 import { createMembersService } from '../src/tenancy/members.js';
@@ -177,11 +177,11 @@ test('repositories in Acme\'s scope: no foreign rows, foreign ids are not there,
   };
   assert.deepEqual(Object.entries(lists).filter(([, v]) => leaked(v).length).map(([k]) => k), []);
   assert.equal(await recorders.get('b1000001'), null, 'not through the cache either');
-  assert.equal(await svc.bookmarks.forScope(s).get('leak-beta-bm'), null);
-  assert.equal(await svc.bookmarks.forScope(s).remove('leak-beta-bm'), false);
+  assert.equal(await svc.bookmarks.forScope(s).get(ROUTE_IDS.beta.bookmark), null);
+  assert.equal(await svc.bookmarks.forScope(s).remove(ROUTE_IDS.beta.bookmark), false);
   await code(recorders.remove('b1000001'));
   assert.equal(await count(`select count(*)::int n from app.recorders where public_id = 'b1000001'`), 1);
-  assert.equal(await count(`select count(*)::int n from app.bookmarks where id = 'leak-beta-bm'`), 1);
+  assert.equal(await count(`select count(*)::int n from app.bookmarks where id = $1`, [ROUTE_IDS.beta.bookmark]), 1);
 });
 
 test('staff out of scope: support (Acme only) and padmin (SecureCo and customers) never reach Solo or MoreYeahs', async () => {

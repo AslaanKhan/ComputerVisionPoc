@@ -11,6 +11,11 @@ const iso = (ms) => new Date(ms).toISOString();
 export const SEEDED = Object.freeze(['acme', 'beta', 'solo']);
 /** The recorder of each seeded org that the rows hang off. */
 const RECORDER = Object.freeze({ acme: 'A1', beta: 'B1', solo: 'S1' });
+/** Row ids in the shapes the routes take (clip, evidence and bookmark ids), per seeded org. */
+export const ROUTE_IDS = Object.freeze(Object.fromEntries(Object.entries({ acme: 'a', beta: 'b', solo: 'c' }).map(([key, h]) => [key, Object.freeze({
+  clip: `rec_${{ acme: 'a1000001', beta: 'b1000001', solo: 'f1000001' }[key]}_1_20261222T060000_${h.repeat(6)}`,
+  evidence: `ev_20261222T060000_${h.repeat(8)}`, bookmark: h.repeat(12), change: `leak-${key}-sc`, snapshot: `leak-${key}-ss`,
+})])));
 const OWNER = Object.freeze({ acme: 'acme-owner', beta: 'beta-owner', solo: 'solo' });
 const MEMBER = Object.freeze({ acme: 'acme-viewer', beta: 'beta-viewer', solo: 'solo' });
 
@@ -24,11 +29,11 @@ const SEEDERS = Object.freeze({
   audit_events: ({ q, c }) => q(`insert into app.audit_events (org_id, platform_visible, actor_kind, action, outcome, details)
     values ($1, false, 'user', 'leak.seed', 'success', $2)`, [c.org, JSON.stringify({ marker: c.marker })]),
   bookmarks: ({ q, c }) => q(`insert into app.bookmarks (id, org_id, recorder_id, camera_no, start_at, note)
-    values ($1, $2, $3, 1, $4, $5)`, [`${c.marker}-bm`, c.org, c.recorder.id, iso(c.at - HOUR), c.marker]),
+    values ($1, $2, $3, 1, $4, $5)`, [ROUTE_IDS[c.key].bookmark, c.org, c.recorder.id, iso(c.at - HOUR), c.marker]),
   clips: ({ q, c }) => q(`insert into app.clips (id, org_id, recorder_public_id, recorder_id, camera_no, kind, state)
-    values ($1, $2, $3, $4, 1, 'export', 'done')`, [`${c.marker}-clip`, c.org, c.recorder.publicId, c.recorder.id]),
+    values ($1, $2, $3, $4, 1, 'export', 'done')`, [ROUTE_IDS[c.key].clip, c.org, c.recorder.publicId, c.recorder.id]),
   evidence_packs: ({ q, c }) => q(`insert into app.evidence_packs (id, org_id, recorder_public_id, camera_no, state, watermark,
-    exported_by_name) values ($1, $2, $3, 1, 'done', false, $4)`, [`${c.marker}-ev`, c.org, c.recorder.publicId, c.marker]),
+    exported_by_name) values ($1, $2, $3, 1, 'done', false, $4)`, [ROUTE_IDS[c.key].evidence, c.org, c.recorder.publicId, c.marker]),
   invitations: ({ q, c }) => q(`insert into app.invitations (org_id, email, role_id, token_hash, invited_by, expires_at)
     select $1, $2, r.id, $3, $4, $5 from app.roles r where r.org_id is null and r.key = 'viewer'`,
   [c.org, `${c.marker}@x.test`, randomBytes(32), c.owner, iso(c.at + 24 * HOUR)]),
