@@ -33,8 +33,24 @@ The risk is at the edges:
 - container hardening of the app;
 - the plaintext ISUP media links.
 
-Fixed in this pass: none. The one HIGH needs an approval step in the UI, which is not a small change.
-Every fix is listed under "Pending fixes" at the end.
+First pass (review only): nothing was fixed. Second pass, same day (local only, **not deployed**):
+see "Fix status" below. The deploy steps are in `investigation/vm-footprint.md` sections 13 and 14.
+
+### Fix status (2026-12-22, second pass)
+
+| Finding | Status | Commits |
+|---|---|---|
+| HIGH-1 CP Plus trust on first use | **Fixed in code.** No login until an admin approves the certificate on the recorder's page (fingerprint and source address shown); unknown, unapproved and wrong certificates are closed alike before login; "Forget certificate" for a replaced recorder. Records that already have a pin (NVR001) keep working. | `34e2c7d`, `9012cb0` |
+| MEDIUM-2 password kept when the address changes | **Fixed in code.** A changed address, port or Recorder ID needs the password again (server and edit dialog). | `4257151` |
+| MEDIUM-4 security headers | **Fixed in the deploy files.** CSP (theme and go2rtc script hashes), `X-Frame-Options SAMEORIGIN` / `frame-ancestors 'self'` (the app frames its own player pages), nosniff, `Referrer-Policy no-referrer`; HSTS commented until a real domain. Self-signed TLS stays until a domain exists. | `b92cbf0` |
+| MEDIUM-5 root container | **Fixed in the deploy files.** uid 10001, `cap_drop: [ALL]`, read-only root, tmpfs `/tmp`. Needs a one-time `chown` of the data volume on deploy. | `deab567`, `e579673` |
+| MEDIUM-6 Node 20 | **Fixed in the Dockerfile** (Node 24). | `deab567` |
+| MEDIUM-8 port 7000 fill | **Fixed in code.** 64 handshakes shared by unknown addresses, 32 for an address a recorder signed in from, 15 s dial-to-login. | `1c2bbda` |
+| LOW-1 internal addresses as recorders | **Fixed in code.** Loopback, link-local/metadata, 0.0.0.0, odd IPv4 spellings and container names refused (loopback allowed only while the server listens on loopback, for mock recorders). A DNS name that resolves to such an address is not caught (that needs a check at connect time). | `4257151` |
+| LOW-4 raw device IDs in gateway logs | **Fixed in code.** Printable-only, cut to 32, rate-limited pre-auth lines. | `b775da3` |
+| LOW-5 IPv6 through docker-proxy | **Fixed in the deploy files** (ports published on `0.0.0.0:` only). | `e579673` |
+| LOW-7 7663/7664 published while off | **Fixed in the deploy files** (commented out until events or talk are turned on). The `mqtt`-mode and unknown-ID part stays pending. | `e579673` |
+| MEDIUM-1, MEDIUM-3, MEDIUM-7, MEDIUM-9, LOW-2, LOW-3, LOW-6 | **Pending**, as listed below. MEDIUM-7 (encrypted ISUP links) and LOW-2 (go2rtc/relay tokens) were deliberately left for later. | |
 
 ---
 
