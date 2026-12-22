@@ -41,7 +41,10 @@
 
     <div class="replay-body">
       <section class="player">
-        <video id="video" controls muted playsinline preload="metadata"></video>
+        <div class="stage">
+          <video id="video" controls muted playsinline preload="metadata"></video>
+          <canvas id="overlay" class="overlay" aria-hidden="true"></canvas>
+        </div>
         <p class="clock"><strong id="clock">Nothing playing</strong> <span class="note" id="file"></span> <span class="kept-badge" id="kept-badge" hidden>kept</span></p>
         <form class="keep-box" id="keep-form" hidden>
           <label><input type="checkbox" id="keep"> Keep this recording</label>
@@ -51,7 +54,7 @@
         </form>
         <div class="lab-box">
           <label><input type="checkbox" id="lab"> Run the lab on this video</label>
-          <p class="note">Checks how the current lab logic sees this recording. Replay runs do <strong>not</strong> save anything to the findings.</p>
+          <p class="note">Checks how the current lab logic sees this recording, with its boxes drawn over the video (people, moving things, faces, the room). Replay runs do <strong>not</strong> save anything to the findings.</p>
           <label><input type="checkbox" id="every-frame"> Keep every frame of each person (test)</label>
           <p class="note">Saves each person's picture on every analysed frame (about 10–20 MB a minute for each person in view, for at most 15 minutes) so the <a href="frames.html">Every frame</a> page can show how sharp the lab's picks were.</p>
           <p class="note mono" id="lab-status"></p>

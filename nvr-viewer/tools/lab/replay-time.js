@@ -55,6 +55,21 @@ export function viewRange(start, minutes, center) {
   return { from, to: from + span };
 }
 
+/**
+ * Where a zoomed timeline centres when nothing is playing: so that it starts at the day's first recorded
+ * moment (before, it showed the first hours after midnight, usually with no video). Null without recordings.
+ * @param {{ startedAt: number, endedAt: number|null }[]} recs
+ * @param {number} start local midnight of the day
+ * @param {number} minutes the timeline's span
+ */
+export function restingCenter(recs, start, minutes, now = Date.now()) {
+  const span = Math.min(minutes * 60_000, DAY_MS);
+  const inDay = recs.filter((r) => endOf(r, now) > start && r.startedAt < start + DAY_MS);
+  if (!inDay.length) return null;
+  const first = Math.max(start, Math.min(...inDay.map((r) => r.startedAt)));
+  return first + span / 2;
+}
+
 /** A time as a percentage across the view, or null when outside it. */
 export function percentOf(t, { from, to }) {
   if (t < from || t > to) return null;

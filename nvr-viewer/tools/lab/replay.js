@@ -1,8 +1,12 @@
 // The replay page: pick a camera and a day; the bar shows when video was recorded and what the lab
 // saved; clicking plays that moment from the right file. "Run the lab on this video" runs the
-// current lab code on the recording without saving anything, to check changes on the same footage.
+// current lab code on the recording without saving anything, to check changes on the same footage,
+// and draws what it finds over the video (replay-overlay.js).
 import { callJson, clockTime, el, loadRunner } from './page-kit.js';
-import { DAY_MS, dayOf, dayStart, findMoment, markTime, nearby, nextRecording, percentOf, timeAt, viewRange } from './replay-time.js';
+import {
+  DAY_MS, dayOf, dayStart, findMoment, markTime, nearby, nextRecording, percentOf, restingCenter, timeAt, viewRange,
+} from './replay-time.js';
+import { startOverlay } from './replay-overlay.js';
 
 const PAGE = 500;
 const MAX_ITEMS = 3000;
@@ -13,6 +17,7 @@ let recordings = [];
 let items = [];
 let current = null; // the recording loaded in the video
 let runner = null;
+let stopOverlay = () => {};
 let names = new Map(); // camera key → name
 let lastNearbyAt = 0;
 
@@ -20,7 +25,10 @@ const say = (text) => { $('message').textContent = text; };
 const camera = () => $('camera').value;
 const start = () => dayStart($('day').value);
 const playingAt = () => (current ? timeAt(current, video.currentTime) : null);
-const view = () => viewRange(start(), Number($('zoom').value), playingAt());
+const view = () => {
+  const minutes = Number($('zoom').value);
+  return viewRange(start(), minutes, playingAt() ?? restingCenter(recordings, start(), minutes));
+};
 
 async function loadCameraNames() {
   const [stats, watch, recs] = await Promise.all([
@@ -184,6 +192,8 @@ function drawNearby(t) {
 }
 
 async function setLab(on) {
+  stopOverlay();
+  stopOverlay = () => {};
   try { runner?.stop(); } catch { /* already stopped */ }
   runner = null;
   if (!on) { $('lab-status').textContent = ''; return; }
@@ -201,6 +211,8 @@ async function setLab(on) {
       onStatus: (text) => { $('lab-status').textContent = text; },
     });
     runner.setKeepEveryFrame?.($('every-frame').checked);
+    const shown = runner;
+    if (typeof shown.scene === 'function') stopOverlay = startOverlay(video, $('overlay'), () => shown.scene());
     $('lab-status').textContent = 'The lab is starting…';
   } catch (err) {
     $('lab-status').textContent = `The lab could not start: ${err.message}`;
