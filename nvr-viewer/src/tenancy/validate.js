@@ -1,0 +1,35 @@
+// Shared input checks for the tenancy services (zod): ids, IP ranges, time zones.
+
+import { isIP } from 'node:net';
+import { z } from 'zod';
+
+/** At most this many ranges in an org IP list or a grant's ipAllow. */
+export const MAX_IP_RANGES = 32;
+
+export const uuid = z.uuid();
+
+/**
+ * Is `s` an IPv4 or IPv6 address, or such an address with a prefix length in range (10.0.0.0/8)?
+ * Host bits are not checked here (the database's cidr type refuses them where it stores ranges).
+ * @param {string} s
+ * @returns {boolean}
+ */
+export function isCidr(s) {
+  const [addr, prefix, extra] = s.split('/');
+  const version = isIP(addr);
+  if (version === 0 || extra !== undefined) return false;
+  if (prefix === undefined) return true;
+  if (!/^\d{1,3}$/.test(prefix)) return false;
+  return Number(prefix) <= (version === 4 ? 32 : 128);
+}
+
+/** A non-empty list of addresses or ranges (an empty list would allow nowhere: say null for "anywhere"). */
+export const cidrList = z.array(z.string().trim().refine(isCidr, { message: 'Not an IP address or range.' }))
+  .min(1, { message: 'Give at least one address, or clear the list.' }).max(MAX_IP_RANGES);
+
+const ZONES = new Set([...Intl.supportedValuesOf('timeZone'), 'UTC']);
+
+/** @param {string} tz @returns {boolean} */
+export const isTimeZone = (tz) => ZONES.has(tz);
+
+export const timeZone = z.string().refine(isTimeZone, { message: 'Not a known time zone.' });
