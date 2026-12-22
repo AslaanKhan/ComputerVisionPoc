@@ -103,3 +103,6 @@ body.popout-page:not(.popout-awake) { cursor: none; }
 @media (prefers-reduced-motion: reduce) {
   .tour-bar, .popout-head, .replay-fill { transition: none; }
 }
+
+/* Small tiles drop a state's icon and its line of text; "Bring back" keeps its icon and words. */
+.tile-state.popped .btn span, .tile-state.popped .btn .icon { display: revert; }

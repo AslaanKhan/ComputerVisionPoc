@@ -70,6 +70,9 @@ function render(button) {
   const v = clipButtonView(recordings.get(key), Date.now(), note && note.until > Date.now() ? note.text : '',
     offer && offer.until > Date.now() ? offer : null);
   button.replaceChildren(icon(v.icon, { size: 14 }), el('span', { text: v.label }));
+  button.dataset.icon = v.icon; // for the tile's "More" menu (tile-toolbar.js)
+  // A clip being recorded, or one waiting to be downloaded, keeps its button on even a narrow tile.
+  button.dataset.urgent = v.recording || v.icon !== 'record' ? '1' : '';
   button.title = v.title;
   button.setAttribute('aria-label', v.title);
   button.setAttribute('aria-pressed', String(v.recording));

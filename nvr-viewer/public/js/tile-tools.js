@@ -105,6 +105,8 @@ export function applySound(container, soundKey) {
       button.setAttribute('aria-pressed', String(on));
       button.title = on ? 'Turn the sound off' : 'Turn the sound on (other cameras go quiet)';
       button.replaceChildren(icon(on ? 'speaker-high' : 'speaker-slash', { size: 14 }), el('span', { text: on ? 'Sound on' : 'Sound' }));
+      button.dataset.icon = on ? 'speaker-high' : 'speaker-slash';
+      button.dataset.urgent = on ? '1' : ''; // the camera you are listening to keeps its Sound button in view
     }
     let video = null;
     try { video = tile.querySelector('iframe.tile-video')?.contentDocument?.querySelector('video') ?? null; } catch { video = null; }

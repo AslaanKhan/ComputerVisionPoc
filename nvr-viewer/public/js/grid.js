@@ -11,6 +11,7 @@ import { startDrag, currentDrag, endDrag } from './drag.js';
 import { mainSlot, resolveShape } from './shapes.js';
 import { abilityIcons, abilitySummary, canSteer } from './abilities.js';
 import { applySound, attachPictureZoom, ptzPad, stopHeldMoveIfGone } from './tile-tools.js';
+import { tileToolbar, visibleAnchor } from './tile-toolbar.js';
 import { clipButton } from './clip-recording.js';
 import { noticeDialog } from './ui-kit.js';
 import { createTileReplays } from './replay/tile-replays.js';
@@ -22,6 +23,13 @@ const SLOW_START_MS = 20_000;
 /** Widest last frame kept for a paused tile; enough for a sharp still, small in memory. */
 const FROZEN_MAX_WIDTH = 960;
 const FROZEN_QUALITY = 0.8;
+/**
+ * Which tile buttons stay when a tile is too narrow for all of them (lower stays longer); the rest
+ * go into the tile's "More" menu (tile-toolbar.js).
+ */
+const TILE_PRIORITY = Object.freeze({
+  enlarge: 1, snapshot: 2, replay: 3, pause: 4, record: 5, sound: 6, move: 7, popOut: 8, zoomIn: 9, zoomOut: 10, open: 11,
+});
 
 /**
  * @typedef {{ cameraNo: number, name: string, ipAddress: string, online: boolean|null,
@@ -273,37 +281,45 @@ export function createGrid(container, {
     });
   }
 
-  const tileButton = (iconName, label, title, handler, className = 'tile-action') => el('button', {
-    className, attrs: { type: 'button', title, 'aria-label': title },
+  /**
+   * A tile button. `name` is its short name in the "More" menu (the label when it has one); a lower
+   * `priority` keeps it on a narrow tile longer (tile-toolbar.js).
+   */
+  const tileButton = (iconName, label, title, handler, { className = 'tile-action', name = label, priority = TILE_PRIORITY.open } = {}) => el('button', {
+    className, attrs: { type: 'button', title, 'aria-label': title, 'data-icon': iconName, 'data-name': name, 'data-priority': String(priority) },
     on: { click: (e) => { e.stopPropagation(); handler(); }, dblclick: (e) => e.stopPropagation() },
   }, [icon(iconName, { size: 14 }), label ? el('span', { text: label }) : null]);
 
   function tileActions(slot, view) {
     const { camera, nvrId, isSingle, paused, canPause } = view;
+    const P = TILE_PRIORITY;
     let pauseButton = null;
-    if (paused) pauseButton = tileButton('play', 'Play', `Play ${camera.name} again`, () => onTogglePause(slot));
-    else if (canPause) pauseButton = tileButton('pause', 'Pause', 'Pause this camera: it stops sending video until you press Play', () => onTogglePause(slot));
+    if (paused) pauseButton = tileButton('play', 'Play', `Play ${camera.name} again`, () => onTogglePause(slot), { priority: P.pause });
+    else if (canPause) pauseButton = tileButton('pause', 'Pause', 'Pause this camera: it stops sending video until you press Play', () => onTogglePause(slot), { priority: P.pause });
     const hasPicture = !paused;
+    const isLive = hasPicture && view.mode === 'live';
     const zoom = (factor) => () => zooms.get(container.children[slot])?.zoomBy(factor);
-    const replay = hasPicture && view.mode === 'live'
-      ? tileButton('clock-counter-clockwise', 'Replay', 'Replay the last 30 or 60 seconds', () => replays.menu(replay, replay.closest('.tile'),
-        { nvrId, cameraNo: camera.cameraNo, name: camera.name }, { showKept: view.showSpec }), 'tile-action tile-replay-btn')
+    const replay = isLive
+      ? tileButton('clock-counter-clockwise', 'Replay', 'Replay the last 30 or 60 seconds', () => replays.menu(visibleAnchor(replay), replay.closest('.tile'),
+        { nvrId, cameraNo: camera.cameraNo, name: camera.name }, { showKept: view.showSpec }), { className: 'tile-action tile-replay-btn', priority: P.replay })
       : null;
-    return el('div', { className: 'tile-bottom' }, [
-      hasPicture && view.mode === 'live' && view.sound
-        ? tileButton('speaker-slash', 'Sound', 'Turn the sound on', () => onToggleSound(view.refKey), 'tile-action tile-sound') : null,
-      hasPicture ? tileButton('arrows-out-cardinal', 'Move', 'Turn or zoom the camera itself', () => togglePad(container.children[slot]), 'tile-action tile-move') : null,
-      hasPicture ? tileButton('magnifying-glass-plus', '', 'Zoom into the picture (or scroll on it)', zoom(1.5), 'tile-action tile-zoom-in') : null,
-      hasPicture ? tileButton('magnifying-glass-minus', '', 'Zoom out of the picture', zoom(1 / 1.5), 'tile-action tile-zoom-out') : null,
+    const clip = isLive && view.stream ? clipButton(nvrId, view.stream.id) : null;
+    if (clip) clip.dataset.priority = String(P.record);
+    return tileToolbar([
+      isLive && view.sound
+        ? tileButton('speaker-slash', 'Sound', 'Turn the sound on', () => onToggleSound(view.refKey), { className: 'tile-action tile-sound', priority: P.sound }) : null,
+      hasPicture ? tileButton('arrows-out-cardinal', 'Move', 'Turn or zoom the camera itself', () => togglePad(container.children[slot]), { className: 'tile-action tile-move', priority: P.move }) : null,
+      hasPicture ? tileButton('magnifying-glass-plus', '', 'Zoom into the picture (or scroll on it)', zoom(1.5), { className: 'tile-action tile-zoom-in', name: 'Zoom in', priority: P.zoomIn }) : null,
+      hasPicture ? tileButton('magnifying-glass-minus', '', 'Zoom out of the picture', zoom(1 / 1.5), { className: 'tile-action tile-zoom-out', name: 'Zoom out', priority: P.zoomOut }) : null,
       pauseButton,
-      hasPicture && view.mode === 'live' && view.stream ? clipButton(nvrId, view.stream.id) : null,
+      clip,
       replay,
-      onPopOut ? tileButton('app-window', '', 'Pop out into its own window (for another screen)', () => onPopOut(slot), 'tile-action tile-popout') : null,
-      tileButton('camera', 'Save picture', 'Save a full-size picture', () => downloadSnapshot(nvrId, camera)),
-      tileButton('arrow-square-out', 'Open', 'Open a full-size picture in a new tab', () => openSnapshot(nvrId, camera)),
+      onPopOut ? tileButton('app-window', '', 'Pop out into its own window (for another screen)', () => onPopOut(slot), { className: 'tile-action tile-popout', name: 'Pop out', priority: P.popOut }) : null,
+      tileButton('camera', 'Save picture', 'Save a full-size picture', () => downloadSnapshot(nvrId, camera), { priority: P.snapshot }),
+      tileButton('arrow-square-out', 'Open', 'Open a full-size picture in a new tab', () => openSnapshot(nvrId, camera), { name: 'Open picture', priority: P.open }),
       tileButton(isSingle ? 'corners-in' : 'corners-out', isSingle ? 'Back to grid' : 'Enlarge',
-        isSingle ? 'Return to the grid' : 'Show this camera alone, in high quality', () => onExpand(slot)),
-    ]);
+        isSingle ? 'Return to the grid' : 'Show this camera alone, in high quality', () => onExpand(slot), { priority: P.enlarge }),
+    ], { label: `${camera.name}: camera buttons` });
   }
 
   function tileHeader(slot, { camera, stream, mode, status, nvrName, showRecorder, showSpec, paused }, offline) {
@@ -322,7 +338,7 @@ export function createGrid(container, {
       showSpec && stream ? el('span', { className: 'tile-spec', text: streamSummary(stream) }) : null,
       el('span', { className: 'tile-abilities' }),
       badge,
-      tileButton('info', '', `Details for ${camera.name}`, () => onInfo(slot), 'tile-info'),
+      tileButton('info', '', `Details for ${camera.name}`, () => onInfo(slot), { className: 'tile-info', name: 'Details' }),
     ]);
   }
 
