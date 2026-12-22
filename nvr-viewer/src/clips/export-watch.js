@@ -73,6 +73,15 @@ export function createExportWatch({ maxSecs, onOver, setTimer = setTimeout, clea
     idleTimer = setTimer(idleCheck, idleMs);
   }
 
+  /**
+   * ffmpeg's last report: keeps the media time it gives (a fast download, a CP Plus minute in
+   * 0.1 s, may have no earlier report with frames), then stops listening. It never ends the export.
+   */
+  function lastReport(outUs) {
+    if (Number.isFinite(outUs)) maxOutUs = maxOutUs === null ? outUs : Math.max(maxOutUs, outUs);
+    close();
+  }
+
   function line(text) {
     const eq = text.indexOf('=');
     if (eq < 1) return;
@@ -82,7 +91,7 @@ export function createExportWatch({ maxSecs, onOver, setTimer = setTimeout, clea
     const frame = /^\d+$/.test(block.frame ?? '') ? Number(block.frame) : NaN;
     const outUs = /^-?\d+$/.test(block.out_time_us ?? '') ? Number(block.out_time_us) : NaN;
     block = {};
-    if (value === 'end') { close(); return; }
+    if (value === 'end') { lastReport(outUs); return; }
     report(frame, outUs);
   }
 

@@ -72,6 +72,23 @@ test('reports cut anywhere by the pipe are read the same', () => {
   assert.deepEqual(over, ['restarted']);
 });
 
+test('a download over before the first report: the final report still says how much the file holds', () => {
+  // CP Plus sends a minute of recording in 0.1 s: ffmpeg's only report with frames is its last.
+  const { over, report, watch } = watching(60);
+  report(0, Number.NaN);
+  report(1550, 63_240_000, true);
+  assert.equal(watch.reachedSecs(), 63.24);
+  assert.deepEqual(over, []);
+});
+
+test('the final report never lowers the time reached (a pass that went back)', () => {
+  const { report, watch } = watching(20);
+  playFirstPass(report, 20);
+  const before = watch.reachedSecs();
+  report(600, 1_000_000, true);
+  assert.equal(watch.reachedSecs(), before);
+});
+
 test('nothing more is said after ffmpeg reports its end, or once closed', () => {
   const { clock, over, report, watch } = watching(20);
   playFirstPass(report, 20);
