@@ -1,19 +1,20 @@
 /**
  * The app's sections and their addresses: "#/home", "#/live", "#/recordings", "#/lab/<tool>",
- * "#/settings". Pure: nothing here reads or changes the page, so it can be tested on its own.
- * @typedef {'home'|'live'|'recordings'|'lab'|'settings'} Section
+ * "#/settings", "#/account" (only when signed in). Pure: nothing here reads or changes the page, so it
+ * can be tested on its own.
+ * @typedef {'home'|'live'|'recordings'|'lab'|'settings'|'account'} Section
  * @typedef {{ section: Section, sub: string }} Route
  * @typedef {'checking'|'present'|'absent'} LabPresence
  */
 
-export const SECTIONS = Object.freeze(['home', 'live', 'recordings', 'lab', 'settings']);
+export const SECTIONS = Object.freeze(['home', 'live', 'recordings', 'lab', 'settings', 'account']);
 export const DEFAULT_SECTION = 'home';
 
 /** The lab's pages, in the order the lab hub lists them ('' is the hub's overview). */
 export const LAB_TOOLS = Object.freeze(['', 'findings', 'watch', 'replay', 'map', 'mark', 'score']);
 
 export const SECTION_TITLES = Object.freeze({
-  home: 'Home', live: 'Live', recordings: 'Recordings', lab: 'AI Lab', settings: 'Settings',
+  home: 'Home', live: 'Live', recordings: 'Recordings', lab: 'AI Lab', settings: 'Settings', account: 'Account',
 });
 
 const SUB_PATTERN = /^[a-z][a-z0-9-]{0,31}$/;
@@ -42,11 +43,13 @@ export function routeHash({ section, sub = '' }) {
 /**
  * The route to show, given whether the lab server is there. The lab is hidden entirely where
  * it is absent; while it is still being checked, the lab route waits (shown as loading).
- * @param {Route} route @param {LabPresence} lab
+ * The account page exists only for a signed-in person: with sign-in off, "#/account" is Home, as before.
+ * @param {Route} route @param {LabPresence} lab @param {boolean} [signedIn]
  * @returns {Route}
  */
-export function allowedRoute(route, lab) {
+export function allowedRoute(route, lab, signedIn = false) {
   if (route.section === 'lab' && lab === 'absent') return { section: DEFAULT_SECTION, sub: '' };
+  if (route.section === 'account' && !signedIn) return { section: DEFAULT_SECTION, sub: '' };
   return route;
 }
 

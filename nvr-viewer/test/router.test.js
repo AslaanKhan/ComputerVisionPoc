@@ -58,6 +58,15 @@ test('allowedRoute hides the lab where the lab server is absent', () => {
   assert.equal(allowedRoute(live, 'absent'), live, 'other sections are never affected');
 });
 
+test('allowedRoute shows the account page only to a signed-in person', () => {
+  const account = parseRoute('#/account');
+  assert.deepEqual(account, { section: 'account', sub: '' });
+  assert.deepEqual(allowedRoute(account, 'absent'), { section: 'home', sub: '' }, 'sign-in off: Home, as before');
+  assert.equal(allowedRoute(account, 'present', true), account);
+  const live = { section: 'live', sub: '' };
+  assert.equal(allowedRoute(live, 'present', false), live);
+});
+
 test('sameRoute compares section and sub-page', () => {
   assert.ok(sameRoute({ section: 'lab', sub: 'map' }, { section: 'lab', sub: 'map' }));
   assert.ok(!sameRoute({ section: 'lab', sub: 'map' }, { section: 'lab', sub: '' }));

@@ -10,6 +10,7 @@ import { parseDeepLink } from './deep-link.js';
 import { parseRecordingsLink } from './recordings-link.js';
 import { el } from './dom.js';
 import { icon } from './icons.js';
+import { isSignedIn } from './auth/session.js';
 
 const APP_NAME = 'NVR Viewer';
 
@@ -54,7 +55,7 @@ export function createShell({ sections, onLink = () => undefined, onRecordingsLi
     const moment = parseRecordingsLink(location.hash);
     if (moment) onRecordingsLink(moment);
     const wanted = parseRoute(location.hash);
-    const next = allowedRoute(wanted, lab);
+    const next = allowedRoute(wanted, lab, isSignedIn());
     if (!sameRoute(wanted, next) || location.hash !== routeHash(next)) {
       history.replaceState(history.state, '', routeHash(next)); // fix the address without a history entry
     }
@@ -106,7 +107,7 @@ export function createShell({ sections, onLink = () => undefined, onRecordingsLi
       lab = presence;
       if (presence === 'present') addLabEntry();
       else document.getElementById('nav-lab')?.remove();
-      route = route && allowedRoute(route, lab) === route ? route : null;
+      route = route && allowedRoute(route, lab, isSignedIn()) === route ? route : null;
       apply();
     },
     onChange: (fn) => { listeners.add(fn); },
