@@ -89,6 +89,11 @@ test('new link: a camera, live and recordings, a day, a password; the address is
     dialog.querySelector('form').dispatch('submit');
     await settle(5);
     assert.match(env.dom.texts(dialog), /at least 8 characters/);
+    assert.equal(inputNamed(dialog, 'link-password').getAttribute('maxlength'), '128');
+    inputNamed(dialog, 'link-password').value = 'x'.repeat(129);
+    dialog.querySelector('form').dispatch('submit');
+    await settle(5);
+    assert.match(env.dom.texts(dialog), /at most 128 characters/);
     inputNamed(dialog, 'link-password').value = 'plumber-2026';
     inputNamed(dialog, 'link-uses').value = '3';
     inputNamed(dialog, 'link-label').value = 'Lobby repair';

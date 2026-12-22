@@ -10,6 +10,8 @@ import { field, messageLine, setBusy } from '../auth/form-kit.js';
 import { groupPermissions, switchState } from './permission-groups.js';
 
 const NAME_MAX = 60;
+/** The longest description (src/tenancy/roles.js). */
+const ABOUT_MAX = 300;
 
 function permissionSwitch(perm, checked, state) {
   const id = uniqueId('org-perm');
@@ -45,7 +47,7 @@ export function createRoleEditor({ role, catalogue, mine, readOnly, heading, onS
   const held = new Set(role?.permissions ?? []);
   const message = messageLine();
   const name = field({ label: 'Name', name: 'role-name', autocomplete: 'off', attrs: { maxlength: String(NAME_MAX), required: '' } });
-  const about = field({ label: 'Description (optional)', name: 'role-about', autocomplete: 'off', attrs: { maxlength: '200' } });
+  const about = field({ label: 'Description (optional)', name: 'role-about', autocomplete: 'off', attrs: { maxlength: String(ABOUT_MAX) } });
   name.input.value = role?.name ?? '';
   about.input.value = role?.description ?? '';
   [name.input, about.input].forEach((i) => { i.disabled = readOnly; });

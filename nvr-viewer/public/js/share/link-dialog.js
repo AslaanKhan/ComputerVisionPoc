@@ -10,7 +10,10 @@ import { field } from '../auth/form-kit.js';
 import { uniqueId } from '../dialog-helpers.js';
 import { formDialog, linkDialog } from '../org/org-dialog.js';
 import { checklist } from '../org/checklist.js';
-import { isoFromLocal, parseIpList, badIp } from './share-model.js';
+import { isoFromLocal, parseIpList, ipListProblem } from './share-model.js';
+
+/** The longest password a guest link takes (src/tenancy/share-link-rows.js). */
+const LINK_PASSWORD_MAX = 128;
 
 const DAY_MS = 86_400_000;
 const LENGTHS = Object.freeze([[1 / 24, '1 hour'], [1, '1 day'], [7, '7 days'], [30, '30 days'], [90, '90 days'], [365, '1 year']]);
@@ -42,7 +45,7 @@ function commonFields({ caps, now }) {
   const lengths = lengthsWithin(caps.current()?.limits?.['limit.guestLinkDays']?.max);
   const length = select('Works for', lengths.map(([d, t]) => [String(d), t]), String(lengths.find(([d]) => d === 1)?.[0] ?? lengths[0]?.[0] ?? ''));
   const label = field({ label: 'Name (optional)', name: 'link-label', autocomplete: 'off', hint: 'Only you and other admins see it, in the list of links.', attrs: { maxlength: '80' } });
-  const password = field({ label: 'Password (optional)', name: 'link-password', type: 'password', autocomplete: 'new-password', hint: 'At least 8 characters. Tell it to the guest another way than the link.' });
+  const password = field({ label: 'Password (optional)', name: 'link-password', type: 'password', autocomplete: 'new-password', hint: 'At least 8 characters. Tell it to the guest another way than the link.', attrs: { maxlength: String(LINK_PASSWORD_MAX) } });
   const uses = field({ label: 'How many times it opens (optional)', name: 'link-uses', type: 'number', autocomplete: 'off', attrs: { min: '1', max: '1000000' } });
   const ipOk = caps.feature('sharing.ipAllowlist');
   const ips = field({ label: ipOk ? 'Only from these networks (optional)' : 'Only from these networks: not in your plan', name: 'link-ips', autocomplete: 'off', hint: 'Addresses or networks separated by commas, e.g. 203.0.113.0/24.' });
@@ -52,10 +55,12 @@ function commonFields({ caps, now }) {
     if (!length.input.value) return { error: 'Your plan does not allow guest links this long.' };
     const pass = String(password.input.value ?? '');
     if (pass && pass.length < 8) return { error: 'Use at least 8 characters for the password.' };
+    if (pass.length > LINK_PASSWORD_MAX) return { error: `Use at most ${LINK_PASSWORD_MAX} characters for the password.` };
     const maxUses = uses.input.value ? Number(uses.input.value) : null;
     if (maxUses !== null && (!Number.isInteger(maxUses) || maxUses < 1)) return { error: 'The number of opens must be a whole number, 1 or more.' };
     const ipAllow = ipOk ? parseIpList(ips.input.value) : [];
-    if (badIp(ipAllow)) return { error: `"${badIp(ipAllow)}" is not an address or network.` };
+    const ipProblem = ipListProblem(ipAllow);
+    if (ipProblem) return { error: ipProblem };
     return { body: {
       validUntil: new Date(now() + Number(length.input.value) * DAY_MS).toISOString(),
       ...(pass ? { password: pass } : {}), ...(maxUses ? { maxUses } : {}), ...(ipAllow.length ? { ipAllow } : {}),

@@ -4,6 +4,7 @@
  * in plain words, and the checks on what the form holds before it is sent.
  */
 import { scheduleText, MAX_WINDOWS } from './schedule-grid.js';
+import { MAX_NETWORKS, isNetwork } from './cidr.js';
 
 /**
  * A resource the dialog shares: {type: 'org'|'site'|'recorder'|'camera', id, name} plus, for a recorder,
@@ -67,13 +68,20 @@ export function conditionsText(g, now = Date.now()) {
   return out;
 }
 
-const IP = /^(\d{1,3}(\.\d{1,3}){3}|[0-9a-f:]+:[0-9a-f:.]*)(\/\d{1,3})?$/i;
 
 /** The address list typed one per line (or with commas), without blanks. */
 export const parseIpList = (text) => String(text ?? '').split(/[\s,]+/).map((s) => s.trim()).filter(Boolean);
 
 /** The first entry that is not an address or network, or null. */
-export const badIp = (list) => list.find((ip) => !IP.test(ip)) ?? null;
+export const badIp = (list) => list.find((ip) => !isNetwork(ip)) ?? null;
+
+/** The problem with an address list, or null: an entry the server would refuse, or too many. */
+export function ipListProblem(list) {
+  const bad = badIp(list);
+  if (bad) return `"${bad}" is not an address or network. Use forms like 203.0.113.7 or 203.0.113.0/24.`;
+  if (list.length > MAX_NETWORKS) return `Give at most ${MAX_NETWORKS} addresses or networks.`;
+  return null;
+}
 
 /** datetime-local text in the browser's zone as an ISO time; null when empty or unreadable. */
 export function isoFromLocal(text) {
@@ -101,7 +109,5 @@ export function conditionsProblem({ validFrom, validUntil, windows, ipAllow }, n
   if (windows && windows.length === 0) return 'Pick at least one hour in the weekly grid, or untick "Only at set hours".';
   if (windows && windows.length > MAX_WINDOWS) return `That is more than ${MAX_WINDOWS} separate stretches of time. Join some up.`;
   if (ipAllow && ipAllow.length === 0) return 'Add at least one address or network, or untick "Only from certain networks".';
-  const bad = ipAllow ? badIp(ipAllow) : null;
-  if (bad) return `"${bad}" is not an address or network. Use forms like 203.0.113.7 or 203.0.113.0/24.`;
-  return null;
+  return ipAllow ? ipListProblem(ipAllow) : null;
 }

@@ -71,6 +71,7 @@ test('a new role holds only what was switched on; plan-lacking switches are off'
     assert.equal(talk.disabled, true);
     assert.match(dom.texts(), /Not in your plan/);
     dom.find('#' + dom.findAll('input').find((i) => i.getAttribute('name') === 'role-name').getAttribute('id')).value = 'Night guard';
+    assert.equal(dom.findAll('input').find((i) => i.getAttribute('name') === 'role-about').getAttribute('maxlength'), '300', 'as the server allows');
     switches().find((s) => s.value === 'live.view').checked = true;
     switches().find((s) => s.value === 'ptz.control').checked = true;
     dom.find('form').dispatch('submit');
