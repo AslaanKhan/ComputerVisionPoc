@@ -2,7 +2,6 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { openTestDb } from './helpers/test-db.js';
-import { applyPendingPlatMigration } from './helpers/pending-plat-migration.js';
 import { buildTenancy, DAY } from './fixtures/tenancy.js';
 import { createOrgDeletion, GRACE_MS } from '../src/platform/org-deletion.js';
 
@@ -16,7 +15,6 @@ const forgotten = [];
 
 before(async () => {
   t = await openTestDb();
-  await applyPendingPlatMigration(t);
   world = await buildTenancy(t);
   service = createOrgDeletion({ sys: t.systemFor('src/platform/org-deletion.js'),
     audit: { write: (e) => { audit.push(e); } }, notify: { enqueue: async (_q, n) => { mail.push(n); } },

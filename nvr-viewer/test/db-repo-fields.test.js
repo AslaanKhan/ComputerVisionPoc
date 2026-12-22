@@ -1,7 +1,8 @@
 // Migration 0011 (for the Postgres repositories): recorders.updated_at moves only when the repository
 // sets it; recorder updates bump policy_version only when the site or org changes; revoking a
 // cross-org grant bumps the subject org too; clips.started_at and evidence_packs.detail exist. Also 0012:
-// clips.contained_secs holds tenths of a second; 0013: settings ids are unique per recorder.
+// clips.contained_secs holds tenths of a second; 0013: settings ids are unique per recorder; 0016:
+// support_sessions.via, and nvr_system may delete support sessions.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { openTestDb } from './helpers/test-db.js';
@@ -209,4 +210,17 @@ test('0013: settings change and snapshot ids are unique per recorder, not global
   assert.deepEqual(rows[0], { c: 3, s: 3 });
   // Still unique within one recorder.
   await assert.rejects(write(a.org, a.recorder), (err) => err.code === '23505');
+});
+
+test('0016: a support session says how it was reached, and nvr_system may delete support sessions', async () => {
+  const col = (await t.admin.query(`select column_default, is_nullable from information_schema.columns
+    where table_schema = 'app' and table_name = 'support_sessions' and column_name = 'via'`)).rows[0];
+  assert.ok(col, 'support_sessions.via exists');
+  assert.equal(col.is_nullable, 'NO');
+  assert.match(col.column_default, /'platform'/);
+  const checks = (await t.admin.query(`select pg_get_constraintdef(oid) d from pg_constraint
+    where conrelid = 'app.support_sessions'::regclass and contype = 'c'`)).rows.map((r) => r.d).join(' ');
+  assert.match(checks, /via.*'platform'.*'integrator'/s);
+  const can = (await t.admin.query("select has_table_privilege('nvr_system', 'app.support_sessions', 'DELETE') ok")).rows[0].ok;
+  assert.equal(can, true);
 });

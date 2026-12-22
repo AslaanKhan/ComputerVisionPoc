@@ -4,7 +4,6 @@ import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
 import { openTestDb } from './helpers/test-db.js';
-import { applyPendingPlatMigration } from './helpers/pending-plat-migration.js';
 import { buildTenancy, DAY, IPS } from './fixtures/tenancy.js';
 import { createAudit } from '../src/audit/audit.js';
 import { toAuditRow } from '../src/audit/entry.js';
@@ -27,7 +26,6 @@ const auth = {};
 
 before(async () => {
   t = await openTestDb();
-  await applyPendingPlatMigration(t);
   world = await buildTenancy(t);
   const audit = createAudit({ db: t.db });
   const notify = { enqueue: async (_q, n) => { mail.push(n); } };
