@@ -164,6 +164,13 @@ export function createMockAuthServer(opts = {}) {
     const method = init.method ?? 'GET';
     const body = init.body ? JSON.parse(init.body) : {};
     log.push({ method, path, body });
+    // GET /api/setup/:token as src/web/setup-routes.js: {email, name}, or 404 TOKEN_INVALID once used or unknown.
+    const setupPeek = (m, p) => {
+      if (m !== 'GET' || !p.startsWith('api/setup/')) return null;
+      const live = p === `api/setup/${TOKENS.setup}` && !state.users.some((u) => u.email === 'boss@example.com');
+      return live ? ok({ email: 'boss@example.com', name: 'Boss Person' })
+        : fail(404, 'TOKEN_INVALID', 'This setup link has expired or was already used.');
+    };
     const sessionMatch = /^api\/me\/sessions\/([^/]+)$/.exec(path);
     let answer;
     if (method === 'DELETE' && sessionMatch) {
@@ -171,7 +178,8 @@ export function createMockAuthServer(opts = {}) {
       answer = { status: 204, body: null };
     } else {
       const route = routes[`${method} ${path}`];
-      answer = inviteRoute(method, path, body) ?? passkeyRoute(method, path, body) ?? (route ? route(body) : fail(404, 'NOT_FOUND', 'Not found.'));
+      answer = inviteRoute(method, path, body) ?? passkeyRoute(method, path, body) ?? setupPeek(method, path)
+        ?? (route ? route(body) : fail(404, 'NOT_FOUND', 'Not found.'));
     }
     return new Response(answer.body === null ? null : JSON.stringify(answer.body), {
       status: answer.status, headers: { 'Content-Type': 'application/json', ...(answer.headers ?? {}) },

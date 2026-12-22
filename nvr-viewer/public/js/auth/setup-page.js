@@ -65,10 +65,35 @@ export function showSetup(deps, token) {
       }
     },
   });
-  deps.view.show({
+  const show = (who, filled = false) => deps.view.show({
     title: 'Set up NVR Viewer',
-    intro: 'You\'re making the first administrator account. Choose your name and a password.',
+    intro: who?.email
+      ? `You're making the first administrator account, for ${who.email}. Check your name and choose a password.`
+      : 'You\'re making the first administrator account. Choose your name and a password.',
     body: [form],
-    focus: name.input,
+    // Only when the name was filled in here: someone already typing keeps their place.
+    focus: filled ? fields.password : name.input,
   });
+  show(null);
+  prefill(deps, token, { name, show });
+}
+
+/** Asks who the link is for (GET /api/setup/:token): fills in the name, or says a spent link has expired. */
+async function prefill(deps, token, { name, show }) {
+  let who;
+  try {
+    who = await deps.authApi.peekSetup?.(token);
+  } catch (err) {
+    if (err?.code !== 'TOKEN_INVALID') return; // the form still works; its answer will say what is wrong
+    deps.view.show({
+      title: 'This setup link has expired',
+      intro: 'It works once, for 30 minutes. Run the setup command again for a new link.',
+      body: [],
+    });
+    return;
+  }
+  if (!who) return;
+  const filled = !String(name.input.value ?? '').trim() && Boolean(who.name);
+  if (filled) name.input.value = who.name;
+  show(who, filled);
 }

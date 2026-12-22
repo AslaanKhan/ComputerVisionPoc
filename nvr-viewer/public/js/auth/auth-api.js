@@ -31,6 +31,8 @@ export function createAuthApi(request) {
     forgot: (email) => request('POST', 'api/auth/forgot', { email }, PUBLIC),
     reset: (token, password) => request('POST', 'api/auth/reset', { token, password }, PUBLIC),
     verifyEmail: (token) => request('POST', 'api/auth/verify-email', { token }, PUBLIC),
+    /** Who a setup link is for: {email, name}; 404 TOKEN_INVALID once it is used or has expired. */
+    peekSetup: (token) => request('GET', `api/setup/${enc(token)}`, undefined, PUBLIC),
     setup: (token, body) => request('POST', `api/setup/${enc(token)}`, body, PUBLIC),
     signOut: () => request('POST', 'api/auth/sign-out', {}, PUBLIC),
     /** An invitation's details (§12.9). @param {string} token */

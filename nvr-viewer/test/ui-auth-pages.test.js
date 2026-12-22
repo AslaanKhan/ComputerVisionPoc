@@ -182,6 +182,22 @@ test('first-run setup: name and password, then TOTP with a QR drawn here, then r
   assert.deepEqual(signedIn, ['#/home']);
 });
 
+// Review item 19: the setup page asks who the link is for (GET /api/setup/:token) and fills in the name.
+test('first-run setup: the name the setup command was given is filled in; a spent link says so at once', async () => {
+  const { server } = await open(`#/setup?token=${TOKENS.setup}`);
+  await settle();
+  assert.equal(input('name').value, 'Boss Person');
+  assert.match(dom.texts(), /boss@example\.com/);
+  assert.ok(server.log.some((l) => l.method === 'GET' && l.path === `api/setup/${TOKENS.setup}`));
+
+  dom.restore();
+  dom = installAuthDom();
+  await open('#/setup?token=setup_token_spent_000000000');
+  await settle();
+  assert.equal(title(), 'This setup link has expired');
+  assert.equal(dom.findAll('input').length, 0, 'nothing to fill in');
+});
+
 test('an org that requires 2FA sends a person without it to the setup step', async () => {
   await open('#/sign-in', { users: [{ ...ANA, requireMfaSetup: true }] });
   fill(input('email'), ANA.email);
