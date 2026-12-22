@@ -2438,7 +2438,7 @@ an optional field; `→` is the `data` of a `{success: true}` envelope.
 | `GET /api/orgs/:org/members` | – | `[{user: {id, name, email}, role: {id, name}, groups: [{id, name}], status: 'active'\|'suspended', joinedAt, mfa: boolean, lastActiveAt: string\|null}]` | |
 | `PATCH /api/orgs/:org/members/:userId` | `{roleId}` or `{status: 'active'\|'suspended'}` | the member, same shape | `PERMISSION_DENIED` (role above the caller's), `LAST_OWNER` |
 | `DELETE /api/orgs/:org/members/:userId` | – | `204` (the caller may remove themselves: "Leave") | `LAST_OWNER` |
-| `POST /api/orgs/:org/members/:userId/reset-link` | `{}` | `{link, expiresAt: number (ms)}` | `NOT_FOUND`; needs `members.manage` |
+| `POST /api/orgs/:org/members/:userId/reset-link` | `{}` | `{link, expiresAt: number (ms)}` | `NOT_FOUND`; `403 MEMBER_ELSEWHERE` when the person is a member of, or holds a live grant from, another org, or is platform staff; needs `members.manage` |
 | `GET /api/orgs/:org/invitations` | – | `[{id, email, role: {id, name}, groups?: [{id, name}], createdAt, expiresAt}]` | |
 | `POST /api/orgs/:org/invitations` | `{email, roleId, groupIds?: string[]}` | `201 {id, email, role, createdAt, expiresAt, emailed: boolean, link?}` | `VALIDATION`, `ALREADY_MEMBER`, `LIMIT_REACHED` |
 | `POST /api/orgs/:org/invitations/:id/resend` | `{}` | `{…invitation, emailed, link?}` | |

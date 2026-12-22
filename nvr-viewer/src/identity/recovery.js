@@ -210,8 +210,10 @@ export function createRecovery({ sys, outbox, throttle, sessions, publicUrl, has
    * A reset link for an admin to hand over by hand. The CALLER checks that the admin may manage this
    * user (members.manage, rights within the admin's: M3/M4 member management). Earlier reset links of
    * the user stop working. The link is returned, never logged; the audit event has no link or token.
-   * With onlyOrgId (an org admin asking), the user must be a member of that org and of no other, and not
-   * platform staff: one org's admin must not be able to take over an account other orgs rely on.
+   * With onlyOrgId (an org admin asking), the user must be a member of that org and of no other, hold no
+   * live grant of another org (shared with them by name), and not be platform staff: one org's admin must
+   * not be able to take over an account other orgs rely on. Reading other orgs' grants is why this runs
+   * through db.system('auth') (RLS would hide them).
    * @param {{ actorUserId: string, userId: string, ip?: string, onlyOrgId?: string }} input
    * @returns {Promise<{ link: string, expiresAt: number }>} @throws {RecoveryError} NOT_FOUND, MEMBER_ELSEWHERE
    */
@@ -222,8 +224,10 @@ export function createRecovery({ sys, outbox, throttle, sessions, publicUrl, has
     const expiresAt = at + ADMIN_RESET_MS;
     const made = await auth(async (q) => {
       const user = (await q.query(`select id, is_platform_staff,
-          exists (select 1 from app.memberships m where m.user_id = u.id and m.org_id <> $2::uuid) as elsewhere
-        from app.users u where id = $1 and status = 'active'`, [userId, onlyOrgId ?? null])).rows[0];
+          exists (select 1 from app.memberships m where m.user_id = u.id and m.org_id <> $2::uuid)
+          or exists (select 1 from app.grants g where g.subject_user_id = u.id and g.org_id <> $2::uuid
+            and g.revoked_at is null and (g.valid_until is null or g.valid_until > $3::timestamptz)) as elsewhere
+        from app.users u where id = $1 and status = 'active'`, [userId, onlyOrgId ?? null, iso(at)])).rows[0];
       if (!user) return false;
       if (onlyOrgId && (user.elsewhere || user.is_platform_staff)) {
         throw new RecoveryError('MEMBER_ELSEWHERE', 'This person also uses other organisations. They can reset their own password from the sign-in page.');
