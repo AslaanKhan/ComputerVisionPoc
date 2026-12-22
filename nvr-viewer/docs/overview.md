@@ -83,3 +83,5 @@ Then **Save**. The recorder appears in the list and its cameras load.
   to build; see the [technical doc](technical.md#what-works-today-and-what-is-left).
 - On the wall: pages in every view, pause/play per camera or all at once, Standard/High quality,
   one camera enlarged in high quality.
+- **Tours** that show your views one after another (and wait while you look), **pop-out windows**
+  for a second screen, and **Replay** of the last 30 or 60 seconds on any live camera.

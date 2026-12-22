@@ -17,6 +17,18 @@ What the wall does:
   Every view pages when it has more cameras than tiles (arrows in the toolbar, or the arrow keys).
 - **Full screen** (or **F**) shows only the video and fills the screen; **Esc** leaves it.
 - Views: "All cameras", a hand-made arrangement, and named saved views.
+- **Tours** (View menu): show saved views and recorders' cameras one after another, every 10 s to
+  2 min. A tour waits while someone moves the mouse over the wall or uses it, carries on a minute
+  after the last click, and leaves out cameras that are offline. Only the cameras on screen play.
+  Each tour has a link that opens it full screen, for a screen on the wall. Tours are kept on the
+  server (`data/tours.json`, `GET`/`PUT /api/tours`).
+- **Pop out** a camera (the window button on its tile) or the whole view (View menu) into its own
+  window, for a second screen. The camera's tile on the main wall waits, without video, until the
+  window is closed or **Bring back** is pressed. **Remember these windows** keeps where each window
+  sits, so they open there again later.
+- **Replay** on a live tile plays the last 30 or 60 seconds over the tile; **Back to live** returns.
+  Each tile keeps the last minute of the video it already receives (at most 24 MB a tile, 96 MB for
+  the page); when it has less, the recorder's own recording of those seconds is played instead.
 - Standard (sub-stream) or High (main stream) quality. High plays the main stream on a single
   camera, on grids of up to 4 tiles and on the big tile of a "one big + small" layout; smaller tiles
   stay on the sub stream, which starts sooner and needs far less upload. Double-click a tile, or

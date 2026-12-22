@@ -117,8 +117,8 @@ Status: ✅ built and working on the VM · 🟢 built on the dev PC, not deploye
 | Recording calendar with gaps highlighted | 🔶 (CP Plus month calendar observed; UI missing) |
 | Bookmarks with notes; shareable | ❌ |
 | Evidence export with watermark, SHA-256 and an export certificate | ❌ |
-| Instant replay on a live tile (last 30–60 s) | ❌ |
-| Video-wall tours, pop-out windows, multi-monitor | ❌ |
+| Instant replay on a live tile (last 30–60 s) | 🟢 kept in the browser (≤ 24 MB a tile), recorder playback when short |
+| Video-wall tours, pop-out windows, multi-monitor | 🟢 tours with kiosk link; pop-outs with remembered places |
 | WebRTC low-latency mode | ❌ |
 | Fisheye dewarp, picture-in-picture | ❌ |
 | PTZ (presets, patrols) | ⛔ no PTZ cameras on either recorder today |
