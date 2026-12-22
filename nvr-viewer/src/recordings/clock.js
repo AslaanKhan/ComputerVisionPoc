@@ -48,3 +48,34 @@ export function parseDeviceStamp(text) {
 
 /** For ISAPI searches: the clock time in the form the recorder expects. @param {number} secs */
 export const deviceStamp = (secs) => `${formatClock(secs)}Z`;
+
+const zoneFormats = new Map();
+function zoneFormat(timeZone) {
+  if (!zoneFormats.has(timeZone)) {
+    zoneFormats.set(timeZone, new Intl.DateTimeFormat('en-US', { timeZone, hourCycle: 'h23',
+      year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit' }));
+  }
+  return zoneFormats.get(timeZone);
+}
+
+/**
+ * A moment as clock seconds on a recorder's clock: the wall time in its IANA time zone (its site's), read
+ * as UTC like every clock time. Without a zone, or with one this server does not know, this server's own
+ * local clock is used, as elsewhere in the app (the recorder's clock in practice).
+ * @param {number} ms  a moment (epoch milliseconds)
+ * @param {string|null} [timeZone]
+ * @returns {number}
+ */
+export function clockSecondsAt(ms, timeZone = null) {
+  const d = new Date(ms);
+  if (timeZone) {
+    try {
+      const parts = Object.fromEntries(zoneFormat(timeZone).formatToParts(d).map((p) => [p.type, p.value]));
+      return Date.UTC(Number(parts.year), Number(parts.month) - 1, Number(parts.day), Number(parts.hour),
+        Number(parts.minute), Number(parts.second)) / 1000 + (ms % 1000) / 1000;
+    } catch {
+      // an unknown time zone: this server's clock below
+    }
+  }
+  return Date.UTC(d.getFullYear(), d.getMonth(), d.getDate(), d.getHours(), d.getMinutes(), d.getSeconds(), d.getMilliseconds()) / 1000;
+}

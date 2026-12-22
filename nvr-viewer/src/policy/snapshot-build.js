@@ -14,7 +14,7 @@ import { frozenMap, frozenSet } from './frozen.js';
  * @typedef {{
  *   orgs: Record<string, any>[], platformVersion: number|string, switchedOff: string[],
  *   planFeatures: Record<string, any>[], overrides: Record<string, any>[],
- *   sites: { id: string }[], recorders: Record<string, any>[], cameras: Record<string, any>[],
+ *   sites: { id: string, timezone?: string }[], recorders: Record<string, any>[], cameras: Record<string, any>[],
  *   user: { id: string, security_version: number|string } | null,
  *   memberships: { org_id: string, role_id: string, status: string }[], groupIds: string[],
  *   grants: Record<string, any>[], rolePermissions: { role_id: string, permission: string }[],
@@ -100,7 +100,7 @@ export function buildSnapshot(rows, { orgId, userId, now }) {
 
   const parent = parentRow ? entitlementsOf(parentRow, rows, now, null) : null;
   const tree = buildTree({
-    orgId, sites: rows.sites,
+    orgId, sites: rows.sites.map((s) => ({ id: s.id, timeZone: s.timezone ?? null })),
     recorders: rows.recorders.map((r) => ({ id: r.id, publicId: r.public_id, siteId: r.site_id })),
     cameras: rows.cameras.map((c) => ({ id: c.id, recorderId: c.recorder_id, cameraNo: Number(c.camera_no) })),
   });

@@ -5,6 +5,7 @@
 import { PERMISSIONS } from '../policy/permissions.js';
 import { parseClipId } from '../clips/mp4-jobs.js';
 import { cameraOfStream } from './body-camera.js';
+import { clockSecondsAt } from '../recordings/clock.js';
 
 const RECORDER_RE = /^[a-f0-9]{8}$/;
 const MAX_CAMERA_NO = 256;
@@ -90,16 +91,30 @@ export const allowsItem = (context, perm, recorderId, cameraNo) => (Number.isInt
   ? allows(context, perm, recorderId, cameraNo) : allows(context, perm, recorderId));
 
 /**
- * The window of recordings the principal may see, on the recorder's clock in seconds (the recordings code's
- * unit): { from, to }, each null when open. The recorder's clock is read as UTC (its time zone is not known
- * here), so the limit can be off by the recorder's UTC offset.
+ * The IANA time zone of a recorder's site, the clock the recorder keeps; null when it is not known (JSON
+ * mode), and then this server's own clock stands in for it (recordings/clock.js).
+ * @param {import('./context.js').RequestContext} context @param {string} recorderId  its public id
+ * @returns {string|null}
+ */
+export function recorderTimeZone(context, recorderId) {
+  const tree = context.snap?.tree;
+  const row = tree?.recorders.find((r) => r.publicId === recorderId || r.id === recorderId);
+  return (row && tree.sites?.find((s) => s.id === row.siteId)?.timeZone) || null;
+}
+
+/**
+ * The window of recordings the principal may see on one recorder, on the recorder's own clock in seconds
+ * (the recordings code's unit): { from, to }, each null when open. The decision's moments are turned into
+ * the recorder's wall time with its site's time zone.
  * @param {import('./context.js').RequestContext & { decision?: { obligations?: object } }} context
+ * @param {string} recorderId
+ * @param {{ playbackFrom?: number|null, playbackTo?: number|null }} [obligations]  the route's decision's by default
  * @returns {{ from: number|null, to: number|null }}
  */
-export function playbackWindowOf(context) {
-  const ob = context.decision?.obligations ?? {};
-  const secs = (ms, round) => (Number.isFinite(ms) ? round(ms / 1000) : null);
-  return Object.freeze({ from: secs(ob.playbackFrom, Math.ceil), to: secs(ob.playbackTo, Math.floor) });
+export function playbackWindowOf(context, recorderId, obligations = context.decision?.obligations ?? {}) {
+  const zone = recorderTimeZone(context, recorderId);
+  const secs = (ms, round) => (Number.isFinite(ms) ? round(clockSecondsAt(ms, zone)) : null);
+  return Object.freeze({ from: secs(obligations.playbackFrom, Math.ceil), to: secs(obligations.playbackTo, Math.floor) });
 }
 
 /**

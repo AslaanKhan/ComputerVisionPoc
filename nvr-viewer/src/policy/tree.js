@@ -9,15 +9,17 @@
  *   cameraNo?: number }} ResourceRef  recorderId may be the recorder's uuid or its 8-hex public id.
  */
 /**
- * @typedef {{ orgId: string, sites?: { id: string }[],
+ * @typedef {{ orgId: string, sites?: { id: string, timeZone?: string|null }[],
  *   recorders?: { id: string, publicId?: string, siteId: string }[],
  *   cameras?: { id: string, recorderId: string, cameraNo: number }[] }} TreeInput
  */
 /**
  * @typedef {{ orgId: string, pathOf(ref: ResourceRef|null|undefined): readonly TreeNode[] | null,
+ *   sites: readonly Readonly<{ id: string, timeZone: string|null }>[],
  *   recorders: readonly Readonly<{ id: string, publicId?: string, siteId: string }>[],
  *   cameras: readonly Readonly<{ id: string, recorderId: string, cameraNo: number }>[] }} ResourceTree
- *   recorders, cameras: every one in the org, for listings (the capability document).
+ *   recorders, cameras: every one in the org, for listings (the capability document); sites: each one's IANA
+ *   time zone, the clock its recorders keep (the playback window is read on it).
  */
 
 const node = (type, id) => Object.freeze({ type, id });
@@ -81,6 +83,7 @@ export function buildTree({ orgId, sites = [], recorders = [], cameras = [] }) {
 
   return Object.freeze({
     orgId,
+    sites: Object.freeze(sites.map((s) => Object.freeze({ id: s.id, timeZone: s.timeZone ?? null }))),
     recorders: Object.freeze(recorders.map((r) => Object.freeze({ id: r.id, publicId: r.publicId, siteId: r.siteId }))),
     cameras: Object.freeze(cameras.map((c) => Object.freeze({ id: c.id, recorderId: c.recorderId, cameraNo: c.cameraNo }))),
     pathOf(ref) {

@@ -30,7 +30,7 @@ async function readPlatform(q, planKeys, orgIds) {
 }
 
 async function readTree(q, orgId) {
-  const sites = (await q.query('select id from app.sites where org_id = $1', [orgId])).rows;
+  const sites = (await q.query('select id, timezone from app.sites where org_id = $1', [orgId])).rows;
   const recorders = (await q.query('select id, public_id, site_id from app.recorders where org_id = $1', [orgId])).rows;
   const cameras = (await q.query('select id, recorder_id, camera_no from app.cameras where org_id = $1', [orgId])).rows;
   return { sites, recorders, cameras };

@@ -36,17 +36,20 @@ function annCan(perm, ref) {
   return { allow: true, obligations: { playbackFrom: perm === 'playback.view' ? NOW - 2 * DAY : null } };
 }
 
-const tree = {
-  recorders: [{ id: 'r-shop', publicId: SHOP }, { id: 'r-depot', publicId: DEPOT }],
+/** The shop's clock is read in its site's time zone: UTC here, so the window's times are easy to read. */
+const treeIn = (timeZone) => ({
+  sites: [{ id: 'site-1', timeZone }],
+  recorders: [{ id: 'r-shop', publicId: SHOP, siteId: 'site-1' }, { id: 'r-depot', publicId: DEPOT, siteId: 'site-1' }],
   cameras: [{ id: 'c1', recorderId: 'r-shop', cameraNo: 1 }, { id: 'c2', recorderId: 'r-shop', cameraNo: 2 }],
-};
+});
+const tree = treeIn('UTC');
 const camNo = (ref) => tree.cameras.find((c) => c.id === ref.cameraId)?.cameraNo;
 /** can() as the policy answers it: a camera named by id is the shop's. */
 const judge = (who) => (perm, ref) => (ref?.cameraId ? who(perm, { ...ref, recorderId: SHOP, cameraNo: camNo(ref) }) : who(perm, ref));
 
-const userContexts = (sessionId = 's-ann', who = annCan) => ({
+const userContexts = (sessionId = 's-ann', who = annCan, inTree = tree) => ({
   forRequest: async () => Object.freeze({
-    principal: Object.freeze({ kind: 'user', userId: 'u-ann', sessionId }), snap: { org: { id: 'o1' }, tree },
+    principal: Object.freeze({ kind: 'user', userId: 'u-ann', sessionId }), snap: { org: { id: 'o1' }, tree: inTree },
     requestId: 'r1', ip: '127.0.0.1', policyVersion: 'v', can: judge(who),
   }),
 });
@@ -135,6 +138,18 @@ test('a recordings search asks only for allowed cameras, from no earlier than th
 
   const legacy = await call(app(legacyContexts()), 'GET', `/api/nvrs/${SHOP}/recordings?camera=1,2&from=${from}&to=${to}`);
   assert.deepEqual(legacy.body.data.cameras.map((c) => c.cameraNo), [1, 2]);
+});
+
+test('the window is read on the recorder\'s own clock: a +05:30 recorder\'s limit is 17:30 there, not 12:00', async () => {
+  searched.length = 0;
+  const kolkata = userContexts('s-ann', annCan, treeIn('Asia/Kolkata'));
+  const day = clock(NOW - 2 * DAY).slice(0, 10);
+  const res = await call(app(kolkata), 'GET', `/api/nvrs/${SHOP}/recordings?camera=1&from=${day}T13:00:00&to=${day}T20:00:00`);
+  assert.equal(res.statusCode, 200, JSON.stringify(res.body));
+  assert.equal(res.body.data.from, `${day}T17:30:00`, 'two days ago at 12:00 UTC is 17:30 on the recorder');
+  const early = await call(app(kolkata), 'POST', `/api/nvrs/${SHOP}/playback`, { camera: 1, start: `${day}T17:00:00` });
+  assert.equal(early.statusCode, 403, 'half an hour before the limit, on the recorder\'s clock');
+  assert.equal(early.body.code, 'PLAYBACK_TOO_OLD');
 });
 
 test('playing a recording older than the window is refused with PLAYBACK_TOO_OLD', async () => {

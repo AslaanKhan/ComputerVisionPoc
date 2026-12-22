@@ -50,7 +50,7 @@ export function recordingRoutes({ findNvr, service, media, playback, sendIsapiEr
    * and the times within the playback window of the decision. Null when nothing is left to ask for.
    */
   function allowedSearch(context, nvr, value) {
-    const window = playbackWindowOf(context);
+    const window = playbackWindowOf(context, nvr.id);
     const from = window.from === null ? value.from : Math.max(value.from, window.from);
     const to = window.to === null ? value.to : Math.min(value.to, window.to);
     const cameraNos = value.cameraNos.filter((n) => allows(context, 'playback.view', nvr.id, n));
@@ -93,7 +93,7 @@ export function recordingRoutes({ findNvr, service, media, playback, sendIsapiEr
       const { cameraNo, year, month } = query.value;
       const answer = await service.recordingCalendar(nvr, { cameraNo, year, month, signal: abortOnDisconnect(res) });
       // Days wholly outside the playback window are left out (spec §9.3).
-      const { from, to } = playbackWindowOf(context);
+      const { from, to } = playbackWindowOf(context, nvr.id);
       const dayStart = (d) => Date.UTC(year, month - 1, d) / 1000;
       const days = answer.days.filter((d) => (from === null || dayStart(d) + DAY_SECS > from) && (to === null || dayStart(d) <= to));
       return ok(res, { camera: cameraNo, month: monthText(year, month), days, source: answer.source, cached: answer.cached });
@@ -107,7 +107,7 @@ export function recordingRoutes({ findNvr, service, media, playback, sendIsapiEr
     if (!nvr) return undefined;
     const request = await readParsed(req, BODY_CAMERA.playback.parse);
     if (request.error) return fail(res, 400, request.error, { code: 'VALIDATION' });
-    const window = playbackWindowOf(context);
+    const window = playbackWindowOf(context, nvr.id);
     if ((window.from !== null && request.value.start < window.from) || (window.to !== null && request.value.start > window.to)) {
       return fail(res, 403, TOO_OLD, { code: 'PLAYBACK_TOO_OLD' });
     }

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {
   buildRecordSearchXml, mergeSpans, parseRecordSearch, recordTypeOf,
 } from '../src/isapi/record-search.js';
-import { compactClock, formatClock, parseClock, parseDeviceStamp } from '../src/recordings/clock.js';
+import { clockSecondsAt, compactClock, formatClock, parseClock, parseDeviceStamp } from '../src/recordings/clock.js';
 import { playbackRtspPath, searchRecordings, trackIdOf } from '../src/drivers/hikvision-recordings.js';
 import { IsapiError } from '../src/isapi/client.js';
 
@@ -146,4 +146,15 @@ test('RTSP playback of a directly reached recorder names the track and the times
   assert.equal(trackIdOf(12), '1201');
   assert.equal(playbackRtspPath(5, at('2026-12-21T10:15:00'), at('2026-12-21T13:15:00')),
     '/Streaming/tracks/501/?starttime=20261221T101500Z&endtime=20261221T131500Z');
+});
+
+test('clockSecondsAt: a moment as the wall time in a time zone, read as clock seconds', () => {
+  const ms = Date.parse('2026-12-22T12:00:00Z');
+  assert.equal(formatClock(clockSecondsAt(ms, 'Asia/Kolkata')), '2026-12-22T17:30:00');
+  assert.equal(formatClock(clockSecondsAt(ms, 'UTC')), '2026-12-22T12:00:00');
+  assert.equal(formatClock(clockSecondsAt(ms, 'America/New_York')), '2026-12-22T07:00:00');
+  const local = new Date(ms);
+  const here = Date.UTC(local.getFullYear(), local.getMonth(), local.getDate(), local.getHours(), local.getMinutes()) / 1000;
+  assert.equal(clockSecondsAt(ms, 'Not/AZone'), here, 'an unknown zone: this server\'s clock');
+  assert.equal(clockSecondsAt(ms), here, 'no zone: this server\'s clock');
 });

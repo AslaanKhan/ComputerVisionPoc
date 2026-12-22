@@ -56,6 +56,7 @@ test('readSnapshot: membership, a custom-role user grant and an org grant, from 
   const p = { kind: 'user', userId: w.view, authAt: NOW };
   assert.equal(outcome(can(p, 'live.view', cam(), ctx(), viewer.snapshot)), 'ALLOW', 'the viewer role');
   assert.equal(outcome(can(p, 'ptz.control', cam(), ctx(), viewer.snapshot)), 'ALLOW', 'the custom-role grant');
+  assert.deepEqual(viewer.snapshot.tree.sites.map((x) => x.timeZone), ['Asia/Kolkata'], 'each site\'s time zone (the column default)');
   assert.equal(outcome(can(p, 'settings.write', { type: 'recorder', orgId: w.acme, recorderId: w.recorder }, ctx(),
     viewer.snapshot)), 'PERMISSION_DENIED');
 
