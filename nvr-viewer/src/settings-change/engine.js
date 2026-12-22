@@ -46,7 +46,7 @@ export const STATUS_TEXT = Object.freeze({
 });
 const STALE_TEXT = 'The app stopped while this change was running, so how it ended is not known. Check this setting on the recorder.';
 const KEPT_LATE = 'The recorder showed the new value only after a while; it has it now.';
-const SUPERSEDED_TEXT = 'A restore of all settings wrote this setting since, so this change is no longer undone on its own.';
+const SUPERSEDED_TEXT = "A restore of all settings wrote over this setting afterwards, so it can't be undone on its own.";
 const LINK_KEPT_OLD = 'The link broke during the change; the recorder still has the previous value.';
 
 export const isLinkError = (err) => !REFUSALS.has(err?.code);

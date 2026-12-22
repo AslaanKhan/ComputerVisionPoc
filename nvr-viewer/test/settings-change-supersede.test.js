@@ -35,7 +35,7 @@ test('a restore marks the changes it wrote over as not undoable, and leaves the 
   assert.deepEqual(restored.results.map((r) => r.part), ['VideoColor:1']);
   const after1 = await changes.get(NVR, cam1.id);
   assert.deepEqual([after1.status, after1.undoable, after1.superseded], ['applied', false, true]);
-  assert.match(after1.message, /restore of all settings wrote this setting since/);
+  assert.equal(after1.message, "A restore of all settings wrote over this setting afterwards, so it can't be undone on its own.");
   await assert.rejects(changes.undo(NVR, cam1.id), (err) => err.code === 'CONFLICT' && /restore/.test(err.message));
   const after2 = await changes.get(NVR, cam2.id);
   assert.deepEqual([after2.undoable, after2.superseded], [true, false]);
