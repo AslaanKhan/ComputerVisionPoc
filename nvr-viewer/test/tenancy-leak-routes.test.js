@@ -115,6 +115,9 @@ test('point 1: a foreign id answers as a missing one, never 2xx, never with fore
         if (!there || !nowhere) continue;
         const body = route.method === 'GET' || route.method === 'HEAD' ? undefined : {};
         checked.add(`${route.method} ${route.pattern.source}`);
+        // Both calls start from the same rate-limit state: every request here comes from the one office
+        // address, and the public invitation page allows 30 a minute from it (this test makes about 48).
+        if (/\/api\/invitations\//.test(route.pattern.source)) await t.admin.query("delete from app.rate_limits where key like 'invite-open:%'");
         const a = await call(route.method, there, body);
         const b = await call(route.method, nowhere, body);
         const where = `${user} ${route.method} ${there}`;

@@ -206,12 +206,15 @@ export function createDialInRecorder({
       const socket = await connect();
       let spoke = false;
       const regFrame = registrationId === 'NVR001' ? OBSERVED.mainRegistration : registrationFrame({ id: registrationId });
-      if (speakFirst) setTimeout(() => { if (!socket.destroyed) { spoke = true; socket.write(regFrame); } }, 20);
+      // Speaking first only while the preamble has not come: once it is answered the link turns to TLS, and a
+      // late plaintext registration would break the handshake (on a busy machine the preamble can win the race).
+      const speak = speakFirst ? setTimeout(() => { if (!socket.destroyed) { spoke = true; socket.write(regFrame); } }, 20) : null;
       return new Promise((resolve) => {
         let pre = Buffer.alloc(0);
         const onPre = (chunk) => {
           pre = Buffer.concat([pre, chunk]);
           if (pre.length < 32) return;
+          clearTimeout(speak);
           socket.removeListener('data', onPre);
           const sawPreambleFirst = !spoke;
           if (dropAfterPreamble || pre[0] !== 0xae) { socket.destroy(); resolve({ socket, sawPreambleFirst }); return; }
