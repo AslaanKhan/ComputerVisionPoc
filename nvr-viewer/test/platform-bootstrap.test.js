@@ -6,6 +6,7 @@ import { syncCatalogue } from '../src/policy/sync.js';
 import { createBootstrap, SETUP_MS } from '../src/platform/bootstrap.js';
 import { secondFactors } from '../src/identity/sign-in.js';
 import { runBootstrapCli } from '../scripts/bootstrap.js';
+import { ensureTargetOrg } from '../src/migrate-json/org.js';
 
 const PUBLIC_URL = 'https://nvr.example.test/app/';
 let t;
@@ -28,6 +29,9 @@ const one = async (sql, params) => (await t.admin.query(sql, params)).rows[0];
 const code = async (promise) => promise.then(() => 'OK', (err) => err.code ?? err.message);
 const tokenOf = (link) => link.match(/^https:\/\/nvr\.example\.test\/app\/#\/setup\?token=([\w-]{43})$/)?.[1];
 const PASSWORD = 'correct horse battery staple 42';
+/** The user's role key in the org with this slug, or null. */
+const ownerKeyIn = async (slug, userId) => (await one(`select r.key from app.memberships m join app.roles r on r.id = m.role_id
+  join app.orgs o on o.id = m.org_id where o.slug = $1 and m.user_id = $2 and m.status = 'active'`, [slug, userId]))?.key ?? null;
 
 test('prepare: the platform org requiring 2FA, a pending user and a 30-minute setup link; a rerun replaces it', async () => {
   await t.admin.query(`insert into app.users (email, display_name) values ('taken@x.test', 'Taken')`);
@@ -51,7 +55,21 @@ test('prepare: the platform org requiring 2FA, a pending user and a 30-minute se
   assert.equal(await code(bootstrap.complete({ token: tokenOf(second.link), password: PASSWORD })), 'TOKEN_INVALID', 'expired');
 });
 
+test('an expired link: a rerun issues a fresh one and replaces every live setup token, whoever it was for', async () => {
+  const late = await bootstrap.prepare({ email: 'founder@x.test', name: 'Founder' });
+  assert.ok(await bootstrap.peek(tokenOf(late.link)), 'a fresh link after the old one expired');
+  const other = await bootstrap.prepare({ email: 'other@x.test', name: 'Other' });
+  assert.notEqual(other.userId, late.userId);
+  assert.equal(await bootstrap.peek(tokenOf(late.link)), null, 'the link for another email stops working too');
+  assert.equal(await code(bootstrap.complete({ token: tokenOf(late.link), password: PASSWORD })), 'TOKEN_INVALID');
+  const live = await one(`select count(*)::int as n from app.email_tokens where purpose = 'setup' and used_at is null
+    and expires_at > $1::timestamptz`, [new Date(clock).toISOString()]);
+  assert.equal(live.n, 1, 'one live setup link at a time');
+});
+
 test('complete: password, active, Owner of the platform org, Super Admin; a setup session that may only enrol TOTP', async () => {
+  // migrate:json (rollout stage S2) ran before bootstrap (S3): MoreYeahs exists with no Owner.
+  await t.admin.query(`insert into app.orgs (slug, name, kind, plan_key) values ('moreyeahs', 'MoreYeahs', 'business', 'enterprise')`);
   const { link, userId } = await bootstrap.prepare({ email: 'founder@x.test', name: 'Founder' });
   const token = tokenOf(link);
   assert.equal(await code(bootstrap.complete({ token, password: 'short' })), 'WEAK_PASSWORD');
@@ -63,6 +81,7 @@ test('complete: password, active, Owner of the platform org, Super Admin; a setu
   const owner = await one(`select r.key from app.memberships m join app.roles r on r.id = m.role_id
     where m.user_id = $1 and m.org_id = $2`, [userId, done.orgId]);
   assert.equal(owner.key, 'owner');
+  assert.equal(await ownerKeyIn('moreyeahs', userId), 'owner', 'and Owner of MoreYeahs, which had none');
   const staff = await one(`select r.key, ps.org_scope from app.platform_staff ps join app.roles r on r.id = ps.platform_role_id
     where ps.user_id = $1`, [userId]);
   assert.deepEqual([staff.key, staff.org_scope], ['super_admin', 'all']);
@@ -90,4 +109,24 @@ test('the script prints the link to its own output only, and explains bad usage'
   assert.ok(!err.join('').includes('token='), 'the link never goes to stderr');
   assert.equal(await runBootstrapCli({ argv: ['--email', 'x@x.test', '--name', 'X'], bootstrap: fake, ...io }), 1);
   assert.match(err.at(-1), /^ALREADY_BOOTSTRAPPED/);
+});
+
+test('the migration\'s MoreYeahs setup leaves an org that already has an active Owner as it is, and reruns change nothing', async () => {
+  // (MoreYeahs with no Owner gets the Super Admin: the complete test above, and migrate-json.test.js. The DB
+  // keeps every org with at least one active Owner once it has one, so that state is not made again here.)
+  const sa = (await one(`select ps.user_id from app.platform_staff ps where ps.note = 'bootstrap'`)).user_id;
+  const my = (await one(`select id from app.orgs where slug = 'moreyeahs'`)).id;
+  const keys = { createForOrg: async () => { throw new Error('MoreYeahs exists: no new key'); } };
+  const ownerRole = (await one(`select id from app.roles where org_id is null and key = 'owner'`)).id;
+  const someone = (await one(`insert into app.users (email, display_name, status) values ('my-owner@x.test', 'MY Owner', 'active')
+    returning id`)).id;
+  await t.admin.query('insert into app.memberships (org_id, user_id, role_id) values ($1, $2, $3)', [my, someone, ownerRole]);
+  await t.admin.query('delete from app.memberships where org_id = $1 and user_id = $2', [my, sa]);
+  const members = async () => (await one('select count(*)::int as n from app.memberships where org_id = $1', [my])).n;
+  const out = await ensureTargetOrg(t.admin, keys);
+  assert.equal(out.ownerUserId, sa, 'the first Super Admin is found');
+  assert.equal(await ownerKeyIn('moreyeahs', sa), null, 'MoreYeahs has an Owner: the Super Admin is not added');
+  assert.equal(await members(), 1);
+  await ensureTargetOrg(t.admin, keys);
+  assert.equal(await members(), 1, 'a rerun changes nothing');
 });

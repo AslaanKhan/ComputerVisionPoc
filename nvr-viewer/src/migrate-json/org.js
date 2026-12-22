@@ -1,6 +1,7 @@
 // The MoreYeahs org that today's data moves into (spec §16.3): a top-level customer org, not the
 // platform org. Made if missing, with its data key and the site "Main site"; its Owner role goes to the
-// first super admin's account (when there is one yet), so the same person can work in it directly.
+// first super admin's account (when there is one yet, and only while it has no active Owner), so the same
+// person can work in it directly.
 // Runs inside the migration's system transaction (nvr_system).
 
 export const TARGET_ORG = Object.freeze({ slug: 'moreyeahs', name: 'MoreYeahs', kind: 'business', plan: 'enterprise' });
@@ -14,6 +15,23 @@ async function firstSuperAdmin(q) {
     where ps.revoked_at is null and r.org_id is null and r.scope = 'platform' and r.key = 'super_admin' and u.status = 'active'
     order by ps.granted_at, ps.user_id limit 1`);
   return rows[0]?.user_id ?? null;
+}
+
+/**
+ * Makes the user Owner of the org while it has no active Owner; otherwise changes nothing. Bootstrap
+ * (src/platform/bootstrap.js) calls it too, so migrate:json and bootstrap may run in either order.
+ * @param {import('../db/tx.js').Queryable} q
+ * @param {string} orgId
+ * @param {string} userId
+ * @returns {Promise<boolean>}  whether the user was made Owner
+ */
+export async function ownerIfNone(q, orgId, userId) {
+  const { rowCount } = await q.query(`insert into app.memberships (org_id, user_id, role_id)
+    select $1, $2, r.id from app.roles r where r.org_id is null and r.key = 'owner'
+      and not exists (select 1 from app.memberships m join app.roles o on o.id = m.role_id
+        where m.org_id = $1 and m.status = 'active' and o.org_id is null and o.key = 'owner')
+    on conflict do nothing`, [orgId, userId]);
+  return rowCount === 1;
 }
 
 /**
@@ -48,9 +66,6 @@ export async function ensureTargetOrg(q, orgKeys) {
   const siteId = found.siteId ?? (await q.query('insert into app.sites (org_id, name, timezone) values ($1, $2, $3) returning id',
     [found.orgId, FIRST_SITE.name, FIRST_SITE.timezone])).rows[0].id;
   const ownerUserId = await firstSuperAdmin(q);
-  if (ownerUserId) {
-    await q.query(`insert into app.memberships (org_id, user_id, role_id)
-      select $1, $2, id from app.roles where org_id is null and key = 'owner' on conflict do nothing`, [found.orgId, ownerUserId]);
-  }
+  if (ownerUserId) await ownerIfNone(q, found.orgId, ownerUserId);
   return { orgId: found.orgId, siteId, created, ownerUserId };
 }

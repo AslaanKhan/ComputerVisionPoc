@@ -8,7 +8,10 @@
 //    sets the password, and makes the user active, Owner of the platform org and Super Admin (scope all).
 //    Because the platform org requires 2FA, the session it gives is a `setup` session that may only enrol
 //    TOTP (mfa.js promotes it once TOTP is confirmed): TOTP is forced before anything else. A passkey comes
-//    once the domain exists.
+//    once the domain exists. When migrate:json already made MoreYeahs (rollout S2 before S3) and it has no
+//    active Owner, the first Super Admin becomes its Owner too.
+// A link that expired before setup was done: run prepare() again. Each run replaces every live setup
+// token (one link at a time, whichever email it was for) until a Super Admin exists; then it refuses.
 
 import { createHash, randomBytes } from 'node:crypto';
 import { z } from 'zod';
@@ -16,6 +19,7 @@ import { checkPublicUrl, tokenLink } from '../identity/email/links.js';
 import { checkPasswordPolicy } from '../identity/password-policy.js';
 import { hashPassword } from '../identity/passwords.js';
 import { parseInput } from '../tenancy/errors.js';
+import { ownerIfNone, TARGET_ORG } from '../migrate-json/org.js';
 import { NO_AUDIT, refuse } from './common.js';
 
 export const SETUP_MS = 30 * 60e3;
@@ -87,8 +91,8 @@ export function createBootstrap({ sys, publicUrl, hasher = { hash: hashPassword 
         await oneTime(q);
         await platformOrg(q);
         const id = await pendingUser(q, body.email, body.name);
-        await q.query(`update app.email_tokens set used_at = $2::timestamptz where user_id = $1 and purpose = 'setup'
-          and used_at is null`, [id, iso(at)]);
+        await q.query(`update app.email_tokens set used_at = $1::timestamptz where purpose = 'setup' and used_at is null`,
+          [iso(at)]);
         await q.query(`insert into app.email_tokens (user_id, purpose, token_hash, expires_at)
           values ($1, 'setup', $2, $3::timestamptz)`, [id, sha256(token), iso(at + SETUP_MS)]);
         return id;
@@ -121,6 +125,8 @@ export function createBootstrap({ sys, publicUrl, hasher = { hash: hashPassword 
         const userId = found.user_id;
         const orgId = await platformOrg(q);
         await makeSuperAdmin(q, { userId, orgId, phc, at });
+        const moreyeahs = (await q.query('select id from app.orgs where slug = $1', [TARGET_ORG.slug])).rows[0];
+        if (moreyeahs) await ownerIfNone(q, moreyeahs.id, userId);
         await audit.write({ orgId, action: 'platform.bootstrap', outcome: 'success', actorKind: 'user', actorUserId: userId,
           platformVisible: true, resourceType: 'user', resourceId: userId, details: { email: found.email } }, q);
         const session = sessions ? await sessions.create({ userId, amr: ['pwd'], kind: 'setup', ip: body.ip,
