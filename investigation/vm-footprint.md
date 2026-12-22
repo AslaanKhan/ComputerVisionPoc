@@ -213,3 +213,8 @@ Rollback: `sudo docker tag isup-gateway:vm-20261221 isup-gateway:latest`, restor
 - Access: own SSH port-forward from the PC to `nvr-viewer` (172.18.0.3:8787); stopped at the end. On the VM only `docker inspect`, `docker compose ps/logs` (filtered), `df`, `ls`.
 - App API and UI only, all reads: recorder list, health, recorder-health, settings, camera-settings, calendars, day searches, `/alerts`, `/live-stats`. Nothing saved, applied, undone or restored; alerts and talk not turned on. CP Plus playback/export POSTs answered 409 (`NVR_APP_CPPLUS_PLAYBACK` not set), so nothing ran on the CP Plus.
 - 3 Hikvision exports of cam 1 (21 Dec 10:00–10:10, 10:03–10:13, 10:00–10:10), one at a time, each downloaded to the PC (`nvr-lab-testset/deploy-check/`) and deleted through the app. Checked: `/var/lib/docker/volumes/nvr-viewer-data/_data/clips` empty; 23 GB free. No other VM change.
+
+### 2026-12-22 04:25 UTC: CP Plus playback turned on (user approved), then checked 04:26–04:37 UTC
+- Change (done by the coordinator): one line `NVR_APP_CPPLUS_PLAYBACK: "1"` added to nvr-viewer's environment in `/opt/nvr-platform/compose.yaml`; backup `compose.yaml.bak-20261222T042558Z`; nvr-viewer recreated at 04:25:58, NVR001 re-registered at 04:26:09. CP Plus writes stay off.
+- Undo: remove that line (or restore the backup) and run `cd /opt/nvr-platform && sudo docker compose up -d nvr-viewer`.
+- Checks (own SSH port-forward, stopped at the end): CP Plus playback in the browser (cam 1 on 11 Dec and 22 Dec), speeds, pause, seek; one 1-min export (cam 2, 21 Dec 11:40–11:41) downloaded to the PC (`nvr-lab-testset/deploy-check/`) and deleted through the app. No settings saved. Checked: `/var/lib/docker/volumes/nvr-viewer-data/_data/clips` empty; 23 GB free.
