@@ -1,0 +1,2427 @@
+# User management and multi-tenancy: technical design
+
+Written 2026-12-22. Status: **design, nothing built**. It turns §2, §3, §6a and §7 of
+[multi-tenant-plan.md](multi-tenant-plan.md) into something engineers can build task by task with TDD.
+The ordered task list is in [user-management-tasks.md](user-management-tasks.md).
+
+Contents:
+1. Decisions in one page
+2. Architecture: modules, storage modes, processes
+3. Data model (PostgreSQL DDL)
+4. Row-Level Security and the tenant context
+5. Today's data: `org_id` on every resource, and the JSON → Postgres migration
+6. Feature catalogue, plans and limits
+7. Permissions and role templates
+8. The policy engine: `can()`
+9. Enforcement points (every route, media, files, devices)
+10. Identity: accounts, sign-in, 2FA, sessions, email
+11. Super admin, platform staff and support access
+12. Management API
+13. UI
+14. Testing strategy (with the PGlite spike results)
+15. Rollout, VM deployment and rollback
+16. Risks and open questions
+
+---
+
+## 1. Decisions in one page
+
+| Topic | Decision | Why |
+|---|---|---|
+| Shape | **Modular monolith**: new folders `src/db`, `src/tenancy`, `src/identity`, `src/policy`, `src/features`, `src/audit`, `src/platform`, `src/crypto` inside the existing app. One process for now. | Same as the plan's §5. Scale-out (Phase 4) splits processes later; the module edges are drawn now. |
+| Database | **PostgreSQL 18** (`postgres:18-alpine`, 18.7 today), driver **`pg`** (8.23), **plain SQL migration files** with a ~100-line runner of our own. No ORM, no query builder. | `pg` is the standard driver (one runtime dependency tree of 11 small packages). Plain SQL keeps RLS, policies and triggers readable. Postgres 19.0 also exists, but a `.0` release is not what we want in production; we use no 19-only feature. |
+| Tenant safety | `org_id` on every tenant row, **composite foreign keys `(org_id, id)`** so a row can never point into another org, and **Row-Level Security, forced**, as the second lock. The app connects as a role that cannot bypass RLS. | A missed `WHERE` can't leak across tenants (plan §5). |
+| Privileged paths | A second DB role `nvr_system` (BYPASSRLS) used only through `db.system(reason, fn)` with a fixed list of reasons (sign-in lookups, device lookups by connectors, the policy loader, platform console, jobs). A test fails if any other module calls it. | Some lookups are cross-tenant by nature (a session token, a device dialling in). Keeping them in one greppable door is safer than weakening policies. |
+| IDs | `uuidv7()` primary keys. Recorders keep an 8-hex `public_id`, unique across the platform, because it is baked into stream names (`nvr_<id>_<stream>`), URLs, the UI and go2rtc. | No change to the media path or deep links. |
+| Storage modes | `NVR_APP_STORAGE=json` (today, default) or `postgres`. Both sit behind the same repository interfaces. In JSON mode the app runs exactly as today with one implicit org and one implicit "local admin". | The app stays deployable at every step; Postgres is switched on per environment. |
+| Authorization | One pure function `can(principal, permission, resource, context)` over a cached **policy snapshot** per (principal, org), checked against version counters on every request. Every route declares its `access`, and **a test fails if a route has no declaration**. | One place decides; nothing is forgotten when routes are added. |
+| Three layers | Platform kill switch → org entitlement (plan + overrides, capped by the parent org) → person's permission (role + grants). All must say yes. Features are judged on the org that **owns the resource**. | §6a.1. |
+| Allow-only | Grants only add rights; there are no "deny" grants in v1. A grant is never wider than its role, and an org-to-org grant is capped by each member's own role in their org. | Simpler to reason about, and easy to explain to customers. |
+| Sessions | Opaque random token in a `__Host-` cookie; only its SHA-256 is stored in Postgres. Idle 7 days, absolute 30 days, step-up (sign in again) within 10 minutes for sensitive actions. | ASVS L2 V3; video walls stay signed in. Redis comes in Phase 4. |
+| Passwords | **Node's built-in `crypto.argon2`** (argon2id, m=19 MiB, t=2, p=1), stored as a PHC string. No library. | Verified: added in Node 24.7.0, no stability marker of its own (so it inherits the module's "Stable"), no warning on 24.15. 51 ms per hash here. Node 24 is already the app's runtime (Dockerfile `node:24-bookworm-slim`). |
+| 2FA | TOTP with **`otpauth`** (9.6, no dependencies); passkeys with **`@simplewebauthn/server`** (14.2). | Battle-tested; checked against their current API (§10.5). |
+| Recorder secrets | Envelope encryption: AES-256-GCM with a **per-org data key**, wrapped by a master key read from a file (`/run/secrets/nvr_master_key`). AWS KMS later behind the same interface. | Closes security-review LOW-3; per-org keys allow crypto-shredding on org deletion. |
+| Email | `email_outbox` table + a worker; `dev` mailer writes messages to a 0600 file; SES later. | No provider decided yet (plan §7). |
+| Audit | One append-only `audit_events` table. Each row has the customer org and a `platform_visible` flag, so one write appears in **both** logs. | §6a.3. |
+| Tests | **PGlite** (`@electric-sql/pglite` 0.6.4, Postgres 19.0 in WASM, in-process, no network) as a dev dependency for the integration tests; the same suite runs against Postgres 18 in Docker as a CI tier. | Spike in §14.2: RLS, forced RLS, `SET LOCAL ROLE`, BYPASSRLS, `citext` and `uuidv7()` all behave as on a server. |
+
+---
+
+## 2. Architecture
+
+### 2.1 Modules (new code)
+
+```
+src/
+  db/            pool.js (pg or PGlite adapter), tx.js (withTenant, system), migrate.js, migrations/*.sql
+  crypto/        envelope.js (org data keys, AES-256-GCM), master-key.js, tokens.js (random, sha256, compare)
+  features/      catalogue.js (THE list of feature keys), plans.js (built-in presets), entitlements.js
+  policy/        permissions.js (THE list), roles.js (templates), snapshot.js (loader), can.js (pure),
+                 cache.js, capabilities.js (the "what can I use here" document)
+  identity/      passwords.js, sessions.js, totp.js, webauthn.js, throttle.js, invitations.js,
+                 email/ (outbox.js, templates/, mailers/dev.js, mailers/ses.js later), oidc/ (later)
+  tenancy/       orgs.js, members.js, groups.js, roles-repo.js, grants.js, sites.js, share-links.js,
+                 limits.js (usage counters), api-keys.js
+  platform/      staff.js, support-sessions.js, approvals.js, bootstrap.js, console-routes.js
+  audit/         audit.js (write + query), redact.js
+  repos/         one interface per resource, two implementations each:
+                 recorders.{json,pg}.js, views.{json,pg}.js, tours, bookmarks, clips, evidence,
+                 settings-backups, live-alerts
+  web/
+    context.js        builds the request context (principal, active org, DB handle)
+    access.js         enforces each route's `access` declaration (calls can())
+    auth-routes.js, me-routes.js, org-routes.js, member-routes.js, role-routes.js, group-routes.js,
+    grant-routes.js, share-routes.js, platform-routes.js, audit-routes.js, apikey-routes.js
+```
+
+Rules:
+- Only `src/db` talks to `pg`/PGlite. Only `src/repos` and the new modules hold SQL.
+- Only `policy/can.js` decides access. Routes never compare roles themselves.
+- `db.system()` may be called only from: `identity/sessions.js`, `identity/throttle.js`, `identity/*-signin` paths,
+  `policy/snapshot.js`, `cpplus/autoconnect.js` and `isup/key-sync.js` (through `repos/recorders.pg.js#byDevice`),
+  `alerts/alert-hub.js` (device → recorder), `platform/*` (after a `can()` on a platform permission), `jobs`
+  (retention, outbox), `db/migrate.js`, `scripts/migrate-json-to-pg.js`. Enforced by a test that greps the source.
+
+### 2.2 Storage modes and auth modes
+
+| `NVR_APP_STORAGE` | `NVR_APP_AUTH` | Behaviour | Used for |
+|---|---|---|---|
+| `json` (default) | `off` (default) | Exactly today. Principal = **legacy local admin**: every org permission, features from today's env flags (`NVR_APP_CPPLUS_WRITES`, `NVR_APP_RPC_CONSOLE`…). | Developers' PCs, the VM until M1 |
+| `postgres` | `off` | Data in Postgres, one org (the platform org), legacy principal. Caddy Basic Auth still guards it. | VM during M1 |
+| `postgres` | `required` | Sign-in required; real principals; `can()` everywhere. | VM from M2/M3 |
+| `json` | `required` | Refused at start (identity needs Postgres). | – |
+
+Startup refuses `NVR_APP_AUTH=off` when `NVR_APP_HOST` is not loopback **and** `NVR_APP_TRUST_PROXY` is not set
+(i.e. something must be in front), so a misconfigured deploy fails closed.
+
+### 2.3 Processes (unchanged for now)
+
+One `nvr-viewer` process (web, Auto Connect listener, go2rtc child, jobs) + `isup-gateway` + Caddy, plus a new
+`postgres` container. Jobs added by this work (email outbox, retention, expiring support sessions, expiring grants
+notifications) run as timers inside the app with a Postgres advisory lock each, so running two app copies later is
+safe.
+
+### 2.4 Configuration added
+
+| Variable | Meaning | Default |
+|---|---|---|
+| `NVR_APP_STORAGE` | `json` or `postgres` | `json` |
+| `NVR_APP_DB_URL_FILE` | file holding the connection URL of role `nvr_app` | – |
+| `NVR_APP_DB_SYSTEM_URL_FILE` | file holding the URL of role `nvr_system` | – |
+| `NVR_APP_DB_MIGRATE_URL_FILE` | URL of `nvr_owner`, used only by `npm run migrate` | – |
+| `NVR_APP_MASTER_KEY_FILE` | 32 random bytes, base64; wraps org data keys | – |
+| `NVR_APP_AUTH` | `off` or `required` | `off` |
+| `NVR_APP_PUBLIC_URL` | e.g. `https://nvr.example.com/nvr`; email links, WebAuthn origin and RP ID, cookie checks | – (required with auth) |
+| `NVR_APP_TRUST_PROXY` | `1`: take the client IP from the last `X-Forwarded-For` hop, **only** when the request also carries `X-Nvr-Proxy-Secret` equal to the secret file (closes security-review MEDIUM-1) | off |
+| `NVR_APP_PROXY_SECRET_FILE` | the shared secret Caddy adds | – |
+| `NVR_APP_MAIL` | `dev` or `ses` | `dev` |
+| `NVR_APP_MAIL_FROM` | sender address | – |
+
+Secrets come only from `*_FILE` variables (Docker secrets), never from plain env values, so `docker inspect` shows
+none.
+
+---
+
+## 3. Data model (PostgreSQL DDL)
+
+Everything lives in schema `app`. Times are `timestamptz`. Emails are `citext`. Text has length checks, so the
+database refuses whatever validation missed. The DDL below is the content of the first migrations; §3.13 gives the
+file split. Comments starting `--!` are rules the tests check.
+
+### 3.1 Database roles
+
+These are created once per server by `deploy/postgres/init.sql`, not by migrations.
+
+```sql
+create role nvr_owner  login password :'owner_pw';            -- owns schema app; runs migrations only
+create role nvr_app    login password :'app_pw' noinherit;     -- every web request; RLS applies
+create role nvr_system login password :'system_pw' bypassrls;  -- db.system() only; see §2.1
+grant connect on database nvr to nvr_app, nvr_system;
+```
+
+`nvr_app` never owns a table. With `FORCE ROW LEVEL SECURITY` on, and without ownership, it can neither bypass RLS
+nor switch it off (spike: `ALTER TABLE … DISABLE ROW LEVEL SECURITY` gives "must be owner"). Every transaction
+starts with `SET LOCAL ROLE nvr_app` (or `nvr_system`). In production that is a no-op, because the login role
+already is that role. In the PGlite tests, which use one superuser connection, it gives the same behaviour as
+production.
+
+### 3.2 Schema and context helpers
+
+```sql
+create extension if not exists citext;
+create schema app authorization nvr_owner;
+grant usage on schema app to nvr_app, nvr_system;
+
+-- The tenant context, set per transaction with set_config(…, true) (§4.2).
+create function app.ctx_user() returns uuid language sql stable parallel safe
+  as $$ select nullif(current_setting('app.user_id', true), '')::uuid $$;
+create function app.ctx_orgs() returns uuid[] language sql stable parallel safe
+  as $$ select coalesce(string_to_array(nullif(current_setting('app.org_ids', true), ''), ',')::uuid[], '{}') $$;
+create function app.ctx_write_org() returns uuid language sql stable parallel safe
+  as $$ select nullif(current_setting('app.org_id', true), '')::uuid $$;
+create function app.org_visible(o uuid) returns boolean language sql stable parallel safe
+  as $$ select o = any (app.ctx_orgs()) $$;
+
+-- The standard tenant policies for a table with an org_id column.  --! every table with org_id gets these
+create function app.tenant_rls(t regclass) returns void language plpgsql as $$
+begin
+  execute format('alter table %s enable row level security', t);
+  execute format('alter table %s force row level security', t);
+  execute format('create policy tenant_read on %s for select using (app.org_visible(org_id))', t);
+  execute format('create policy tenant_write on %s for all using (org_id = app.ctx_write_org())
+                  with check (org_id = app.ctx_write_org())', t);
+  execute format('grant select, insert, update, delete on %s to nvr_app, nvr_system', t);
+end $$;
+
+-- Bumps orgs.policy_version whenever something that changes access changes (statement-level triggers with
+-- transition tables). app.policy_bump_triggers(regclass) creates three triggers per table (insert: new table,
+-- delete: old table, update: both) that call this.
+create function app.bump_policy_version() returns trigger language plpgsql security definer
+  set search_path = app, pg_temp as $$
+begin
+  update app.orgs set policy_version = policy_version + 1
+   where id in (select org_id from changed_rows);
+  return null;
+end $$;
+```
+
+### 3.3 Feature catalogue and plans
+
+These are global tables, not tenant data.
+
+```sql
+create table app.features (
+  key           text primary key check (key ~ '^[a-z][a-zA-Z0-9]*(\.[a-z][a-zA-Z0-9]*)*$'),
+  kind          text not null check (kind in ('switch', 'limit')),
+  category      text not null,
+  name          text not null,
+  description   text not null default '',
+  platform_only boolean not null default false,  -- e.g. ai.lab: only the platform org may have it on
+  requires      text[] not null default '{}',     -- feature keys that must be on as well
+  unit          text                              -- limits: 'count', 'gb', 'minutes', 'days'
+);
+create table app.plans (
+  key         text primary key check (key ~ '^[a-z][a-z0-9-]{1,30}$'),
+  name        text not null,
+  description text not null default '',
+  is_builtin  boolean not null default false,
+  archived_at timestamptz
+);
+create table app.plan_features (
+  plan_key    text not null references app.plans(key) on delete cascade,
+  feature_key text not null references app.features(key),
+  enabled     boolean not null,
+  limit_value bigint check (limit_value >= 0),    -- limits only; null = unlimited
+  primary key (plan_key, feature_key)
+);
+create table app.platform_switches (               -- layer 1: the kill switches
+  feature_key text primary key references app.features(key),
+  enabled     boolean not null,
+  reason      text not null check (length(reason) between 3 and 500),
+  changed_by  uuid not null,
+  changed_at  timestamptz not null default now()
+);
+create table app.platform_state (                  -- one row; bumped on any plan, switch or catalogue change
+  id      boolean primary key default true check (id),
+  version bigint not null default 1
+);
+grant select on app.features, app.plans, app.plan_features, app.platform_switches, app.platform_state to nvr_app;
+grant select, insert, update, delete on app.features, app.plans, app.plan_features, app.platform_switches,
+  app.platform_state to nvr_system;
+```
+
+`features`, and the built-in rows of `plans` and `plan_features`, are **seeded from code**
+(`src/features/catalogue.js`, `src/features/plans.js`) by an idempotent sync at startup. The sync inserts missing
+keys and updates names and descriptions. It never deletes a key that something references, and it never changes a
+built-in plan's values once an override exists for them. The code is the source of truth. The tables exist so
+that overrides have foreign keys and the platform console can show them.
+
+### 3.4 Organisations, sites, hierarchy
+
+```sql
+create table app.orgs (
+  id              uuid primary key default uuidv7(),
+  slug            citext not null unique check (slug ~ '^[a-z0-9][a-z0-9-]{1,38}[a-z0-9]$'),
+  name            text not null check (length(name) between 1 and 100),
+  kind            text not null check (kind in ('platform', 'personal', 'business', 'integrator')),
+  parent_org_id   uuid references app.orgs(id),
+  status          text not null default 'active' check (status in ('active', 'suspended', 'pending_deletion')),
+  plan_key        text not null references app.plans(key),
+  security        jsonb not null default '{}',  -- require2fa, signInMethods, ipAllowlist,
+                                                --   supportApprovalRequired, sessionIdleHours
+  branding        jsonb not null default '{}',  -- whiteLabel (later)
+  policy_version  bigint not null default 1,
+  created_by      uuid,
+  created_at      timestamptz not null default now(),
+  deletion_due_at timestamptz,
+  check (kind <> 'platform' or parent_org_id is null),
+  check (parent_org_id is null or parent_org_id <> id)
+);
+create unique index orgs_one_platform on app.orgs ((true)) where kind = 'platform';
+create index orgs_parent on app.orgs (parent_org_id) where parent_org_id is not null;
+
+-- Maximum depth 2: a parent is an integrator at the top; its children are personal or business orgs.
+create function app.check_org_parent() returns trigger language plpgsql as $$
+begin
+  if (new.kind = 'integrator' and new.parent_org_id is not null)
+     or (new.parent_org_id is not null and new.kind not in ('personal', 'business'))
+     or (new.parent_org_id is not null and not exists (
+           select 1 from app.orgs p where p.id = new.parent_org_id and p.kind = 'integrator'
+              and p.parent_org_id is null)) then
+    raise exception 'org hierarchy: only a top-level integrator may have customer orgs (depth 2)'
+      using errcode = 'check_violation';
+  end if;
+  return new;
+end $$;
+create trigger orgs_parent_check before insert or update of parent_org_id, kind on app.orgs
+  for each row execute function app.check_org_parent();
+
+alter table app.orgs enable row level security;
+alter table app.orgs force row level security;
+create policy org_read  on app.orgs for select using (app.org_visible(id));
+create policy org_write on app.orgs for update using (id = app.ctx_write_org()) with check (id = app.ctx_write_org());
+grant select, update (name, security, branding) on app.orgs to nvr_app;  -- plan, status, parent: nvr_system only
+grant select, insert, update, delete on app.orgs to nvr_system;
+
+create table app.sites (
+  id         uuid primary key default uuidv7(),
+  org_id     uuid not null references app.orgs(id),
+  name       text not null check (length(name) between 1 and 80),
+  timezone   text not null default 'Asia/Kolkata',  -- the app checks it against Intl.supportedValuesOf('timeZone')
+  address    text check (length(address) <= 300),
+  created_at timestamptz not null default now(),
+  unique (org_id, id),
+  unique (org_id, name)
+);
+select app.tenant_rls('app.sites');
+```
+
+### 3.5 Recorders and cameras
+
+```sql
+create table app.recorders (
+  id                 uuid primary key default uuidv7(),
+  public_id          char(8) not null unique check (public_id ~ '^[a-f0-9]{8}$'), -- today's id; in stream names
+  org_id             uuid not null references app.orgs(id),
+  site_id            uuid not null,
+  name               text not null check (length(name) between 1 and 80),
+  vendor             text not null check (vendor in ('auto', 'hikvision', 'dahua', 'cpplus')),
+  device_kind        text not null default 'recorder' check (device_kind in ('recorder', 'camera')),
+  connection         text not null check (connection in ('direct', 'autoconnect', 'isup')),
+  host               text check (length(host) <= 253),
+  http_port          int check (http_port between 1 and 65535),
+  rtsp_port          int check (rtsp_port between 1 and 65535),
+  sdk_port           int check (sdk_port between 1 and 65535),
+  use_https          boolean not null default false,
+  device_id          text check (length(device_id) <= 64),  -- CP Plus Registration ID, or ISUP device ID
+  username           text check (length(username) <= 64),
+  secret_ciphertext  bytea,     -- the password, or the ISUP key for an ISUP recorder (§3.10)
+  secret_key_version int,
+  tls_pin            text,      -- CP Plus Auto Connect pinned certificate ('' = cleared)
+  tls_waiting        jsonb not null default '[]',  -- certificates waiting for approval (store.js, at most 3)
+  live_alerts        jsonb not null default '{}',  -- was live-alerts.json
+  extra              jsonb not null default '{}',  -- any other field of the JSON record, kept verbatim
+  created_by         uuid,
+  created_at         timestamptz not null default now(),
+  updated_at         timestamptz not null default now(),  -- strictly increasing per row (it versions sessions)
+  unique (org_id, id),
+  foreign key (org_id, site_id) references app.sites (org_id, id)
+);
+--! A device ID can be claimed by only one recorder on the whole platform (hijack protection, plan §4).
+create unique index recorders_device on app.recorders (connection, device_id)
+  where device_id is not null and device_id <> '';
+create index recorders_org  on app.recorders (org_id);
+create index recorders_site on app.recorders (site_id);
+select app.tenant_rls('app.recorders');
+select app.policy_bump_triggers('app.recorders');  -- moving a recorder to another site changes who sees it
+
+create table app.cameras (  -- filled whenever a camera list is read; grants and limits point here
+  id            uuid primary key default uuidv7(),
+  org_id        uuid not null,
+  recorder_id   uuid not null,
+  camera_no     int not null check (camera_no between 1 and 256),
+  name          text check (length(name) <= 80),
+  present       boolean not null default true,   -- false once the recorder stops listing it
+  first_seen_at timestamptz not null default now(),
+  last_seen_at  timestamptz not null default now(),
+  unique (org_id, id),
+  unique (recorder_id, camera_no),
+  foreign key (org_id, recorder_id) references app.recorders (org_id, id) on delete cascade
+);
+select app.tenant_rls('app.cameras');
+```
+
+### 3.6 Users and credentials
+
+Users are global identities, not tenant rows.
+
+```sql
+create table app.users (
+  id                uuid primary key default uuidv7(),
+  email             citext not null unique check (length(email) <= 254),
+  email_verified_at timestamptz,
+  display_name      text not null check (length(display_name) between 1 and 80),
+  status            text not null default 'active' check (status in ('pending', 'active', 'disabled', 'deleted')),
+  locale            text not null default 'en',
+  timezone          text,
+  security_version  bigint not null default 1,      -- bumped by: password change, 2FA change, sign out everywhere
+  is_platform_staff boolean not null default false, -- mirror of platform_staff, for quick checks
+  last_sign_in_at   timestamptz,
+  created_at        timestamptz not null default now()
+);
+alter table app.users enable row level security;
+alter table app.users force row level security;
+-- You see yourself, and the people who share a visible org with you.
+-- (Created in 0005_access.sql, after app.memberships exists.)
+create policy users_read on app.users for select using (
+  id = app.ctx_user()
+  or exists (select 1 from app.memberships m where m.user_id = users.id and app.org_visible(m.org_id)));
+create policy users_self on app.users for update using (id = app.ctx_user()) with check (id = app.ctx_user());
+grant select, update (display_name, locale, timezone) on app.users to nvr_app;
+grant select, insert, update, delete on app.users to nvr_system;
+
+-- Credentials: nvr_app has no access at all; only src/identity reads them, through db.system('auth').
+create table app.password_credentials (
+  user_id     uuid primary key references app.users(id) on delete cascade,
+  phc         text not null,               -- $argon2id$v=19$m=19456,t=2,p=1$<salt b64>$<hash b64>
+  changed_at  timestamptz not null default now(),
+  must_change boolean not null default false
+);
+create table app.totp_credentials (
+  user_id           uuid primary key references app.users(id) on delete cascade,
+  secret_ciphertext bytea not null,        -- encrypted with the platform org's data key
+  confirmed_at      timestamptz,           -- null until the first code is entered
+  last_step         bigint not null default 0  -- replay guard: each 30 s time step is accepted once
+);
+create table app.recovery_codes (
+  id        uuid primary key default uuidv7(),
+  user_id   uuid not null references app.users(id) on delete cascade,
+  code_hash bytea not null,                -- sha256 of a random 10-character base32 code
+  used_at   timestamptz
+);
+create table app.webauthn_credentials (
+  id            uuid primary key default uuidv7(),
+  user_id       uuid not null references app.users(id) on delete cascade,
+  credential_id text not null unique,      -- base64url, as SimpleWebAuthn returns it
+  public_key    bytea not null,
+  counter       bigint not null default 0,
+  transports    text[] not null default '{}',
+  device_type   text not null check (device_type in ('singleDevice', 'multiDevice')),
+  backed_up     boolean not null,
+  name          text not null default 'Passkey' check (length(name) <= 60),
+  created_at    timestamptz not null default now(),
+  last_used_at  timestamptz
+);
+create table app.oidc_identities (         -- later: Google, Microsoft
+  id        uuid primary key default uuidv7(),
+  user_id   uuid not null references app.users(id) on delete cascade,
+  provider  text not null check (provider in ('google', 'microsoft')),
+  subject   text not null,
+  email     citext,
+  linked_at timestamptz not null default now(),
+  unique (provider, subject)
+);
+grant select, insert, update, delete on app.password_credentials, app.totp_credentials, app.recovery_codes,
+  app.webauthn_credentials, app.oidc_identities to nvr_system;
+```
+
+### 3.7 Sessions, challenges, tokens, throttling, email
+
+```sql
+create table app.sessions (
+  id                  uuid primary key default uuidv7(),
+  token_hash          bytea not null unique,      -- sha256(cookie token); the token itself is never stored
+  kind                text not null check (kind in ('user', 'guest', 'setup')),
+  user_id             uuid references app.users(id) on delete cascade,   -- null for a guest
+  share_link_id       uuid,                                              -- guest sessions
+  active_org_id       uuid references app.orgs(id),
+  amr                 text[] not null default '{}',  -- how they signed in: pwd, otp, webauthn, oidc, link
+  auth_at             timestamptz not null,          -- the last full sign-in; step-up compares with it
+  security_version    bigint not null,               -- users.security_version at sign-in; a mismatch ends it
+  support_session_id  uuid,                          -- staff acting in an org (§11)
+  created_at          timestamptz not null default now(),
+  last_seen_at        timestamptz not null default now(),  -- written at most once a minute
+  idle_expires_at     timestamptz not null,
+  absolute_expires_at timestamptz not null,
+  revoked_at          timestamptz,
+  revoked_reason      text,
+  ip                  inet,
+  user_agent          text check (length(user_agent) <= 300),
+  check ((kind = 'guest') = (share_link_id is not null)),
+  check (kind = 'guest' or user_id is not null)
+);
+create index sessions_user on app.sessions (user_id) where revoked_at is null;
+alter table app.sessions enable row level security;
+alter table app.sessions force row level security;
+create policy sessions_own    on app.sessions for select using (user_id = app.ctx_user());  -- the device list
+create policy sessions_revoke on app.sessions for update using (user_id = app.ctx_user())
+  with check (user_id = app.ctx_user());
+grant select, update (revoked_at, revoked_reason) on app.sessions to nvr_app;
+grant select, insert, update, delete on app.sessions to nvr_system;
+
+create table app.auth_challenges (  -- short-lived: WebAuthn challenges; "password OK, now the second factor"
+  id         uuid primary key default uuidv7(),
+  kind       text not null check (kind in ('webauthn_register', 'webauthn_auth', 'mfa_pending', 'step_up')),
+  user_id    uuid references app.users(id) on delete cascade,
+  session_id uuid references app.sessions(id) on delete cascade,
+  token_hash bytea unique,          -- mfa_pending: the cookie of the half-finished sign-in
+  challenge  text,                  -- WebAuthn challenge (base64url)
+  attempts   int not null default 0,
+  expires_at timestamptz not null,  -- 5 minutes
+  used_at    timestamptz
+);
+create table app.email_tokens (     -- verify email, reset password, change email, first-run setup
+  id         uuid primary key default uuidv7(),
+  user_id    uuid references app.users(id) on delete cascade,
+  purpose    text not null check (purpose in ('verify_email', 'reset_password', 'change_email', 'setup')),
+  token_hash bytea not null unique,
+  new_email  citext,
+  expires_at timestamptz not null,
+  used_at    timestamptz,
+  created_at timestamptz not null default now()
+);
+create table app.login_throttle (   -- per account and per address (§10.7)
+  subject         text primary key, -- 'acct:<user id>' | 'ip:<v4 address or v6 /64>' | 'email:<sha256>'
+  failures        int not null default 0,
+  window_start    timestamptz not null default now(),
+  locked_until    timestamptz,
+  last_failure_at timestamptz
+);
+create table app.rate_limits (      -- fixed-window counters for other endpoints
+  key          text not null,
+  window_start timestamptz not null,
+  count        int not null,
+  primary key (key, window_start)
+);
+create table app.email_outbox (
+  id              uuid primary key default uuidv7(),
+  to_email        citext not null,
+  template        text not null,
+  body_ciphertext bytea not null,   -- rendered subject, text and HTML, encrypted (links carry tokens)
+  status          text not null default 'pending' check (status in ('pending', 'sending', 'sent', 'failed')),
+  attempts        int not null default 0,
+  next_attempt_at timestamptz not null default now(),
+  sent_at         timestamptz,
+  last_error      text,
+  created_at      timestamptz not null default now()
+);
+-- auth_challenges, email_tokens, login_throttle, rate_limits, email_outbox: nvr_system only (no grant to nvr_app).
+```
+
+### 3.8 Roles, memberships, groups, grants, invitations, share links, API keys
+
+```sql
+create table app.permissions (      -- seeded from src/policy/permissions.js (§7)
+  key            text primary key,
+  scope          text not null check (scope in ('org', 'platform')),
+  feature_key    text references app.features(key),  -- the feature it needs (null: a management action)
+  resource_level text not null check (resource_level in ('org', 'site', 'recorder', 'camera')),
+  is_write       boolean not null,                   -- refused in read-only support sessions
+  is_sensitive   boolean not null default false,     -- needs a fresh sign-in (step-up)
+  description    text not null
+);
+create table app.roles (
+  id          uuid primary key default uuidv7(),
+  org_id      uuid references app.orgs(id),  -- null: a built-in template, visible to every org
+  key         text check (key ~ '^[a-z][a-z0-9_]{1,30}$'),  -- built-ins: owner, admin, operator, …
+  name        text not null check (length(name) between 1 and 60),
+  description text not null default '',
+  scope       text not null check (scope in ('org', 'platform')),
+  is_builtin  boolean not null default false,
+  created_at  timestamptz not null default now(),
+  updated_at  timestamptz not null default now(),
+  unique nulls not distinct (org_id, name),
+  check (is_builtin = (org_id is null))
+);
+create table app.role_permissions (
+  role_id    uuid not null references app.roles(id) on delete cascade,
+  org_id     uuid,                          -- a copy of roles.org_id (null for built-ins), for RLS
+  permission text not null references app.permissions(key),
+  primary key (role_id, permission)
+);
+alter table app.roles enable row level security;            alter table app.roles force row level security;
+create policy roles_read  on app.roles for select using (org_id is null or app.org_visible(org_id));
+create policy roles_write on app.roles for all using (org_id = app.ctx_write_org())
+  with check (org_id = app.ctx_write_org());
+alter table app.role_permissions enable row level security; alter table app.role_permissions force row level security;
+create policy rp_read  on app.role_permissions for select using (org_id is null or app.org_visible(org_id));
+create policy rp_write on app.role_permissions for all using (org_id = app.ctx_write_org())
+  with check (org_id = app.ctx_write_org());
+grant select, insert, update, delete on app.roles, app.role_permissions to nvr_app, nvr_system;
+select app.policy_bump_triggers('app.role_permissions');
+--! A custom role holds only scope 'org' permissions (trigger). It holds only permissions whose feature the org
+--! is entitled to; the service checks that, because entitlements are computed, not stored.
+
+create table app.memberships (
+  org_id     uuid not null references app.orgs(id),
+  user_id    uuid not null references app.users(id) on delete cascade,
+  role_id    uuid not null references app.roles(id),  -- trigger: role.org_id is null or = org_id; scope 'org'
+  status     text not null default 'active' check (status in ('active', 'suspended')),
+  invited_by uuid,
+  joined_at  timestamptz not null default now(),
+  primary key (org_id, user_id)
+);
+create index memberships_user on app.memberships (user_id);
+select app.tenant_rls('app.memberships');
+select app.policy_bump_triggers('app.memberships');
+--! Every org always has at least one active Owner (deferred constraint trigger).
+
+create table app.groups (
+  id          uuid primary key default uuidv7(),
+  org_id      uuid not null references app.orgs(id),
+  name        text not null check (length(name) between 1 and 60),
+  description text not null default '',
+  unique (org_id, id),
+  unique (org_id, name)
+);
+create table app.group_members (
+  org_id   uuid not null,
+  group_id uuid not null,
+  user_id  uuid not null,
+  primary key (group_id, user_id),
+  foreign key (org_id, group_id) references app.groups (org_id, id) on delete cascade,
+  foreign key (org_id, user_id)  references app.memberships (org_id, user_id) on delete cascade
+);
+select app.tenant_rls('app.groups');
+select app.tenant_rls('app.group_members');
+select app.policy_bump_triggers('app.group_members');
+
+create table app.grants (
+  id                uuid primary key default uuidv7(),
+  org_id            uuid not null references app.orgs(id),  -- the org that owns the resource
+  subject_type      text not null check (subject_type in ('user', 'group', 'org')),
+  subject_user_id   uuid references app.users(id) on delete cascade,
+  subject_group_id  uuid,
+  subject_org_id    uuid references app.orgs(id) on delete cascade,
+  resource_type     text not null check (resource_type in ('org', 'site', 'recorder', 'camera')),
+  site_id           uuid,
+  recorder_id       uuid,
+  camera_id         uuid,
+  role_id           uuid not null references app.roles(id),  -- what it allows: a named permission set
+  valid_from        timestamptz,
+  valid_until       timestamptz,
+  schedule          jsonb,   -- {"tz":"Asia/Kolkata","windows":[{"days":[1,2,3,4,5],"from":"22:00","to":"06:00"}]}
+  ip_allow          cidr[],  -- null = from anywhere
+  playback_max_days int check (playback_max_days between 1 and 3650),
+  note              text check (length(note) <= 300),
+  created_by        uuid not null,
+  created_at        timestamptz not null default now(),
+  revoked_at        timestamptz,
+  revoked_by        uuid,
+  check (num_nonnulls(subject_user_id, subject_group_id, subject_org_id) = 1),
+  check ((subject_type = 'user')  = (subject_user_id  is not null)),
+  check ((subject_type = 'group') = (subject_group_id is not null)),
+  check ((subject_type = 'org')   = (subject_org_id   is not null)),
+  check (subject_org_id is null or subject_org_id <> org_id),
+  check ((resource_type = 'org'      and num_nonnulls(site_id, recorder_id, camera_id) = 0)
+      or (resource_type = 'site'     and site_id is not null and num_nonnulls(recorder_id, camera_id) = 0)
+      or (resource_type = 'recorder' and recorder_id is not null and num_nonnulls(site_id, camera_id) = 0)
+      or (resource_type = 'camera'   and camera_id is not null and num_nonnulls(site_id, recorder_id) = 0)),
+  check (valid_until is null or valid_from is null or valid_until > valid_from),
+  foreign key (org_id, site_id)          references app.sites (org_id, id) on delete cascade,
+  foreign key (org_id, recorder_id)      references app.recorders (org_id, id) on delete cascade,
+  foreign key (org_id, camera_id)        references app.cameras (org_id, id) on delete cascade,
+  foreign key (org_id, subject_group_id) references app.groups (org_id, id) on delete cascade
+);
+create index grants_org    on app.grants (org_id)          where revoked_at is null;
+create index grants_user   on app.grants (subject_user_id) where revoked_at is null;
+create index grants_suborg on app.grants (subject_org_id)  where revoked_at is null;
+select app.tenant_rls('app.grants');
+select app.policy_bump_triggers('app.grants');
+-- A membership's role acts as an implicit org-level grant; it is not copied into grants.
+
+create table app.invitations (
+  id          uuid primary key default uuidv7(),
+  org_id      uuid not null references app.orgs(id),
+  email       citext not null,
+  role_id     uuid not null references app.roles(id),
+  group_ids   uuid[] not null default '{}',
+  token_hash  bytea not null unique,
+  invited_by  uuid not null,
+  created_at  timestamptz not null default now(),
+  expires_at  timestamptz not null,       -- 7 days
+  accepted_at timestamptz,
+  accepted_by uuid,
+  revoked_at  timestamptz
+);
+create unique index invitations_pending on app.invitations (org_id, email)
+  where accepted_at is null and revoked_at is null;
+select app.tenant_rls('app.invitations');
+
+create table app.share_links (
+  id            uuid primary key default uuidv7(),
+  org_id        uuid not null references app.orgs(id),
+  token_hash    bytea not null unique,
+  resource_type text not null check (resource_type in ('camera', 'view', 'clip', 'evidence')),
+  camera_id     uuid,
+  view_id       uuid,
+  clip_id       text,
+  evidence_id   text,
+  permissions   text[] not null check (cardinality(permissions) > 0 and permissions <@ array['live.view',
+                  'playback.view', 'exports.download', 'evidence.download']),
+  playback_from timestamptz,              -- optional: the stretch of recordings it may show
+  playback_to   timestamptz,
+  valid_from    timestamptz not null default now(),
+  valid_until   timestamptz not null,     -- required; capped by the plan's limit
+  password_phc  text,                     -- optional link password (argon2id)
+  max_uses      int check (max_uses > 0),
+  use_count     int not null default 0,
+  ip_allow      cidr[],
+  label         text check (length(label) <= 80),
+  created_by    uuid not null,
+  created_at    timestamptz not null default now(),
+  revoked_at    timestamptz
+);
+select app.tenant_rls('app.share_links');
+
+create table app.api_keys (
+  id           uuid primary key default uuidv7(),
+  org_id       uuid not null references app.orgs(id),
+  name         text not null check (length(name) between 1 and 60),
+  prefix       text not null unique,      -- 8 base32 characters, shown in lists ("nvrk_ab12cd34_…")
+  secret_hash  bytea not null,            -- sha256 of a 32-byte secret (high entropy: no slow hash needed)
+  scopes       text[] not null,           -- permission keys, checked against entitlements on every use
+  site_ids     uuid[],                    -- optional: only these sites
+  created_by   uuid not null,
+  created_at   timestamptz not null default now(),
+  expires_at   timestamptz,
+  last_used_at timestamptz,
+  last_used_ip inet,
+  revoked_at   timestamptz
+);
+select app.tenant_rls('app.api_keys');
+```
+
+### 3.9 Overrides, usage, platform staff, support sessions, approvals
+
+```sql
+create table app.org_feature_overrides (  -- layer-2 adjustments: the "customised plan"
+  org_id      uuid not null references app.orgs(id) on delete cascade,
+  feature_key text not null references app.features(key),
+  enabled     boolean not null,
+  limit_value bigint check (limit_value >= 0),  -- on a limit feature, null = unlimited
+  reason      text not null check (length(reason) between 3 and 300),
+  expires_at  timestamptz,                      -- trials: the override lapses back to the plan
+  set_by      uuid not null,
+  set_at      timestamptz not null default now(),
+  primary key (org_id, feature_key)
+);
+alter table app.org_feature_overrides enable row level security;
+alter table app.org_feature_overrides force row level security;
+create policy ofo_read on app.org_feature_overrides for select using (app.org_visible(org_id));
+grant select on app.org_feature_overrides to nvr_app;  -- written only by the platform console (nvr_system)
+grant select, insert, update, delete on app.org_feature_overrides to nvr_system;
+select app.policy_bump_triggers('app.org_feature_overrides');
+
+create table app.usage_counters (  -- metered usage; counts of rows (recorders, members…) are queried, not stored
+  org_id uuid not null references app.orgs(id) on delete cascade,
+  metric text not null check (metric in ('export_minutes', 'storage_bytes', 'evidence_packs', 'emails')),
+  period text not null check (period ~ '^(all|\d{4}-\d{2})$'),   -- 'all', or a month such as '2026-12'
+  value  bigint not null default 0,
+  primary key (org_id, metric, period)
+);
+select app.tenant_rls('app.usage_counters');
+
+create table app.platform_staff (
+  user_id          uuid primary key references app.users(id),
+  platform_role_id uuid not null references app.roles(id),  -- a built-in role with scope 'platform'
+  org_scope        text not null check (org_scope in ('all', 'list')),
+  granted_by       uuid not null,
+  granted_at       timestamptz not null default now(),
+  revoked_at       timestamptz,
+  note             text
+);
+create table app.platform_staff_orgs (  -- used when org_scope = 'list'
+  user_id          uuid not null references app.platform_staff(user_id) on delete cascade,
+  org_id           uuid not null references app.orgs(id) on delete cascade,
+  include_children boolean not null default true,  -- the integrator's customer orgs as well
+  primary key (user_id, org_id)
+);
+create table app.support_sessions (
+  id                  uuid primary key default uuidv7(),
+  staff_user_id       uuid not null references app.users(id),
+  org_id              uuid not null references app.orgs(id),
+  mode                text not null check (mode in ('enter', 'impersonate')),
+  target_user_id      uuid references app.users(id),
+  reason              text not null check (length(reason) between 10 and 500),
+  ticket_ref          text check (length(ticket_ref) <= 80),
+  write_allowed       boolean not null default false,
+  write_elevated_at   timestamptz,
+  write_reason        text,
+  approval_request_id uuid,
+  break_glass         boolean not null default false,
+  auth_session_id     uuid not null references app.sessions(id),
+  started_at          timestamptz not null default now(),
+  expires_at          timestamptz not null,
+  ended_at            timestamptz,
+  ended_reason        text check (ended_reason in ('ended', 'expired', 'revoked_by_org', 'revoked_by_platform',
+                        'signed_out')),
+  check ((mode = 'impersonate') = (target_user_id is not null)),
+  check (expires_at <= started_at + interval '8 hours')
+);
+create index support_sessions_org on app.support_sessions (org_id, started_at desc);
+alter table app.support_sessions enable row level security;
+alter table app.support_sessions force row level security;
+create policy ss_read   on app.support_sessions for select using (app.org_visible(org_id));
+create policy ss_revoke on app.support_sessions for update using (org_id = app.ctx_write_org())
+  with check (org_id = app.ctx_write_org());
+grant select, update (ended_at, ended_reason) on app.support_sessions to nvr_app;  -- the org can end one
+grant select, insert, update on app.support_sessions to nvr_system;
+
+create table app.approval_requests (
+  id            uuid primary key default uuidv7(),
+  org_id        uuid not null references app.orgs(id),
+  kind          text not null check (kind in ('support_access')),
+  requested_by  uuid not null references app.users(id),
+  payload       jsonb not null,  -- {mode, targetUserId, reason, minutes, write}
+  status        text not null default 'pending'
+                check (status in ('pending', 'approved', 'denied', 'expired', 'cancelled', 'used')),
+  decided_by    uuid,
+  decided_at    timestamptz,
+  decision_note text,
+  expires_at    timestamptz not null,  -- pending: 24 h; approved but unused: 1 h
+  created_at    timestamptz not null default now()
+);
+select app.tenant_rls('app.approval_requests');
+-- platform_staff and platform_staff_orgs: nvr_system only.
+```
+
+### 3.10 Encryption keys
+
+```sql
+create table app.org_keys (
+  org_id      uuid not null references app.orgs(id) on delete cascade,
+  version     int not null,
+  wrapped_dek bytea not null,  -- AES-256-GCM(master key, DEK), AAD "org:<id>:v<version>"
+  kek_id      text not null,   -- 'file:v1' now; 'kms:<key arn>' later
+  created_at  timestamptz not null default now(),
+  retired_at  timestamptz,
+  primary key (org_id, version)
+);
+grant select, insert, update on app.org_keys to nvr_system;  -- nvr_app: no access; only src/crypto reads it
+```
+
+The ciphertext format (`bytea`) is `0x01 | key version (u32) | iv (12 bytes) | tag (16 bytes) | ciphertext`. The
+AAD binds the value to its place, `"<table>:<row id>:<column>"`, so a ciphertext copied to another row or org does
+not decrypt. Decrypted data keys are cached in memory for 10 minutes.
+
+Deleting an org deletes its `org_keys` rows, so its secrets become unreadable at once, even in backups
+(crypto-shredding). The platform org's key also encrypts TOTP secrets and the email outbox.
+
+Key rotation adds version n+1 and re-encrypts in a background job. The master key rotates by re-wrapping every DEK,
+which is cheap.
+
+### 3.11 Tenant resources (today's JSON data)
+
+```sql
+create table app.views (
+  id            uuid primary key default uuidv7(),
+  org_id        uuid not null references app.orgs(id),
+  slug          text not null check (slug ~ '^[a-z0-9-]{1,40}$'),  -- today's view id (deep links use it)
+  name          text not null check (length(name) between 1 and 40),
+  layout        int not null,
+  shape         jsonb,                 -- a preset id string, or a drawn layout (views.js sanitizeShape)
+  focus         boolean not null default false,
+  tiles         jsonb not null,        -- [{"nvrId":"<public_id>","cameraNo":3} | null, …] as today
+  owner_user_id uuid references app.users(id) on delete cascade,  -- null: shared with the org
+  position      int not null default 0,
+  updated_by    uuid,
+  updated_at    timestamptz not null default now(),
+  unique (org_id, slug)
+);
+create table app.tours (
+  id            uuid primary key default uuidv7(),
+  org_id        uuid not null references app.orgs(id),
+  slug          text not null check (slug ~ '^[a-z0-9-]{1,40}$'),
+  name          text not null check (length(name) between 1 and 40),
+  secs          int not null,
+  skip_offline  boolean not null default true,
+  steps         jsonb not null,        -- [{"kind":"view","id":"<slug>"} | {"kind":"recorder","id":"<public_id>"}]
+  owner_user_id uuid references app.users(id) on delete cascade,
+  position      int not null default 0,
+  updated_by    uuid,
+  updated_at    timestamptz not null default now(),
+  unique (org_id, slug)
+);
+create table app.org_list_versions (   -- optimistic concurrency for the whole-list PUTs (views, tours)
+  org_id  uuid not null references app.orgs(id),
+  list    text not null check (list in ('views', 'tours')),
+  version bigint not null default 1,
+  primary key (org_id, list)
+);
+create table app.bookmarks (
+  id          text primary key,         -- today's bookmark ids are kept
+  org_id      uuid not null,
+  recorder_id uuid not null,
+  camera_no   int not null check (camera_no between 1 and 256),
+  start_at    timestamptz not null,
+  end_at      timestamptz,
+  note        text not null default '' check (length(note) <= 1000),
+  created_by  uuid,
+  created_at  timestamptz not null default now(),
+  updated_at  timestamptz not null default now(),
+  foreign key (org_id, recorder_id) references app.recorders (org_id, id) on delete cascade
+);
+create index bookmarks_camera on app.bookmarks (recorder_id, camera_no, start_at);
+create table app.clips (                -- live clips and recording exports; the files stay in <data>/clips
+  id                 text primary key,  -- today's clip id; the file name is derived from it, as today
+  org_id             uuid not null references app.orgs(id),
+  recorder_id        uuid,              -- null once the recorder is deleted (the clip is kept)
+  recorder_public_id char(8) not null,
+  camera_no          int not null,
+  kind               text not null check (kind in ('live', 'export')),
+  state              text not null,
+  start_at           timestamptz,
+  end_at             timestamptz,
+  contained_secs     int,               -- was export-notes/<id>.json
+  partial            boolean,
+  recorder_name      text,
+  bytes              bigint,
+  created_by         uuid,
+  created_at         timestamptz not null default now(),
+  deleted_at         timestamptz,
+  foreign key (org_id, recorder_id) references app.recorders (org_id, id) on delete set null (recorder_id)
+);
+create table app.evidence_packs (       -- the zips stay in <data>/evidence
+  id                  text primary key, -- 'ev_…' as today
+  org_id              uuid not null references app.orgs(id),
+  clip_id             text,
+  recorder_public_id  char(8) not null,
+  camera_no           int not null,
+  state               text not null,
+  step                text not null default '',
+  sha256              text,
+  bytes               bigint,
+  watermark           boolean not null,
+  exported_by_user_id uuid,
+  exported_by_name    text not null,    -- now filled in by the server from the user, not typed by the browser
+  created_at          timestamptz not null default now(),
+  deleted_at          timestamptz
+);
+create table app.settings_changes (     -- was settings-backups/<nvr>/changes.json
+  id                text primary key,
+  org_id            uuid not null,
+  recorder_id       uuid not null,
+  part_key          text not null,
+  state             text not null,
+  record_ciphertext bytea not null,     -- the change record, including the "before" document
+  created_by        uuid,
+  created_at        timestamptz not null,
+  foreign key (org_id, recorder_id) references app.recorders (org_id, id) on delete cascade
+);
+create table app.settings_snapshots (   -- was settings-backups/<nvr>/snapshots/<id>.json
+  id                  text primary key,
+  org_id              uuid not null,
+  recorder_id         uuid not null,
+  summary             jsonb not null default '{}',  -- not secret: parts, sizes, device model
+  document_ciphertext bytea not null,
+  created_by          uuid,
+  created_at          timestamptz not null,
+  foreign key (org_id, recorder_id) references app.recorders (org_id, id) on delete cascade
+);
+select app.tenant_rls('app.views');      select app.tenant_rls('app.tours');
+select app.tenant_rls('app.org_list_versions');
+select app.tenant_rls('app.bookmarks');  select app.tenant_rls('app.clips');
+select app.tenant_rls('app.evidence_packs');
+select app.tenant_rls('app.settings_changes');
+select app.tenant_rls('app.settings_snapshots');
+-- Personal views and tours: an extra restrictive policy hides other people's personal rows.
+create policy views_personal on app.views as restrictive for all
+  using (owner_user_id is null or owner_user_id = app.ctx_user());
+create policy tours_personal on app.tours as restrictive for all
+  using (owner_user_id is null or owner_user_id = app.ctx_user());
+```
+
+The files (clips, evidence zips, previews, go2rtc config) **stay where they are** on the data volume. Their ids are
+random and cannot be guessed, and every access goes through the database row and `can()`. Phase 4 moves them to S3
+under `org/<org_id>/…` prefixes; the row's `org_id` makes that move mechanical.
+
+### 3.12 Audit log
+
+```sql
+create table app.audit_events (
+  id                 uuid primary key default uuidv7(),
+  at                 timestamptz not null default now(),
+  org_id             uuid,              -- the org acted in (null: platform-wide, e.g. a kill switch)
+  platform_visible   boolean not null,  -- also shown in the platform log
+  actor_kind         text not null check (actor_kind in ('user', 'staff', 'impersonation', 'api_key', 'guest',
+                       'system')),
+  actor_user_id      uuid,              -- in impersonation: the STAFF member (the target is in details)
+  actor_label        text,              -- the name at the time, e.g. "Asha (platform support)"
+  session_id         uuid,
+  support_session_id uuid,
+  api_key_id         uuid,
+  action             text not null check (action ~ '^[a-z][a-z_]*(\.[a-z_]+)+$'),  -- e.g. 'recorder.update'
+  outcome            text not null check (outcome in ('success', 'denied', 'failure')),
+  resource_type      text,
+  resource_id        text,
+  ip                 inet,
+  user_agent         text,
+  request_id         text,
+  details            jsonb not null default '{}'  -- through audit/redact.js: no secrets, no tokens
+);
+create index audit_org_at      on app.audit_events (org_id, at desc);
+create index audit_platform_at on app.audit_events (at desc) where platform_visible;
+create index audit_actor_at    on app.audit_events (actor_user_id, at desc);
+alter table app.audit_events enable row level security;
+alter table app.audit_events force row level security;
+create policy audit_read   on app.audit_events for select using (org_id is not null and app.org_visible(org_id));
+create policy audit_insert on app.audit_events for insert with check (org_id is null or app.org_visible(org_id));
+grant select, insert on app.audit_events to nvr_app;              --! no update or delete for nvr_app
+grant select, insert, delete on app.audit_events to nvr_system;   -- delete: the retention job only
+create function app.audit_immutable() returns trigger language plpgsql as $$
+begin raise exception 'audit events cannot be changed'; end $$;
+create trigger audit_no_update before update on app.audit_events
+  for each row execute function app.audit_immutable();
+```
+
+Retention follows the plan limit `audit.retentionDays` (default 365; platform-visible rows are kept 2 years). A
+daily job deletes older rows. Partition by month once the table passes about 50 M rows; that is a later migration,
+and nothing in the app depends on the table being unpartitioned.
+
+### 3.13 Migration files and runner
+
+`src/db/migrations/` holds `NNNN_name.sql` files. `npm run migrate` applies them in order, each in one transaction,
+as role `nvr_owner`, and records each in `app.schema_migrations(version, name, sha256, applied_at)`. The runner:
+- takes `pg_advisory_lock(4242)`;
+- refuses to run if an applied file's checksum has changed;
+- has no "down" migrations (rollback is a restore, §15.4).
+
+| File | Content |
+|---|---|
+| `0001_base.sql` | extensions, schema, helper functions (§3.2) |
+| `0002_catalogue.sql` | features, plans, plan_features, platform_switches, platform_state, permissions |
+| `0003_orgs.sql` | orgs, sites, org_keys, org_feature_overrides, usage_counters |
+| `0004_identity.sql` | users, credentials, sessions, challenges, tokens, throttle, rate_limits, outbox |
+| `0005_access.sql` | roles, role_permissions, memberships, groups, group_members, invitations |
+| `0006_devices.sql` | recorders, cameras, then grants (they point at both) |
+| `0007_resources.sql` | views, tours, list versions, bookmarks, clips, evidence, settings changes and snapshots |
+| `0008_sharing.sql` | share_links, api_keys |
+| `0009_platform.sql` | platform_staff, platform_staff_orgs, support_sessions, approval_requests |
+| `0010_audit.sql` | audit_events |
+
+At startup the app checks that the database's newest applied version equals the newest file it ships with. If not,
+it refuses to start, so schema drift is never silent.
+
+---
+
+## 4. Row-Level Security and the tenant context
+
+### 4.1 What RLS protects, and what it doesn't
+
+RLS is the **second lock**. It guarantees that a request working "in org A" cannot read or write rows of org B,
+even when a query forgets its `WHERE org_id = …`. It does **not** decide finer rights: camera-level access,
+schedules and permissions are decided by `can()`. The org list a transaction may see is computed from the policy
+decision. It is never taken from the client.
+
+### 4.2 Setting the context
+
+`src/db/tx.js` exports two entry points:
+
+```js
+// Every request-scoped query goes through this. ctx comes from the request context (§9.1).
+await db.tenant({ userId, orgIds, writeOrgId, requestId }, async (q) => { … q.query(sql, params) … });
+
+// Privileged work; `reason` must be one of SYSTEM_REASONS (a frozen list); it is logged at debug level.
+await db.system('auth', async (q) => { … });
+```
+
+`db.tenant` runs, in one round trip after `BEGIN`:
+
+```sql
+set local role nvr_app;
+set local statement_timeout = '5s';
+select set_config('app.user_id', $1, true),      -- '' for guests and API keys
+       set_config('app.org_ids', $2, true),      -- comma-separated uuids, validated by the app
+       set_config('app.org_id',  $3, true),      -- the one org writes may touch ('' = read only)
+       set_config('app.request_id', $4, true);
+```
+
+`SYSTEM_REASONS` (frozen, in `src/db/tx.js`): `auth` (session, credential and user lookups before a tenant is
+known), `throttle`, `crypto` (org keys), `policy-load`, `device-lookup` (Auto Connect, ISUP key sync, alert hub),
+`scheduler` (previews, warm keeper: all recorders), `share-link`, `platform-console`, `outbox`, `retention`,
+`bootstrap`, `migrate-json`. Each module may use only the reasons assigned to it in a table in the same file; the
+source-grep test checks both.
+
+`set_config(…, true)` is transaction-local, so a pooled connection never carries one request's context into the
+next (spike: after the transaction, the setting is empty again). Everything uses parameters. Because the extended
+protocol rejects several statements in one prepared query, a smuggled `; reset role` cannot run (spike: "cannot
+insert multiple commands into a prepared statement").
+
+**Rules:**
+1. **Short transactions.** A handler never holds a transaction open while it talks to a recorder, because recorder
+   calls take seconds. The pattern is: read with `db.tenant`, close, call the recorder, then write with a new
+   `db.tenant`.
+2. **`orgIds`** is normally `[activeOrg]`. When the request targets a resource of another org that the principal
+   can reach through a cross-org grant, it is `[activeOrg, resourceOrg]`. List endpoints that include "shared with
+   me" items pass the orgs that the policy snapshot found grants in. Platform console reads go through
+   `db.system('platform-console')`, after a `can()` on a platform permission.
+3. **`writeOrgId`** is the resource's org when the permission being used is a write; otherwise it is empty, so a
+   read-only request cannot write anything at all.
+4. `pg.Pool` size 10 (`NVR_APP_DB_POOL`, 2–50), `idleTimeoutMillis` 30 s, and `application_name` = `nvr-viewer`.
+
+### 4.3 Checks that keep RLS honest (tests)
+
+- A schema test lists every table in schema `app` that has an `org_id` column and asserts `relrowsecurity` and
+  `relforcerowsecurity` are both true, and that the `tenant_read` and `tenant_write` policies (or a reviewed
+  exception from a short allowlist: `orgs`, `roles`, `role_permissions`, `audit_events`, `support_sessions`,
+  `org_feature_overrides`) exist. Two tables have `org_id` but deliberately no RLS, because `nvr_app` has no
+  grant on them at all: `org_keys` and `platform_staff_orgs`; the test asserts that instead.
+- A grants test asserts `nvr_app` has no privilege on `password_credentials`, `totp_credentials`,
+  `recovery_codes`, `webauthn_credentials`, `org_keys`, `email_tokens`, `auth_challenges`, `login_throttle`,
+  `platform_staff` or `email_outbox`, and no UPDATE or DELETE on `audit_events`.
+- The RLS suite runs each tenant table under `nvr_app` with org A's context and asserts that org B's rows are
+  invisible, can't be updated, and can't be inserted.
+
+---
+
+## 5. Today's data: `org_id` everywhere, and the JSON → Postgres migration
+
+### 5.1 Where each piece of today's data goes
+
+| Today (in `/data`) | Module | In Postgres | Notes |
+|---|---|---|---|
+| `nvrs.json` | `src/store.js` | `recorders` (+ `sites` "Main site") | `id` → `public_id`. `password` or `isupKey` → `secret_ciphertext`. `registrationId` → `device_id`. `connection` is derived: `isIsupRecorder()` → `isup`; CP Plus with `registrationId` and no host → `autoconnect`; otherwise `direct`. `tlsPin` and `tlsWaiting` are kept; unknown fields go to `extra`. |
+| (camera lists, not stored) | `nvr-service.listCameras` | `cameras` | Upserted whenever a camera list is read (`present` and `last_seen_at`). |
+| `views.json` | `src/views.js` | `views` | `id` → `slug`; `owner_user_id` null (shared); `position` = array index. |
+| `tours.json` | `src/tours.js` | `tours` | Same. |
+| `bookmarks.json` | `src/bookmarks/store.js` | `bookmarks` | `nvrId` → `recorder_id` through `public_id`. |
+| `clips/` (files) + in-memory job list | `src/clips/mp4-jobs.js` | `clips` | One row per file found; `kind` from the file name; facts from the export note. |
+| `evidence/export-notes/<clip>.json` | `src/clips/export-notes.js` | `clips.contained_secs`, `partial`, `start_at`, `end_at`, `recorder_name` | The note files are kept in place (not deleted) for rollback. |
+| `evidence/<id>.json` + `.zip` | `src/evidence/packs.js` | `evidence_packs` | The zip stays where it is. |
+| `settings-backups/<nvr>/changes.json` | `settings-change/backup-store.js` | `settings_changes` | Encrypted. |
+| `settings-backups/<nvr>/snapshots/*.json` | same | `settings_snapshots` | Encrypted. |
+| `live-alerts.json` | `src/alerts/alert-settings.js` | `recorders.live_alerts` | Per recorder. |
+| `go2rtc.yaml`, `previews/` | media, previews | unchanged (files) | Rebuilt from recorders at start; previews are keyed by `public_id`. |
+
+### 5.2 Repository interfaces
+
+Each store keeps **its current method names and return shapes** (`list`, `get`, `add`, `update`, `pinTls`,
+`noteWaitingCertificate`, `forgetCertificate`, `remove`, …), so the rest of the app doesn't change. There are two
+implementations:
+- `*.json.js`: today's code moved behind the interface;
+- `*.pg.js`: SQL.
+
+Both take a **scope**: `{ orgIds, writeOrgId, userId }` in Postgres mode, ignored in JSON mode. Callers that have
+no request (connectors, key sync, alert hub, previews scheduler, warm keeper) use explicit system methods:
+`recorders.byDevice(connection, deviceId)`, `recorders.allForKeySync()`, `recorders.allForScheduler()`. Each of
+those is one of the `db.system()` reasons.
+
+One shared **contract test suite** per repository runs against both implementations (JSON on a temp dir, Postgres
+on PGlite). This is what guarantees that the switch changes nothing visible.
+
+Hot paths stay in memory. `store.get(id)` is called on every media request today. The Postgres recorder repository
+keeps a per-process read-through cache keyed by `public_id` (5 s TTL; dropped on any write through this process),
+which stays correct with several processes later because of the short TTL plus `updated_at` checks where sessions
+are cached.
+
+### 5.3 The migration script
+
+`npm run migrate:json -- --data /data [--dry-run]` (`scripts/migrate-json-to-pg.js`, runs as `nvr_system`):
+
+1. **Preconditions:**
+   - the schema is migrated;
+   - the master key file is present;
+   - the app is **stopped** (the script checks for no fresh `*.tmp` files and takes the advisory lock the app
+     also takes at start).
+2. **Platform org.** Creates the platform org if it is missing: slug `platform`, kind `platform`, plan `internal`.
+   Then its data key, and the site "Main site" (time zone `Asia/Kolkata`).
+3. **Data.** Inserts recorders, cameras (none yet), views, tours, bookmarks, clips plus notes, evidence packs,
+   settings changes and snapshots, and live-alert settings, all with `org_id` = the platform org. Secrets are
+   encrypted on the way in.
+4. **Idempotent.** Every insert is `on conflict do nothing`, keyed by the old id, so re-running after a partial
+   failure is safe. Each file is one transaction.
+5. **Verification.** The script reads everything back through the Postgres repositories and compares it with the
+   JSON repositories, field by field, through `toPublic()` (secrets are compared after decryption, in memory, and
+   never printed). It prints counts only. Exit code 0 means identical.
+6. **No changes to the JSON files.** The script writes a marker `/data/MIGRATED_TO_PG` holding the time and the
+   counts. If `NVR_APP_STORAGE=json` starts and finds that marker, it logs a loud warning that data written since
+   then lives in Postgres.
+
+**Decision:** today's data goes into **the platform org itself**. These are our own recorders, and the platform org
+is "our own organisation" in the user's words. A recorder can later be moved to a customer org with the transfer
+feature (Phase 3).
+
+### 5.4 Ids and compatibility
+
+- Recorder `public_id` stays 8 hex digits, and new ones are generated the same way. A unique-violation retry loop
+  (at most 5 attempts) handles the rare collision (32 bits: about one collision in 9,000 recorders by the birthday
+  bound, so a retry is needed, not a bigger id).
+- Stream names, deep links (`#/live?view=…`, `?nvr=…`) and the UI's ids don't change.
+- The API's JSON shapes are unchanged, plus additions: `org` on recorders, and the capability document (§8.5).
+
+---
+
+## 6. Feature catalogue, plans and limits
+
+### 6.1 How a feature decision is made (layers 1 and 2)
+
+```
+effective(org, key):
+  f = catalogue[key]                                  # unknown key -> error at startup, never at runtime
+  if platformSwitches[key] == off                  -> OFF ('FEATURE_DISABLED_PLATFORM')
+  if f.platform_only and org.kind != 'platform'    -> OFF
+  base = planFeatures[org.plan][key] ?? {enabled:false}
+  o = overrides[org][key] where not expired
+  v = o ?? base                                       # an override replaces the plan's value
+  if org.parent and not effective(parent, key).enabled -> OFF ('PARENT_CEILING')
+  for r in f.requires: if not effective(org, r).enabled -> OFF ('REQUIRES_<r>')
+  limits: value = v.limit_value (null = unlimited); a child's limit is its own (not pooled), but a parent's
+          `reseller.*` limits cap how much it can hand out (§6.4)
+```
+
+`entitlements(org)` computes this for every key once per snapshot (§8.4). The result is a frozen
+`Map<key, {enabled, limit, source: 'plan'|'override'|'killswitch'|'parent'|'requires'}>`. The `source` lets the UI
+explain why something is off.
+
+### 6.2 The catalogue
+
+The guarded routes refer to today's routes (see §9.3 for the full route table). "UI" means a browser-only feature:
+the server has nothing to refuse, so the switch hides it in the UI only, and that is acceptable because it costs
+nothing and reveals nothing. Plans: **F** Free, **P** Pro, **B** Business, **I** Integrator, **E** Enterprise,
+**X** Internal (the platform org). ● on, ○ off, a number is a limit, ∞ is unlimited.
+
+**Live**
+
+| Key | What it guards | F | P | B | I | E | X |
+|---|---|---|---|---|---|---|---|
+| `live.view` | `/media/api/ws` live names; `/media/*.html`; `GET /api/nvrs/:id/cameras`; `…/snapshot/:stream`; `…/live-problem/:stream`; `POST /api/live-stats` | ● | ● | ● | ● | ● | ● |
+| `live.hd` | Main streams (`streamId % 100 == 1`) at the media WS and snapshot; sub streams need only `live.view` | ○ | ● | ● | ● | ● | ● |
+| `live.lowLatency` | WebRTC: `POST /api/live-presence`; the media proxy refuses `webrtc/offer` frames when off (§9.4) | ○ | ● | ● | ● | ● | ● |
+| `live.audio` | Sound in live video (UI mute lock now; a server stream without audio later, §16) | ● | ● | ● | ● | ● | ● |
+| `live.ptz` | `GET /api/nvrs/:id/ptz`, `POST …/cameras/:no/ptz` | ○ | ● | ● | ● | ● | ● |
+| `live.talk` | `GET /api/nvrs/:id/talk`, WS `/api/nvrs/:id/talk/:ch` | ○ | ● | ● | ● | ● | ● |
+| `live.views` | `GET/PUT /api/views` (saved views); limit `limit.views` | ● | ● | ● | ● | ● | ● |
+| `live.customLayouts` | `PUT /api/views` with a drawn `shape` (presets stay allowed) | ○ | ● | ● | ● | ● | ● |
+| `live.tours` | `GET/PUT /api/tours` | ○ | ● | ● | ● | ● | ● |
+| `live.wall` | UI: full-screen wall mode | ● | ● | ● | ● | ● | ● |
+| `live.popout` | UI: pop-out windows | ○ | ● | ● | ● | ● | ● |
+| `live.replay` | UI: instant replay buffer on tiles | ○ | ● | ● | ● | ● | ● |
+| `live.clips` | `POST /api/nvrs/:id/clips` (record from live); counts toward `limit.storageGb` | ○ | ● | ● | ● | ● | ● |
+| `live.shareQr` | UI: "Show QR" deep links (they still need a sign-in) | ● | ● | ● | ● | ● | ● |
+
+**Recordings**
+
+| Key | What it guards | F | P | B | I | E | X |
+|---|---|---|---|---|---|---|---|
+| `recordings.playback` | `GET …/recordings`, `…/recordings/support`, `…/recordings/calendar`, `POST/DELETE …/playback`, `…/control`; `/media/api/ws` `_pb_` names | ● | ● | ● | ● | ● | ● |
+| `recordings.sync` | UI: multi-camera synced playback; server: max 4 open play sessions per user | ○ | ● | ● | ● | ● | ● |
+| `recordings.previews` | `GET /api/previews`, `…/previews/:no`, `…/previews/:no/times` | ○ | ● | ● | ● | ● | ● |
+| `recordings.events` | `GET /api/nvrs/:id/events` | ● | ● | ● | ● | ● | ● |
+| `recordings.export` | `POST /api/nvrs/:id/exports`, `GET /api/clips*`, `…/file`, `…/stop`, `DELETE /api/clips/:id` | ○ | ● | ● | ● | ● | ● |
+| `recordings.evidence` | `/api/evidence*`, `POST /api/clips/:id/evidence` | ○ | ○ | ● | ● | ● | ● |
+| `recordings.bookmarks` | `/api/bookmarks*` | ● | ● | ● | ● | ● | ● |
+
+**Recorders and health**
+
+| Key | What it guards | F | P | B | I | E | X |
+|---|---|---|---|---|---|---|---|
+| `recorders.direct` | Add, edit or test a recorder by address (`POST /api/nvrs`, `/api/nvrs/test`, `PUT`) | ● | ● | ● | ● | ● | ● |
+| `recorders.autoConnect` | CP Plus over Auto Connect: same routes with a Registration ID; `/api/nvrs/:id/certificate*` | ● | ● | ● | ● | ● | ● |
+| `recorders.isup` | Hikvision over ISUP: same routes with a device ID | ● | ● | ● | ● | ● | ● |
+| `recorders.qrScan` | UI: add a recorder by QR code | ● | ● | ● | ● | ● | ● |
+| `org.sites` | More than one site; `/api/orgs/:org/sites` writes | ○ | ○ | ● | ● | ● | ● |
+| `health.recorder` | `GET …/health`, `…/recorder-health`, `…/overview` | ● | ● | ● | ● | ● | ● |
+| `health.fleet` | UI fleet view and the fleet summary endpoint (later: across customer orgs) | ○ | ○ | ● | ● | ● | ● |
+| `tools.reconnect` | `POST /api/nvrs/:id/reconnect` | ○ | ● | ● | ● | ● | ● |
+
+**Settings and alerts**
+
+| Key | What it guards | F | P | B | I | E | X |
+|---|---|---|---|---|---|---|---|
+| `settings.read` | `GET …/settings`, `…/camera-config`, `…/camera-settings/:cam`, `…/editable`, `…/changes*`, `…/settings-backups` | ○ | ● | ● | ● | ● | ● |
+| `settings.write` | `PUT …/settings`, `PUT …/camera-config/:ch`, `POST …/camera-search`, `PUT …/cameras/:no/name`, `POST …/changes`, `…/undo` | ○ | ○ | ● | ● | ● | ● |
+| `settings.writeCpplus` | CP Plus writes (today `NVR_APP_CPPLUS_WRITES`); requires `settings.write` | ○ | ○ | ○ | ○ | ○ | ● |
+| `settings.backup` | `POST …/settings-backups`, `…/restore` | ○ | ○ | ● | ● | ● | ● |
+| `alerts.live` | `GET /api/alerts`, `/api/alerts/stream`, `…/live-alerts*` | ○ | ● | ● | ● | ● | ● |
+
+**Sharing, administration, security**
+
+| Key | What it guards | F | P | B | I | E | X |
+|---|---|---|---|---|---|---|---|
+| `members.invite` | `/api/orgs/:org/invitations`, members routes; limit `limit.members` | ● | ● | ● | ● | ● | ● |
+| `members.groups` | `/api/orgs/:org/groups*` | ○ | ○ | ● | ● | ● | ● |
+| `roles.custom` | `POST/PUT/DELETE /api/orgs/:org/roles` | ○ | ○ | ● | ● | ● | ● |
+| `sharing.grants` | `/api/orgs/:org/grants*` on a site, recorder or camera | ○ | ● | ● | ● | ● | ● |
+| `sharing.schedules` | `valid_from`, `valid_until`, `schedule` on grants | ○ | ○ | ● | ● | ● | ● |
+| `sharing.ipAllowlist` | `ip_allow` on grants and links; `security.ipAllowlist` on the org | ○ | ○ | ○ | ● | ● | ● |
+| `sharing.crossOrg` | grants whose subject is a user outside the org, or another org | ○ | ● | ● | ● | ● | ● |
+| `sharing.guestLinks` | `/api/orgs/:org/share-links*`, `/s/:token`; limit `limit.guestLinks` | ○ | ● | ● | ● | ● | ● |
+| `audit.log` | `GET /api/orgs/:org/audit` | ○ | ○ | ● | ● | ● | ● |
+| `audit.export` | `GET /api/orgs/:org/audit/export` (CSV) | ○ | ○ | ○ | ● | ● | ● |
+| `security.require2fa` | the org setting "everyone must use 2FA" | ○ | ● | ● | ● | ● | ● |
+| `security.sso` | Google and Microsoft sign-in enforced for the org (later) | ○ | ○ | ○ | ○ | ● | ● |
+| `support.approvalRequired` | the org setting "support access needs our approval" | ○ | ○ | ○ | ○ | ● | ○ |
+| `api.keys` | `/api/orgs/:org/api-keys*`, API-key authentication; limit `limit.apiKeys` | ○ | ○ | ● | ● | ● | ● |
+| `api.webhooks` | later | ○ | ○ | ○ | ● | ● | ● |
+| `integrator.customers` | `POST /api/orgs/:org/children`, entering child orgs as the integrator; limit `limit.customerOrgs` | ○ | ○ | ○ | ● | ○ | ○ |
+| `integrator.transfer` | hand a recorder to a customer org (Phase 3) | ○ | ○ | ○ | ● | ○ | ○ |
+| `whiteLabel` | branding (later) | ○ | ○ | ○ | ● | ● | ○ |
+| `ai.lab` | the AI lab (`#/lab`, the lab server); **platform_only** | ○ | ○ | ○ | ○ | ○ | ● |
+
+**Platform-only tools** (`platform_only`, on only in the Internal plan, and used only by staff with the matching
+platform permission):
+
+| Key | What it guards |
+|---|---|
+| `tools.rpcConsole` | `POST /api/nvrs/:id/rpc` (also still needs `NVR_APP_RPC_CONSOLE=1`) |
+| `tools.diagnostics` | `GET /api/logs`, `GET /api/diagnostics`, `GET /api/live-stats` (all hold data from every org) |
+
+**Limits** (`kind = 'limit'`; the value applies when the feature is on):
+
+| Key | Unit | Counted as | F | P | B | I | E | X |
+|---|---|---|---|---|---|---|---|---|
+| `limit.recorders` | count | rows in `recorders` | 1 | 4 | 25 | 25 | ∞ | ∞ |
+| `limit.cameras` | count | `cameras` where `present` | 8 | 32 | 256 | 256 | ∞ | ∞ |
+| `limit.members` | count | active memberships + pending invitations | 3 | 10 | 100 | 100 | ∞ | ∞ |
+| `limit.concurrentStreams` | count | open media WebSockets of the org, in memory | 4 | 16 | 64 | 64 | 256 | ∞ |
+| `limit.storageGb` | GB | `usage_counters.storage_bytes` (clips + evidence) | 1 | 10 | 100 | 100 | 1000 | ∞ |
+| `limit.exportMinutesMonth` | minutes | `usage_counters.export_minutes` for the month | 0 | 120 | 1200 | 1200 | ∞ | ∞ |
+| `limit.playbackDays` | days | how far back playback, events and previews may go | 7 | 30 | 90 | 90 | ∞ | ∞ |
+| `limit.views` | count | shared + personal views | 5 | 50 | 500 | 500 | ∞ | ∞ |
+| `limit.guestLinks` | count | active share links | 0 | 10 | 100 | 100 | ∞ | ∞ |
+| `limit.guestLinkDays` | days | longest share-link life | 0 | 7 | 30 | 30 | 365 | ∞ |
+| `limit.apiKeys` | count | active API keys | 0 | 0 | 5 | 20 | 50 | ∞ |
+| `limit.customerOrgs` | count | child orgs | 0 | 0 | 0 | 50 | 0 | 0 |
+| `audit.retentionDays` | days | audit rows kept | 30 | 90 | 365 | 365 | 730 | 730 |
+
+The plan values above are **placeholders for the business to set** (open question Q4). The mechanism doesn't
+depend on them.
+
+### 6.3 Enforcing limits
+
+- **Counted limits** (recorders, cameras, members, views, guest links, API keys, customer orgs) are checked inside
+  the same transaction that creates the row: `select count(*) … for update` on the org's row in `orgs` serialises
+  concurrent creates for one org. Going over gives `409 LIMIT_REACHED` with `{limit, used}`.
+- **Cameras** are counted as they appear: a recorder whose new cameras would exceed the limit still connects. The
+  cameras over the limit are marked `present` but **not viewable** (`LIMIT_REACHED` at the media path), and the UI
+  shows "4 cameras over your plan".
+- **Concurrent streams:** an in-memory counter per org in the media proxy. Phase 4 moves it to Redis.
+- **Metered limits** (export minutes, storage): the export is checked against the remaining minutes before it
+  starts, and the counter is incremented by the real duration when it finishes (`usage_counters` upsert). Storage
+  is added when a file is completed and subtracted when it is deleted.
+- **Lowering a limit** below current use never deletes anything: new additions are refused until use drops below.
+
+### 6.4 Parents and children (integrators)
+
+- A switch that is **off for the parent is off for the child**, whatever the child's plan or overrides say (the
+  ceiling).
+- Limits are **per org**. The integrator's own `limit.customerOrgs` caps how many children it can create. Pooled
+  "total cameras across all my customers" is not in v1 (open question Q5).
+- An integrator may adjust its children's switches **only downward** from what it has itself (a `reseller`
+  override API with the same table, `set_by` = the integrator user, refused above the parent's own effective
+  value). In v1 only platform staff set overrides; the reseller API comes with the integrator milestone (M7).
+
+---
+
+## 7. Permissions and role templates
+
+### 7.1 Org permissions
+
+Each permission is given at a resource level and needs a feature. "W" means a write: it is refused in a read-only
+support session. "S" means sensitive: it needs a fresh sign-in within 10 minutes.
+
+| Permission | Level | Feature | W | S | Allows |
+|---|---|---|---|---|---|
+| `recorders.read` | recorder | – | | | see the recorder in lists, its status and overview |
+| `live.view` | camera | `live.view` | | | watch live (sub stream), snapshot, live-problem |
+| `live.hd` | camera | `live.hd` | | | watch the main stream |
+| `live.lowLatency` | camera | `live.lowLatency` | | | WebRTC |
+| `live.audio` | camera | `live.audio` | | | hear sound |
+| `ptz.control` | camera | `live.ptz` | W | | move and zoom the camera |
+| `talk.use` | camera | `live.talk` | W | | two-way talk |
+| `clips.record` | camera | `live.clips` | W | | record a clip from live |
+| `playback.view` | camera | `recordings.playback` | | | recordings, calendar, playback |
+| `previews.view` | camera | `recordings.previews` | | | timeline pictures |
+| `events.view` | recorder | `recordings.events` | | | the recorder's event log (camera entries filtered) |
+| `exports.create` | camera | `recordings.export` | W | | save a recording as MP4 |
+| `exports.read` | camera | `recordings.export` | | | list, see and play saved videos |
+| `exports.download` | camera | `recordings.export` | | | download the file |
+| `exports.manage` | org | `recordings.export` | W | | stop or delete anyone's saved videos (everyone may delete their own) |
+| `evidence.create` | camera | `recordings.evidence` | W | | make an evidence pack |
+| `evidence.read` | camera | `recordings.evidence` | | | list and see packs |
+| `evidence.download` | camera | `recordings.evidence` | | | download a pack |
+| `evidence.manage` | org | `recordings.evidence` | W | | delete packs |
+| `bookmarks.read` | camera | `recordings.bookmarks` | | | see bookmarks |
+| `bookmarks.write` | camera | `recordings.bookmarks` | W | | add, and edit or delete one's own |
+| `bookmarks.manage` | org | `recordings.bookmarks` | W | | edit or delete anyone's |
+| `health.view` | recorder | `health.recorder` | | | health and disks |
+| `settings.read` | recorder | `settings.read` | | | read settings, changes, backups |
+| `settings.write` | recorder | `settings.write` | W | | change settings, undo |
+| `settings.backup` | recorder | `settings.backup` | W | | take a backup |
+| `settings.restore` | recorder | `settings.backup` | W | S | restore a backup |
+| `alerts.view` | recorder | `alerts.live` | | | live alerts |
+| `alerts.manage` | recorder | `alerts.live` | W | | turn alerts on or off, triggers |
+| `views.read` | org | `live.views` | | | see shared views and tours |
+| `views.manage` | org | `live.views` | W | | change shared views (anyone may keep personal views) |
+| `tours.manage` | org | `live.tours` | W | | change shared tours |
+| `recorders.manage` | site | – | W | | add, edit and remove recorders in the site |
+| `recorders.approveCertificate` | recorder | `recorders.autoConnect` | W | S | approve or forget a CP Plus certificate |
+| `recorders.reconnect` | recorder | `tools.reconnect` | W | | reconnect |
+| `sites.manage` | org | `org.sites` | W | | create, rename and delete sites |
+| `members.read` | org | – | | | see the member list |
+| `members.manage` | org | `members.invite` | W | | invite, remove, change roles (never above your own, §7.3) |
+| `groups.manage` | org | `members.groups` | W | | groups and their members |
+| `roles.manage` | org | `roles.custom` | W | | custom roles |
+| `grants.manage` | org | `sharing.grants` | W | | grants inside the org |
+| `grants.crossOrg` | org | `sharing.crossOrg` | W | | grants to outside users and orgs |
+| `shareLinks.manage` | org | `sharing.guestLinks` | W | | guest links |
+| `audit.read` | org | `audit.log` | | | the org's audit log |
+| `apiKeys.manage` | org | `api.keys` | W | S | API keys |
+| `org.settings` | org | – | W | S | the org's name and security settings (2FA rule, IP list, support approval) |
+| `support.approve` | org | `support.approvalRequired` | W | | approve or deny support access requests, end support sessions |
+| `customers.manage` | org | `integrator.customers` | W | | create and manage customer orgs |
+| `billing.manage` | org | – | W | S | billing (later) |
+| `org.owner` | org | – | W | S | transfer ownership, delete the org |
+| `lab.use` | org | `ai.lab` | | | the AI lab |
+
+### 7.2 Platform permissions (only through `platform_staff`, never in a customer org's roles)
+
+| Permission | S | Allows |
+|---|---|---|
+| `platform.orgs.read` | | list and search orgs, see plans, usage and health |
+| `platform.orgs.manage` | S | create, suspend and restore orgs; change plans; move an org under an integrator |
+| `platform.orgs.delete` | S | delete an org (30-day grace, then crypto-shred) |
+| `platform.orgs.enter` | | "enter organisation" as oneself (§11.2) |
+| `platform.impersonate` | S | "view as user", read-only |
+| `platform.impersonate.write` | S | elevate an impersonation to writes |
+| `platform.features.manage` | S | plans, per-org overrides |
+| `platform.killSwitch` | S | global kill switches |
+| `platform.staff.manage` | S | staff, their platform roles and org lists |
+| `platform.audit.read` | | the platform audit log |
+| `platform.billing` | | billing data (later) |
+| `platform.diagnostics` | | logs, diagnostics, live-stats across orgs, the RPC console |
+| `platform.breakGlass` | S | break-glass entry into an org that requires approval |
+
+### 7.3 Built-in roles
+
+Org role templates (`org_id` null, `is_builtin` true). Orgs can't edit them, but can copy them into custom roles.
+
+| Role | Permissions |
+|---|---|
+| **Owner** | everything in §7.1 |
+| **Admin** | everything except `org.owner` and `billing.manage` |
+| **Operator** | `recorders.read`, all `live.*`, `ptz.control`, `talk.use`, `clips.record`, `playback.view`, `previews.view`, `events.view`, `exports.create/read/download`, `evidence.create/read/download`, `bookmarks.read/write`, `health.view`, `settings.read`, `alerts.view`, `views.read`, `views.manage`, `tours.manage`, `members.read`, `recorders.reconnect` |
+| **Viewer** | `recorders.read`, `live.view`, `live.hd`, `live.lowLatency`, `live.audio`, `playback.view`, `previews.view`, `events.view`, `exports.read`, `bookmarks.read`, `views.read`, `alerts.view` |
+| **Guard** | `recorders.read`, `live.view`, `live.lowLatency`, `live.audio`, `ptz.control`, `talk.use`, `alerts.view`, `views.read`, `bookmarks.read`, `bookmarks.write`, `playback.view` (usually given with a schedule and `playback_max_days = 1`) |
+| **Installer** | `recorders.read`, `recorders.manage`, `recorders.approveCertificate`, `recorders.reconnect`, `health.view`, `settings.read`, `settings.write`, `settings.backup`, `settings.restore`, `live.view`, `live.hd`, `playback.view`, `events.view`, `alerts.view`, `alerts.manage`, `sites.manage` |
+| **Live only** (sharing preset) | `recorders.read`, `live.view`, `live.audio` |
+| **Live and recordings** (sharing preset) | `recorders.read`, `live.view`, `live.hd`, `live.audio`, `playback.view`, `previews.view`, `exports.read` |
+
+Platform roles (`scope = 'platform'`):
+
+| Role | Platform permissions | Rights when entering an org |
+|---|---|---|
+| **Super Admin** | all of §7.2 | as Admin (`org.owner` and `billing.manage` only with step-up) |
+| **Platform Admin** | all except `platform.staff.manage`, `platform.killSwitch` and `platform.breakGlass` | as Admin, without `org.owner` |
+| **Support** | `platform.orgs.read`, `platform.orgs.enter`, `platform.impersonate`, `platform.audit.read`, `platform.diagnostics` | as Operator, **read-only** unless elevated |
+| **Billing** | `platform.orgs.read`, `platform.billing` | `members.read` only |
+| **Read-only auditor** | `platform.orgs.read`, `platform.audit.read` | read-only Viewer plus `audit.read` |
+
+**No escalation, ever:**
+- You can grant, invite with, or put into a custom role only permissions you hold yourself, at that resource.
+- Only an Owner can make another Owner.
+- The last Owner can't leave or be demoted.
+- A custom role can never hold a permission whose feature the org lacks. If the org later loses the feature, the
+  permission simply stops working (layer 2 refuses); it is not deleted.
+
+---
+
+## 8. The policy engine: `can()`
+
+### 8.1 Types
+
+```js
+/** @typedef {{ type: 'org'|'site'|'recorder'|'camera', orgId: string, siteId?: string,
+ *              recorderId?: string, cameraId?: string, cameraNo?: number }} ResourceRef */
+/** @typedef {{
+ *   kind: 'legacy'|'user'|'guest'|'apiKey',
+ *   userId?: string, sessionId?: string, authAt?: number, amr?: string[],
+ *   support?: { id: string, mode: 'enter'|'impersonate', staffUserId: string, targetUserId?: string,
+ *               writeAllowed: boolean, expiresAt: number, breakGlass: boolean },
+ *   staff?: { roleKey: string, platformPerms: Set<string>, orgScope: 'all'|'list', orgs: Map<string, boolean> },
+ *   apiKey?: { id: string, orgId: string, scopes: Set<string>, siteIds?: string[] },
+ *   shareLink?: { id: string, orgId: string, resource: ResourceRef, perms: Set<string>,
+ *                 playbackFrom?: number, playbackTo?: number },
+ * }} Principal */
+/** @typedef {{ now: number, ip: string, requestId: string }} Context */
+/** @typedef {{ allow: true, obligations: { playbackFrom?: number, until?: number, readOnly?: boolean } }
+ *          | { allow: false, code: DenyCode, status: 401|403|404, feature?: string }} Decision */
+```
+
+Deny codes: `NOT_FOUND` (404: no right at all here, so existence is not revealed), `FEATURE_DISABLED_PLATFORM`,
+`NOT_IN_PLAN`, `PARENT_CEILING`, `PERMISSION_DENIED`, `OUTSIDE_SCHEDULE`, `OUTSIDE_VALIDITY`,
+`IP_NOT_ALLOWED`, `SUPPORT_READ_ONLY`, `STEP_UP_REQUIRED` (401), `ORG_SUSPENDED`, `LIMIT_REACHED`,
+`PLAYBACK_TOO_OLD`.
+
+### 8.2 The algorithm
+
+`can()` is **pure and synchronous**. It reads only the principal, the snapshot and the context; the snapshot is
+loaded before (§8.4). That makes it cheap to call per camera when filtering lists, and trivial to unit-test
+exhaustively.
+
+```
+can(principal, perm, res, ctx, snap):
+  P = PERMISSIONS[perm]                                  # unknown perm -> throw (programming error)
+
+  # 0. Who and where
+  if principal.kind == 'legacy': return ALLOW(features from env)        # JSON mode / auth off (§2.2)
+  if snap.org.status == 'suspended' and not principal.support: return DENY ORG_SUSPENDED (403)
+  if P.scope == 'platform': return platformCan(principal, perm, ctx)      # §8.3
+
+  # 1. Layer 1 + 2: the feature, judged on the org that OWNS the resource
+  if P.feature:
+     e = snap.entitlements.get(P.feature)
+     if not e.enabled: return DENY (e.source == 'killswitch' ? FEATURE_DISABLED_PLATFORM
+                                    : e.source == 'parent' ? PARENT_CEILING : NOT_IN_PLAN), 403
+
+  # 2. Layer 3: the person's rights at this resource
+  path = snap.tree.pathOf(res)          # [org, site, recorder, camera], from the snapshot's resource index
+  if path is null: return DENY NOT_FOUND                    # the resource is not in this org
+
+  rights = rightsAt(principal, path, ctx, snap)             # -> Map<perm, Constraint[]>  (below)
+  if rights.size == 0: return DENY NOT_FOUND                # sees nothing here: don't reveal existence
+  c = rights.get(perm)
+  if not c: return DENY firstFailedConstraintCode(principal, perm, path, ctx, snap) ?? PERMISSION_DENIED, 403
+                                        # e.g. OUTSIDE_SCHEDULE when a grant exists but is asleep now
+
+  # 3. Support session mode
+  if principal.support and P.is_write and not principal.support.writeAllowed: return DENY SUPPORT_READ_ONLY
+  if principal.support?.mode == 'impersonate' and P.is_sensitive: return DENY PERMISSION_DENIED  # never
+
+  # 4. Step-up
+  if P.is_sensitive and ctx.now - principal.authAt > 10 min: return DENY STEP_UP_REQUIRED (401)
+
+  # 5. Obligations from the winning constraints (union semantics: the most generous active grant wins)
+  maxDays = max(c.playbackMaxDays ?? ∞), then min with snap.entitlements['limit.playbackDays']
+  until   = max(c.until)  (the earliest moment this right could lapse: end of the validity, the schedule
+                           window, the support session or the session; media sockets close then, §9.4)
+  return ALLOW { playbackFrom: maxDays == ∞ ? null : ctx.now - maxDays*86400e3, until }
+```
+
+**`rightsAt(principal, path, ctx, snap)`** collects permission sets from every source that applies, each with its
+constraints, and keeps only those **active now**:
+
+| Source | Applies when | Gives |
+|---|---|---|
+| Membership | `principal.userId` is an active member of `snap.org` | the role's permissions on the org node (covers every node below) |
+| User grant | `subject_user_id = userId`, and the grant's node is on `path` | the grant role's permissions |
+| Group grant | the subject group is in the user's groups **in the grant's org** | same |
+| Org grant | the subject org is one where the user is an active member | grant role ∩ **the user's own role in the subject org** (the receiving org decides who among its people uses it) |
+| Staff "enter" | `principal.support.mode == 'enter'` and the staff member's org scope covers `snap.org` (directly, or through `include_children` on its parent) | the platform role's "rights when entering" (§7.3) on the org node |
+| Impersonation | `mode == 'impersonate'` | **the target user's** rights, computed by this same function with `userId = targetUserId`, then the support mask in step 3 |
+| API key | `principal.apiKey.orgId == snap.org.id`, and `site_ids` is empty or contains the path's site | `scopes`, on the org node |
+| Share link | `principal.shareLink.resource` is on `path` (a view link: the view's cameras, resolved at load) | `perms` |
+
+Each grant is active now when all of these hold:
+1. `valid_from <= now < valid_until` (nulls are open ends);
+2. `schedule` matches `now`, in the schedule's time zone (a window like 22:00–06:00 crosses midnight; the day is
+   the start day);
+3. `ctx.ip` is in `ip_allow`, when set;
+4. it is not revoked.
+
+An org whose `security.ipAllowlist` is set applies the same IP check to every source except platform staff, who
+are audited instead.
+
+Inheritance is just "the grant's node is an ancestor-or-self of the resource". There are no deny rules, so order
+doesn't matter, and the union is the answer.
+
+### 8.3 Platform permissions
+
+```
+platformCan(principal, perm, ctx):
+  if not principal.staff or principal.support?.mode == 'impersonate': DENY PERMISSION_DENIED
+  if perm not in principal.staff.platformPerms: DENY PERMISSION_DENIED
+  if PERMISSIONS[perm].is_sensitive and ctx.now - principal.authAt > 10 min: DENY STEP_UP_REQUIRED
+  if perm in {platform.breakGlass, platform.killSwitch, platform.staff.manage} and 'webauthn' not in principal.amr:
+     DENY STEP_UP_REQUIRED (with {method: 'passkey'})
+  ALLOW
+```
+
+Org-targeted platform actions (enter, impersonate) also check the staff member's org scope against the target org.
+
+### 8.4 Snapshots, caching and invalidation
+
+A **policy snapshot** holds everything `can()` needs for one principal in one org:
+- the org row;
+- its entitlements (§6.1, including the parent's);
+- the resource tree (sites → recorders → cameras, by uuid and by `public_id`/`cameraNo`);
+- the principal's membership role, groups and grants, with roles expanded to permission sets;
+- for org grants, the user's role in each subject org;
+- for staff, their scope.
+
+It is loaded by `policy/snapshot.js` through `db.system('policy-load')`: a handful of indexed queries, about 2 ms
+on PGlite for an org with 50 recorders.
+
+**Cache:** an LRU of 5,000 entries keyed `(principalKey, orgId)`. `principalKey` is `user:<id>`,
+`support:<id>`, `key:<id>` or `link:<id>`. Each snapshot records the **versions it was built from**:
+- `orgs.policy_version` of the org and of every org it depended on (subject orgs of org grants; the parent, for
+  the ceiling);
+- `platform_state.version` (kill switches, plans);
+- `users.security_version` (for user principals).
+
+**Validation on every request** costs one query, which the request context already makes:
+
+```sql
+select o.id, o.policy_version, o.status, (select version from app.platform_state) pv, u.security_version
+  from unnest($1::uuid[]) as want(id) join app.orgs o on o.id = want.id
+  left join app.users u on u.id = $2
+```
+
+If any version differs, the snapshot is rebuilt. So a revoked grant, a removed member, a flipped kill switch or a
+changed plan takes effect **on the next request**, on every process, with no pub/sub. A snapshot is also rebuilt
+after 60 s regardless. That bounds anything a trigger missed, plus time-based effects such as overrides that expire.
+
+Long-lived connections (media and talk WebSockets, the alerts SSE stream) re-validate every 30 s, and close when a
+decision turns to deny or its `until` passes (§9.4).
+
+What bumps `policy_version` (all by trigger, §3.2): memberships, group_members, grants, role_permissions (for every
+org that uses the role; built-in role changes bump `platform_state`), `org_feature_overrides`, recorders (a site
+change), the org's `plan_key` and `status`, support session start and end, and staff scope changes (these bump
+every org in the scope, or `platform_state` when the scope is "all").
+
+### 8.5 The capability document ("what can I use here")
+
+`GET /api/me/capabilities?org=<id>` (default: the session's active org). The UI loads it once at start and again
+when the org changes or the server's `X-Nvr-Policy` response header (a hash of the snapshot's versions) changes.
+
+```json
+{
+  "version": "b3f1…",
+  "mode": "member",                     // legacy | member | enter | impersonate | guest | apiKey
+  "user": { "id": "…", "name": "Asha", "email": "asha@…", "mfa": true },
+  "org": { "id": "…", "name": "Acme", "kind": "business", "plan": "business", "status": "active" },
+  "support": null,                      // or { "mode": "enter", "staffName": "…", "expiresAt": "…", "writeAllowed": false }
+  "features": { "live.view": true, "live.tours": false, "…": true },
+  "featureWhyOff": { "live.tours": "NOT_IN_PLAN" },
+  "limits": { "limit.recorders": { "max": 25, "used": 3 }, "limit.playbackDays": { "max": 90 } },
+  "orgPerms": ["recorders.read", "live.view", "views.read", "…"],   // held on the org node
+  "recorderPerms": { "a1b2c3d4": ["settings.read"] },              // extra rights on single recorders
+  "cameraPerms": { "a1b2c3d4:3": ["ptz.control"] },                // extra rights on single cameras
+  "visible": { "recorders": ["a1b2c3d4", "…"] },                   // set only when not everything is visible
+  "constraints": { "playbackMaxDays": 30, "until": null }
+}
+```
+
+The client helper (`public/js/caps.js`) is `caps.can(perm, { nvrId, cameraNo })`. It does the same union over
+org → recorder → camera, but **only to hide controls**. The server always decides. Schedules are evaluated on the
+server; the document reflects "now", and `until` tells the UI when to reload it.
+
+---
+
+## 9. Enforcement points
+
+### 9.1 The request pipeline
+
+```
+http request
+ └ guard.checkRequest (today: Host, Origin, Sec-Fetch-Site, JSON content type)      unchanged
+ └ web/context.js      → reads the cookie / API key / share-link session; loads the principal; picks the org
+                          (session.active_org_id, or header X-Nvr-Org if the principal can access that org);
+                          validates snapshot versions; attaches { principal, org, snap, db, audit, ip, requestId }
+ └ router              → finds the route
+ └ web/access.js       → enforces the route's `access` declaration (below); 401/403/404 with the codes of §8.1
+ └ handler             → uses ctx.db (tenant scope already set from the decision), ctx.audit(…)
+```
+
+Every route gains an `access` field. The router refuses to start if a route has none.
+
+```js
+{ method: 'PUT', pattern: /^\/api\/nvrs\/(?<id>[a-f0-9]{8})\/settings$/,
+  access: { perm: 'settings.write', resource: recorderParam('id') }, handler }
+{ method: 'GET', pattern: /^\/api\/nvrs$/,
+  access: { perm: 'recorders.read', resource: ORG, filter: true }, handler }   // handler filters with ctx.can
+{ method: 'POST', pattern: /^\/api\/auth\/sign-in$/, access: PUBLIC, handler }   // a short, reviewed list
+```
+
+Resource resolvers:
+- `recorderParam(name)`: the URL `public_id` → snapshot node. If the recorder isn't in the active org's tree, the
+  principal's cross-org grants are tried; failing those, 404.
+- `cameraParam(rec, no)`, `cameraFromStream(rec, streamId)` (camera = `floor(streamId / 100)`), `cameraFromBody(…)`.
+- `clipParam(id)`, `evidenceParam(id)`, `bookmarkParam(id)`: the row is read with RLS, then its camera is checked.
+
+**List endpoints** declare `filter: true`. The handler must pass each item through `ctx.can(perm, ref)`; a test
+asserts that every `filter: true` route does so for a fixture with partial rights.
+
+`access.js` also sets the DB scope for the handler (§4.2): `orgIds` = active org + resource org; `writeOrgId` =
+resource org if the permission is a write. It also writes the **audit record** for every write permission
+(`outcome` success or failure, after the handler) and for every denial of a write. Reads are not audited, except
+exports, downloads, evidence, impersonated sessions (everything is audited) and share-link opens.
+
+### 9.2 The legacy principal
+
+In JSON mode, or Postgres mode with `NVR_APP_AUTH=off`, `context.js` returns the legacy principal and a synthetic
+snapshot: one org, every org permission, and features computed from today's env flags:
+- `settings.writeCpplus` from `NVR_APP_CPPLUS_WRITES`;
+- `tools.rpcConsole` and `tools.diagnostics` on (as today; the RPC route also checks `NVR_APP_RPC_CONSOLE`);
+- `ai.lab` on.
+
+So all routes go through `access.js` from milestone M0, and behaviour is unchanged.
+
+### 9.3 Route table (every existing route)
+
+Resource notation: **O** org, **R** recorder from `:id`, **C** camera (from the path, body or stream id), **F**
+filtered list.
+
+| Route | Permission | Resource | Notes |
+|---|---|---|---|
+| `GET /api/status` | any signed-in principal | – | Fields trimmed: `rpcConsole` only with `platform.diagnostics`; `phoneLinks` as today (local only) |
+| `GET /api/views` | `views.read` | O | Tiles of cameras without `live.view` come back as `null` (the layout is kept) |
+| `PUT /api/views` | `views.manage` (shared) or own personal | O | Needs `If-Match: <list version>`, else `428`; `409 STALE` when another user changed it; `live.customLayouts` for drawn shapes; `limit.views` |
+| `GET /api/logs`, `GET /api/diagnostics`, `GET /api/live-stats` | `platform.diagnostics` | platform | They hold every org's data. A per-org diagnostics view comes later |
+| `GET /api/nvrs` | `recorders.read` | O, F | Plus "shared with me" recorders from other orgs, each with `org` |
+| `POST /api/nvrs/test` | `recorders.manage` | site (body `siteId`, default the first site) | + the connection feature |
+| `POST /api/nvrs` | `recorders.manage` | site | + connection feature, `limit.recorders`; the device ID must be free platform-wide (§9.7) |
+| `PUT /api/nvrs/:id` | `recorders.manage` | R | Moving to another site needs `recorders.manage` on both |
+| `DELETE /api/nvrs/:id` | `recorders.manage` | R | Audited, with a name snapshot |
+| `GET /api/nvrs/:id/cameras` | `recorders.read` | R, F | Cameras without any camera right are left out; upserts `cameras` |
+| `GET /api/nvrs/:id/overview` | `health.view` | R | |
+| `GET /api/nvrs/:id/settings` | `settings.read` | R | |
+| `PUT /api/nvrs/:id/settings` | `settings.write` | R | + `settings.writeCpplus` for CP Plus |
+| `GET /api/nvrs/:id/camera-config` | `settings.read` | R | |
+| `POST /api/nvrs/:id/camera-search` | `settings.write` | R | |
+| `PUT /api/nvrs/:id/camera-config/:channel` | `settings.write` | C | |
+| `POST /api/nvrs/:id/reconnect` | `recorders.reconnect` | R | |
+| `PUT /api/nvrs/:id/cameras/:no/name` | `settings.write` | C | |
+| `GET /api/nvrs/:id/health` | `health.view` | R | |
+| `GET /api/nvrs/:id/recorder-health` | `health.view` | R | |
+| `GET /api/nvrs/:id/camera-settings/:camera` | `settings.read` | C | |
+| `GET /api/nvrs/:id/live-problem/:streamId` | `live.view` | C | |
+| `GET /api/nvrs/:id/snapshot/:streamId` | `live.view` (+ `live.hd` for a main stream) | C | |
+| `GET /api/nvrs/:id/ptz` | `ptz.control` | R, F | `cameras=` is filtered to permitted cameras |
+| `POST /api/nvrs/:id/cameras/:no/ptz` | `ptz.control` | C | Rate limit: 20 per second per user |
+| `POST /api/nvrs/:id/rpc` | `platform.diagnostics` + feature `tools.rpcConsole` + env flag | R | Audited with the command name, not its arguments |
+| `GET /api/nvrs/:id/recordings/support` | `playback.view` | R | |
+| `GET /api/nvrs/:id/recordings` | `playback.view` | R, F | `cameras` filtered; `from` clamped to `playbackFrom` |
+| `GET /api/nvrs/:id/recordings/calendar` | `playback.view` | C | Days before `playbackFrom` are dropped |
+| `POST /api/nvrs/:id/playback` | `playback.view` | C (body) | `start >= playbackFrom`, else `403 PLAYBACK_TOO_OLD`; the session is bound to the auth session |
+| `DELETE /api/nvrs/:id/playback/:stream`, `POST …/control` | the session that opened it, or `exports.manage` | – | 404 for anyone else |
+| `GET /api/nvrs/:id/events` | `events.view` | R, F | Entries with a camera are filtered by `playback.view` on that camera; time is clamped |
+| `GET /api/clips` | `exports.read` | O, F | By camera; one's own clips are always listed |
+| `POST /api/nvrs/:id/clips` | `clips.record` | C | `limit.storageGb`; `created_by` set |
+| `POST /api/nvrs/:id/exports` | `exports.create` + `playback.view` | C | Time ≥ `playbackFrom`; `limit.exportMinutesMonth` |
+| `GET /api/clips/:clip` | `exports.read` | clip's C | |
+| `POST /api/clips/:clip/stop` | creator, or `exports.manage` | clip | |
+| `GET /api/clips/:clip/file` | `exports.download` (`?download=1`) or `exports.read` (inline play) | clip's C | Audited |
+| `DELETE /api/clips/:clip` | creator, or `exports.manage` | clip | |
+| `GET /api/evidence` | `evidence.read` | O, F | |
+| `POST /api/clips/:clip/evidence` | `evidence.create` | clip's C | `exportedBy` comes from the user (the body field is ignored once auth is on) |
+| `GET /api/evidence/:pack` | `evidence.read` | pack's C | |
+| `GET /api/evidence/:pack/file` | `evidence.download` | pack's C | Audited |
+| `DELETE /api/evidence/:pack` | `evidence.manage` | pack | Audited |
+| `GET /api/bookmarks` | `bookmarks.read` | O, F | |
+| `POST /api/bookmarks` | `bookmarks.write` | C (body) | |
+| `PUT/DELETE /api/bookmarks/:id` | `bookmarks.write` (own) or `bookmarks.manage` | bookmark's C | |
+| `GET /api/nvrs/:id/certificate` | `recorders.manage` | R | |
+| `POST/DELETE /api/nvrs/:id/certificate` | `recorders.approveCertificate` | R | Sensitive: step-up |
+| `GET /api/tours` | `views.read` | O | Steps pointing at invisible recorders or views are dropped from the answer |
+| `PUT /api/tours` | `tours.manage` | O | `If-Match`, as for views |
+| `POST /api/live-stats` | `live.view` | C (stream) | |
+| `POST /api/live-presence` | `live.lowLatency` | C (stream) | |
+| `GET /api/previews` | `previews.view` (any camera) | O | |
+| `GET /api/nvrs/:id/previews/:no`, `…/times` | `previews.view` | C | `at`/`from` ≥ `playbackFrom` |
+| `GET /api/alerts` | `alerts.view` | O, F | |
+| `GET /api/alerts/stream` (SSE) | `alerts.view` | O, F | Each event is filtered per subscriber; re-checked every 30 s |
+| `GET /api/nvrs/:id/live-alerts`, `…/triggers` | `alerts.view` | R | |
+| `PUT /api/nvrs/:id/live-alerts` | `alerts.manage` | R | |
+| `GET /api/nvrs/:id/talk` | `talk.use` (any camera of R) | R | |
+| `GET /api/nvrs/:id/editable`, `GET …/changes`, `GET …/changes/:change`, `GET …/settings-backups` | `settings.read` | R | |
+| `POST /api/nvrs/:id/changes`, `POST …/changes/:change/undo` | `settings.write` | R | + `settings.writeCpplus` for CP Plus |
+| `POST /api/nvrs/:id/settings-backups` | `settings.backup` | R | |
+| `POST /api/nvrs/:id/settings-backups/:id/restore` | `settings.restore` | R | Step-up |
+| `GET /` and static files | public | – | The shell loads, then shows sign-in (§13) |
+
+### 9.4 Media, talk and other WebSockets
+
+**`/media/api/ws?src=<name>`** (`web/media-proxy.js#handleUpgrade`). The upgrade request carries the session
+cookie (same origin); API keys and share-link sessions work the same way.
+1. `guard.isUpgradeAllowed` (unchanged), then `context.forUpgrade(req)` → the principal and snapshot, or
+   `401` / `403` written on the raw socket.
+2. Parse `src`:
+   - live `nvr_<pid>_<streamId>` → recorder `pid`, camera `floor(streamId / 100)`, main stream when
+     `streamId % 100 == 1`;
+   - playback `nvr_<pid>_pb_<ch>_<start>_<tag>` → recorder `pid`, camera `ch`.
+3. Live: `can('live.view')`, plus `can('live.hd')` for a main stream. Playback: the play session must belong to
+   **this auth session** (`playback-streams.js` records `ownerSessionId` when `POST …/playback` opens it), and
+   `can('playback.view')` must still hold.
+4. `limit.concurrentStreams`: the per-org counter goes up on open and down on close; over the limit →
+   `429 LIMIT_REACHED`.
+5. **Lease:** the decision's `until` (and the session's idle and absolute expiry) sets a timer that closes the
+   socket. A 30 s tick re-validates the snapshot version and re-runs `can()`, closing the socket on deny. The close
+   uses WebSocket close code 4401 or 4403 so the player shows "access ended".
+6. `live.lowLatency` off: the proxy inspects client→server text frames (masked; `ws-frames.js` gains a client-side
+   parser) and closes with 4403 on a `{"type":"webrtc/offer"…}` frame. MSE stays allowed.
+7. The `/media/{stream.html, video-stream.js, video-rtc.js}` player files need a signed-in principal (any).
+
+**Talk** (`/api/nvrs/:id/talk/:ch`, `alerts/talk-proxy.js`): the same steps, with `can('talk.use', camera)` and
+the lease. Audited at start and end (duration).
+
+**Alerts SSE** (`/api/alerts/stream`): a subscriber registry holds `{principal, snapshot}`. Each event from
+`alert-hub` is mapped device → recorder (a system lookup), then delivered only to subscribers where
+`can('alerts.view', recorder)` holds.
+
+### 9.5 Files: clips, evidence, previews, snapshots
+
+- Every file route reads the DB row first (RLS-scoped), then checks `can()` on its camera, then streams the file
+  by a path derived **only from the row's id** (never from the request), exactly as `send-file.js` does today.
+- Previews are keyed by `public_id` and camera on disk. The route resolves the recorder through the snapshot, so a
+  `public_id` from another org is 404.
+- Evidence packs keep their SHA-256 certificate. The certificate now carries the exporting user's name and the
+  org name, taken from the database rather than the browser.
+
+### 9.6 Settings writes
+
+The `settings-change` engine is unchanged. The route layer adds:
+- the permission check (§9.3);
+- `created_by` on change records and backups;
+- an audit event per change, undo and restore, recording the field key, the recorder, and the outcome (no values
+  of password-like fields);
+- for CP Plus, `settings.writeCpplus`.
+
+### 9.7 Devices dialling in: Auto Connect and ISUP
+
+Connectors are not requests, so they use `db.system('device-lookup')`:
+- **CP Plus Auto Connect** (`cpplus/autoconnect.js#findNvr`): `recorders.byDevice('autoconnect', registrationId)`
+  → the recorder with its `org_id`. Certificate approval stays per recorder (HIGH-1 fix), now permission-checked
+  and audited in the owning org.
+- **ISUP** (`isup/key-sync.js`): `recorders.allForKeySync()` decrypts each ISUP key with its org's data key and
+  pushes `{deviceId, key}` to the gateway, as today. **`alerts/alert-hub.js#recorderOf`**: `byDevice('isup', id)`.
+- **Uniqueness:** the `recorders_device` unique index makes a device ID claimable once on the whole platform. A
+  second org trying the same ID gets `409 DEVICE_ID_TAKEN` ("This ID is already registered. Contact support.").
+  This reveals that the ID exists, which is acceptable here and closes the hijack. Phase 3 replaces typed IDs with
+  **issued** random IDs and per-recorder ISUP keys, which removes the question.
+- **Unknown devices** are logged (rate-limited, as today) without any org data.
+
+### 9.8 Share links
+
+- `POST /api/orgs/:org/share-links` → `{ url: "<PUBLIC_URL>/s/<token>", id }`. The token (32 random bytes,
+  base64url) is shown once.
+- `GET /s/:token`: rate-limited per IP (30 per minute). It looks up `sha256(token)` through
+  `db.system('share-link')`, and checks the validity window, uses, IP list and revocation. If the link has a
+  password, it shows the password page (argon2id verify, throttled like sign-in). Then it creates a **guest
+  session** (`kind = 'guest'`, idle 1 h, absolute `min(valid_until, 12 h)`), increments `use_count`, writes an
+  audit event, and redirects to the guest view (`#/guest`).
+- The guest principal sees only the link's resource. Every route resolves through the same `can()`, with
+  `rightsAt` giving the link's permissions on the link's node, and the org's `sharing.guestLinks` feature must
+  still be on. Revoking a link bumps the org's `policy_version`; guest sessions die within 30 s even on an open
+  video.
+
+### 9.9 How the UI consumes capabilities
+
+- `public/js/caps.js` loads `/api/me/capabilities`, exposes `caps.can()` and `caps.feature()`, and fires `change`.
+- Markup: `data-cap="recordings.export"` (a feature) or `data-perm="settings.write"` (a permission, with
+  `data-nvr`/`data-camera` where relevant); `caps.apply(root)` sets `hidden` on what is not allowed. Navigation
+  entries (`#nav-lab` → `ai.lab`; Settings parts) use the same mechanism.
+- The existing **"technical tools" switch** (`admin.js`) stays as a personal preference. It is shown only when the
+  user holds one of `recorders.manage`, `settings.write` or `platform.diagnostics`, and it only reveals tools the
+  user may use anyway.
+- `write-gate.js` keeps its per-recorder reasons. A new reason "Your role can't change settings here" comes from
+  `caps`.
+- `api.js` handles the new error codes globally: `401 UNAUTHENTICATED` → the sign-in page with a return hash;
+  `401 STEP_UP_REQUIRED` → the re-authentication dialog, then the request is retried once; `403 NOT_IN_PLAN` → an
+  "upgrade" hint; `403 SUPPORT_READ_ONLY` → the banner's "request write access".
+
+---
+
+## 10. Identity
+
+ASVS 4.0.3 level 2, chapters V2 (authentication), V3 (sessions) and V4 (access control) are the yardstick. Each
+subsection names the requirements it meets.
+
+### 10.1 Sign-up and email verification (V2.1, V2.5)
+
+- `POST /api/auth/sign-up {email, password, displayName, orgName?}` is open only if the platform setting
+  `signUp.open` is on (off at first; invitations only). It creates:
+  - the user (`status = 'pending'`);
+  - a **personal org** (kind `personal`, plan `free`) with them as Owner;
+  - an `email_tokens` row for `verify_email` (24 h);
+  - the email in the outbox.
+- The answer is the same whether or not the email already exists: `202 {"sent": true}`. If the email exists, that
+  address gets a "someone tried to sign up with your address" email instead (no account enumeration, V2.5.x).
+- `POST /api/auth/verify-email {token}` sets `email_verified_at` and `status = 'active'`. An unverified user may
+  sign in but sees only "verify your email"; every other route gives `403 EMAIL_NOT_VERIFIED`.
+
+### 10.2 Passwords (V2.1, V2.4)
+
+- **Policy:** at least 12 characters, at most 128 (more is refused, to bound the hashing cost), any Unicode, NFKC
+  normalised before hashing, no composition rules. It is refused when it appears in the bundled list of the
+  100,000 most common breached passwords (`src/identity/common-passwords.txt.gz`, about 300 KB, loaded into a
+  `Set` at start), or when it contains the email's local part. A strength meter is shown in the UI.
+- **Hashing:** `crypto.argon2('argon2id', {message, nonce: 16 random bytes, parallelism: 1, tagLength: 32,
+  memory: 19456, passes: 2})`, the OWASP 2024 baseline. The result is stored as a PHC string. A known-answer test
+  pins the output against the **RFC 9106 test vector** (computed with `secret` and `associatedData`), so a Node
+  upgrade that changes behaviour fails CI.
+  - The parameters are encoded in the PHC string. When the configured parameters later get stronger, a successful
+    sign-in re-hashes the password (V2.4.x).
+  - Hashing runs in libuv's thread pool (async API). A semaphore allows at most 4 hashes at a time (about 80 MB
+    peak), and requests beyond that wait in line, so a sign-in flood can't exhaust memory.
+- **Why not a library:** verified in the spike on Node 24.15.0 (OpenSSL 3.5.5). Node added `crypto.argon2` and
+  `argon2Sync` in v24.7.0. Their doc section has no stability marker of its own, so they are "Stable" like the
+  module; no warning is emitted; a hash takes 51 ms here. `@node-rs/argon2` (2.2.2) is the fallback if a platform
+  ever lacks it. The `passwords.js` interface hides which one is used.
+- **Change password** needs the current password (or a fresh step-up), bumps `security_version` (other sessions
+  end), and emails a notification.
+- **Reset:** `POST /api/auth/forgot {email}` always answers `202`. If the account exists, it sends a reset token
+  (30 min, single use). `POST /api/auth/reset {token, newPassword}` sets the password, bumps
+  `security_version`, ends all sessions, and does **not** sign the user in when 2FA is on (they sign in with the
+  second factor).
+
+### 10.3 Sign-in (V2.2)
+
+```
+POST /api/auth/sign-in {email, password}
+  throttle check (§10.7) -> 429 with Retry-After
+  user = lookup by email (db.system('auth')); if missing: verify against a dummy hash (equal timing) -> 401
+  verify argon2; on failure: record failure, audit 'auth.sign_in' denied -> 401 INVALID_CREDENTIALS
+  if user has TOTP or passkeys, or an org they belong to requires 2FA and they have none set up yet:
+     create auth_challenges(kind 'mfa_pending', 5 min, max 5 attempts) -> 200 {"next": "mfa", "methods": [...]}
+     and set the cookie __Host-nvr_mfa (HttpOnly, Secure, SameSite=Strict, Max-Age 300)
+     (an org requiring 2FA from a user without it -> {"next": "mfa_setup"}: they may only set up 2FA)
+  else: create the session -> 200 {"next": "done"} and Set-Cookie __Host-nvr_sid
+POST /api/auth/mfa {code} | {webauthnResponse}   with the __Host-nvr_mfa cookie -> the session
+POST /api/auth/passkey/options -> WebAuthn authentication options (usernameless, discoverable credentials)
+POST /api/auth/passkey/verify  -> the session directly: a passkey counts as two factors (possession + UV)
+POST /api/auth/sign-out        -> revokes this session
+POST /api/me/sessions/revoke-all -> bumps security_version; every other session ends
+```
+
+Error answers never say which part was wrong. Messages are generic and the timing is equal (V2.2.x). A sign-in
+from a new device or country sends an email "new sign-in to your account", with a link to the device list (V2.2.3).
+
+### 10.4 TOTP (V2.8)
+
+- `otpauth` 9.6.0: zero dependencies; checked in the spike (`TOTP.generate`, `validate({token, window: 1})`
+  returns the step delta; `toString()` gives the `otpauth://` URI for the QR code).
+- Setup: `POST /api/me/mfa/totp` generates a 20-byte secret, stored encrypted and unconfirmed, and returns the URI
+  and secret. The UI draws the QR code with the app's existing `qr-draw.js`. `POST /api/me/mfa/totp/confirm {code}`
+  marks it confirmed and creates **10 recovery codes**, shown once.
+- Verify: `window: 1` (±30 s). The matched time step must be greater than `last_step` (replay protection, V2.8.4).
+  Attempts are throttled with the sign-in counters.
+- Removing TOTP needs step-up and bumps `security_version`.
+
+### 10.5 Passkeys (V2.8, WebAuthn)
+
+`@simplewebauthn/server` 14.2.1. The API was checked in the spike (exports: `generateRegistrationOptions`,
+`verifyRegistrationResponse`, `generateAuthenticationOptions`, `verifyAuthenticationResponse`; engines Node ≥ 22).
+
+```js
+generateRegistrationOptions({ rpName: 'NVR Viewer', rpID, userName: email, userID: <16 random bytes kept per user>,
+  userDisplayName, attestationType: 'none',
+  excludeCredentials: creds.map((c) => ({ id: c.credential_id, transports: c.transports })),
+  authenticatorSelection: { residentKey: 'required', userVerification: 'required' },
+  supportedAlgorithmIDs: [-8, -7, -257] })
+verifyRegistrationResponse({ response, expectedChallenge, expectedOrigin, expectedRPID, requireUserVerification: true })
+  // -> { verified, registrationInfo: { credential: { id, publicKey, counter, transports },
+  //      credentialDeviceType, credentialBackedUp } }
+generateAuthenticationOptions({ rpID, allowCredentials: [], userVerification: 'required' })
+verifyAuthenticationResponse({ response, expectedChallenge, expectedOrigin, expectedRPID,
+  credential: { id, publicKey, counter, transports }, requireUserVerification: true })
+  // -> { verified, authenticationInfo: { newCounter, … } }
+```
+
+- **Pass `supportedAlgorithmIDs` explicitly.** v14's default list includes ML-DSA-44 (-48), and on Node 24 that
+  probe prints two `ExperimentalWarning`s. With the explicit list there are none (checked).
+- `rpID` and the origin come from `NVR_APP_PUBLIC_URL`. **WebAuthn needs a real domain**: a bare IP such as
+  `https://3.110.37.141` is not a valid RP ID. So passkeys, and therefore break-glass (§11.6), wait for the domain
+  (open question Q1). TOTP works without one.
+- Challenges are kept in `auth_challenges` (5 min, single use). Counter regression is logged and audited but not
+  refused, because synced passkeys report 0.
+
+### 10.6 Sessions, cookies, CSRF (V3, V4.2.2, V13)
+
+- **Token:** 32 random bytes, base64url, in cookie `__Host-nvr_sid`:
+  `HttpOnly; Secure; SameSite=Lax; Path=/`, no `Domain`. The `__Host-` prefix forces `Path=/`; the app under
+  `/nvr` still receives it. The database stores `sha256(token)`. Lookups are by hash; a constant-time compare is
+  not needed because the hash is the key.
+- **Lifetimes:**
+  - idle 7 days (`last_seen_at` is written at most once a minute);
+  - absolute 30 days;
+  - a 12-hour absolute for staff sessions;
+  - guests as in §9.8;
+  - an org may shorten its idle time (`security.sessionIdleHours`);
+  - the session id rotates at sign-in and at privilege changes: 2FA completion, entering or leaving support mode
+    (V3.2.1).
+- **Device list:** `GET /api/me/sessions` (browser, IP, last seen) and `DELETE /api/me/sessions/:id`.
+- **Step-up:** `POST /api/auth/step-up` with a password plus second factor, or a passkey, sets `auth_at = now()`.
+  Sensitive permissions need `auth_at` within 10 minutes.
+- **CSRF:** the existing guard already refuses cross-origin unsafe methods (`Origin` must match `Host`;
+  `Sec-Fetch-Site: cross-site` refused) and requires `application/json` bodies, which a plain HTML form can't
+  send. Together with `SameSite=Lax`, that meets V4.2.2 without tokens. Two additions:
+  - `checkRequest` compares `Origin` with `NVR_APP_PUBLIC_URL`'s origin when it is set;
+  - the sign-in, sign-up and reset endpoints also require `Origin` to be present (browsers always send it on POST).
+- **Proxy:** with `NVR_APP_TRUST_PROXY=1` and a matching `X-Nvr-Proxy-Secret`, the client IP is the last
+  `X-Forwarded-For` entry Caddy added. Without the secret, the request is refused with `403`. This closes
+  security-review MEDIUM-1: nothing on the Docker network can reach the app without going through Caddy.
+
+### 10.7 Rate limits and lockout (V2.2.1, V11)
+
+| What | Limit | On exceeding |
+|---|---|---|
+| Sign-in failures per account | 5 free, then a growing delay: 1, 2, 4 … 15 min (`locked_until`) | `429` + `Retry-After`; the account's owner is emailed at the 10th failure |
+| Sign-in failures per IP (IPv6: per /64) | 30 per 15 min | `429` |
+| Sign-in attempts per email (whether or not it exists) | 10 per 15 min | `429` (stops enumeration through timing of the lock) |
+| 2FA codes per pending challenge | 5 | the challenge is dead; start again |
+| Forgot-password, sign-up, verify resend | 3 per hour per email, 20 per hour per IP | `202` anyway (silent) |
+| Share-link opens | 30 per minute per IP | `429` |
+| Invitations sent | 50 per day per org | `429` |
+| API keys | 600 requests per minute per key | `429` |
+
+These are kept in `login_throttle` and `rate_limits` (an upsert into a fixed window, through
+`db.system('throttle')`). A daily job deletes old windows. There is never a permanent lockout, so attackers can't
+lock out real users for good; a user can always reset their password by email.
+
+### 10.8 Invitations
+
+- `POST /api/orgs/:org/invitations {email, roleId, groupIds?}` needs `members.manage`, a role ≤ the inviter's
+  rights, and `limit.members`. It creates the token (7 days) and the email.
+- `GET /api/invitations/:token` shows the org name and inviter (rate-limited).
+  `POST /api/invitations/:token/accept` works for a signed-in user whose verified email matches the invitation;
+  otherwise it sends them through sign-up or sign-in first. Accepting creates the membership and group memberships
+  and writes an audit event.
+- Invitations can be revoked and resent (a new token; the old one is dead).
+
+### 10.9 OIDC (later, milestone M7)
+
+Authorization code with PKCE, using `openid-client` (the standard library). Accounts link only to a matching
+verified email after a signed-in confirmation. An org may require SSO for its members (`security.sso`). Out of
+scope for the first release; the table exists so that nothing has to move later.
+
+### 10.10 Email
+
+- `email/outbox.js#enqueue(q, {to, template, params})` renders the template and writes the encrypted body inside
+  **the same transaction** as the action that triggers it. So an invitation is never "sent" for a rolled-back
+  change.
+- The worker, under an advisory lock, every 5 s: picks `pending` rows due now (`for update skip locked`), marks
+  them `sending`, sends, marks them `sent` (or retries with backoff: 1 min, 5 min, 30 min, 2 h, then `failed`).
+  Bodies are erased 7 days after sending.
+- **Mailers:**
+  - `dev` appends each message to `/data/mail-outbox.log` (mode 0600) and logs only "mail to a…@example.com
+    (invitation) written to the dev outbox". Links never appear in the app log.
+  - `ses` comes later (AWS SDK v3 `SESv2Client.SendEmail`, credentials from the instance role).
+- **Templates:** verify email, reset password, invitation, new sign-in, password changed, 2FA changed, support
+  access started (to org owners), approval request, break-glass used.
+
+---
+
+## 11. Super admin, platform staff and support access
+
+### 11.1 First run: the platform org and the first super admin
+
+1. `npm run migrate` creates the schema. The catalogue sync seeds features, plans, permissions and built-in roles.
+2. `docker compose exec nvr-viewer node scripts/bootstrap.js --email you@company.com --name "…"`:
+   - refuses to run if any platform staff exists (the one-time rule, enforced by the database: a check inside the
+     same transaction, under the advisory lock);
+   - creates the platform org if the JSON migration has not already;
+   - creates the user (`pending`) and a `setup` email token valid for **30 minutes**;
+   - **prints the setup link to the operator's terminal only.** It is not logged and not emailed, because email
+     may not be set up yet.
+3. The operator opens the link: sets a password, then **must** enrol TOTP (and a passkey once the domain exists).
+   The user becomes active, an Owner of the platform org, and `platform_staff` with role Super Admin, scope `all`.
+   Audit: `platform.bootstrap`.
+4. The super admin then invites the second super admin (break-glass needs two; the console nags until there are
+   two, each with a passkey).
+
+### 11.2 "Enter organisation" (staff acting as themselves)
+
+- From the platform console: pick an org, then "Enter". `POST /api/platform/support-sessions {orgId, mode: 'enter',
+  reason, ticketRef?, minutes ≤ 240}` checks:
+  - `platform.orgs.enter`;
+  - the staff member's org scope;
+  - if the org has `supportApprovalRequired` (and the feature is on), an approved, unused `approval_requests` row
+    (§11.4), or break-glass (§11.6).
+- It creates `support_sessions`, links it to the auth session, rotates the session id, and switches
+  `active_org_id`. The rights are those of the platform role "when entering" (§7.3), **read-only** until elevated.
+- **Write elevation:** `POST /api/platform/support-sessions/:id/elevate {reason}` needs
+  `platform.impersonate.write` (for enter mode, `platform.orgs.manage` is enough) plus step-up. It sets
+  `write_allowed`.
+- **Banner** (every page, cannot be dismissed): "You are in **Acme Ltd** as platform support (read-only) · 37 min
+  left · Request write access · Leave". The header uses a distinct colour.
+- **Audit:** every request in the session writes `actor_kind = 'staff'` with `support_session_id`, the org's
+  `org_id`, and `platform_visible = true`, so the row appears in **both** logs. Start, elevation and end are their
+  own events. Org owners get an email when a session starts, unless the org turned that off.
+- The org can see and end support sessions: Settings › Security › Support access. Ending one needs
+  `support.approve`, or Owner.
+
+### 11.3 "View as user" (impersonation)
+
+- `POST /api/platform/support-sessions {orgId, mode: 'impersonate', targetUserId, reason, minutes ≤ 30 by
+  default, ≤ 120 max}` needs `platform.impersonate` plus step-up. The target must be a member of the org; staff
+  can't impersonate other staff or a Super Admin.
+- Rights: **the target's** rights (§8.2), then:
+  - read-only unless elevated (`platform.impersonate.write`, a separate confirmation and step-up);
+  - sensitive permissions are **always refused**;
+  - the target's account pages (password, 2FA, sessions, email) are refused;
+  - recorder secrets are never returned in any mode (they never are).
+- The banner says "Viewing as **Ravi Kumar** (Acme Ltd) · read-only · 18 min left · Stop".
+- Audit rows carry `actor_kind = 'impersonation'`, `actor_user_id` = the staff member, and
+  `details.targetUserId`. They never look like the target's own actions.
+
+### 11.4 "Support access needs our approval" (customer control)
+
+- The org setting `security.supportApprovalRequired`, available when the feature `support.approvalRequired` is on.
+- A staff member's enter or impersonate attempt creates an `approval_requests` row (pending, 24 h) instead. It
+  emails the org's Owners and anyone with `support.approve`, and shows a notice in their app.
+- `POST /api/orgs/:org/approval-requests/:id/approve {note}` or `/deny`. An approval is valid for 1 hour, for that
+  staff member, mode, duration and write flag. It becomes `used` when the session starts.
+- Default (the setting off): allowed and visible in the customer's audit log, as decided in §6a.3.
+
+### 11.5 Sensitive staff actions
+
+Deleting an org, changing billing, changing owners, kill switches, plan changes and staff changes always need
+step-up. Kill switches, staff changes and break-glass need a **passkey** step-up. Recorder passwords are never
+returned by any API, including to staff.
+
+### 11.6 Break-glass
+
+- For an org that requires approval, in an emergency: `platform.breakGlass` (Super Admins only), a passkey
+  step-up, a reason of at least 30 characters, and at most 60 minutes.
+- It creates the support session with `break_glass = true`. It **immediately emails every Owner** of the org and
+  every other Super Admin, and shows a red banner to the org on their next visit ("Platform staff used emergency
+  access on …").
+- There are no shared accounts or passwords. The rule "at least 2 Super Admins, each with a passkey" is checked
+  by the console, and demoting the second-to-last Super Admin is refused.
+
+### 11.7 Platform console
+
+A new section `#/platform`, visible only with any `platform.*` permission:
+- **Orgs:** search, tree (integrators and their customers), plan, status, usage, health; actions enter, suspend,
+  change plan.
+- **Features:** the catalogue; per-plan switch matrix; per-org overrides with reason and expiry; kill switches.
+- **Staff:** platform roles, org scopes.
+- **Support sessions:** live and past, with an "end" action.
+- **Platform audit log.**
+- **Diagnostics:** today's logs, diagnostics and live-stats, moved here.
+
+---
+
+## 12. Management API
+
+**Conventions:**
+- Every response uses today's envelope: `{success, data, error, code?, details?}` (`web/http-utils.js`).
+- Bodies are validated with **zod** (already a dependency): `.strict()` objects (unknown keys → `400 VALIDATION`
+  with `details`), with the length limits of the DDL.
+- Ids are uuids (`z.uuid()`), except recorder `public_id`, clip and evidence ids.
+- Lists are paginated with `?limit` (1–200, default 50) and `?cursor` (opaque; uuidv7 keyset). The answer is
+  `{items, nextCursor}`.
+- Writes return the new object.
+- Concurrency: `PATCH` takes `If-Match: <updatedAt>` where it matters (roles, org settings); a mismatch is
+  `409 STALE`.
+- **Every management route is under `/api/orgs/:org/…`.** The org in the path is checked against the principal,
+  and becomes the DB context. The existing device routes keep their paths and use the active org (§9.1).
+
+### 12.1 Auth and me
+
+| Method and path | Body → answer | Permission |
+|---|---|---|
+| `POST /api/auth/sign-up` | `{email, password, displayName}` → `202 {sent}` | public, if sign-up is open |
+| `POST /api/auth/verify-email` | `{token}` → `{verified}` | public |
+| `POST /api/auth/sign-in` | `{email, password}` → `{next: 'done'|'mfa'|'mfa_setup', methods?}` | public |
+| `POST /api/auth/mfa` | `{code}` or `{recoveryCode}` or `{webauthn: AuthenticationResponseJSON}` → `{next: 'done'}` | `mfa_pending` cookie |
+| `POST /api/auth/passkey/options` / `…/verify` | → options / `{next: 'done'}` | public |
+| `POST /api/auth/step-up` | `{password?, code?, webauthn?}` → `{authAt}` | signed in |
+| `POST /api/auth/forgot`, `POST /api/auth/reset` | `{email}` / `{token, password}` | public |
+| `POST /api/auth/sign-out` | → `204` | signed in |
+| `POST /api/setup/:token` | `{password, displayName}` → `{next: 'mfa_setup'}` | the setup token (§11.1) |
+| `GET /api/me` | → `{user, orgs: [{id, name, kind, role, isActive}], staff?: {role}}` | signed in |
+| `PATCH /api/me` | `{displayName?, locale?, timezone?}` | signed in |
+| `POST /api/me/password` | `{current, next}` | signed in |
+| `POST /api/me/email` | `{newEmail}` → `202` (confirmation sent to the new address) | step-up |
+| `GET /api/me/capabilities?org=` | → §8.5 | signed in |
+| `PUT /api/me/active-org` | `{orgId}` → `{capabilities}` | member, has grants there, or staff in a support session |
+| `GET /api/me/sessions`, `DELETE /api/me/sessions/:id`, `POST /api/me/sessions/revoke-all` | | signed in |
+| `POST /api/me/mfa/totp`, `POST /api/me/mfa/totp/confirm`, `DELETE /api/me/mfa/totp` | → `{uri, secret}` / `{recoveryCodes}` | step-up |
+| `POST /api/me/passkeys/options`, `POST /api/me/passkeys`, `PATCH/DELETE /api/me/passkeys/:id` | | step-up |
+| `POST /api/me/recovery-codes` | → `{recoveryCodes}` (new set) | step-up |
+| `GET /api/me/shared` | → recorders and cameras shared with me from other orgs, grouped by org | signed in |
+
+### 12.2 Orgs, sites, members, invitations
+
+| Method and path | Body → answer | Permission |
+|---|---|---|
+| `GET /api/orgs/:org` | → `{id, slug, name, kind, plan, status, parent?, security}` | member (any) |
+| `PATCH /api/orgs/:org` | `{name?, security?: {require2fa?, sessionIdleHours?, ipAllowlist?, supportApprovalRequired?}}` | `org.settings`; each key also needs its feature |
+| `DELETE /api/orgs/:org` | `{confirmSlug}` → `202` (30-day grace) | `org.owner` |
+| `POST /api/orgs/:org/transfer-ownership` | `{userId}` | `org.owner` |
+| `GET/POST /api/orgs/:org/sites`, `PATCH/DELETE …/sites/:id` | `{name, timezone, address?}` | `sites.manage` (reading: `recorders.read`) |
+| `GET /api/orgs/:org/members` | → `[{user: {id, name, email}, role, groups, status, joinedAt, mfa}]` | `members.read` |
+| `PATCH /api/orgs/:org/members/:userId` | `{roleId?, status?}` | `members.manage` (no escalation, §7.3) |
+| `DELETE /api/orgs/:org/members/:userId` | | `members.manage`; anyone may remove themselves (not the last Owner) |
+| `GET/POST /api/orgs/:org/invitations`, `DELETE …/:id`, `POST …/:id/resend` | `{email, roleId, groupIds?}` | `members.manage` |
+| `GET /api/invitations/:token`, `POST /api/invitations/:token/accept` | | the token |
+| `POST /api/orgs/:org/children` | `{name, slug, kind: 'business'|'personal', plan, ownerEmail}` → the new org + an invitation | `customers.manage` + `limit.customerOrgs` |
+| `GET /api/orgs/:org/children` | → `[{org, usage, health}]` | `customers.manage` |
+
+### 12.3 Roles, groups, grants, share links, API keys, approvals, audit
+
+| Method and path | Body → answer | Permission |
+|---|---|---|
+| `GET /api/orgs/:org/roles` | → built-in + custom roles, `[{id, key?, name, builtin, permissions[]}]` | `members.read` |
+| `POST /api/orgs/:org/roles`, `PATCH …/:id`, `DELETE …/:id` | `{name, description?, permissions: string[]}` | `roles.manage`; permissions ⊆ the org's entitled ones ∩ the caller's own; delete is refused while in use (`409 ROLE_IN_USE` with counts) |
+| `GET /api/permissions` | → the catalogue of §7.1 with `feature`, `entitled`, `level`, `write`, `sensitive` | signed in |
+| `GET/POST /api/orgs/:org/groups`, `PATCH/DELETE …/:id`, `PUT …/:id/members` | `{name, description?}` / `{userIds: []}` | `groups.manage` |
+| `GET /api/orgs/:org/grants?resource=&subject=` | → grants with subject and resource names | `grants.manage` |
+| `POST /api/orgs/:org/grants` | `{subject: {type, id}, resource: {type, id}, roleId, validFrom?, validUntil?, schedule?, ipAllow?, playbackMaxDays?, note?}` | `grants.manage`; `grants.crossOrg` if the subject is outside the org; `sharing.schedules` / `sharing.ipAllowlist` for those fields; the role ⊆ the caller's rights on that resource |
+| `PATCH /api/orgs/:org/grants/:id` | same fields except subject and resource | same |
+| `DELETE /api/orgs/:org/grants/:id` | → `204` (sets `revoked_at`) | same |
+| `POST /api/orgs/:org/share-email` | `{email, resource, roleId, …}`: a cross-org grant to the account with that email, or an invitation to sign up first | `grants.crossOrg` |
+| `GET/POST /api/orgs/:org/share-links`, `DELETE …/:id` | `{resource: {type, id}, permissions[], validUntil, password?, maxUses?, ipAllow?, playbackFrom?, playbackTo?, label?}` → `{id, url}` (the URL is shown once) | `shareLinks.manage` + `limit.guestLinks`, `limit.guestLinkDays`; the permissions ⊆ the caller's own on the resource |
+| `GET /s/:token`, `POST /s/:token` | `{password}` | public, rate-limited |
+| `GET/POST /api/orgs/:org/api-keys`, `DELETE …/:id` | `{name, scopes[], siteIds?, expiresAt?}` → `{id, key}` (shown once) | `apiKeys.manage`, scopes ⊆ the caller's own |
+| `GET /api/orgs/:org/approval-requests`, `POST …/:id/approve`, `…/deny` | `{note?}` | `support.approve` |
+| `GET /api/orgs/:org/support-sessions`, `POST …/:id/end` | | `support.approve` or `audit.read` (read) |
+| `GET /api/orgs/:org/audit?from&to&actor&action&resource&cursor` | → `{items: [{at, actor: {kind, label}, action, outcome, resource, ip, details}], nextCursor}` | `audit.read` |
+| `GET /api/orgs/:org/audit/export?from&to` | CSV stream, at most 31 days per request | `audit.read` + `audit.export` |
+| `GET /api/orgs/:org/usage` | → `{limits: {key: {max, used}}}` | `members.read` |
+
+**API-key authentication:** `Authorization: Bearer nvrk_<prefix>_<secret>`. The prefix finds the row; the secret's
+sha256 is compared in constant time. The principal's `kind` is `apiKey`. API keys cannot reach `/api/auth/*`,
+`/api/me/*`, the platform routes, or anything sensitive.
+
+### 12.4 Platform
+
+| Method and path | Body → answer | Permission |
+|---|---|---|
+| `GET /api/platform/orgs?q&kind&plan&status&parent&cursor` | → orgs with usage | `platform.orgs.read` |
+| `POST /api/platform/orgs` | `{name, slug, kind, plan, parentId?, ownerEmail}` | `platform.orgs.manage` |
+| `PATCH /api/platform/orgs/:id` | `{plan?, status?, parentId?}` | `platform.orgs.manage` |
+| `DELETE /api/platform/orgs/:id` | `{confirmSlug, reason}` | `platform.orgs.delete` |
+| `GET /api/platform/features` | → the catalogue + kill-switch state | `platform.orgs.read` |
+| `PUT /api/platform/switches/:key` | `{enabled, reason}` | `platform.killSwitch` |
+| `GET/POST /api/platform/plans`, `PUT /api/platform/plans/:key/features` | `{features: {key: {enabled, limit?}}}` | `platform.features.manage` |
+| `GET /api/platform/orgs/:id/entitlements` | → effective values with their `source` | `platform.orgs.read` |
+| `PUT /api/platform/orgs/:id/overrides/:key`, `DELETE …` | `{enabled, limit?, reason, expiresAt?}` | `platform.features.manage` |
+| `GET/POST /api/platform/staff`, `PATCH/DELETE …/:userId` | `{email, roleKey, orgScope, orgIds?}` | `platform.staff.manage` |
+| `POST /api/platform/support-sessions` | `{orgId, mode, targetUserId?, reason, ticketRef?, minutes, breakGlass?}` → the session, or `202 {approvalRequestId}` | §11 |
+| `POST /api/platform/support-sessions/:id/elevate`, `POST …/:id/end` | `{reason}` | §11 |
+| `GET /api/platform/audit?…` | as the org audit, across orgs | `platform.audit.read` |
+
+---
+
+## 13. UI
+
+All of it uses the existing shell: `index.html` nav, `router.js` sections, `dialog.js`, `ui-kit.js`, `drawer.js`,
+the existing icon set and theme. New sections are added to `SECTIONS` in `router.js`. The capabilities document
+hides what is not allowed.
+
+| Screen | Where | Contents |
+|---|---|---|
+| **Sign-in** | a separate full-page view rendered by `public/js/auth/` before the shell starts, when `/api/me` answers 401 | Email and password, "Use a passkey", "Forgot password"; then the 2FA step (code, passkey, recovery code); the setup page (§11.1) and invitation acceptance reuse it. No nav shown. |
+| **Account** | `#/account` (avatar menu at the top right of the nav) | Profile; password; 2FA (TOTP QR via `qr-draw.js`, recovery codes, passkeys list); sessions and devices; "sign out everywhere"; my orgs. |
+| **Org switcher** | at the top of the nav, above Home | The current org's name and plan badge; a list of my orgs (integrators see their customers as a sub-list); "Shared with me". Switching calls `PUT /api/me/active-org`, reloads the capabilities and resets Live, Recordings and Settings state. |
+| **Members** | `#/settings/members` | Table: name, email, role (inline select limited to roles ≤ mine), groups, 2FA status, last active; Invite (email, role, groups); pending invitations (resend, revoke). Overflow-safe: actions in a `…` menu on narrow screens (the button-overflow issue the user just reported is the reason for a menu, not a row of buttons). |
+| **Roles editor** | `#/settings/roles` | The list of built-in (read-only, "Copy") and custom roles. The editor groups permissions by category (Live, Recordings, Recorders, Settings, Sharing, Administration). Each permission is a switch; ones the plan lacks are shown disabled with "Not in your plan"; the ones I don't hold can't be granted (disabled, "You don't have this yourself"). |
+| **Grants and sharing** | a "Share" button on a recorder, a camera, a site, a view; plus `#/settings/sharing` | "Share 'Front gate'": who (member, group, email of another account, another org), what (role or preset: Live only, Live and recordings…), when (always / from–to / weekly schedule grid), from where (IP list), how far back recordings may go. The list of everyone with access, inherited ones marked "from site Main". Guest-links tab: create, copy, revoke, uses. |
+| **Groups** | `#/settings/groups` | Name, members (picker), grants of the group. |
+| **Org settings and security** | `#/settings/organisation` | Name; sites (with time zones); require 2FA; idle timeout; IP allowlist; "support access needs our approval"; support sessions (live and past, end); approval requests; API keys; usage against limits. |
+| **Audit viewer** | `#/settings/audit` | Filter by time, person, action, resource; rows expand to their details; staff rows marked "Platform support"; CSV export where entitled. |
+| **Platform console** | `#/platform` (nav entry only for staff) | §11.7: orgs and the integrator tree, feature matrix, per-org overrides with the effective value and its source, kill switches (passkey step-up), staff, support sessions, the platform audit, diagnostics. |
+| **Plans and features editor** | `#/platform/features` | Rows = feature keys grouped by category; columns = plans; each cell a switch (or a number for limits); "unsaved changes" bar; diff and reason before saving. An org's page shows the same keys with plan value, override (editable, with reason and expiry) and the effective result. |
+| **Support banner** | fixed at the top of every page while a support session or impersonation is on | Org (and target user), read-only or write, time left, "Request write access", "Leave". A distinct colour that works in both themes. Not dismissible. |
+| **Guest view** | `#/guest` | Only what the share link allows: one camera or view live, or one clip, with no nav. Expiry shown. |
+| **Re-auth dialog** | a modal used by `api.js` on `STEP_UP_REQUIRED` | Password + code, or passkey. |
+
+Empty and denied states are explicit:
+- "You don't have access to recordings on this camera. Ask an admin of Acme.";
+- "Tours are not in your plan." (with the source of `featureWhyOff`);
+- "This camera is shared with you until 18:00."
+
+---
+
+## 14. Testing strategy
+
+### 14.1 Tiers
+
+| Tier | Database | Runs | What |
+|---|---|---|---|
+| Unit | none | `npm test` (every commit) | `can()` (table-driven, hundreds of cases), entitlements, schedule maths with time zones and DST-free zones, PHC encoding, argon2 KAT, envelope crypto, token helpers, zod schemas, capability-document building, `caps.js` |
+| Integration | **PGlite** in-process | `npm test` | migrations, RLS, repositories (JSON vs Postgres contract suite), identity flows, management API over a real `createApp` with PGlite, the cross-tenant leak suite, the media proxy with a fake go2rtc |
+| Integration on real Postgres | `postgres:18-alpine` in Docker, `NVR_TEST_DB_URL` | `npm run test:pg` (before each deploy; CI later) | the same integration files, plus concurrency tests PGlite can't do (two connections: limit races, `skip locked` outbox, advisory locks, invitation-accept races) |
+| End-to-end | Docker Postgres + the app + Playwright | `npm run test:e2e` (before each deploy) | sign-in with TOTP, invite and accept, role change hides buttons, share a camera with a schedule, guest link, enter org with the banner, impersonation read-only |
+
+The test network guard (`test/helpers/network-guard.js`) blocks recorder ports only. PGlite needs no network at
+all. A local Postgres on 5432 isn't blocked, and doesn't need to be.
+
+### 14.2 The PGlite spike (done for this design)
+
+The spike is in `C:\Users\arsla\AppData\Local\Temp\claude\s\247695463770\scratchpad\spike\rls.mjs` and
+`spike2.mjs`. It used `@electric-sql/pglite` 0.6.4, which reports `PostgreSQL 19.0 (PGlite 0.6.4) on wasm32`.
+
+| Check | Result |
+|---|---|
+| Default user | `postgres`, superuser (so the tests must `SET LOCAL ROLE`) |
+| `CREATE ROLE … NOLOGIN`, schema ownership, `GRANT` | work |
+| `ENABLE` + `FORCE ROW LEVEL SECURITY`, policies using `current_setting('app.org_ids', true)` | enforced for a non-superuser role switched with `SET LOCAL ROLE` inside `transaction()` |
+| Org A sees only its rows; org B only its rows; an empty context sees nothing; an A+B context sees both | as expected |
+| A inserts a row with B's `org_id` | refused: "new row violates row-level security policy" |
+| A updates B's row | 0 rows affected |
+| Context after the transaction | the role is back to `postgres`, the setting is empty |
+| `nvr_app` tries `ALTER TABLE … DISABLE ROW LEVEL SECURITY` | refused: "must be owner of table" |
+| Two statements in one parameterised query (`reset role; select 1`) | refused: "cannot insert multiple commands into a prepared statement" |
+| A `BYPASSRLS` role (`nvr_system`) | sees every row, as on a server |
+| `uuidv7()` | available |
+| `citext` | available as `@electric-sql/pglite/contrib/citext` (also: `pgcrypto`, `btree_gist`, `ltree`, `pg_trgm`, `uuid_ossp` as contrib imports) |
+| Speed | create + schema + 15 checks: 1.4 s for the whole script |
+
+**The DDL of §3 itself was executed** in PGlite
+(`C:\Users\arsla\AppData\Local\Temp\claude\s\247695463770\scratchpad\spike\ddl.mjs`, in migration order).
+It creates 47 tables with no error. Then, under `nvr_app`:
+- a membership insert bumps only that org's `policy_version` (1 → 2; the other org stays at 1);
+- an Acme context sees one site of two, only the `acme` org row, and only users who share an org;
+- a read-only context (no write org) cannot insert;
+- `password_credentials` is refused;
+- `UPDATE audit_events` is refused ("permission denied").
+
+The check constraint `is_builtin = (org_id is null)` also caught a bad test row, as intended.
+
+**Consequences:**
+1. Tests open PGlite with `{ extensions: { citext } }`. They run the real migration files once per test **file**,
+   then use `db.dumpDataDir()` / `loadDataDir` from a cached template (built once per run under the scratch
+   folder) so each file starts in about 0.3 s.
+2. The adapter `src/db/pglite-adapter.js` maps PGlite's `{rows, affectedRows}` and `transaction()` onto the small
+   interface `src/db` exposes (`query`, `tx`). It is ~60 lines; `pg` gets the same.
+3. **PGlite is one connection.** Transactions are serialised, so race tests need the Docker tier (§14.1).
+4. **The version differs**: PGlite is PG 19, production 18. Rule: no PG 19-only syntax. The Docker tier runs on 18
+   before each deploy, which catches any slip.
+5. `@electric-sql/pglite` is a **dev** dependency only (about 10 MB of WASM); the production image does not
+   contain it.
+
+### 14.3 Fixtures
+
+`test/fixtures/tenancy.js` builds, through the real services (not raw SQL), a world that every suite shares:
+
+```
+platform org "platform" (Internal) – staff: super@ (Super Admin), support@ (Support, scope list: [acme]),
+                                      auditor@ (Auditor, all)
+integrator "SecureCo" (Integrator) – owner: sec-owner@ ; child orgs:
+    "Acme" (Business) – owner@acme, admin@acme, operator@acme, viewer@acme, guard@acme (grant on site Gate,
+                         schedule 22:00–06:00), group "Managers"; sites Main, Gate; recorders A1 (Main, 4 cams),
+                         A2 (Gate, 2 cams); views, tours, bookmarks, a clip, an evidence pack, a settings backup
+    "Beta"  (Pro)      – owner@beta, viewer@beta; recorder B1; a camera of B1 granted to viewer@acme (cross-org),
+                         with valid_until = now + 1 h
+"Solo" (Free personal) – solo@ ; recorder S1
+guest link on A1 cam 1 (live only, 1 day)
+API key on Acme (scopes: recorders.read, live.view)
+```
+
+The clock is injectable (`ctx.now`) everywhere in `policy/` and `identity/`, so time-window tests don't sleep.
+
+### 14.4 The cross-tenant leak suite
+
+`test/tenancy-leak.test.js`. For **every route** the router knows (the test enumerates the route table, so a new
+route is covered automatically) and every media path:
+1. **Org isolation.** Call it as every principal of org Acme with ids from Beta and Solo (recorders, cameras,
+   clips, evidence, bookmarks, views, grants, members, invitations, share links, API keys, audit). Expect `404`
+   (never `403`: no existence leak), never a `2xx`, and no Beta or Solo id anywhere in any response body. The
+   bodies are searched for every foreign uuid, `public_id` and name.
+2. **List endpoints.** Called by viewer@acme, the lists contain only what that viewer may see. This is checked
+   against `can()`, computed independently from the fixture's intended rights table (written by hand in the test,
+   not derived from the code).
+3. **Media.** WebSocket upgrades for B1's live and playback names, as acme users, are refused. A playback stream
+   opened by session X is refused to session Y of the same user.
+4. **Cross-org grant.** viewer@acme can watch B1's granted camera, but nothing else of Beta. After `valid_until`
+   (clock moved) → `404`; an open socket is closed within one tick.
+5. **Guard schedule.** guard@acme at 21:59 → `403 OUTSIDE_SCHEDULE`; at 22:00 → allowed; at 06:00 → refused.
+6. **Support access.**
+   - support@ can enter Acme, but not Beta or Solo.
+   - Read-only: a write gives `403 SUPPORT_READ_ONLY`.
+   - Audit rows appear in both the Acme log and the platform log.
+   - With approval required: entry gives `202` until it is approved.
+7. **Integrator.** sec-owner@ sees the child orgs' fleet summary; it can enter children only through
+   `customers.manage`, and never sees Solo.
+8. **API key and guest link.** Only their scopes or their resource.
+9. **RLS backstop.** For each tenant table, `db.tenant({orgIds:[acme]})` + `select *` returns no Beta rows. This
+   also covers future tables, because the test lists the tables from the catalogue.
+
+A **meta-test** fails when a route has no `access` declaration, or when a `filter: true` route never calls
+`ctx.can` (`ctx.can` is instrumented in tests to count calls).
+
+### 14.5 Security tests (ASVS-driven)
+
+- Timing: sign-in for an unknown vs a known email is within ±15 % (median of 20).
+- Session fixation: the id changes after sign-in, 2FA and support entry.
+- Expiry: idle and absolute expiry; `security_version` bump ends other sessions.
+- Throttling: lockout backoff, per-IP and per-email limits.
+- TOTP replay: the same code twice is refused.
+- WebAuthn: wrong origin, wrong RP ID and a reused challenge are each refused (using SimpleWebAuthn's own test
+  vectors where they exist, or recorded responses from a virtual authenticator in the e2e tier).
+- No secrets in logs: run the identity suite with the logger captured, and assert no password, token, TOTP
+  secret, cookie or reset link appears (a regex for our token formats plus the known fixture passwords).
+- Audit integrity: `nvr_app` UPDATE or DELETE on `audit_events` fails.
+
+---
+
+## 15. Rollout, VM deployment and rollback
+
+### 15.1 Principles
+
+- The app is releasable after **every milestone** (the task list's M0–M7).
+- JSON mode remains the default until the VM is switched with one environment change.
+- The VM changes only with approval, are recorded in `investigation/vm-footprint.md` (§9 change log), and are
+  reversible.
+- Caddy Basic Auth stays on until app sign-in has been proven on the VM: a staged soak of at least 3 days, with
+  the leak suite green on the deployed build.
+
+### 15.2 Steps on the VM
+
+| Step | Milestone | What | Reversible by |
+|---|---|---|---|
+| 1 | M1 | Add a `postgres` service to `/opt/nvr-platform/compose.yaml`: `postgres:18-alpine` pinned by digest, volume `nvr-postgres-data`, **no published port**, network `nvr-platform` only, `mem_limit: 1g`, `shm_size: 256m`, `read_only` with tmpfs `/var/run/postgresql`, `cap_drop: [ALL]` + `CHOWN`, `SETUID`, `SETGID`, `DAC_OVERRIDE` (the entrypoint needs them), healthcheck `pg_isready`. 8 GB RAM leaves ample room. | `docker compose stop postgres`; remove the service |
+| 2 | M1 | Secrets in `/opt/nvr-platform/secrets/` (root 600): `pg_superuser`, `pg_owner`, `pg_app`, `pg_system` passwords; `nvr_master_key` (32 random bytes, base64, from `openssl rand -base64 32` on the VM, never leaving it except in the encrypted backup); `db_app_url`, `db_system_url`, `db_migrate_url`; `proxy_secret`. Mounted as Docker secrets. | delete the files |
+| 3 | M1 | `deploy/postgres/init.sql` (roles, database) runs at first start of the volume. | – |
+| 4 | M1 | Back up `nvr-viewer-data` (§6 of the footprint doc). Stop `nvr-viewer`. `npm run migrate`, then `npm run migrate:json -- --data /data` in a one-off container of the new image. Check the counts. Set `NVR_APP_STORAGE=postgres` and start. Check recorders, live, playback, views and tours on the real recorders. | set `NVR_APP_STORAGE=json` and restart: the JSON files are untouched (only the marker file is new). Data written in Postgres mode meanwhile is lost in that case; the window is kept short (§15.4). |
+| 5 | M1 | **Backups:** a nightly `pg_dump -Fc` by a small `postgres-backup` service (the same image, a cron loop) into the volume `nvr-backups`, kept 14 days; plus the weekly copy off the box described in the footprint doc. The master key is backed up **separately** from the dumps (a dump without the key can't decrypt recorder secrets; that is intended). Restore is tested once on the PC before M2. | – |
+| 6 | M2 | Set `NVR_APP_PUBLIC_URL`, `NVR_APP_TRUST_PROXY=1`, the proxy secret; Caddy adds `header_up X-Nvr-Proxy-Secret {file./run/secrets/proxy_secret}` (or via an env placeholder). Run `scripts/bootstrap.js` for the first super admin. Set `NVR_APP_AUTH=required`. **Caddy Basic Auth stays.** | `NVR_APP_AUTH=off` |
+| 7 | M3 | Soak: the users sign in through both layers for at least 3 days; check the audit log; run the leak suite against the deployed image (from the PC, against a staging copy, not the real recorders). | – |
+| 8 | after M3 | **Remove Basic Auth** from the Caddyfile (keep the old file as `Caddyfile.bak-<UTC>`); `docker compose restart caddy`. Check: `/nvr/` without a session shows the sign-in page; the API gives 401. | restore `Caddyfile.bak-*` and restart Caddy |
+| 9 | M5 | Once the domain exists: passkeys for both super admins (break-glass prerequisite). | – |
+
+### 15.3 What the app checks at startup in Postgres mode
+
+- The schema version matches the shipped migrations.
+- The master key file exists and unwraps the platform org's key.
+- `nvr_app` really is non-superuser, non-owner, non-BYPASSRLS (it queries `pg_roles`; it refuses to start
+  otherwise).
+- With `NVR_APP_AUTH=required`, `NVR_APP_PUBLIC_URL` is set, and the proxy secret is set when the server listens
+  beyond loopback.
+
+### 15.4 Rollback
+
+- **App code:** the image tag scheme from the footprint doc (`nvr-viewer:vm-<previous>`). Migrations are
+  **additive only** within a milestone (new tables, columns and indexes). A column is dropped only one milestone
+  after the code stopped using it, so the previous image always runs on the newer schema.
+- **Postgres → JSON:** possible until M2, as in step 4. From M2 on (users exist only in Postgres) the way back is
+  `NVR_APP_AUTH=off` while staying on Postgres.
+- **Data:** restore the latest `pg_dump` into a fresh volume. Point-in-time recovery (WAL archiving) is not
+  planned for this VM; it comes with a managed database (RDS) in Phase 4.
+
+---
+
+## 16. Risks and open questions
+
+### 16.1 Risks and how the design handles them
+
+| Risk | Handling |
+|---|---|
+| A route added later without a check | The router refuses routes without `access`; the meta-test; the leak suite enumerates routes. |
+| A query without `org_id` | RLS forced; composite FKs; the RLS backstop test. |
+| `db.system()` used casually | A fixed list of reasons; a source-grep test that allows only the listed modules. |
+| Stale permissions on open video | 30 s re-validation and `until` leases on sockets. |
+| Cache incoherence with several processes later | Versions are checked against the database on every request; there is no pub/sub dependency. |
+| Hash-flood DoS on sign-in | Argon2 concurrency semaphore; per-IP throttle; Caddy rate limits later. |
+| Losing the master key | It is backed up separately, with a written restore drill; without it, recorder passwords must be re-entered (the data remains). |
+| Audio cannot be filtered per user yet | `live.audio` is a UI lock until per-user stream variants exist (go2rtc stream `#noaudio` variant: a separate small task, listed). |
+| PGlite vs Postgres 18 drift | The Docker tier before each deploy. |
+| The 32-bit `public_id` | Collision retry; the uuid stays the real key; widening `public_id` later needs a stream-name format change (`nvr_` + 8 hex is in `STREAM_NAME_RE`), noted for Phase 4. |
+
+### 16.2 Open questions for the user
+
+1. **Q1: Domain name (blocking passkeys and break-glass).** WebAuthn does not work on a bare IP address. Which domain,
+   and by when? Until then: TOTP only, and break-glass is "2 super admins with TOTP" (weaker).
+2. **Q2: Where today's recorders live:** this design puts them into the platform org ("our own organisation").
+   Alternatively: a separate customer org "Our company" under the platform. Recommendation: the platform org.
+3. **Q3: Sign-up:** open self-service sign-up at launch, or invitation-only (we create orgs) at first?
+   Recommendation: invitation-only until billing exists.
+4. **Q4: Plan defaults:** the plan names (Free, Pro, Business, Integrator, Enterprise) and the switch and limit values
+   in §6.2 are placeholders. Confirm, or give the real tiers.
+5. **Q5: Integrator limits:** per customer org (this design), or a pooled total across all of an integrator's
+   customers? Recommendation: per customer now, pooled later if sales asks.
