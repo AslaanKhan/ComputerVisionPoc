@@ -7,6 +7,7 @@ import {
 } from '../bookmarks/validate.js';
 import { ORG, bookmarkParam, cameraFromBody } from './resolvers.js';
 import { BODY_CAMERA } from './body-camera.js';
+import { filterItems } from './list-filter.js';
 
 const ID = '(?<bid>[a-f0-9]{12})';
 /** Who may change a bookmark: its author, or whoever manages every bookmark (spec §9.3). */
@@ -31,10 +32,11 @@ export function bookmarkRoutes({ store, bookmarks }) {
     }
   };
 
-  async function list({ res, url }) {
+  async function list({ res, url, context }) {
     const query = validateBookmarkQuery(url.searchParams);
     if (query.error) return fail(res, 400, query.error, { code: 'VALIDATION' });
-    return ok(res, { bookmarks: await bookmarks.list(query.value) });
+    const all = await bookmarks.list(query.value);
+    return ok(res, { bookmarks: filterItems(context, 'bookmarks.read', all, (b) => ({ recorderId: b.nvrId, cameraNo: b.cameraNo })) });
   }
 
   async function create({ req, res }) {

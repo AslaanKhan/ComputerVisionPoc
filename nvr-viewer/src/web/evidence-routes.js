@@ -5,6 +5,7 @@ import { fail, ok, readJson } from './http-utils.js';
 import { sendFile } from './send-file.js';
 import { EvidenceError } from '../evidence/packs.js';
 import { ORG, clipParam, evidenceParam } from './resolvers.js';
+import { filterItems } from './list-filter.js';
 
 const CLIP = '(?<clip>rec_[a-f0-9]{8}_\\d{1,5}_\\d{8}T\\d{6}_[a-f0-9]{6})';
 const PACK = '(?<pack>ev_\\d{8}T\\d{6}_[a-f0-9]{8})';
@@ -55,9 +56,10 @@ export function evidenceRoutes({ store, packs }) {
     }
   };
 
-  async function list({ res }) {
+  async function list({ res, context }) {
     if (!packs) return ok(res, { available: false, reason: NO_PACKS, watermark: false, packs: [] });
-    return ok(res, { available: true, reason: '', watermark: packs.watermarkReady(), packs: packs.list() });
+    const visible = filterItems(context, 'evidence.read', packs.list(), (p) => ({ recorderId: p.nvrId, cameraNo: p.cameraNo }));
+    return ok(res, { available: true, reason: '', watermark: packs.watermarkReady(), packs: visible });
   }
 
   async function create({ req, res, params }) {

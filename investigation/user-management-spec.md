@@ -1818,8 +1818,8 @@ filtered list.
 | Route | Permission | Resource | Notes |
 |---|---|---|---|
 | `GET /api/status` | any signed-in principal | – | Fields trimmed: `rpcConsole` only with `platform.diagnostics`; `phoneLinks` as today (local only) |
-| `GET /api/views` | `views.read` | O | Tiles of cameras without `live.view` come back as `null` (the layout is kept) |
-| `PUT /api/views` | `views.manage` (shared) or own personal | O | Needs `If-Match: <list version>`, else `428`; `409 STALE` when another user changed it; `live.customLayouts` for drawn shapes; `limit.views` |
+| `GET /api/views` | `views.read` | O, F | Tiles of cameras without `live.view` come back as `null` (the layout is kept) |
+| `PUT /api/views` | `views.manage` (shared) or own personal | O | Needs `If-Match: <list version>`, else `428`; `409 STALE` when another user changed it; `live.customLayouts` for drawn shapes; `limit.views`. **As built:** a tile the saver can't see is put back where it was (the page sent `null` there); a save that puts something else in that place, deletes a view holding such a tile, or adds a camera the saver can't watch is refused `403 PERMISSION_DENIED` (`src/web/layout-visibility.js`) |
 | `GET /api/logs`, `GET /api/diagnostics`, `GET /api/live-stats` | `platform.diagnostics` | platform | They hold every org's data. A per-org diagnostics view comes later |
 | `GET /api/nvrs` | `recorders.read` | O, F | Plus "shared with me" recorders from other orgs, each with `org` |
 | `POST /api/nvrs/test` | `recorders.manage` | site (body `siteId`, default the first site) | + the connection feature |
@@ -1866,8 +1866,8 @@ filtered list.
 | `PUT/DELETE /api/bookmarks/:id` | `bookmarks.write` (own) or `bookmarks.manage` | bookmark's C | |
 | `GET /api/nvrs/:id/certificate` | `recorders.manage` | R | |
 | `POST/DELETE /api/nvrs/:id/certificate` | `recorders.approveCertificate` | R | Sensitive: step-up |
-| `GET /api/tours` | `views.read` | O | Steps pointing at invisible recorders or views are dropped from the answer |
-| `PUT /api/tours` | `tours.manage` | O | `If-Match`, as for views |
+| `GET /api/tours` | `views.read` | O, F | Steps pointing at invisible recorders or views are dropped from the answer (every view is visible to `views.read`; its hidden tiles are `null`) |
+| `PUT /api/tours` | `tours.manage` | O | `If-Match`, as for views. **As built:** a tour with steps the saver can't see is kept as stored when it comes back as the page saw it; changing or deleting it, or a new step at a recorder the saver can't read, is refused `403 PERMISSION_DENIED` (steps have no fixed place to merge into, so refusing is the safe choice) |
 | `POST /api/live-stats` | `live.view` | C (stream) | |
 | `POST /api/live-presence` | `live.lowLatency` | C (stream) | |
 | `GET /api/previews` | `previews.view` (any camera) | O | |

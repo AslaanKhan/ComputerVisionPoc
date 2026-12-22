@@ -1,7 +1,8 @@
-import { fail, readJson } from './http-utils.js';
+import { fail, ok, readJson } from './http-utils.js';
 import { missingTargets, validateTours } from '../tours.js';
 import { ORG } from './resolvers.js';
-import { saveList, sendList } from './list-precondition.js';
+import { saveList, setListEtag } from './list-precondition.js';
+import { mergeTours, toursFor } from './layout-visibility.js';
 
 const NOT_SET_UP = 'Wall tours are not set up on this server.';
 
@@ -31,8 +32,15 @@ export function tourRoutes({ tours, views = null, store }) {
   return [
     {
       method: 'GET', pattern: /^\/api\/tours$/,
-      access: { perm: 'views.read', resource: ORG },
-      handler: async ({ res }) => (tours ? sendList(res, tours, 'tours') : fail(res, 503, NOT_SET_UP, { code: 'NOT_SET_UP' })),
+      access: { perm: 'views.read', resource: ORG, filter: true },
+      // Steps at recorders the principal can't read are left out (spec §9.3, layout-visibility.js).
+      handler: async ({ res, context }) => {
+        if (!tours) return fail(res, 503, NOT_SET_UP, { code: 'NOT_SET_UP' });
+        const version = await tours.version();
+        const items = toursFor(context, await tours.list());
+        setListEtag(res, version);
+        return ok(res, { tours: items, version });
+      },
     },
     {
       method: 'PUT', pattern: /^\/api\/tours$/,
@@ -48,7 +56,9 @@ export function tourRoutes({ tours, views = null, store }) {
           hasView: (id) => viewIds.has(id), hasRecorder: (id) => recorders.has(id),
         });
         if (missing.length) return bad(missing);
-        return saveList({ req, res, context, repo: tours, items: result.value, key: 'tours', noun: 'tours' });
+        const merged = mergeTours(context, await tours.list(), result.value);
+        if (merged.error) return fail(res, 403, merged.error, { code: 'PERMISSION_DENIED' });
+        return saveList({ req, res, context, repo: tours, items: merged.value, key: 'tours', noun: 'tours' });
       },
     },
   ];

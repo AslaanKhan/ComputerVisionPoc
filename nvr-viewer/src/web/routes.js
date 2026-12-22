@@ -9,7 +9,7 @@ import { healthFromError } from '../health.js';
 import { logStore } from '../logger.js';
 import { validateCameraPatch } from './validate-camera.js';
 import { validateViews } from '../views.js';
-import { saveList, sendList } from './list-precondition.js';
+import { saveList, setListEtag } from './list-precondition.js';
 import { createReachabilityLog } from '../reachability.js';
 import { createCameraTally } from '../camera-tally.js';
 import { fail, ok, readJson } from './http-utils.js';
@@ -23,6 +23,8 @@ import { isLocalDirectRequest } from './phone-links.js';
 import { createRecorderLifecycle, identityChanged } from '../recorder-lifecycle.js';
 import { SIGNED_IN } from './access-constants.js';
 import { ORG, PLATFORM, cameraFromStream, cameraParam, recorderParam } from './resolvers.js';
+import { allows, seesCamera, seesRecorder } from './list-filter.js';
+import { mergeViews, viewsFor } from './layout-visibility.js';
 
 const LOG_LIMIT_MAX = 500;
 
@@ -225,11 +227,12 @@ function ptzRoutes(findNvr, ptz) {
     {
       method: 'GET', pattern: /^\/api\/nvrs\/(?<id>[a-f0-9]{8})\/ptz$/,
       access: { perm: 'ptz.control', resource: recorderParam('id'), filter: true },
-      handler: async ({ res, params, url }) => {
+      handler: async ({ res, params, url, context }) => {
         const nvr = await findNvr(res, params.id);
         if (!nvr) return;
+        // Only the cameras this principal may move (spec §9.3: cameras= is filtered).
         const cameraNos = [...new Set(String(url.searchParams.get('cameras') ?? '').split(',').map(Number))]
-          .filter((n) => Number.isInteger(n) && n >= 1 && n <= MAX_PTZ_CAMERAS);
+          .filter((n) => Number.isInteger(n) && n >= 1 && n <= MAX_PTZ_CAMERAS && allows(context, 'ptz.control', nvr.id, n));
         try { return ok(res, { cameras: await ptz.capabilities(nvr, cameraNos) }); }
         catch (err) { return sendIsapiError(res, err); }
       },
@@ -267,8 +270,14 @@ function viewRoutes(views) {
   return [
     {
       method: 'GET', pattern: /^\/api\/views$/,
-      access: { perm: 'views.read', resource: ORG },
-      handler: async ({ res }) => sendList(res, views, 'views'),
+      access: { perm: 'views.read', resource: ORG, filter: true },
+      // Tiles of cameras without live.view come back empty (spec §9.3, layout-visibility.js).
+      handler: async ({ res, context }) => {
+        const version = await views.version();
+        const items = viewsFor(context, await views.list());
+        setListEtag(res, version);
+        return ok(res, { views: items, version });
+      },
     },
     {
       method: 'PUT', pattern: /^\/api\/views$/,
@@ -278,7 +287,9 @@ function viewRoutes(views) {
         if (!result.ok) {
           return fail(res, 400, "These views couldn't be saved. Please check them and try again.", { code: 'VALIDATION', details: result.errors });
         }
-        return saveList({ req, res, context, repo: views, items: result.value, key: 'views', noun: 'views' });
+        const merged = mergeViews(context, await views.list(), result.value);
+        if (merged.error) return fail(res, 403, merged.error, { code: 'PERMISSION_DENIED' });
+        return saveList({ req, res, context, repo: views, items: merged.value, key: 'views', noun: 'views' });
       },
     },
   ];
@@ -355,7 +366,7 @@ export function buildRoutes({
     {
       method: 'GET', pattern: /^\/api\/nvrs$/,
       access: { perm: 'recorders.read', resource: ORG, filter: true },
-      handler: async ({ res }) => ok(res, (await store.list()).map(toPublic)),
+      handler: async ({ res, context }) => ok(res, (await store.list()).filter((n) => seesRecorder(context, n.id)).map(toPublic)),
     },
     {
       method: 'POST', pattern: /^\/api\/nvrs\/test$/,
@@ -430,7 +441,7 @@ export function buildRoutes({
     {
       method: 'GET', pattern: /^\/api\/nvrs\/(?<id>[a-f0-9]{8})\/cameras$/,
       access: { perm: 'recorders.read', resource: recorderParam('id'), filter: true },
-      handler: async ({ res, params }) => {
+      handler: async ({ res, params, context }) => {
         const nvr = await findNvr(res, params.id);
         if (!nvr) return;
         try {
@@ -442,7 +453,8 @@ export function buildRoutes({
             sub: await prepareStream(service, media, nvr, c.sub),
           })));
           cameraTally.record(nvr.id, prepared);
-          ok(res, { cameras: prepared, media: media.status() });
+          // Cameras without any camera right are left out (spec §9.3).
+          ok(res, { cameras: prepared.filter((c) => seesCamera(context, nvr.id, c.cameraNo)), media: media.status() });
         } catch (err) {
           sendIsapiError(res, err);
         }

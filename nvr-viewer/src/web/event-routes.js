@@ -5,6 +5,7 @@ import { formatClock } from '../recordings/clock.js';
 import { validateEventsQuery } from '../events/validate.js';
 import { createEventCache } from '../events/event-cache.js';
 import { recorderParam } from './resolvers.js';
+import { allowsItem } from './list-filter.js';
 
 const ID = '(?<id>[a-f0-9]{8})';
 
@@ -27,7 +28,7 @@ const toPublicEvent = (e) => ({
  * @returns {import('./http-utils.js').Route[]}
  */
 export function eventRoutes({ findNvr, service, sendIsapiError, cache = createEventCache() }) {
-  async function search({ res, params, url }) {
+  async function search({ res, params, url, context }) {
     const nvr = await findNvr(res, params.id);
     if (!nvr) return undefined;
     const query = validateEventsQuery(url.searchParams);
@@ -44,7 +45,8 @@ export function eventRoutes({ findNvr, service, sendIsapiError, cache = createEv
         truncated: found.truncated,
         cached,
         notes: found.notes,
-        events: found.events.map(toPublicEvent),
+        // Only the events of cameras (or, without a camera, the recorder) this principal may see (§9.3).
+        events: found.events.filter((e) => allowsItem(context, 'events.view', nvr.id, e.cameraNo)).map(toPublicEvent),
       });
     } catch (err) {
       return sendIsapiError(res, err);

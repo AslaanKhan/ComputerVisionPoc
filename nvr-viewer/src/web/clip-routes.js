@@ -13,6 +13,7 @@ import { SAVE_LEAD_SECS } from '../cpplus/start-trim.js';
 import { playbackStreamName } from '../recordings/playback-streams.js';
 import { ORG, cameraFromBody, clipParam } from './resolvers.js';
 import { BODY_CAMERA } from './body-camera.js';
+import { clipCamera, filterItems } from './list-filter.js';
 
 const NVR = '(?<id>[a-f0-9]{8})';
 const CLIP = '(?<clip>(?:live|rec)_[a-f0-9]{8}_\\d{1,5}_\\d{8}T\\d{6}_[a-f0-9]{6})';
@@ -79,10 +80,12 @@ export function clipRoutes({
     };
   }
 
-  async function list({ res }) {
+  async function list({ res, context }) {
     if (!clips) return ok(res, { available: false, reason: NO_CLIPS, clips: [] });
     const ffmpeg = await clips.available();
-    const saved = await Promise.all((await clips.list()).map(withNote));
+    // Only the clips of cameras this principal may see exports of (§9.3).
+    const visible = filterItems(context, 'exports.read', await clips.list(), (c) => clipCamera(c.id));
+    const saved = await Promise.all(visible.map(withNote));
     return ok(res, { ...ffmpeg, maxClipSecs: clipMaxSecs, maxExportSecs: MAX_EXPORT_SECS, clips: saved });
   }
 

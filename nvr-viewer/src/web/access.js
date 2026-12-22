@@ -49,6 +49,8 @@ const SIGNED_IN_KINDS = Object.freeze(new Set(['user', 'guest', 'apiKey', 'legac
 const NOT_SIGNED_IN = Object.freeze({ allow: false, code: 'UNAUTHENTICATED', status: 401 });
 const NOT_LEGACY = Object.freeze({ allow: false, code: 'PERMISSION_DENIED', status: 403 });
 const NO_SUPPORT = NOT_LEGACY;
+/** The refusals after which anyCamera and filter routes look below the resource. */
+const BELOW_CODES = Object.freeze(new Set(['PERMISSION_DENIED', 'NOT_FOUND']));
 /** The longest User-Agent kept in an audit row. */
 const MAX_AGENT_CHARS = 300;
 const isSignedIn = (principal) => SIGNED_IN_KINDS.has(principal?.kind);
@@ -92,18 +94,21 @@ const ownsIt = async (access, arg, context) => typeof access.owner?.isOwner === 
   && Boolean(await access.owner.isOwner({ ...arg, context }));
 
 /**
- * anyCamera (§9.3): a permission refused on the recorder (or the org) is allowed when it holds on any camera
- * under it (talk, the preview wall). Returns the first camera's allow, or null.
+ * anyCamera and filter (§9.3): a permission refused on the recorder (or the org) is allowed when it holds on
+ * anything under it: a recorder of the org (filter only), or a camera (talk, the preview wall, and the lists a
+ * handler filters item by item). Returns the first allow, or null.
  */
-function anyCameraAllow(perm, ref, context) {
+function anyBelowAllow(access, ref, context) {
   const tree = context.snap?.tree;
   if (!tree || !ref || (ref.type !== 'recorder' && ref.type !== 'org')) return null;
   const recorder = ref.type === 'recorder'
     ? tree.recorders.find((r) => r.publicId === ref.recorderId || r.id === ref.recorderId) : null;
   if (ref.type === 'recorder' && !recorder) return null;
-  const cameras = tree.cameras.filter((c) => !recorder || c.recorderId === recorder.id);
-  return cameras.map((c) => context.can(perm, { type: 'camera', orgId: ref.orgId, cameraId: c.id }))
-    .find((d) => d.allow) ?? null;
+  const recorders = access.filter && ref.type === 'org'
+    ? tree.recorders.map((r) => ({ type: 'recorder', orgId: ref.orgId, recorderId: r.id })) : [];
+  const cameras = tree.cameras.filter((c) => !recorder || c.recorderId === recorder.id)
+    .map((c) => ({ type: 'camera', orgId: ref.orgId, cameraId: c.id }));
+  return [...recorders, ...cameras].map((below) => context.can(access.perm, below)).find((d) => d.allow) ?? null;
 }
 
 /** The main permission's answer, else the first allow among `anyOf` and (anyCamera) the cameras below. */
@@ -112,7 +117,9 @@ function firstAllow(access, ref, context) {
   if (asked.allow) return asked;
   const alternative = (access.anyOf ?? []).map((perm) => context.can(perm, ref)).find((d) => d.allow);
   if (alternative) return alternative;
-  if (access.anyCamera && asked.code === 'PERMISSION_DENIED') return anyCameraAllow(access.perm, ref, context) ?? asked;
+  // NOT_FOUND too: someone with only a camera grant holds nothing on the org or recorder path (can.js). The
+  // original answer stands unless something below is allowed, so nothing more is revealed.
+  if ((access.anyCamera || access.filter) && BELOW_CODES.has(asked.code)) return anyBelowAllow(access, ref, context) ?? asked;
   return asked;
 }
 
@@ -179,7 +186,9 @@ async function runPerm(route, arg, context, deps) {
   }
   const scope = scopeFor(context, access.perm, ref);
   try {
-    return await handleIn(route, arg, context, { decision, scope });
+    // recheck: a long-lived answer (the alert stream) judges its principal again with fresh rights.
+    const recheck = () => deps.contexts.forRequest(arg.req);
+    return await handleIn(route, arg, context, { decision, scope, recheck });
   } finally {
     const failed = !arg.res.headersSent || Number(arg.res.statusCode) >= 400;
     await auditRequest(deps, { access, arg, context, ref, outcome: failed ? 'failure' : 'success' });
