@@ -72,10 +72,18 @@ async function liveTiles(request, cameras) {
   return groups.flat();
 }
 
-function clipBlock(clip) {
+/** The words of a download link by its kind (GET /api/guest/link `kind`): a saved video or an evidence pack. */
+const DOWNLOAD_WORDS = Object.freeze({
+  clip: { title: 'Shared video', named: 'Saved video', unnamed: 'A saved video was shared with you.', button: 'Download the video' },
+  evidence: { title: 'Shared evidence pack', named: 'Evidence pack', unnamed: 'An evidence pack was shared with you.', button: 'Download the evidence pack' },
+});
+const downloadWords = (kind) => DOWNLOAD_WORDS[kind] ?? DOWNLOAD_WORDS.clip;
+
+function clipBlock(clip, kind) {
+  const words = downloadWords(kind);
   return el('div', { className: 'guest-clip' }, [
-    el('p', { text: clip.name ? `Saved video: ${clip.name}` : 'A saved video was shared with you.' }),
-    el('a', { className: 'btn btn-primary', attrs: { href: clip.url, download: '' } }, [icon('download-simple', { size: 16 }), el('span', { text: 'Download the video' })]),
+    el('p', { text: clip.name ? `${words.named}: ${clip.name}` : words.unnamed }),
+    el('a', { className: 'btn btn-primary', attrs: { href: clip.url, download: '' } }, [icon('download-simple', { size: 16 }), el('span', { text: words.button })]),
   ]);
 }
 
@@ -115,16 +123,16 @@ export async function startGuest({ request = createRequest(), doc = document, no
       on: { click: (e) => { e.preventDefault(); history.replaceState(history.state, '', '#/home'); location.reload(); } } }));
     return { stop, shown: true };
   }
-  // The link's own description: its label, end and (a clip link) the video. Optional: cameras still show without it.
+  // The link's own description: its label, end and (a clip or evidence link) the download. Optional: cameras still show without it.
   const link = await request('GET', 'api/guest/link', undefined, { handle: false }).catch(() => null);
   const cameras = guestCameras(caps);
-  const title = link?.label || (link?.clip ? 'Shared video' : cameras.length === 1 ? 'Shared camera' : 'Shared cameras');
+  const title = link?.label || (link?.clip ? downloadWords(link.kind).title : cameras.length === 1 ? 'Shared camera' : 'Shared cameras');
   view.title.textContent = title;
   doc.title = `${title} · ${APP_NAME}`;
   const end = guestEnd(caps, link);
   view.until.textContent = untilText(end, now());
 
-  const parts = [link?.clip?.url ? clipBlock(link.clip) : null, ...(cameras.length ? await liveTiles(request, cameras) : [])].filter(Boolean);
+  const parts = [link?.clip?.url ? clipBlock(link.clip, link.kind) : null, ...(cameras.length ? await liveTiles(request, cameras) : [])].filter(Boolean);
   view.content.replaceChildren(...(parts.length ? [el('div', { className: 'guest-grid', attrs: { 'data-count': String(Math.min(cameras.length, 4)) } }, parts)]
     : [el('p', { className: 'guest-note', text: 'There is nothing to show on this link right now.' })]));
   view.title.focus?.({ preventScroll: true });

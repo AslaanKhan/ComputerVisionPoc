@@ -209,6 +209,22 @@ test('guest view: a clip link offers the download; a signed-in person is told th
   }
 });
 
+// Review item 18: the words follow the link's kind; an evidence pack is not called a video.
+test('guest view: an evidence link says evidence pack, in its title, its line and its button', async () => {
+  const env = await setup({}, '#/guest');
+  try {
+    env.org.state.guestCaps = { mode: 'guest', user: null, orgPerms: [], cameraPerms: {}, constraints: { playbackMaxDays: 0, until: null } };
+    env.org.state.guestLink = { kind: 'evidence', label: null, expiresAt: null, clip: { name: 'Gate, 22 Dec', url: 'api/guest/evidence/file' } };
+    await startGuest({ request: env.request, doc: globalThis.document, now: () => NOW, timers: guestTimers() });
+    const text = env.dom.texts();
+    assert.match(text, /Shared evidence pack.*Evidence pack: Gate, 22 Dec.*Download the evidence pack/s);
+    assert.doesNotMatch(text, /video/i);
+    assert.match(globalThis.document.title, /^Shared evidence pack/);
+  } finally {
+    env.dom.restore();
+  }
+});
+
 test('guest view: with sign-in off (a legacy document) it steps aside for the app', async () => {
   const env = await setup({}, '#/guest');
   try {
