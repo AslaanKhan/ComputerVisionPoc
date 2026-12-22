@@ -300,3 +300,26 @@ test('the Sharing page lists every share by place; Change sends the whole set of
     env.dom.restore();
   }
 });
+
+test('changing a share keeps its exact times, works on an expired one, and leaves out what the plan no longer has', async () => {
+  const env = await setup({ features: { 'sharing.schedules': false, 'sharing.ipAllowlist': false } });
+  env.org.state.grants = env.org.state.grants.map((g) => (g.id === 'gr1' ? { ...g, validUntil: '2026-12-01T10:30:45.123Z' } : g));
+  try {
+    const page = createSharingPage(env.dom.body, { api: env.api, caps: env.caps });
+    await page.enter();
+    await settle();
+    env.dom.findAll('button').find((b) => /^Change the access of Priya Shah/.test(b.getAttribute('aria-label') ?? '')).click();
+    await settle();
+    const dialog = lastDialog(env.dom);
+    assert.match(env.dom.texts(dialog), /Only at set hours each week.*Kept as it is: your plan no longer lets you change it/s);
+    dialog.querySelectorAll('input').find((i) => i.getAttribute('name') === 'share-note').value = 'Weekday cover';
+    dialog.querySelector('form').dispatch('submit');
+    await settle(10);
+    const patch = env.org.log.find((l) => l.method === 'PATCH');
+    assert.ok(patch, `saved: ${env.dom.texts(dialog)}`);
+    assert.deepEqual(patch.body, { roleId: 'r-viewer', validFrom: null, validUntil: '2026-12-01T10:30:45.123Z', playbackMaxDays: null, note: 'Weekday cover' });
+    assert.deepEqual(env.org.state.grants.find((g) => g.id === 'gr1').schedule.windows[0].from, '09:00', 'the hours are kept');
+  } finally {
+    env.dom.restore();
+  }
+});

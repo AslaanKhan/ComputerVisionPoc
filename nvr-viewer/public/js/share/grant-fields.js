@@ -10,6 +10,9 @@ import { timeZoneField, browserTimeZone } from '../time-zone-field.js';
 import { scheduleGrid } from './schedule-grid.js';
 import { conditionsProblem, isoFromLocal, localFromIso, parseIpList } from './share-model.js';
 
+/** The grant fields a plan can lack, and the feature each needs (src/tenancy/grants.js FIELD_FEATURES). */
+const LOCKABLE = Object.freeze({ schedule: 'sharing.schedules', ipAllow: 'sharing.ipAllowlist' });
+const KEPT = 'Kept as it is: your plan no longer lets you change it.';
 const NOT_IN_PLAN = 'Not in your plan';
 const BACK_DAYS = Object.freeze([[null, 'All that are kept'], [1, 'The last day'], [7, 'The last 7 days'], [30, 'The last 30 days'], [90, 'The last 90 days']]);
 const EMAIL = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
@@ -23,19 +26,23 @@ function select(label, options, value, hint) {
   return { input, node: el('div', { className: 'field' }, [el('label', { text: label, attrs: { for: id } }), input, hint ? el('small', { text: hint, attrs: { id: `${id}-hint` } }) : null]) };
 }
 
-/** A tick box that shows its part of the form while ticked; off with a reason when the plan lacks it. */
+/**
+ * A tick box that shows its part of the form while ticked. When the plan lacks it the box is locked:
+ * off for a new share, or, on a share that already has it, ticked and kept as it is (never cleared).
+ */
 function optional({ label, on, why, body }) {
   const id = uniqueId('share-opt');
   const box = el('input', { attrs: { type: 'checkbox', id } });
-  box.checked = on && !why;
+  box.checked = Boolean(on);
   box.disabled = Boolean(why);
+  const reason = why && on ? KEPT : why;
   const part = el('div', { className: 'share-part' }, body);
-  part.hidden = !box.checked;
+  part.hidden = !box.checked || Boolean(why);
   box.addEventListener('change', () => { part.hidden = !box.checked; });
   return {
     box,
     node: el('div', { className: 'share-optional' }, [
-      el('label', { className: 'check', attrs: { for: id } }, [box, el('span', { text: label }), why ? el('span', { className: 'org-perm-why', text: why }) : null]),
+      el('label', { className: 'check', attrs: { for: id } }, [box, el('span', { text: label }), reason ? el('span', { className: 'org-perm-why', text: reason }) : null]),
       part,
     ]),
   };
@@ -71,6 +78,14 @@ function whoField({ members, groups, orgs, canEmail }) {
   return { nodes: [who.node, orgHint, email.node], read };
 }
 
+/**
+ * The time typed, or the grant's own time when the box still shows it: the box holds minutes, so an
+ * untouched time keeps its seconds instead of being cut on every save.
+ */
+export function keptIso(original, typed) {
+  return original && typed === localFromIso(original) ? original : isoFromLocal(typed);
+}
+
 /** Dates are part of sharing itself; only the weekly hours need sharing.schedules. */
 function whenFields({ caps, grant, timezone }) {
   const why = caps.feature('sharing.schedules') ? null : NOT_IN_PLAN;
@@ -84,8 +99,8 @@ function whenFields({ caps, grant, timezone }) {
   const grid = scheduleGrid({ windows: grant?.schedule?.windows ?? [] });
   const hours = optional({ label: 'Only at set hours each week', on: Boolean(grant?.schedule), why, body: [tz.node, grid.node] });
   const read = () => ({
-    validFrom: dates.box.checked ? isoFromLocal(from.input.value) : null,
-    validUntil: dates.box.checked ? isoFromLocal(until.input.value) : null,
+    validFrom: dates.box.checked ? keptIso(grant?.validFrom, from.input.value) : null,
+    validUntil: dates.box.checked ? keptIso(grant?.validUntil, until.input.value) : null,
     schedule: hours.box.checked ? { tz: String(tz.input.value ?? '').trim(), windows: grid.windows() } : null,
   });
   return { nodes: [el('h3', { className: 'share-sub', text: 'When' }), dates.node, hours.node], read };
@@ -133,12 +148,23 @@ export function grantFields({ caps, roles, members = [], groups = [], orgs = [],
     if (!role.input.value) return { error: 'Choose what they can do.' };
     const times = when.read();
     const ipAllow = where.read();
-    const problem = conditionsProblem({ ...times, windows: times.schedule?.windows ?? null, ipAllow }, now());
+    // An end that has passed is refused only when it was typed: an expired share can still be changed.
+    const untilTyped = times.validUntil !== (grant?.validUntil ?? null);
+    const problem = conditionsProblem({ ...times, windows: times.schedule?.windows ?? null, ipAllow }, untilTyped ? now() : Number.NEGATIVE_INFINITY);
     if (problem) return { error: problem };
     const value = { roleId: role.input.value, ...times, ipAllow, playbackMaxDays: back.read(), note: String(note.input.value ?? '').trim() || null };
-    return { ...target, value };
+    return { ...target, value: withoutLocked(value, caps) };
   };
   return { nodes, read };
+}
+
+/**
+ * The value without the fields the plan lacks: they are left out, never sent as null, so a save after a
+ * downgrade keeps the share's hours and networks as they were instead of clearing them.
+ */
+export function withoutLocked(value, caps) {
+  const locked = Object.entries(LOCKABLE).filter(([, feature]) => !caps.feature(feature)).map(([key]) => key);
+  return Object.fromEntries(Object.entries(value).filter(([key]) => !locked.includes(key)));
 }
 
 /** A create body without the empty conditions (a field the plan lacks must not be sent, even as null). */
