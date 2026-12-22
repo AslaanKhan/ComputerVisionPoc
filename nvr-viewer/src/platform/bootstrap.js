@@ -1,7 +1,8 @@
 // T2.10: first run (spec §11.1). Two steps:
 //
 // 1. prepare() (scripts/bootstrap.js, the operator's terminal): one-time, under an advisory lock, refused
-//    once any platform staff exists. Makes sure the platform org exists (requiring 2FA), creates the user
+//    once any platform staff exists. Makes sure the platform org exists (requiring 2FA) with its data key
+//    (TOTP secrets and the email outbox are encrypted with it), creates the user
 //    (pending) and a `setup` token valid for 30 minutes, and returns the link <NVR_APP_PUBLIC_URL>/#/setup?
 //    token=… for the operator's terminal only: it is not logged and not emailed (email may not exist yet).
 // 2. complete() (the service behind /api/setup/:token): checks the one-time rule again, spends the token,
@@ -42,14 +43,20 @@ async function oneTime(q) {
   if (rows.length) throw refuse('ALREADY_BOOTSTRAPPED', 409, undefined, 'The platform already has its first Super Admin.');
 }
 
-/** The platform org (made if missing), requiring 2FA. */
-async function platformOrg(q) {
+/**
+ * The platform org (made if missing), requiring 2FA, with its data key: TOTP secrets and the email outbox
+ * are encrypted with it, so the first Super Admin could not enrol TOTP without one.
+ */
+async function platformOrg(q, orgKeys) {
   const { rows: [found] } = await q.query(`update app.orgs set security = security || '{"require2fa": true}'::jsonb
     where kind = 'platform' returning id`);
-  if (found) return found.id;
-  const { rows: [made] } = await q.query(`insert into app.orgs (slug, name, kind, plan_key, security)
-    values ('platform', 'Platform', 'platform', 'internal', '{"require2fa": true}') returning id`);
-  return made.id;
+  const orgId = found?.id ?? (await q.query(`insert into app.orgs (slug, name, kind, plan_key, security)
+    values ('platform', 'Platform', 'platform', 'internal', '{"require2fa": true}') returning id`)).rows[0].id;
+  if (orgKeys) {
+    const { rows: keyed } = await q.query('select 1 from app.org_keys where org_id = $1 limit 1', [orgId]);
+    if (!keyed.length) await orgKeys.createForOrg(q, orgId);
+  }
+  return orgId;
 }
 
 /** A new pending user, or the pending one a previous run made; anyone else with the email is refused. */
@@ -66,12 +73,15 @@ async function pendingUser(q, email, name) {
 
 /**
  * @param {{ sys: import('../db/tx.js').SystemDb, publicUrl: string,
+ *   orgKeys?: { createForOrg: (q: import('../db/tx.js').Queryable, orgId: string) => Promise<unknown> },
  *   hasher?: { hash: (password: string) => Promise<string> },
  *   sessions?: { create: (input: object, q: import('../db/tx.js').Queryable) => Promise<{ token: string }> },
  *   audit?: import('./common.js').Audit, now?: () => number }} deps
- *   sys: the capability of 'src/platform/bootstrap.js'; sessions: src/identity/sessions.js (for the setup session)
+ *   sys: the capability of 'src/platform/bootstrap.js'; sessions: src/identity/sessions.js (for the setup session);
+ *   orgKeys: required by prepare() (the script), which makes the platform org's data key; the setup route
+ *   (complete() only) runs where prepare() has already made it
  */
-export function createBootstrap({ sys, publicUrl, hasher = { hash: hashPassword }, sessions, audit = NO_AUDIT, now = Date.now }) {
+export function createBootstrap({ sys, publicUrl, orgKeys, hasher = { hash: hashPassword }, sessions, audit = NO_AUDIT, now = Date.now }) {
   if (sys === null || typeof sys !== 'object') throw new TypeError('bootstrap needs a system capability');
   const base = checkPublicUrl(publicUrl);
   const run = (fn) => sys.system('bootstrap', fn);
@@ -84,12 +94,13 @@ export function createBootstrap({ sys, publicUrl, hasher = { hash: hashPassword 
   return Object.freeze({
     /** Step 1, for the operator's terminal. @returns {Promise<{ link: string, expiresAt: string, userId: string }>} */
     async prepare(input) {
+      if (typeof orgKeys?.createForOrg !== 'function') throw new TypeError('bootstrap needs the org keys to make the platform org\'s data key');
       const body = parseInput(prepareSchema, input);
       const token = randomBytes(32).toString('base64url');
       const at = now();
       const userId = await run(async (q) => {
         await oneTime(q);
-        await platformOrg(q);
+        await platformOrg(q, orgKeys);
         const id = await pendingUser(q, body.email, body.name);
         await q.query(`update app.email_tokens set used_at = $1::timestamptz where purpose = 'setup' and used_at is null`,
           [iso(at)]);
@@ -123,7 +134,7 @@ export function createBootstrap({ sys, publicUrl, hasher = { hash: hashPassword 
           and expires_at > $2::timestamptz`, [found.id, iso(at)]);
         if (spent.rowCount !== 1) throw invalidToken();
         const userId = found.user_id;
-        const orgId = await platformOrg(q);
+        const orgId = await platformOrg(q, orgKeys);
         await makeSuperAdmin(q, { userId, orgId, phc, at });
         const moreyeahs = (await q.query('select id from app.orgs where slug = $1', [TARGET_ORG.slug])).rows[0];
         if (moreyeahs) await ownerIfNone(q, moreyeahs.id, userId);

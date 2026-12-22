@@ -12,8 +12,8 @@ let w;
 let bootstrap;
 before(async () => {
   w = await openIdentityApp({
-    extraRoutes: ({ t, identity }) => {
-      bootstrap = createBootstrap({ sys: t.systemFor('src/platform/bootstrap.js'), publicUrl: 'http://localhost:8787', sessions: identity.sessions });
+    extraRoutes: ({ t, identity, orgKeys }) => {
+      bootstrap = createBootstrap({ sys: t.systemFor('src/platform/bootstrap.js'), publicUrl: 'http://localhost:8787', sessions: identity.sessions, orgKeys });
       return setupRoutes({ bootstrap, sessions: identity.sessions, cookies: identity.cookies });
     },
   });

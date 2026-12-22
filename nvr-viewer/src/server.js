@@ -104,9 +104,9 @@ export async function openMigrateJson(env = process.env) {
  * @param {Record<string, string|undefined>} [env]
  */
 export async function openBootstrap(env = process.env) {
-  const { database, caps } = await openPostgres(env);
+  const { database, caps, orgKeys } = await openPostgres(env);
   const sessions = createSessions({ sys: caps['src/identity/sessions.js'] });
-  const bootstrap = createBootstrap({ sys: caps['src/platform/bootstrap.js'], publicUrl: String(env.NVR_APP_PUBLIC_URL ?? ''), sessions });
+  const bootstrap = createBootstrap({ sys: caps['src/platform/bootstrap.js'], publicUrl: String(env.NVR_APP_PUBLIC_URL ?? ''), sessions, orgKeys });
   return { bootstrap, close: () => database.close() };
 }
 

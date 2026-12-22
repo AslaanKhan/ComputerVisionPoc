@@ -3,7 +3,9 @@ import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { openTestDb } from './helpers/test-db.js';
 import { syncCatalogue } from '../src/policy/sync.js';
+import { randomBytes, createSecretKey } from 'node:crypto';
 import { createBootstrap, SETUP_MS } from '../src/platform/bootstrap.js';
+import { createOrgKeys } from '../src/crypto/org-keys.js';
 import { secondFactors } from '../src/identity/sign-in.js';
 import { runBootstrapCli } from '../scripts/bootstrap.js';
 import { ensureTargetOrg } from '../src/migrate-json/org.js';
@@ -12,13 +14,16 @@ const PUBLIC_URL = 'https://nvr.example.test/app/';
 let t;
 let clock = Date.UTC(2026, 11, 22, 9, 0);
 let bootstrap;
+let orgKeys;
 const audit = [];
 const created = [];
 
 before(async () => {
   t = await openTestDb();
   await t.systemFor('src/server.js').system('policy-load', (q) => syncCatalogue(q));
-  bootstrap = createBootstrap({ sys: t.systemFor('src/platform/bootstrap.js'), publicUrl: PUBLIC_URL,
+  orgKeys = createOrgKeys({ db: t.systemFor('src/crypto/org-keys.js'),
+    masterKey: { kekId: 'file:v1', version: 1, key: createSecretKey(randomBytes(32)) } });
+  bootstrap = createBootstrap({ sys: t.systemFor('src/platform/bootstrap.js'), publicUrl: PUBLIC_URL, orgKeys,
     hasher: { hash: async () => '$argon2id$v=19$m=19456,t=2,p=1$test$test' }, now: () => clock,
     audit: { write: (e) => { audit.push(e); } },
     sessions: { create: async (input) => { created.push(input); return { token: 'setup-cookie' }; } } });
@@ -44,8 +49,12 @@ test('prepare: the platform org requiring 2FA, a pending user and a 30-minute se
   const org = await one(`select slug, plan_key, security from app.orgs where kind = 'platform'`);
   assert.deepEqual([org.slug, org.plan_key, org.security.require2fa], ['platform', 'internal', true]);
   assert.equal((await one('select status from app.users where id = $1', [first.userId])).status, 'pending');
+  const platformKeys = async () => (await one(`select count(*)::int as n from app.org_keys k join app.orgs o on o.id = k.org_id
+    where o.kind = 'platform'`)).n;
+  assert.equal(await platformKeys(), 1, 'the platform org has its data key');
 
   const second = await bootstrap.prepare({ email: 'founder@x.test', name: 'The Founder' });
+  assert.equal(await platformKeys(), 1, 'a rerun keeps the one key');
   assert.equal(second.userId, first.userId);
   assert.equal(await bootstrap.peek(tokenOf(first.link)), null, 'the older link stops working');
   assert.deepEqual(await bootstrap.peek(tokenOf(second.link)), { email: 'founder@x.test', name: 'The Founder' });
