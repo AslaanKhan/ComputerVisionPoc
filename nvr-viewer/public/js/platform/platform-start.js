@@ -12,10 +12,12 @@ import { createPlatformApi } from './platform-api.js';
 /** The tabs, in order. `perm`: any of (platform permissions). */
 export const PLATFORM_PAGES = Object.freeze([
   { sub: '', label: 'Organisations', icon: 'buildings', perm: 'platform.orgs.read' },
+  { sub: 'features', label: 'Plans and features', icon: 'toggle-right', perm: 'platform.orgs.read' },
 ]);
 
 const PAGES = Object.freeze({
   '': async () => (await import('./orgs-page.js')).createOrgsPage,
+  features: async () => (await import('./features-page.js')).createFeaturesPage,
 });
 
 /** Is this person platform staff (any platform permission)? @param {object|null} doc the capability document */

@@ -191,3 +191,16 @@ body[data-support] { height: calc(100% - var(--support-h)); margin-top: var(--su
 .org-site-recorder-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .org-group-row { grid-template-columns: 24px minmax(0, 1fr) auto auto; }
 .org-group-row .settings-item-text > * { white-space: normal; overflow-wrap: anywhere; }
+
+/* Usage */
+.org-limits { display: grid; margin: 0; padding: 0; list-style: none; }
+.org-limit {
+  display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 12px; align-items: center;
+  padding: 8px 2px; border-top: 1px solid var(--line);
+}
+.org-limit:first-child { border-top: 0; }
+.org-limit-value { font-variant-numeric: tabular-nums; color: var(--text-2); }
+.org-meter { grid-column: 1 / -1; width: 100%; height: 6px; }
+.org-off-group { display: grid; gap: 2px; }
+.org-off-group h3 { font-size: 12.5px; }
+.org-checkset > .check { padding: 3px 0; }

@@ -35,7 +35,7 @@
 .plat-usage dt { color: var(--text-2); }
 .plat-usage dd { margin: 0; font-variant-numeric: tabular-nums; }
 
-.plat-ent-table caption {
+.plat-ent-table caption, .plat-matrix caption {
   padding: 10px 8px 4px; text-align: left; font-size: 12.5px; font-weight: 650; color: var(--text-2);
 }
 .plat-ent-table { table-layout: fixed; }
@@ -58,4 +58,29 @@
 .plat-ent-table thead th:nth-child(5) { width: 14%; }
 .plat-ent-table thead th:nth-child(6) { width: 10%; }
 .plat-ent-table th[scope="row"] { display: block; padding: 0; border: 0; }
+}
+
+/* Plans and features */
+.plat-matrix-wrap { overflow-x: auto; }
+.plat-matrix { min-width: 760px; }
+.plat-matrix th[scope="row"] { min-width: 220px; }
+.plat-matrix td { text-align: center; }
+.plat-matrix thead th:not(:first-child) { text-align: center; }
+.plat-cell-switch { margin: 0 auto; }
+.plat-cell-na .diag-switch { opacity: .35; cursor: not-allowed; }
+.plat-needs { font-size: 11.5px; white-space: normal !important; }
+.plat-warn { color: var(--warn); font-weight: 600; }
+.plat-kill { white-space: nowrap; }
+.plat-kill .org-chip { margin-right: 6px; }
+.plat-killed { color: var(--danger, #e5484d); font-weight: 650; }
+.plat-limit { font-variant-numeric: tabular-nums; }
+.plat-effect { padding: 8px 10px; border-radius: var(--radius); background: var(--sunken); color: var(--text-2); font-size: 12.5px; }
+.plat-effect.is-blocked { color: var(--warn); font-weight: 600; }
+@media (max-width: 720px) {
+  .plat-matrix { display: table; }
+  .plat-matrix thead { display: table-header-group; }
+  .plat-matrix tbody { display: table-row-group; }
+  .plat-matrix tr { display: table-row; }
+  .plat-matrix td, .plat-matrix th, .plat-matrix th[scope="row"] { display: table-cell; width: auto; padding: 8px; border-top: 1px solid var(--line); }
+  .plat-matrix caption { display: table-caption; }
 }

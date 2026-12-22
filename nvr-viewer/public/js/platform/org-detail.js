@@ -7,13 +7,15 @@
  */
 import { el } from '../dom.js';
 import { icon } from '../icons.js';
-import { field, messageLine } from '../auth/form-kit.js';
+import { messageLine } from '../auth/form-kit.js';
 import { uniqueId } from '../dialog-helpers.js';
 import { planName } from '../org/org-switcher.js';
 import { formDialog } from '../org/org-dialog.js';
 import { shortDate } from '../org/members-model.js';
 import { CATEGORY_NAMES, catalogueMap, limitText, sourceText, valueText } from './feature-effects.js';
 import { STATUS_WORDS } from './orgs-page.js';
+import { reasonField, readReason } from './feature-fields.js';
+import { editOverride as changeOverride } from './override-dialog.js';
 
 const USAGE_NAMES = Object.freeze({ recorders: 'Recorders', cameras: 'Cameras', members: 'Members', views: 'Views',
   guestLinks: 'Guest links', apiKeys: 'API keys', customerOrgs: 'Customer orgs' });
@@ -25,22 +27,12 @@ export function overrideText(feature, override) {
   return `${valueText(feature, override)}${until}`;
 }
 
-function reasonField() {
-  return field({ label: 'Reason (kept in the audit log)', name: 'reason', autocomplete: 'off', attrs: { required: '', minlength: '3', maxlength: '300' } });
-}
-
-const needReason = (r) => {
-  const text = String(r.input.value ?? '').trim();
-  if (text.length < 3) throw new Error('Give a reason of a few words.');
-  return text;
-};
-
 /**
  * @param {HTMLElement} root
  * @param {{ api: object, caps: object, orgId: string, parentName?: string|null, onBack: () => void,
  *   editOverride?: (args: object) => Promise<boolean> }} deps
  */
-export function createOrgDetail(root, { api, caps, orgId, parentName = null, onBack, editOverride }) {
+export function createOrgDetail(root, { api, caps, orgId, parentName = null, onBack, editOverride = changeOverride }) {
   const message = messageLine();
   let org = null;
   let rows = [];
@@ -163,7 +155,7 @@ export function createOrgDetail(root, { api, caps, orgId, parentName = null, onB
       intro: 'Features and limits follow the new plan at once. Overrides stay.',
       fields: [el('div', { className: 'field' }, [el('label', { text: 'Plan', attrs: { for: id } }), select]), reason.node],
       submitLabel: 'Change plan', busyText: 'Saving…',
-      submit: () => api.updateOrg(org.id, { plan: select.value, reason: needReason(reason) }),
+      submit: () => api.updateOrg(org.id, { plan: select.value, reason: readReason(reason) }),
     });
     if (answer) await refresh(`${org.name} is now on the ${planName(select.value)} plan.`);
   }
@@ -176,7 +168,7 @@ export function createOrgDetail(root, { api, caps, orgId, parentName = null, onB
       intro: suspend ? 'Nobody in this organisation can sign in to it or watch anything until it is restored. Nothing is deleted.' : 'Its members can use it again.',
       fields: [reason.node], danger: suspend,
       submitLabel: suspend ? 'Suspend' : 'Restore', busyText: 'Saving…',
-      submit: () => api.updateOrg(org.id, { status, reason: needReason(reason) }),
+      submit: () => api.updateOrg(org.id, { status, reason: readReason(reason) }),
     });
     if (answer) await refresh(suspend ? `${org.name} is suspended.` : `${org.name} is active again.`);
   }

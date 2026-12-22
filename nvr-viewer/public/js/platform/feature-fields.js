@@ -1,0 +1,64 @@
+/**
+ * Form fields the console's feature dialogs share: a reason (kept in the audit log), a limit (a
+ * number, or unlimited) and an optional end date for an override.
+ */
+import { el } from '../dom.js';
+import { field } from '../auth/form-kit.js';
+import { uniqueId } from '../dialog-helpers.js';
+
+const REASON_MIN = 3;
+const LIMIT_MAX = 1_000_000_000;
+
+/** @returns {{ node: HTMLElement, input: HTMLInputElement }} */
+export function reasonField() {
+  return field({ label: 'Reason (kept in the audit log)', name: 'reason', autocomplete: 'off', attrs: { required: '', minlength: String(REASON_MIN), maxlength: '300' } });
+}
+
+/** The reason's text, or an error to show in the dialog. */
+export function readReason(reason) {
+  const text = String(reason.input.value ?? '').trim();
+  if (text.length < REASON_MIN) throw new Error('Give a reason of a few words.');
+  return text;
+}
+
+/**
+ * A limit: a whole number, or "No limit". `value()` gives the number or null (unlimited), or throws.
+ * @param {{ name: string, unit?: string|null }} feature @param {number|null} current
+ */
+export function limitFields(feature, current) {
+  const number = field({ label: feature.unit === 'gb' ? 'Limit (GB)' : feature.unit === 'days' ? 'Limit (days)' : feature.unit === 'minutes' ? 'Limit (minutes)' : 'Limit', name: 'limit', type: 'number', autocomplete: 'off', attrs: { min: '0', step: '1', inputmode: 'numeric' } });
+  number.input.value = current === null || current === undefined ? '' : String(current);
+  const id = uniqueId('plat-unlimited');
+  const unlimited = el('input', { attrs: { type: 'checkbox', id } });
+  unlimited.checked = current === null;
+  number.input.disabled = unlimited.checked;
+  unlimited.addEventListener('change', () => { number.input.disabled = unlimited.checked; });
+  return {
+    nodes: [number.node, el('label', { className: 'check', attrs: { for: id } }, [unlimited, el('span', { text: 'No limit' })])],
+    value: () => {
+      if (unlimited.checked) return null;
+      const n = Number(String(number.input.value ?? '').trim());
+      if (!Number.isInteger(n) || n < 0 || n > LIMIT_MAX) throw new Error('Type a whole number, 0 or more, or tick No limit.');
+      return n;
+    },
+  };
+}
+
+/**
+ * An optional last day for an override. `value()` gives an ISO time at the end of that day (UTC), or
+ * null; a day in the past is refused.
+ */
+export function untilField(now = Date.now) {
+  const until = field({ label: 'Until (optional)', name: 'until', type: 'date', autocomplete: 'off' });
+  return {
+    node: until.node,
+    value: () => {
+      const text = String(until.input.value ?? '').trim();
+      if (!text) return null;
+      const end = Date.parse(`${text}T23:59:59Z`);
+      if (!Number.isFinite(end)) throw new Error('Pick a date, or leave it empty for no end.');
+      if (end <= now()) throw new Error('Pick a date that hasn\'t passed.');
+      return new Date(end).toISOString();
+    },
+  };
+}

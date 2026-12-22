@@ -12,6 +12,7 @@ const PAGES = Object.freeze({
   groups: async () => (await import('./groups-page.js')).createGroupsPage,
   roles: async () => (await import('./roles-page.js')).createRolesPage,
   audit: async () => (await import('./audit-page.js')).createAuditPage,
+  usage: async () => (await import('./usage-page.js')).createUsagePage,
 });
 
 /** A page whose code loads the first time it is opened. */

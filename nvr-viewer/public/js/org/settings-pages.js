@@ -1,6 +1,6 @@
 /**
  * For a signed-in person only: the Settings section's pages (spec §13) — Recorders (the page that
- * was always there), Sites, Members, Groups, Roles and the Audit log (#/settings/<page>) — with a row of tabs on top. A tab the person can't use is hidden (caps.js);
+ * was always there), Sites, Members, Groups, Roles, the Audit log and Usage (#/settings/<page>) — with a row of tabs on top. A tab the person can't use is hidden (caps.js);
  * opening its address anyway says so. With sign-in off this file is never loaded and Settings is
  * exactly as before.
  */
@@ -18,6 +18,7 @@ export const SETTINGS_PAGES = Object.freeze([
   { sub: 'groups', label: 'Groups', icon: 'users-three', perm: 'groups.manage', cap: 'members.groups' },
   { sub: 'roles', label: 'Roles', icon: 'identification-badge', perm: 'members.read' },
   { sub: 'audit', label: 'Audit log', icon: 'scroll', perm: 'audit.read', cap: 'audit.log' },
+  { sub: 'usage', label: 'Usage', icon: 'chart-bar', perm: 'members.read' },
 ]);
 
 /** Which page an address shows ('' for Recorders and anything unknown). @param {string} hash */
