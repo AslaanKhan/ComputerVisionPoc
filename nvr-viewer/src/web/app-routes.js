@@ -25,7 +25,8 @@ import { allowLoopbackRecorders } from '../recorder-address.js';
  *   evidence?: object|null, bookmarks?: object|null, tours?: object|null, previews?: object|null,
  *   live: { stats: object, keeper: object|null }, warmSecs?: number, meter?: object|null, reachability?: object }} deps
  *   meter: the plan's export minutes and storage for saved video (Postgres; src/tenancy/usage-meter.js);
- *   reachability: what each recorder's last health check found (shared with the fleet view's status)
+ *   reachability: what each recorder's last health check found (shared with the fleet view's status);
+ *   whoIs: a signed-in user's name and email, for an evidence pack's "Exported by" (null with sign-in off)
  * @returns {import('./http-utils.js').Route[]}
  */
 export function appRoutes({
@@ -33,7 +34,7 @@ export function appRoutes({
   rpcConsole = false, lab = false, phoneLinks = () => [], settingsChanges = null, alerts = null,
   allowLocalRecorders = allowLoopbackRecorders(), clips = null, clipMaxSecs, exportNotes = null,
   evidence = null, bookmarks = null, tours = null, previews = null, live, warmSecs = 0, playbackOwners = undefined, meter = null,
-  reachability = createReachabilityLog({ logger }),
+  reachability = createReachabilityLog({ logger }), whoIs = null,
 }) {
   const findNvr = async (res, id) => {
     const nvr = await store.get(id);
@@ -46,7 +47,7 @@ export function appRoutes({
       lifecycle: createRecorderLifecycle({ settingsChanges, alerts }), allowLocalRecorders, playbackOwners,
     }),
     ...clipRoutes({ store, service, clips, ensureStream, playback, clipMaxSecs, notes: exportNotes, meter }),
-    ...evidenceRoutes({ store, packs: evidence }),
+    ...evidenceRoutes({ store, packs: evidence, whoIs }),
     ...bookmarkRoutes({ store, bookmarks }),
     ...certificateRoutes({ store, service }),
     ...tourRoutes({ tours, views, store }),

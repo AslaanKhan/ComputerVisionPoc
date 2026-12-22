@@ -42,7 +42,7 @@ const timeZoneName = () => {
 
 /**
  * @typedef {{ name: string, role: 'original'|'watermarked', size: number, sha256: string }} CertFile
- * @typedef {{ packId: string, appVersion: string, exportedAt: Date, exportedBy: string,
+ * @typedef {{ packId: string, appVersion: string, exportedAt: Date, exportedBy: string, exportedByVerified?: boolean,
  *   recorder: ReturnType<typeof recorderFacts>, camera: { number: number, name: string },
  *   requested: { start: string|null, end: string|null }, contained: { start: string|null, end: string|null, durationSecs: number|null,
  *     complete?: boolean|null, approximate?: boolean|null, earlierSecs?: number },
@@ -70,7 +70,9 @@ export function buildCertificate(input) {
     packId: input.packId,
     exportedAt: Object.freeze({ utc: exportedAt.toISOString(), local: localTimeText(exportedAt), timeZone: timeZoneName() }),
     exportedBy: input.exportedBy || null,
-    exportedByNote: 'Typed by the person who made the export. This app has no user accounts yet, so it is not verified.',
+    exportedByNote: input.exportedByVerified === true
+      ? 'The signed-in account that made the export, as this app recorded it at the time.'
+      : 'Typed by the person who made the export. Sign-in was off on this server, so it is not verified.',
     recorder: input.recorder,
     camera: Object.freeze({ number: input.camera.number, name: input.camera.name || null }),
     clock: "Recording times are the recorder's own clock, as its screen shows them (no time zone is applied).",

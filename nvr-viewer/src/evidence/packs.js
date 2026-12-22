@@ -181,9 +181,10 @@ export async function createEvidencePacks({
 
   /**
    * Queues a pack for a saved recording.
-   * @param {{ clipId: string, watermark: boolean, exportedBy: string, cameraName: string, nvr: object|null }} req
+   * @param {{ clipId: string, watermark: boolean, exportedBy: string, exportedByVerified?: boolean, cameraName: string,
+   *   nvr: object|null }} req  exportedByVerified: the exporter is the signed-in principal, not a typed name
    */
-  async function create({ clipId, watermark, exportedBy, cameraName, nvr }) {
+  async function create({ clipId, watermark, exportedBy, exportedByVerified = false, cameraName, nvr }) {
     const clip = await clips.status(clipId);
     if (!clip || clip.state !== 'done') throw new EvidenceError('NOT_FOUND', 'That saved video is not ready, or does not exist.');
     if (clip.kind !== 'rec') throw new EvidenceError('VALIDATION', 'Evidence packs are made from saved recordings (Save as MP4).');
@@ -194,7 +195,7 @@ export async function createEvidencePacks({
     const createdAt = now();
     const pack = {
       id: `ev_${stampOf(createdAt)}_${randomBytes(4).toString('hex')}`, clipId, nvrId: clip.nvrId, cameraNo: facts.cameraNo,
-      stamp: facts.stamp, state: 'waiting', step: '', watermark, exportedBy, cameraName, createdAt,
+      stamp: facts.stamp, state: 'waiting', step: '', watermark, exportedBy, exportedByVerified, cameraName, createdAt,
       facts, recorder: recorderFacts(nvr, facts.recorderName),
     };
     packs.set(pack.id, pack);

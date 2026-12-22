@@ -52,6 +52,9 @@ function stripBase(url, basePath) {
   return false;
 }
 
+/** A signed-in user's name and email (identity's account service), for evidence packs' "Exported by". */
+const whoIsOf = (identity) => async (userId) => (await identity.account.me(userId))?.user ?? null;
+
 /**
  * Builds the HTTP server (not yet listening).
  * @param {{ store: object, service: object, media: object, publicDir: string,
@@ -111,7 +114,7 @@ export function createApp({
   const route = createRouter(guardRoutes([...(identity ? identityRoutes(identity) : []), ...appRoutes({
     store, service, media, views, autoConnectPort, isupPort, logger, playback, ensureStream, rpcConsole, lab, phoneLinks,
     settingsChanges, alerts, allowLocalRecorders, clips, clipMaxSecs, exportNotes, evidence, bookmarks, tours, previews,
-    live, warmSecs, playbackOwners, meter, reachability,
+    live, warmSecs, playbackOwners, meter, reachability, whoIs: identity ? whoIsOf(identity) : null,
   })], { contexts, audit, logger }));
   // Media and talk upgrades are judged like routes (spec §9.4); play sessions are known by who opened them.
   const mediaAccess = createMediaAccess({ contexts, owners: playbackOwners, audit, logger });

@@ -54,7 +54,7 @@ export function containedRange(start, durationSecs, requestedEnd = null, firstPi
 }
 
 /**
- * @typedef {{ id: string, clipId: string, watermark: boolean, exportedBy: string, cameraName: string,
+ * @typedef {{ id: string, clipId: string, watermark: boolean, exportedBy: string, exportedByVerified?: boolean, cameraName: string,
  *   createdAt: number }} PackSpec
  * @typedef {{ cameraNo: number, start: string|null, end: string|null, stamp: string, startedAt?: string|null }} ClipFacts
  *   start/end: the requested range; startedAt: the recording time of the video's first picture, when known
@@ -100,7 +100,7 @@ export async function buildPack({ spec, clipPath, facts, recorder, workDir, outP
     onStep('packing');
     const files = videos.map((v) => ({ name: v.name, role: v.role, size: v.digest.size, sha256: v.digest.sha256 }));
     const cert = buildCertificate({
-      packId: spec.id, appVersion: deps.appVersion, exportedAt, exportedBy: spec.exportedBy, recorder,
+      packId: spec.id, appVersion: deps.appVersion, exportedAt, exportedBy: spec.exportedBy, exportedByVerified: spec.exportedByVerified === true, recorder,
       camera: { number: facts.cameraNo, name: spec.cameraName }, requested: { start: facts.start, end: facts.end },
       contained: containedRange(facts.start, durationSecs, facts.end, facts.startedAt ?? null), files, watermark: { applied: spec.watermark, lines },
     });

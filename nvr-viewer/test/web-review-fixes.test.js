@@ -5,6 +5,9 @@ import { EventEmitter } from 'node:events';
 import { guardRoutes } from '../src/web/access.js';
 import { previewRoutes } from '../src/web/preview-routes.js';
 import { buildRoutes } from '../src/web/routes.js';
+import { evidenceRoutes } from '../src/web/evidence-routes.js';
+import { buildCertificate } from '../src/evidence/certificate.js';
+import { createRequestContexts } from '../src/web/context.js';
 
 const SHOP = 'aaaaaaaa';
 const DEPOT = 'bbbbbbbb';
@@ -32,7 +35,7 @@ const contextsOf = (rights, principal = { kind: 'user', userId: 'u1', sessionId:
   }),
 });
 
-async function call(routes, method, path) {
+async function call(routes, method, path, body) {
   const url = new URL(`http://localhost${path}`);
   const route = routes.find((r) => r.method === method && r.pattern.test(url.pathname));
   assert.ok(route, `${method} ${path}`);
@@ -41,7 +44,9 @@ async function call(routes, method, path) {
     writeHead(status) { this.statusCode = status; this.headersSent = true; },
     end(text) { if (!this.headersSent) this.writeHead(200); this.body = text ? JSON.parse(text) : null; },
   });
-  const req = Object.assign(new EventEmitter(), { headers: {}, socket: { remoteAddress: '127.0.0.1' } });
+  const { Readable } = await import('node:stream');
+  const text = body === undefined ? '' : JSON.stringify(body);
+  const req = Object.assign(Readable.from(text ? [Buffer.from(text)] : []), { headers: { 'content-type': 'application/json' }, socket: { remoteAddress: '127.0.0.1' } });
   await route.handler({ req, res, url, params: route.pattern.exec(url.pathname).groups ?? {} });
   return res;
 }
@@ -85,4 +90,35 @@ test('GET /api/nvrs: recorders.read without recorders.manage gets no connection 
   assert.equal(manager.registrationId, 'DEV-1');
   assert.equal(manager.password, undefined);
   assert.equal(manager.isupKey, undefined);
+});
+
+const CLIP_ID = `rec_${SHOP}_1_20261222T100000_abcdef`;
+function packWorld() {
+  const made = [];
+  const packs = { create: async (spec) => { made.push(spec); return { id: 'ev_1', state: 'waiting' }; } };
+  return { made, packs };
+}
+
+test('evidence: a signed-in user is the exporter (name and email), whatever the page typed', async () => {
+  const { made, packs } = packWorld();
+  const whoIs = async (userId) => (userId === 'u1' ? { displayName: 'Ann Lee', email: 'ann@example.com' } : null);
+  const routes = guardRoutes(evidenceRoutes({ store, packs, whoIs }), { contexts: contextsOf(['evidence.create@aaaaaaaa#1']) });
+  const res = await call(routes, 'POST', `/api/clips/${CLIP_ID}/evidence`, { exportedBy: 'Someone else' });
+  assert.equal(res.statusCode, 202, JSON.stringify(res.body));
+  assert.equal(made[0].exportedBy, 'Ann Lee <ann@example.com>');
+  assert.equal(made[0].exportedByVerified, true);
+});
+
+test('evidence: with sign-in off the typed name is kept, and the certificate says it is not verified', async () => {
+  const { made, packs } = packWorld();
+  const routes = guardRoutes(evidenceRoutes({ store, packs }), { contexts: createRequestContexts() });
+  await call(routes, 'POST', `/api/clips/${CLIP_ID}/evidence`, { exportedBy: 'PC Jane' });
+  assert.equal(made[0].exportedBy, 'PC Jane');
+  assert.equal(made[0].exportedByVerified, false);
+  const input = { packId: 'ev_1', appVersion: '1', exportedAt: new Date(0), recorder: {}, camera: { number: 1 },
+    requested: {}, contained: {}, files: [], watermark: { applied: false, lines: [] } };
+  assert.match(buildCertificate({ ...input, exportedBy: 'PC Jane', exportedByVerified: false }).exportedByNote, /not verified/);
+  const verified = buildCertificate({ ...input, exportedBy: 'Ann Lee <ann@example.com>', exportedByVerified: true }).exportedByNote;
+  assert.match(verified, /signed-in account/);
+  assert.doesNotMatch(verified, /no user accounts/);
 });
