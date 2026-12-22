@@ -206,3 +206,14 @@ body[data-support] { height: calc(100% - var(--support-h)); margin-top: var(--su
 .org-checkset > .check { padding: 3px 0; }
 .org-dialog .field { min-width: 0; }
 .org-dialog select, .org-dialog input:not([type=checkbox]):not([type=radio]) { width: 100%; min-width: 0; max-width: 100%; }
+
+/* Support access */
+.org-request { grid-template-columns: minmax(0, 1fr) auto; align-items: start; }
+.org-request .settings-item-text > * { white-space: normal; overflow-wrap: anywhere; }
+.org-request-actions { display: flex; flex-wrap: wrap; gap: 6px; justify-content: flex-end; }
+.org-live { font-size: 12px; color: var(--good); font-weight: 600; }
+@media (max-width: 560px) {
+  .org-request { grid-template-columns: minmax(0, 1fr); }
+  .org-request-actions { justify-content: flex-start; }
+  .org-request > .btn { justify-self: start; }
+}

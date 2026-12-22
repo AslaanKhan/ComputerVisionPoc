@@ -19,6 +19,7 @@ export const SETTINGS_PAGES = Object.freeze([
   { sub: 'roles', label: 'Roles', icon: 'identification-badge', perm: 'members.read' },
   { sub: 'audit', label: 'Audit log', icon: 'scroll', perm: 'audit.read', cap: 'audit.log' },
   { sub: 'usage', label: 'Usage', icon: 'chart-bar', perm: 'members.read' },
+  { sub: 'security', label: 'Support access', icon: 'headset', perm: 'support.approve audit.read org.owner' },
 ]);
 
 /** Which page an address shows ('' for Recorders and anything unknown). @param {string} hash */
@@ -56,7 +57,7 @@ export function startSettingsPages({ caps, makePage, doc = document }) {
   /** @type {Map<string, { node: HTMLElement, page: OrgPage|null }>} */
   const pages = new Map();
 
-  const allowed = (p) => (!p.perm || caps.can(p.perm)) && (!p.cap || caps.feature(p.cap));
+  const allowed = (p) => (!p.perm || p.perm.split(' ').some((perm) => caps.can(perm))) && (!p.cap || caps.feature(p.cap));
 
   function pageFor(sub) {
     if (pages.has(sub)) return pages.get(sub);

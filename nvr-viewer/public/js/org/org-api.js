@@ -53,6 +53,14 @@ export function createOrgApi(request) {
     /** The feature catalogue (names, categories, units) for the active org; platform-only ones left out. */
     featureCatalogue: async () => itemsOf(await request('GET', 'api/features')),
 
+    /** The org itself: name and security settings. */
+    org: (orgId) => request('GET', org(orgId)),
+    updateOrg: (orgId, input) => request('PATCH', org(orgId), input),
+    supportSessions: async (orgId) => itemsOf(await request('GET', `${org(orgId)}/support-sessions`)),
+    endSupportSession: (orgId, id, reason) => request('POST', `${org(orgId)}/support-sessions/${enc(id)}/end`, reason ? { reason } : {}),
+    approvalRequests: async (orgId) => itemsOf(await request('GET', `${org(orgId)}/approval-requests`)),
+    decideApproval: (orgId, id, approve, note) => request('POST', `${org(orgId)}/approval-requests/${enc(id)}/${approve ? 'approve' : 'deny'}`, note ? { note } : {}),
+
     groups: async (orgId) => itemsOf(await request('GET', `${org(orgId)}/groups`)),
     createGroup: (orgId, input) => request('POST', `${org(orgId)}/groups`, input),
     updateGroup: (orgId, id, input) => request('PATCH', `${org(orgId)}/groups/${enc(id)}`, input),
