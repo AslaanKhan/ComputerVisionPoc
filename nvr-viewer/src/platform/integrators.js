@@ -22,7 +22,7 @@ import { NO_AUDIT, ORG_COLUMNS, checkPlatformDeps, readOrg, refuse, toOrg } from
 import { requireOrgPlan, requireParent } from './orgs.js';
 import { checkOverrideInput, overrideWrites, writeOverrides } from './overrides.js';
 import { createOwnerInvitation } from './owner-invitation.js';
-import { LIMITS, RETURNING, finish, liveRow, notBusy, relink, toView } from './support-sessions.js';
+import { LIMITS, RETURNING, finish, liveRow, notBusy, notifyOwners, relink, toView } from './support-sessions.js';
 
 const PERM = 'customers.manage';
 const MIN = 60e3;
@@ -166,6 +166,8 @@ export function createIntegratorService(deps) {
           resourceType: 'support_session', resourceId: row.id, details });
         await orgAudit(deps, actor, q, { orgId: orgIdOf(actor), action: 'customers.enter', resourceType: 'org', resourceId: child.id,
           supportSessionId: row.id, details });
+        await notifyOwners(q, deps, { org: child, staffUserId: actor.principal.userId, reason: body.reason, now,
+          from: actor.snapshot.org.name ?? 'your installer' });
         return Object.freeze({ session: toView(row), token });
       });
     },

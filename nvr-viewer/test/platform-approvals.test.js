@@ -68,6 +68,7 @@ test('no approval needed: the setting off, or the feature not in the plan', asyn
 });
 
 test('approval required: a pending request, the approvers emailed, approve, then the session uses it once', async () => {
+  mail.length = 0; // earlier tests' sessions emailed the Owners (support_access)
   const first = await sessions.start(await staff('support'), enter('acme'));
   assert.equal(first.session, undefined);
   const { approvalRequestId: id, existing } = first.pending;

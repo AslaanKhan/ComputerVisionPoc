@@ -36,6 +36,11 @@ function fromPrincipal(p) {
     return { ...base, actorKind: 'impersonation', supportSessionId: p.support.id,
       extra: { targetUserId: p.support.targetUserId ?? null } };
   }
+  // An integrator's own people in a customer org (PLAT, T7.1): not platform staff, so the customer's log only.
+  if (p.support?.via === 'integrator') {
+    return { ...base, actorKind: 'user', supportSessionId: p.support.id,
+      extra: { via: 'integrator', parentOrgId: p.support.parentOrgId ?? null } };
+  }
   if (p.support?.mode === 'enter') return { ...base, actorKind: 'staff', supportSessionId: p.support.id };
   return { ...base, actorKind: 'user' };
 }

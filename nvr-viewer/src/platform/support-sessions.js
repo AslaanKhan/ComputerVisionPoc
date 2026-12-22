@@ -7,8 +7,8 @@
 // request principal then carries `support` (readSupport), and the snapshot is read for snapshotUserOf()
 // (src/policy/rights.js): the target while impersonating, else the staff member.
 //
-// Not here: the email to the org's Owners at start and the org ending a session (T5.4, audit lane); the
-// approval gate (approvals.js) and break-glass (break-glass.js) plug into start().
+// At start the org's Owners get support_access (notifyOwners, T5.4); the org ends a session in org-support.js.
+// The approval gate (approvals.js) and break-glass (break-glass.js) plug into start().
 
 import { z } from 'zod';
 import { hashToken, newToken } from '../identity/sessions.js';
@@ -17,7 +17,7 @@ import { frozenSet } from '../policy/frozen.js';
 import { getPermission } from '../policy/permissions.js';
 import { readSnapshot } from '../policy/snapshot.js';
 import { parseInput } from '../tenancy/errors.js';
-import { NO_AUDIT, checkPlatformDeps, platformAudit, readOrg, refuse, requirePlatform, scopeSql } from './common.js';
+import { NO_AUDIT, checkPlatformDeps, notify, platformAudit, readOrg, refuse, requirePlatform, scopeSql } from './common.js';
 
 export const LIMITS = Object.freeze({
   enter: Object.freeze({ defaultMinutes: 60, maxMinutes: 240 }),
@@ -93,6 +93,27 @@ export async function parentRights(q, parentOrgId, userId, now) {
   return frozenSet([...m.perms].filter((p) => !checkFeature(snapshot, getPermission(p).feature ?? null)));
 }
 
+/**
+ * Emails the org's Owners that someone started working in it (template support_access), unless the org
+ * turned that off (security.supportEmails === false). In the session's transaction.
+ * @param {import('../db/tx.js').Queryable} q
+ * @param {{ notify?: import('./common.js').Notify }} deps
+ * @param {{ org: { id: string, name: string, security?: Record<string, unknown> }, staffUserId: string,
+ *   reason?: string, now: number, from?: string }} input  from: shown after the name, e.g. the integrator
+ */
+export async function notifyOwners(q, deps, { org, staffUserId, reason, now, from }) {
+  if (org.security?.supportEmails === false) return;
+  const name = (await q.query('select display_name from app.users where id = $1', [staffUserId])).rows[0]?.display_name ?? 'Support';
+  const { rows } = await q.query(`select distinct u.email::text as email from app.memberships m join app.users u on u.id = m.user_id
+      join app.roles r on r.id = m.role_id
+    where m.org_id = $1 and m.status = 'active' and u.status = 'active' and r.key = 'owner' and r.org_id is null order by 1`, [org.id]);
+  const when = `${new Date(now).toISOString().slice(0, 16).replace('T', ' ')} UTC`;
+  for (const { email } of rows) {
+    await notify(deps, q, { to: email, template: 'support_access', params: { orgName: org.name,
+      staffName: (from ? `${name} (${from})` : name).slice(0, 200), reason: reason?.slice(0, 200), when } });
+  }
+}
+
 /** The same staff member without the support session (platform checks are made as themselves). */
 const asThemselves = (actor) => ({ ...actor, principal: { ...actor.principal, support: undefined } });
 
@@ -163,6 +184,8 @@ export function createSupportSessions(deps) {
         await audit(q, actor, row, 'support.session.start', { mode: body.mode, targetUserId: body.targetUserId ?? null,
           minutes, write: body.write === true, ticketRef: body.ticketRef ?? null, reason: body.reason,
           breakGlass: gate.breakGlass === true, approvalRequestId: gate.approvalRequestId ?? null });
+        // Break-glass has told the Owners already (break_glass).
+        if (!gate.breakGlass) await notifyOwners(q, deps, { org, staffUserId: actor.principal.userId, reason: body.reason, now });
         return Object.freeze({ session: toView(row), token });
       });
     },
