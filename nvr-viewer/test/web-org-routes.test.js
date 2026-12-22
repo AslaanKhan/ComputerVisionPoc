@@ -85,7 +85,7 @@ test('members: the UI shape with mfa and lastActiveAt; a role change; the last O
   const me = list.body.data.find((m) => m.user.id === owner);
   assert.deepEqual(Object.keys(me).sort(), ['groups', 'joinedAt', 'lastActiveAt', 'mfa', 'role', 'status', 'user']);
   assert.equal(me.mfa, false);
-  assert.equal(me.lastActiveAt, null);
+  assert.match(String(me.lastActiveAt), /^\d{4}-\d{2}-\d{2}T/, 'the owner, signed in, was active');
   assert.equal(me.role.key, 'owner');
   const changed = await ownerC.call('PATCH', o(`/members/${viewer}`), { roleId: await roleId(app.t.admin, 'operator') });
   assert.equal(changed.status, 200, JSON.stringify(changed.body));

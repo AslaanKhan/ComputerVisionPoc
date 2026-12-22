@@ -12,7 +12,7 @@ import { readOidcConfig } from '../src/identity/oidc/config.js';
 import { createOidc } from '../src/identity/oidc/oidc.js';
 import { authOidcRoutes } from '../src/web/auth-oidc-routes.js';
 import { cookieSettings, createCookieJar } from '../src/identity/cookies.js';
-import { PUBLIC, SIGNED_IN } from '../src/web/access-constants.js';
+import { PUBLIC, SIGNED_IN_SELF } from '../src/web/access-constants.js';
 
 const env = { NVR_APP_OIDC_GOOGLE_CLIENT_ID: 'nvr-client', NVR_APP_OIDC_GOOGLE_CLIENT_SECRET: 'nvr-secret' };
 const settings = cookieSettings();
@@ -69,8 +69,8 @@ test('the routes: providers and start/callback are public; the account routes ne
   assert.equal(find('GET', '/api/auth/oidc').access, PUBLIC);
   assert.equal(find('GET', '/api/auth/oidc/google/start').access, PUBLIC);
   assert.equal(find('GET', '/api/auth/oidc/google/callback').access, PUBLIC);
-  assert.equal(find('GET', '/api/me/oidc').access, SIGNED_IN);
-  assert.equal(find('DELETE', '/api/me/oidc/google').access, SIGNED_IN);
+  assert.equal(find('GET', '/api/me/oidc').access, SIGNED_IN_SELF);
+  assert.deepEqual(find('DELETE', '/api/me/oidc/google').access, { ...SIGNED_IN_SELF, selfAudit: true }, 'oidc.unlink writes its own row');
 });
 
 test('off: the providers list is empty and start answers 409 OIDC_NOT_SET_UP', async () => {

@@ -10,7 +10,7 @@
 // The round-trip cookie (…nvr_oidc: state, nonce, PKCE verifier) lives 10 minutes and is SameSite=Lax so
 // the provider's redirect back (a top-level GET) carries it.
 import { ok, fail } from './http-utils.js';
-import { PUBLIC, SIGNED_IN } from './access-constants.js';
+import { PUBLIC, SIGNED_IN_SELF } from './access-constants.js';
 import { noContent, userAgentOf } from './auth-http.js';
 import { startSession, endPresentedSession } from './auth-routes.js';
 import { userOr401 } from './auth-route-kit.js';
@@ -99,12 +99,12 @@ export function authOidcRoutes(deps) {
     { method: 'GET', pattern: /^\/api\/auth\/oidc$/, access: PUBLIC, handler: async ({ res }) => ok(res, { providers: [...oidc.enabled] }) },
     { method: 'GET', pattern: START, access: PUBLIC, handler: start },
     { method: 'GET', pattern: CALLBACK, access: PUBLIC, handler: callback },
-    { method: 'GET', pattern: /^\/api\/me\/oidc$/, access: SIGNED_IN,
+    { method: 'GET', pattern: /^\/api\/me\/oidc$/, access: SIGNED_IN_SELF,
       handler: async ({ res, context }) => {
         const userId = userOr401(context, res);
         return userId ? ok(res, { items: await oidc.identities(userId) }) : undefined;
       } },
-    { method: 'DELETE', pattern: MINE, access: SIGNED_IN,
+    { method: 'DELETE', pattern: MINE, access: { ...SIGNED_IN_SELF, selfAudit: true }, // oidc.unlink writes auth.sso_unlinked
       handler: async ({ res, params, context }) => {
         const userId = userOr401(context, res, { fresh: true });
         if (!userId) return undefined;

@@ -176,3 +176,18 @@ test('GET /api/auth/methods says whether passkeys work here', async () => {
   const res = await w.client().call('GET', '/api/auth/methods');
   assert.deepEqual(res.body.data, { passkeys: false });
 });
+
+test('an org that requires SSO: the right password answers 403 SSO_REQUIRED, a wrong one stays INVALID_CREDENTIALS', async () => {
+  const sso = await openIdentityApp({ extendIdentity: () => ({ ssoRequiredFor: async () => true }) });
+  try {
+    await sso.addUser('sso@example.com');
+    const c = sso.client();
+    const right = await c.call('POST', '/api/auth/sign-in', { email: 'sso@example.com', password: PASSWORD });
+    assert.deepEqual([right.status, right.body.code], [403, 'SSO_REQUIRED']);
+    assert.equal(c.jar.has('nvr_sid'), false, 'no session');
+    const wrong = await c.call('POST', '/api/auth/sign-in', { email: 'sso@example.com', password: 'not the password at all' });
+    assert.deepEqual([wrong.status, wrong.body.code], [401, 'INVALID_CREDENTIALS'], 'nothing is told before the password is right');
+  } finally {
+    await sso.close();
+  }
+});

@@ -17,10 +17,13 @@ import { objectBody, onOrg, orgPath, param } from './org-route-kit.js';
  * @param {{ mfaSummaryFor: Function }} mfaSummary @param {string} orgId @param {readonly any[]} members
  */
 async function withMfa(mfaSummary, orgId, members) {
-  const summary = members.length ? await mfaSummary.mfaSummaryFor(orgId, members.map((m) => m.user.id)) : {};
+  const ids = members.map((m) => m.user.id);
+  const summary = members.length ? await mfaSummary.mfaSummaryFor(orgId, ids) : {};
+  // When each member last used the app (their own sessions, not support ones): identity/mfa-summary.js.
+  const last = members.length && typeof mfaSummary.lastActiveFor === 'function' ? await mfaSummary.lastActiveFor(orgId, ids) : {};
   return members.map((m) => {
     const s = summary[m.user.id];
-    return Object.freeze({ ...m, mfa: Boolean(s && (s.totp || s.passkeys > 0)), lastActiveAt: null });
+    return Object.freeze({ ...m, mfa: Boolean(s && (s.totp || s.passkeys > 0)), lastActiveAt: last[m.user.id] ?? null });
   });
 }
 

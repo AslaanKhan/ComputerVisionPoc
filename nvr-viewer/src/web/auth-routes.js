@@ -55,6 +55,9 @@ function signInHandler(deps) {
     if (result.status === 'invalid') {
       return fail(res, 401, 'That email and password don\'t match an account.', { code: 'INVALID_CREDENTIALS' });
     }
+    if (result.status === 'sso_required') {
+      return fail(res, 403, 'Your organisation signs you in with Google or Microsoft. Use that button instead.', { code: 'SSO_REQUIRED' });
+    }
     await endPresentedSession(req, deps, 'signed_in_again');
     if (result.status === 'mfa') {
       setCookies(res, cookies.mfa(result.mfaToken), cookies.clearSession());

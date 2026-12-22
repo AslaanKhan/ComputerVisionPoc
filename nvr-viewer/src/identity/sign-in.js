@@ -28,7 +28,8 @@ const sha256 = (token) => createHash('sha256').update(token, 'utf8').digest();
  *   | { status: 'invalid' }
  *   | { status: 'done', token: string, session: import('./sessions.js').Session, userId: string }
  *   | { status: 'mfa', mfaToken: string, methods: string[], userId: string }
- *   | { status: 'mfa_setup', token: string, session: import('./sessions.js').Session, userId: string }} SignInResult
+ *   | { status: 'mfa_setup', token: string, session: import('./sessions.js').Session, userId: string }
+ *   | { status: 'sso_required' }} SignInResult
  * @typedef {{ write: (event: Record<string, unknown>) => Promise<void>|void }} AuditSink
  */
 
@@ -66,7 +67,10 @@ export function mfaMethods(f, passkeysOn) {
  *   notify?: (event: { kind: 'sign_in_failures', userId: string }) => Promise<void>|void,
  *   now?: () => number }} deps  sys: the capability of 'src/identity/sign-in.js'
  */
-export function createSignIn({ sys, sessions, throttle, hasher, passkeysOn = () => false, audit = NO_AUDIT, notify = () => {}, now = Date.now }) {
+export function createSignIn({
+  sys, sessions, throttle, hasher, passkeysOn = () => false, audit = NO_AUDIT, notify = () => {}, now = Date.now,
+  ssoRequiredFor = async () => false,
+}) {
   if (!sys || typeof sys.system !== 'function') throw new TypeError('sign-in needs the system capability');
 
   const findAccount = (email) => sys.system('auth', async (q) => (await q.query(`select u.id, u.status, pc.phc
@@ -118,6 +122,11 @@ export function createSignIn({ sys, sessions, throttle, hasher, passkeysOn = () 
     const good = await hasher.verify(usable?.phc ?? '', password);
     if (!usable || !good) return refuse({ ip, email: email || undefined, userId: usable?.id ?? null });
     await upgradeHash(usable.id, usable.phc, password);
+    // security.sso (lane B, oidc.js): told only after the right password, so it says nothing about the account.
+    if (await ssoRequiredFor(usable.id)) {
+      await audit.write({ action: 'auth.sign_in', outcome: 'denied', userId: usable.id, ip: ip ?? null, reason: 'sso_required' });
+      return /** @type {SignInResult} */ ({ status: 'sso_required' });
+    }
     const result = await afterPassword(usable.id, { ip, userAgent });
     if (result.status !== 'mfa') await throttle.recordSuccess({ userId: usable.id });
     await audit.write({ action: 'auth.sign_in', outcome: result.status === 'done' ? 'allowed' : result.status, userId: usable.id, ip: ip ?? null });

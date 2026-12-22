@@ -38,6 +38,8 @@ import { apiKeyRoutes } from '../web/apikey-routes.js';
 import { invitationRoutes } from '../web/invitation-routes.js';
 import { memberResetRoutes } from '../web/member-reset-routes.js';
 import { allPlatformRoutes } from '../web/platform-routes.js';
+import { createBootstrap } from '../platform/bootstrap.js';
+import { setupRoutes } from '../web/setup-routes.js';
 
 /** The modules that hold a system() capability here; src/server.js makes one for each. */
 export const ORG_SERVICE_MODULES = Object.freeze([
@@ -100,14 +102,14 @@ function platformRoutes({ db, audit, core, identity, publicUrl, passkeysAvailabl
  * @param {{ db: import('../db/tx.js').Db, caps: Record<string, any>, audit: object, outbox: object,
  *   core: ReturnType<typeof createPlatformCore>, identity: object, recovery: object|null, publicUrl: string,
  *   passkeysAvailable: boolean, fleetStatus?: (publicIds: string[]) => Promise<Map<string, boolean>>|null,
- *   now: () => number }} input
+ *   now: () => number, delivers?: boolean }} input  delivers: a real mail provider (else links are shown to the admin)
  * @returns {{ routes: import('../web/http-utils.js').Route[], sources: Function[] }}
  */
 export function createOrgServices(input) {
-  const { db, caps, audit, outbox, identity, recovery, publicUrl, now } = input;
+  const { db, caps, audit, outbox, identity, recovery, publicUrl, now, delivers = false } = input;
   const platformAudit = createPlatformAudit(input.core.deps('platform-audit.js'));
   const invitations = createInvitations({
-    db, sys: caps['src/identity/invitations.js'], outbox, sessions: identity.sessions, throttle: identity.throttle, publicUrl, audit,
+    db, sys: caps['src/identity/invitations.js'], outbox, sessions: identity.sessions, throttle: identity.throttle, publicUrl, audit, delivers,
   });
   const apiKeys = createApiKeys({ db, sys: caps['src/identity/api-keys.js'], throttle: identity.throttle, audit, now });
   const routes = [
@@ -116,6 +118,9 @@ export function createOrgServices(input) {
     ...apiKeyRoutes({ apiKeys }),
     ...invitationRoutes({ invitations, cookies: identity.cookies, now }),
     ...(recovery ? memberResetRoutes({ resets: createMemberResetLinks({ db, recovery, audit }) }) : []),
+    // The first-run link scripts/bootstrap.js prints (§11.1).
+    ...setupRoutes({ bootstrap: createBootstrap({ sys: caps['src/platform/bootstrap.js'], publicUrl, sessions: identity.sessions,
+      hasher: identity.hasher, audit, now }), sessions: identity.sessions, cookies: identity.cookies, now }),
   ];
   // context.js hands each source the request, the time and the client's address (after proxy trust).
   const bearer = (req, _at, ip) => apiKeySource({ apiKeys, ipOf: () => ip })(req);

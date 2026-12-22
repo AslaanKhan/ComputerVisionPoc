@@ -17,6 +17,10 @@ import { createRecovery } from '../identity/recovery.js';
 import { createPasskeys, readWebAuthnConfig } from '../identity/webauthn.js';
 import { authRecoveryRoutes } from '../web/auth-recovery-routes.js';
 import { authPasskeyRoutes } from '../web/auth-passkey-routes.js';
+import { createPasskeyHooks } from '../identity/passkey-hooks.js';
+import { createOidc } from '../identity/oidc/oidc.js';
+import { readOidcConfig } from '../identity/oidc/config.js';
+import { authOidcRoutes } from '../web/auth-oidc-routes.js';
 import { createAudit } from '../audit/audit.js';
 import { expireApprovals } from '../platform/approvals.js';
 import { createOrgServices, createPlatformCore } from './org-services.js';
@@ -50,7 +54,8 @@ function createMail({ caps, orgKeys, env, dataDir, platformOrgId, logger, now })
   const config = readMailConfig(env, dataDir);
   const mailer = createMailer({ ...config, log: logger });
   const worker = createOutboxWorker({ db: caps['src/identity/email/worker.js'], sealer, mailer, from: config.from, now, log: logger });
-  return { outbox, worker };
+  // delivers: a real provider sends the mail; with the dev mailer, links are also shown to the admin.
+  return { outbox, worker, delivers: config.kind !== 'dev' };
 }
 
 /** Lane B's parts built on the identity core: recovery links, passkeys and their routes. */
@@ -59,17 +64,21 @@ function extendIdentity({ caps, outbox, env, webauthn, audit, logger, now, built
     const recovery = createRecovery({ sys: caps['src/identity/recovery.js'], outbox, throttle: core.throttle, sessions: core.sessions,
       publicUrl: String(env.NVR_APP_PUBLIC_URL ?? ''), hasher: core.hasher, audit, now });
     const passkeys = createPasskeys({ sys: caps['src/identity/webauthn.js'], config: webauthn, sessions: core.sessions, outbox, audit, log: logger, now });
+    // Passkeys as the second step and as step-up (spec §10.6): only once WebAuthn can run (a domain exists).
+    const hooks = webauthn.available
+      ? createPasskeyHooks({ sys: caps['src/identity/passkey-hooks.js'], passkeys, sessions: core.sessions, audit, now }) : null;
+    // Google and Microsoft sign-in: off until NVR_APP_OIDC_* is set (readOidcConfig); security.sso uses it.
+    const publicUrl = String(env.NVR_APP_PUBLIC_URL ?? '');
+    const oidc = createOidc({ sys: caps['src/identity/oidc/oidc.js'], config: readOidcConfig(env, publicUrl), sessions: core.sessions,
+      throttle: core.throttle, audit, passkeysOn: () => webauthn.available, log: logger, now });
     const routes = [
       ...authRecoveryRoutes({ recovery, throttle: core.throttle }),
       ...authPasskeyRoutes({ passkeys, sessions: core.sessions, cookies: core.cookies, throttle: core.throttle, audit, now }),
+      ...authOidcRoutes({ oidc, sessions: core.sessions, cookies: core.cookies, cookieSettings: readCookieSettings(env), publicUrl, now }),
     ];
-    // A passkey step-up (spec §10.6): the assertion must verify for this very user.
-    const passkeyStepUp = webauthn.available
-      ? async ({ userId, webauthn: response }) => passkeys.authenticate({ response, userId }).then(() => true, () => false)
-      : null;
     built.passkeys = passkeys;
     built.recovery = recovery;
-    return { routes, passkeyStepUp };
+    return { routes, passkeyStepUp: hooks?.passkeyStepUp ?? null, passkeyMfa: hooks?.passkeyMfa ?? null, ssoRequiredFor: oidc.ssoRequiredFor };
   };
 }
 
@@ -155,7 +164,8 @@ export function createPostgresStack(input) {
   const built = authRequired
     ? buildIdentity({ ...input, hasher, now }, { outbox: mail.outbox, audit: identityAudit, policy, tenantAudit: audit })
     : {};
-  const identity = built.identity ? withOrgServices(built, { ...input, audit, outbox: mail.outbox, core, publicUrl, now }) : null;
+  const identity = built.identity
+    ? withOrgServices(built, { ...input, audit, outbox: mail.outbox, delivers: mail.delivers, core, publicUrl, now }) : null;
   const jobs = buildJobs({ core, identity, passkeys: built.passkeys ?? null, logger, now });
   return Object.freeze({
     roots, repos, audit, policy, identity, jobs,

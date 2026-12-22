@@ -53,7 +53,7 @@ export const CAPABILITY_MODULES = Object.freeze([
   'src/identity/email/worker.js', 'src/crypto/org-keys.js', 'src/policy/snapshot.js', 'src/repos/recorders.pg.js',
   'src/platform/support-sessions.js', 'src/platform/approvals.js', 'src/platform/bootstrap.js',
   'src/repos/live-alerts.pg.js', 'scripts/migrate-json-to-pg.js', 'src/tenancy/share-links.js',
-  'src/platform/org-deletion.js', ...ORG_SERVICE_MODULES,
+  'src/platform/org-deletion.js', 'src/identity/passkey-hooks.js', 'src/identity/oidc/oidc.js', ...ORG_SERVICE_MODULES,
 ]);
 
 /** The platform org, the org today's data lives in (NVR_APP_LEGACY_ORG, default moreyeahs), and one with a data key. */
