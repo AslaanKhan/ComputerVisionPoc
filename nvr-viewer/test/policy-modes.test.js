@@ -30,11 +30,15 @@ test('support "enter": the platform role rights, read-only until elevated (table
       'settings.write', REF.rec1, 'PERMISSION_DENIED'],
     ['super admin elevated manages members', staffUser('super_admin',
       { support: support('enter', { writeAllowed: true }) }), 'members.manage', REF.org, 'ALLOW'],
-    ['billing may only read members', staffUser('billing', { staff: { ...staff('billing'),
-      platformPerms: new Set([...PLATFORM_ROLES.billing.platformPerms, 'platform.orgs.enter']) },
-    support: support('enter') }), 'live.view', REF.cam11, 'PERMISSION_DENIED'],
-    ['staff without the enter permission get nothing', staffUser('billing', { support: support('enter') }),
-      'members.read', REF.org, 'NOT_FOUND'],
+    ['billing enters and reads members', staffUser('billing', { support: support('enter') }), 'members.read', REF.org,
+      'ALLOW'],
+    ['billing may only read members', staffUser('billing', { support: support('enter') }), 'live.view', REF.cam11,
+      'PERMISSION_DENIED'],
+    ['the auditor enters and reads the audit log', staffUser('auditor', { support: support('enter') }), 'audit.read',
+      REF.org, 'ALLOW'],
+    ['staff without the enter permission get nothing', staffUser('billing', { staff: { ...staff('billing'),
+      platformPerms: new Set(['platform.orgs.read', 'platform.billing']) }, support: support('enter') }),
+    'members.read', REF.org, 'NOT_FOUND'],
     ['a session for another org gives nothing', staffUser('support', { support: support('enter', { orgId: 'org-x' }) }),
       'live.view', REF.cam11, 'NOT_FOUND'],
     ['an expired session gives nothing', staffUser('support', { support: support('enter', { expiresAt: NOW }) }),
@@ -44,6 +48,21 @@ test('support "enter": the platform role rights, read-only until elevated (table
       support: support('enter') }), 'live.view', REF.cam11, 'NOT_FOUND'],
   ];
   for (const [name, principal, perm, ref, want] of cases) assert.equal(outcome(can(principal, perm, ref, ctx(), snap)), want, name);
+});
+
+test('support "enter": Billing and the auditor are always read-only, even in a write-mode session', () => {
+  // The staff member is also an Owner of this org, so only the mask stands between them and a write.
+  const snap = snapshot({ userId: 'u-staff', role: 'owner' });
+  for (const roleKey of ['billing', 'auditor']) {
+    const p = staffUser(roleKey, { support: support('enter', { writeAllowed: true }) });
+    assert.equal(can(p, 'ptz.control', REF.cam11, ctx(), snap).code, 'SUPPORT_READ_ONLY', roleKey);
+    assert.equal(can(p, 'settings.write', REF.rec1, ctx(), snap).code, 'SUPPORT_READ_ONLY', roleKey);
+    const read = can(p, 'live.view', REF.cam11, ctx(), snap);
+    assert.equal(read.obligations.readOnly, true, `${roleKey}: reads say read-only`);
+  }
+  const elevatedSupport = staffUser('support', { support: support('enter', { writeAllowed: true }) });
+  assert.equal(outcome(can(elevatedSupport, 'ptz.control', REF.cam11, ctx(), snap)), 'ALLOW', 'support can be elevated');
+  assert.equal(can(elevatedSupport, 'live.view', REF.cam11, ctx(), snap).obligations.readOnly, false);
 });
 
 test('support "enter": all orgs vs a chosen list (with or without the children)', () => {
@@ -214,7 +233,8 @@ test('platformCanForOrg and staffCoversOrg: all orgs vs a chosen list', () => {
   for (const [name, principal, org, want] of cases) {
     assert.equal(outcome(platformCanForOrg(principal, 'platform.orgs.enter', org, ctx())), want, name);
   }
-  assert.equal(outcome(platformCanForOrg(staffUser('billing'), 'platform.orgs.enter', { id: 'o' }, ctx())),
+  assert.equal(outcome(platformCanForOrg(staffUser('billing'), 'platform.orgs.enter', { id: 'o' }, ctx())), 'ALLOW');
+  assert.equal(outcome(platformCanForOrg(staffUser('billing'), 'platform.impersonate', { id: 'o' }, ctx())),
     'PERMISSION_DENIED');
   assert.equal(staffCoversOrg(undefined, { id: 'o' }), false);
   assert.equal(staffCoversOrg({ orgScope: 'list' }, { id: 'o' }), false);

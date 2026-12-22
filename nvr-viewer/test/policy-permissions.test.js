@@ -137,6 +137,18 @@ test('roles: platform roles hold only platform permissions; entering rights are 
   assert.ok(![...PLATFORM_ROLES.auditor.enterPerms].some((p) => PERMISSIONS[p].isWrite), 'auditor is read-only');
 });
 
+test('roles: Billing and the auditor may enter an org, always read-only (decision 2026-12-22)', () => {
+  for (const key of ['billing', 'auditor']) {
+    assert.ok(PLATFORM_ROLES[key].platformPerms.has('platform.orgs.enter'), key);
+    assert.equal(PLATFORM_ROLES[key].enterReadOnly, true, key);
+  }
+  assert.deepEqual([...PLATFORM_ROLES.billing.platformPerms].sort(),
+    ['platform.billing', 'platform.orgs.enter', 'platform.orgs.read']);
+  assert.deepEqual([...PLATFORM_ROLES.auditor.platformPerms].sort(),
+    ['platform.audit.read', 'platform.orgs.enter', 'platform.orgs.read']);
+  for (const key of ['super_admin', 'platform_admin', 'support']) assert.equal(PLATFORM_ROLES[key].enterReadOnly, false, key);
+});
+
 test('roles: lookups refuse unknown and inherited keys', () => {
   assert.equal(getOrgRole('viewer').key, 'viewer');
   assert.equal(getOrgRole('nope'), null);

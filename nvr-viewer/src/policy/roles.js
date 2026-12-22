@@ -8,7 +8,8 @@ import { frozenSet, ownValue } from './frozen.js';
 /** @typedef {Readonly<{ key: string, name: string, scope: 'org', perms: ReadonlySet<string> }>} OrgRole */
 /**
  * @typedef {Readonly<{ key: string, name: string, scope: 'platform', platformPerms: ReadonlySet<string>,
- *   enterPerms: ReadonlySet<string> }>} PlatformRole
+ *   enterPerms: ReadonlySet<string>, enterReadOnly: boolean }>} PlatformRole
+ *   enterReadOnly: an "enter" session by this role is read-only whatever the session says (no elevation).
  */
 
 const LIVE_ALL = ['live.view', 'live.hd', 'live.lowLatency', 'live.audio'];
@@ -52,11 +53,12 @@ function orgRole(key, name, perms) {
 }
 
 /** @returns {PlatformRole} */
-function platformRole(key, name, platformPerms, enterPerms) {
+function platformRole(key, name, platformPerms, enterPerms, { enterReadOnly = false } = {}) {
   return Object.freeze({
     key, name, scope: 'platform',
     platformPerms: checkedSet(platformPerms, 'platform'),
     enterPerms: checkedSet(enterPerms, 'org'),
+    enterReadOnly,
   });
 }
 
@@ -76,6 +78,7 @@ const NOT_FOR_PLATFORM_ADMIN = new Set(['platform.staff.manage', 'platform.killS
 
 // "Rights when entering an org" (§7.3). Super Admin gets the Owner set: org.owner and billing.manage are
 // sensitive, so they still need step-up, which is what the spec's "only with step-up" asks for.
+// Billing and the auditor may enter, but only ever read-only (decision 2026-12-22).
 /** @type {Readonly<Record<string, PlatformRole>>} */
 export const PLATFORM_ROLES = Object.freeze({
   super_admin: platformRole('super_admin', 'Super Admin', PLATFORM_PERMISSION_KEYS, OWNER),
@@ -83,9 +86,10 @@ export const PLATFORM_ROLES = Object.freeze({
     PLATFORM_PERMISSION_KEYS.filter((k) => !NOT_FOR_PLATFORM_ADMIN.has(k)), ADMIN),
   support: platformRole('support', 'Support', ['platform.orgs.read', 'platform.orgs.enter', 'platform.impersonate',
     'platform.audit.read', 'platform.diagnostics'], OPERATOR),
-  billing: platformRole('billing', 'Billing', ['platform.orgs.read', 'platform.billing'], ['members.read']),
-  auditor: platformRole('auditor', 'Read-only auditor', ['platform.orgs.read', 'platform.audit.read'],
-    [...VIEWER, 'audit.read']),
+  billing: platformRole('billing', 'Billing', ['platform.orgs.read', 'platform.orgs.enter', 'platform.billing'],
+    ['members.read'], { enterReadOnly: true }),
+  auditor: platformRole('auditor', 'Read-only auditor', ['platform.orgs.read', 'platform.orgs.enter',
+    'platform.audit.read'], [...VIEWER, 'audit.read'], { enterReadOnly: true }),
 });
 
 /**

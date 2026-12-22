@@ -12,6 +12,7 @@ import { featureDenyCode } from '../features/entitlements.js';
 import { collectSources } from './rights.js';
 import { evaluateSource, toMs } from './constraints.js';
 import { isFreshAuth, platformCan } from './platform.js';
+import { getPlatformRole } from './roles.js';
 
 const DAY_MS = 86400e3;
 /** The feature an API key or guest link principal needs, on top of the permission's own. */
@@ -103,10 +104,17 @@ function assertInputs(principal, ctx, snap) {
   if (!snap || !snap.org || !snap.entitlements) throw new TypeError('can: a policy snapshot is required');
 }
 
+// May this support session write? Only when elevated, and never for a role that enters read-only only.
+function supportWrites(principal) {
+  const support = principal.support;
+  if (!support?.writeAllowed) return false;
+  return !(support.mode === 'enter' && getPlatformRole(principal.staff?.roleKey)?.enterReadOnly !== false);
+}
+
 // Steps 3 and 4: support masks, then step-up for sensitive permissions.
 function modeDenial(principal, P, ctx) {
   const support = principal.support;
-  if (support && P.isWrite && !support.writeAllowed) return deny('SUPPORT_READ_ONLY');
+  if (support && P.isWrite && !supportWrites(principal)) return deny('SUPPORT_READ_ONLY');
   if (!P.isSensitive) return null;
   // Never while impersonating; never for API keys or guests, who cannot sign in again.
   if (support?.mode === 'impersonate' || principal.kind !== 'user') return deny('PERMISSION_DENIED');
@@ -130,7 +138,7 @@ function obligationsFor(principal, granting, ctx, snap) {
   const link = principal.kind === 'guest' ? principal.shareLink : null;
   const linkFrom = linkTime(link?.playbackFrom, ctx.now);
   if (linkFrom !== null) playbackFrom = playbackFrom === null ? linkFrom : Math.max(playbackFrom, linkFrom);
-  const obligations = { playbackFrom, until, readOnly: Boolean(support && !support.writeAllowed) };
+  const obligations = { playbackFrom, until, readOnly: Boolean(support) && !supportWrites(principal) };
   const linkTo = linkTime(link?.playbackTo, 0);
   return linkTo === null ? obligations : { ...obligations, playbackTo: linkTo };
 }
