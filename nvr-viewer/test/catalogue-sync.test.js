@@ -40,26 +40,14 @@ test('desired rows cover the whole catalogue', () => {
 // ---- PGlite ----------------------------------------------------------------------------------------
 
 let t;
-const ROLE_TABLES = `
-  create table if not exists app.roles (
-    id uuid primary key default uuidv7(), org_id uuid, key text, name text not null, description text not null default '',
-    scope text not null check (scope in ('org', 'platform')), is_builtin boolean not null default false,
-    created_at timestamptz not null default now(), updated_at timestamptz not null default now(),
-    unique nulls not distinct (org_id, name), check (is_builtin = (org_id is null)));
-  create table if not exists app.role_permissions (
-    role_id uuid not null references app.roles(id) on delete cascade, org_id uuid,
-    permission text not null references app.permissions(key), primary key (role_id, permission));
-  grant select, insert, update, delete on app.roles, app.role_permissions to nvr_app, nvr_system;`;
-
-const sync = () => t.db.system('policy-load', (q) => syncCatalogue(q));
+// As the composition root runs it: src/server.js holds the 'policy-load' capability for the startup sync.
+const sync = () => t.systemFor('src/server.js').system('policy-load', (q) => syncCatalogue(q));
 const version = async () => Number((await t.admin.query('select version from app.platform_state')).rows[0].version);
 const count = async (table, where = 'true') =>
   Number((await t.admin.query(`select count(*)::int as n from ${table} where ${where}`)).rows[0].n);
 
 before(async () => {
   t = await openTestDb();
-  // Until the DB lane's 0005 lands, make the role tables as the spec (§3.8) has them.
-  await t.pglite.exec(ROLE_TABLES);
 });
 after(async () => { await t?.close(); });
 
