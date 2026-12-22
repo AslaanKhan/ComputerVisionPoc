@@ -15,7 +15,7 @@ before(async () => {
   audits = [];
   recovery = createRecovery({
     sys: w.t.systemFor('src/identity/recovery.js'), outbox: w.outbox, throttle: w.throttle, sessions: w.sessions,
-    publicUrl: PUBLIC_URL, now: w.clock.now, audit: (e) => { audits.push(e); },
+    publicUrl: PUBLIC_URL, now: w.clock.now, audit: { write: (e) => { audits.push(e); } },
   });
 });
 after(() => w.t.close());
@@ -97,9 +97,9 @@ test('reset: a weak password is refused and the link still works', async () => {
   await recovery.forgot({ email: 'eddie@example.com', ip: '203.0.113.50' });
   const token = tokenIn((await w.mails())[0].text);
   const err = await recovery.reset({ token, password: 'short' }).catch((e) => e);
-  assert.ok(isCode('VALIDATION')(err));
+  assert.ok(isCode('WEAK_PASSWORD')(err));
   assert.deepEqual(err.details, ['too_short']);
-  assert.ok(isCode('VALIDATION')(await recovery.reset({ token, password: 'eddie-long-password-1' }).catch((e) => e)), 'contains the email');
+  assert.ok(isCode('WEAK_PASSWORD')(await recovery.reset({ token, password: 'eddie-long-password-1' }).catch((e) => e)), 'contains the email');
   await recovery.reset({ token, password: NEW_PASSWORD });
   assert.ok(await verifyPassword(await phcOf(ed), NEW_PASSWORD));
 });

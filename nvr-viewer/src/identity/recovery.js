@@ -20,6 +20,7 @@ import { checkPasswordPolicy } from './password-policy.js';
 import { hashPassword } from './passwords.js';
 import { emailSubject, ipSubject } from './throttle.js';
 import { tokenLink } from './email/links.js';
+import { NO_AUDIT } from './sign-in.js';
 
 const MIN = 60_000;
 export const RESET_MS = 30 * MIN;
@@ -31,9 +32,9 @@ export const RECOVERY_LIMITS = Object.freeze({ perEmail: 3, perIp: 20, perUser: 
 const TOKEN = /^[A-Za-z0-9_-]{43}$/;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-/** A refusal with a stable code: TOKEN_INVALID, VALIDATION (details: policy problems) or NOT_FOUND. */
+/** A refusal with a stable code: TOKEN_INVALID, WEAK_PASSWORD (details: policy problems) or NOT_FOUND. */
 export class RecoveryError extends Error {
-  /** @param {'TOKEN_INVALID'|'VALIDATION'|'NOT_FOUND'} code @param {string} message @param {string[]} [details] */
+  /** @param {'TOKEN_INVALID'|'WEAK_PASSWORD'|'NOT_FOUND'} code @param {string} message @param {string[]} [details] */
   constructor(code, message, details) {
     super(message);
     this.name = 'RecoveryError';
@@ -80,11 +81,11 @@ const spendToken = async (q, id, at) => (await q.query(
  *   sessions: { endOthers: (userId: string, opts: object, q: object) => Promise<number> },
  *   publicUrl: string,
  *   hasher?: { hash: (password: string) => Promise<string> },
- *   audit?: (event: { action: string, actorUserId?: string|null, targetUserId: string, ip?: string }) => Promise<void>|void,
+ *   audit?: import('./sign-in.js').AuditSink,
  *   now?: () => number,
- * }} deps  audit: a stub until the audit log (T3.11); it never receives tokens or links
+ * }} deps  audit: the no-op sink until the audit log (T3.11); events never carry tokens or links
  */
-export function createRecovery({ sys, outbox, throttle, sessions, publicUrl, hasher = { hash: hashPassword }, audit = async () => {}, now = Date.now }) {
+export function createRecovery({ sys, outbox, throttle, sessions, publicUrl, hasher = { hash: hashPassword }, audit = NO_AUDIT, now = Date.now }) {
   if (!sys || typeof sys.system !== 'function') throw new TypeError('recovery needs the system capability');
   tokenLink(publicUrl, 'reset', 'x'.repeat(43)); // checks the public URL at start
   const auth = (fn) => sys.system('auth', fn);
@@ -116,14 +117,14 @@ export function createRecovery({ sys, outbox, throttle, sessions, publicUrl, has
   /**
    * @param {{ token: string, password: string, ip?: string }} input
    * @returns {Promise<{ userId: string }>}
-   * @throws {RecoveryError} TOKEN_INVALID, or VALIDATION with the policy problems
+   * @throws {RecoveryError} TOKEN_INVALID, or WEAK_PASSWORD with the policy problems
    */
   const reset = async ({ token, password, ip }) => {
     if (typeof token !== 'string' || !TOKEN.test(token)) throw invalidToken();
     const found = await auth((q) => peekToken(q, token, ['reset_password'], now()));
     if (!found) throw invalidToken();
     const policy = checkPasswordPolicy(password, { email: found.email });
-    if (!policy.ok) throw new RecoveryError('VALIDATION', 'This password can\'t be used.', policy.problems);
+    if (!policy.ok) throw new RecoveryError('WEAK_PASSWORD', 'Choose a stronger password.', policy.problems);
     const phc = await hasher.hash(password);
     const notice = await outbox.compose({ to: found.email, template: 'password_changed', params: {} });
     await auth(async (q) => {
@@ -138,7 +139,7 @@ export function createRecovery({ sys, outbox, throttle, sessions, publicUrl, has
       await outbox.enqueue(q, notice);
     });
     await throttle.recordSuccess({ userId: found.user_id });
-    await audit({ action: 'auth.password_reset', actorUserId: found.user_id, targetUserId: found.user_id, ip });
+    await audit.write({ action: 'auth.password_reset', actorUserId: found.user_id, targetUserId: found.user_id, ip });
     return { userId: found.user_id };
   };
 
@@ -163,7 +164,7 @@ export function createRecovery({ sys, outbox, throttle, sessions, publicUrl, has
       await outbox.enqueue(q, mail);
       return true;
     });
-    if (asked) await audit({ action: 'auth.email_change_requested', actorUserId: userId, targetUserId: userId, ip });
+    if (asked) await audit.write({ action: 'auth.email_change_requested', actorUserId: userId, targetUserId: userId, ip });
     return { sent: true };
   };
 
@@ -198,7 +199,7 @@ export function createRecovery({ sys, outbox, throttle, sessions, publicUrl, has
       await applyVerified(q, found, at);
       if (notice) await outbox.enqueue(q, notice);
     });
-    await audit({ action: found.purpose === 'change_email' ? 'auth.email_changed' : 'auth.email_verified', actorUserId: found.user_id, targetUserId: found.user_id, ip });
+    await audit.write({ action: found.purpose === 'change_email' ? 'auth.email_changed' : 'auth.email_verified', actorUserId: found.user_id, targetUserId: found.user_id, ip });
     return { verified: true };
   };
 
@@ -222,7 +223,7 @@ export function createRecovery({ sys, outbox, throttle, sessions, publicUrl, has
       return true;
     });
     if (!made) throw new RecoveryError('NOT_FOUND', 'No such member.');
-    await audit({ action: 'auth.reset_link_issued', actorUserId, targetUserId: userId, ip });
+    await audit.write({ action: 'auth.reset_link_issued', actorUserId, targetUserId: userId, ip });
     return { link: tokenLink(publicUrl, 'reset', token), expiresAt };
   };
 

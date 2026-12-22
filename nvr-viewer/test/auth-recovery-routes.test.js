@@ -8,6 +8,7 @@ import { callRoute } from './helpers/route-call.js';
 import { createRecovery } from '../src/identity/recovery.js';
 import { authRecoveryRoutes, LINK_LIMIT } from '../src/web/auth-recovery-routes.js';
 import { PUBLIC, SIGNED_IN } from '../src/web/access-constants.js';
+import { BodyError } from '../src/web/http-utils.js';
 
 let w; let routes;
 const userCtx = (userId, authAgoMs = 0) => ({ principal: { kind: 'user', userId, authAt: w.clock.now() - authAgoMs }, now: w.clock.now() });
@@ -43,13 +44,12 @@ test('forgot answers 202 {sent: true} for a known and an unknown address alike',
 test('forgot refuses a request without Origin, an unknown key, and bad JSON', async () => {
   const noOrigin = await callRoute(routes, 'POST', '/api/auth/forgot', { body: { email: 'a@example.com' }, headers: {} });
   assert.equal(noOrigin.statusCode, 403);
-  assert.equal(noOrigin.body.code, 'ORIGIN_REQUIRED');
+  assert.equal(noOrigin.body.code, 'CROSS_ORIGIN');
   const extra = await callRoute(routes, 'POST', '/api/auth/forgot', { body: { email: 'a@example.com', admin: true } });
   assert.equal(extra.statusCode, 400);
   assert.equal(extra.body.code, 'VALIDATION');
-  const bad = await callRoute(routes, 'POST', '/api/auth/forgot', { rawBody: '{nope' });
-  assert.equal(bad.statusCode, 400);
-  assert.equal(bad.body.code, 'VALIDATION');
+  // Bad JSON is a BodyError, which app.js answers with 400.
+  await assert.rejects(callRoute(routes, 'POST', '/api/auth/forgot', { rawBody: '{nope' }), BodyError);
 });
 
 test('reset with the emailed link sets the password; the link then answers TOKEN_INVALID', async () => {
@@ -65,14 +65,15 @@ test('reset with the emailed link sets the password; the link then answers TOKEN
   assert.equal(again.body.error, 'This link has expired or was already used.');
 });
 
-test('reset with a weak password: 400 VALIDATION with the policy problems', async () => {
+test('reset with a weak password: 400 WEAK_PASSWORD with the policy problems', async () => {
   await w.clearMail();
   w.clock.add(3600e3);
   await callRoute(routes, 'POST', '/api/auth/forgot', { body: { email: 'ann@example.com' } });
   const token = tokenIn((await w.mails())[0].text);
   const res = await callRoute(routes, 'POST', '/api/auth/reset', { body: { token, password: 'password' } });
   assert.equal(res.statusCode, 400);
-  assert.equal(res.body.code, 'VALIDATION');
+  assert.equal(res.body.code, 'WEAK_PASSWORD');
+  assert.equal(res.body.error, 'Use at least 12 characters.');
   assert.deepEqual(res.body.details, ['too_short']);
 });
 
@@ -96,6 +97,7 @@ test('change email needs a signed-in account and a sign-in within 10 minutes', a
   const cy = await w.user('cy@example.com');
   const legacy = await callRoute(routes, 'POST', '/api/me/email', { body: { newEmail: 'x@example.com' }, context: { principal: { kind: 'legacy' } } });
   assert.equal(legacy.statusCode, 401);
+  assert.equal(legacy.body.code, 'UNAUTHENTICATED');
   const stale = await callRoute(routes, 'POST', '/api/me/email', { body: { newEmail: 'x@example.com' }, context: userCtx(cy, 11 * 60_000) });
   assert.equal(stale.statusCode, 401);
   assert.equal(stale.body.code, 'STEP_UP_REQUIRED');
