@@ -39,12 +39,16 @@ export function downloadName(clip) {
  * @param {{ store: { get: (id: string) => object|null }, service: object,
  *   clips: ReturnType<typeof import('../clips/mp4-jobs.js').createMp4Jobs>|null,
  *   ensureStream: (name: string) => Promise<boolean>, clipMaxSecs?: number, now?: () => number,
- *   playback?: ReturnType<typeof import('../recordings/playback-streams.js').createPlaybackStreams> }} deps
+ *   playback?: ReturnType<typeof import('../recordings/playback-streams.js').createPlaybackStreams>,
+ *   notes?: ReturnType<typeof import('../clips/export-notes.js').createExportNotes>|null }} deps
  *   without `clips` every route answers that saving video is not set up; exports need `playback`
- *   (the recording is registered with go2rtc as a play stream and read back from the loopback)
+ *   (the recording is registered with go2rtc as a play stream and read back from the loopback);
+ *   `notes` keeps what each export asked for, for its evidence pack (src/evidence)
  * @returns {import('./http-utils.js').Route[]}
  */
-export function clipRoutes({ store, service, clips, ensureStream, playback = null, clipMaxSecs = DEFAULT_CLIP_MAX_SECS, now = Date.now }) {
+export function clipRoutes({
+  store, service, clips, ensureStream, playback = null, clipMaxSecs = DEFAULT_CLIP_MAX_SECS, now = Date.now, notes = null,
+}) {
   /** "nvrId:streamId" -> the live clip being started, so presses that arrive together share it. */
   const startingLive = new Map();
   const findNvr = (res, id) => {
@@ -57,10 +61,24 @@ export function clipRoutes({ store, service, clips, ensureStream, playback = nul
     try { return await handler(ctx); } catch (err) { return sendError(ctx.res, err); }
   };
 
+  /** A saved recording's details from its note, once the server has restarted and forgotten them. */
+  async function withNote(clip) {
+    if (!notes || clip.kind !== 'rec' || clip.state !== 'done') return clip;
+    const note = await notes.read(clip.id);
+    if (!note) return clip;
+    return {
+      ...clip,
+      meta: clip.meta?.start ? clip.meta : { cameraNo: note.cameraNo, start: note.start, end: note.end },
+      receivedSecs: clip.receivedSecs ?? note.containedSecs ?? null,
+      partial: clip.partial ?? note.partial ?? false,
+    };
+  }
+
   async function list({ res }) {
     if (!clips) return ok(res, { available: false, reason: NO_CLIPS, clips: [] });
     const ffmpeg = await clips.available();
-    return ok(res, { ...ffmpeg, maxClipSecs: clipMaxSecs, maxExportSecs: MAX_EXPORT_SECS, clips: await clips.list() });
+    const saved = await Promise.all((await clips.list()).map(withNote));
+    return ok(res, { ...ffmpeg, maxClipSecs: clipMaxSecs, maxExportSecs: MAX_EXPORT_SECS, clips: saved });
   }
 
   async function launchLive(nvr, streamId) {
@@ -92,6 +110,21 @@ export function clipRoutes({ store, service, clips, ensureStream, playback = nul
     return ok(res, await pending, first ? 201 : 200);
   }
 
+  /**
+   * Opens a recording from `from` to `end` as a play stream for ffmpeg. go2rtc holds the recorder's
+   * login / the gateway token; ffmpeg only sees the loopback name. A CP Plus recording is downloaded
+   * (PlayBack.download, faster than real time).
+   * @returns {Promise<{ name: string, close: () => Promise<unknown> } | { status: number, message: string, code: string }>}
+   */
+  async function openRecording(nvr, cameraNo, from, end) {
+    const name = playbackStreamName(nvr.id, cameraNo, from);
+    const source = await service.playbackSource(nvr, { cameraNo, start: from, end, name, kind: 'download' });
+    const endSession = () => service.endPlayback?.(name);
+    if (!playback || !isExportSource(source)) { endSession(); return { status: 409, message: NO_EXPORT, code: 'NOT_SUPPORTED' }; }
+    if (!(await playback.open(name, [source]))) { endSession(); return { status: 503, message: NO_PLAY_STREAM, code: 'UNAVAILABLE' }; }
+    return { name, close: async () => { endSession(); return playback.close(name); } };
+  }
+
   async function startExport({ req, res, params }) {
     const nvr = findNvr(res, params.id);
     if (!nvr) return undefined;
@@ -100,25 +133,33 @@ export function clipRoutes({ store, service, clips, ensureStream, playback = nul
     const ffmpeg = await clips.available();
     if (!ffmpeg.available) return fail(res, 503, ffmpeg.reason, { code: 'UNAVAILABLE' });
     const { cameraNo, start, end, stamp } = request.value;
-    // go2rtc holds the recorder's login / the gateway token; ffmpeg only sees the loopback name.
-    const name = playbackStreamName(nvr.id, cameraNo, start);
-    // A CP Plus recording is downloaded (PlayBack.download, faster than real time).
-    const source = await service.playbackSource(nvr, { cameraNo, start, end, name, kind: 'download' });
-    const endSession = () => service.endPlayback?.(name);
-    if (!playback || !isExportSource(source)) { endSession(); return fail(res, 409, NO_EXPORT, { code: 'NOT_SUPPORTED' }); }
-    if (!(await playback.open(name, [source]))) { endSession(); return fail(res, 503, NO_PLAY_STREAM, { code: 'UNAVAILABLE' }); }
-    const closeStream = () => { endSession(); return playback.close(name); };
+    let current = await openRecording(nvr, cameraNo, start, end);
+    if (!current.close) return fail(res, current.status, current.message, { code: current.code });
+    const asked = { cameraNo, start: formatClock(start), end: formatClock(end), recorderName: nvr.name ?? '' };
+    // The recorder's playback may stop well before the end: the export goes on from where it got to.
+    const continueFrom = async (offsetSecs) => {
+      await current.close().catch(() => undefined);
+      const next = await openRecording(nvr, cameraNo, start + offsetSecs, end);
+      if (!next.close) return null;
+      current = next;
+      return { inputArgs: recordingInputArgs(next.name) };
+    };
+    const onEnd = async (clip) => {
+      await current.close();
+      if (clip?.state === 'done') await notes?.note(clip.id, { ...asked, containedSecs: clip.receivedSecs, partial: clip.partial });
+    };
     try {
       const clip = await clips.start({
-        kind: 'rec', nvrId: nvr.id, source: cameraNo, stamp, inputArgs: recordingInputArgs(name), maxSecs: end - start,
-        wallLimitMs: exportWallLimitMs(end - start), meta: { cameraNo, start: formatClock(start), end: formatClock(end) },
-        onEnd: closeStream,
+        kind: 'rec', nvrId: nvr.id, source: cameraNo, stamp, inputArgs: recordingInputArgs(current.name), maxSecs: end - start,
+        wallLimitMs: exportWallLimitMs(end - start), meta: { cameraNo, start: asked.start, end: asked.end },
+        onEnd, continueFrom,
         // go2rtc opens a finished playback again while ffmpeg still reads it: end the file there.
         watchEnd: true,
       });
+      await notes?.note(clip.id, asked, { onlyNew: true });
       return ok(res, clip, 201);
     } catch (err) {
-      await closeStream().catch(() => undefined);
+      await current.close().catch(() => undefined);
       throw err;
     }
   }
@@ -143,7 +184,9 @@ export function clipRoutes({ store, service, clips, ensureStream, playback = nul
   }
 
   async function remove({ res, params }) {
-    if (!(await clips.remove(params.clip))) return fail(res, 404, 'That video does not exist.', { code: 'NOT_FOUND' });
+    const removed = await clips.remove(params.clip);
+    await notes?.forget(params.clip);
+    if (!removed) return fail(res, 404, 'That video does not exist.', { code: 'NOT_FOUND' });
     return ok(res, { id: params.clip, deleted: true });
   }
 

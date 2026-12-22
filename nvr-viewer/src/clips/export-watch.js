@@ -11,7 +11,8 @@
 //   - "restarted": frames keep coming but the media time no longer moves (it went back), or
 //   - "ended": the media time is within END_SLACK_SECS of the length asked for, and no frame
 //     has come for END_IDLE_MS (the source finished; go2rtc has not opened it again yet).
-// The caller then asks ffmpeg to finish the file ("q").
+// The caller then asks ffmpeg to finish the file ("q"), and goes on from reachedSecs() when the
+// recording stopped well before its end (export-parts.js).
 
 /** ffmpeg arguments for the reports this reads: key=value lines on stdout, four times a second. */
 export const PROGRESS_ARGS = Object.freeze(['-progress', 'pipe:1', '-stats_period', '0.25']);
@@ -30,7 +31,7 @@ const MAX_PENDING_CHARS = 4096;
  * @param {{ maxSecs: number, onOver: (reason: 'restarted'|'ended') => void,
  *   setTimer?: typeof setTimeout, clearTimer?: typeof clearTimeout, idleMs?: number }} opts
  *   maxSecs: the length asked for; onOver is called at most once
- * @returns {{ feed: (chunk: Buffer|string) => void, close: () => void }}
+ * @returns {{ feed: (chunk: Buffer|string) => void, close: () => void, reachedSecs: () => number }}
  */
 export function createExportWatch({ maxSecs, onOver, setTimer = setTimeout, clearTimer = clearTimeout, idleMs = END_IDLE_MS }) {
   const nearEndUs = Math.max(0, maxSecs - Math.min(END_SLACK_SECS, maxSecs / 2)) * 1e6;
@@ -103,5 +104,7 @@ export function createExportWatch({ maxSecs, onOver, setTimer = setTimeout, clea
       }
     },
     close,
+    /** The media time written so far, in seconds (how much of the recording the file holds). */
+    reachedSecs: () => (maxOutUs === null ? 0 : Math.max(0, maxOutUs) / 1e6),
   });
 }

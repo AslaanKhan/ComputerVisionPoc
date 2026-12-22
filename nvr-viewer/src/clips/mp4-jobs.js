@@ -10,6 +10,7 @@ import path from 'node:path';
 import { randomBytes } from 'node:crypto';
 import { redactUrls } from '../media/go2rtc.js';
 import { PROGRESS_ARGS, createExportWatch } from './export-watch.js';
+import { isPartial, joinParts, nextPart } from './export-parts.js';
 
 /** <kind>_<recorder id>_<stream id or camera no>_<YYYYMMDDTHHMMSS>_<6 hex>. */
 export const CLIP_ID_RE = /^(?<kind>live|rec)_(?<nvrId>[a-f0-9]{8})_(?<source>\d{1,5})_(?<stamp>\d{8}T\d{6})_(?<tag>[a-f0-9]{6})$/;
@@ -74,6 +75,9 @@ export function mp4OutputArgs(maxSecs, output) {
 const isFileId = (name) => name.endsWith('.mp4') && CLIP_ID_RE.test(name.slice(0, -4));
 const PART = '.mp4.part';
 const isPartName = (name) => name.endsWith(PART) && CLIP_ID_RE.test(name.slice(0, -PART.length));
+/** A finished part of an export saved in parts ("<id>.piece<n>.mp4", export-parts.js), and its join list. */
+const PIECE_RE = /^(?<id>.+)\.(?:piece\d{1,2}\.mp4|parts\.txt)$/;
+const isPieceName = (name) => CLIP_ID_RE.test(PIECE_RE.exec(name)?.groups.id ?? '');
 const gbText = (bytes) => `${Math.round((bytes / GB) * 10) / 10} GB`;
 
 /**
@@ -94,10 +98,13 @@ export function createMp4Jobs({
   let reserved = 0;
   /** id -> what went wrong, for the most recent failures */
   const failures = new Map();
+  /** id -> how recent exports ended (parts, how much arrived), kept while this server runs */
+  const finished = new Map();
   let probe = null; // { at, result: Promise<{ available, reason }> }
 
   const partPath = (id) => path.join(dir, `${id}.mp4.part`);
   const finalPath = (id) => path.join(dir, `${id}.mp4`);
+  const pieceName = (id, n) => `${id}.piece${n}.mp4`;
 
   /** Runs "ffmpeg -version" once to learn whether ffmpeg is there. */
   function checkFfmpeg() {
@@ -125,10 +132,15 @@ export function createMp4Jobs({
     return probe.result;
   }
 
+  /** Seconds of the recording an export holds so far (null for live clips: they are not watched). */
+  const receivedOf = (job) => (job.watchEnd ? Math.round((job.offsetSecs + (job.lastReached ?? job.watch?.reachedSecs() ?? 0)) * 10) / 10 : null);
+
   const view = (job) => Object.freeze({
     id: job.id, kind: job.kind, nvrId: job.nvrId, source: job.source, state: job.state,
     startedAt: job.startedAt, endedAt: job.endedAt ?? null, maxSecs: job.maxSecs, size: job.size ?? 0,
     error: job.error ?? '', meta: job.meta,
+    // Exports: how much has arrived (progress), in how many parts, and whether it is short of the end.
+    ...(job.watchEnd ? { receivedSecs: receivedOf(job), parts: job.pieces.length + 1, partial: job.partial ?? false } : {}),
   });
 
   async function statOf(file) {
@@ -136,35 +148,103 @@ export function createMp4Jobs({
   }
   const fileSize = async (file) => (await statOf(file))?.size ?? 0;
 
+  function rememberFinished(job) {
+    finished.set(job.id, view(job));
+    if (finished.size > MAX_KEPT_FILES) finished.delete(finished.keys().next().value);
+  }
+
   function rememberFailure(job) {
     failures.set(job.id, view(job));
     if (failures.size > RECENT_FAILURES) failures.delete(failures.keys().next().value);
   }
 
-  /** ffmpeg has ended: keep the file when it finished cleanly, otherwise throw the pieces away. */
-  async function finish(job, code, stderrTail) {
-    clearTimer(job.wallTimer);
-    clearTimer(job.killTimer);
-    job.watch?.close();
-    const size = await fileSize(partPath(job.id));
-    job.endedAt = now();
-    if (code === 0 && size > 0) {
-      try {
-        await fs.rename(partPath(job.id), finalPath(job.id));
-        Object.assign(job, { state: 'done', size });
-      } catch (err) {
-        Object.assign(job, { state: 'failed', error: 'The video could not be saved on the server.' });
-        logger.warn(`Saving ${job.id} failed: ${err.message}`);
-      }
+  const removePieces = (job) => Promise.all([...job.pieces.map((p) => p.name), `${job.id}.parts.txt`]
+    .map((n) => fs.rm(path.join(dir, n), { force: true }).catch(() => undefined)));
+
+  /** Joins an export's parts (the last one still at "<id>.mp4.part" when it ended cleanly) into the file. */
+  async function joinPieces(job, lastIsGood) {
+    if (lastIsGood) {
+      const name = pieceName(job.id, job.pieces.length + 1);
+      await fs.rename(partPath(job.id), path.join(dir, name));
+      job.pieces.push({ name, cutSecs: null });
     } else {
       await fs.rm(partPath(job.id), { force: true }).catch(() => undefined);
-      const nothing = size === 0 ? 'No video arrived' : 'The video stopped before it could be saved';
+    }
+    try {
+      await joinParts({ ffmpegBin, dir, id: job.id, parts: job.pieces, output: partPath(job.id), spawnFn, setTimer, clearTimer });
+    } finally {
+      await removePieces(job);
+    }
+  }
+
+  /** ffmpeg has ended for good: keep the file when it finished cleanly, otherwise throw the pieces away. */
+  async function finish(job, code, stderrTail) {
+    const lastIsGood = code === 0 && (await fileSize(partPath(job.id))) > 0;
+    job.lastReached = lastIsGood ? job.watch?.reachedSecs() ?? 0 : 0;
+    job.endedAt = now();
+    try {
+      if (job.pieces.length) await joinPieces(job, lastIsGood);
+      const size = await fileSize(partPath(job.id));
+      if (!size || (!lastIsGood && !job.pieces.length)) throw Object.assign(new Error('nothing to keep'), { empty: size === 0 });
+      await fs.rename(partPath(job.id), finalPath(job.id));
+      Object.assign(job, { state: 'done', size, partial: job.watchEnd ? isPartial(receivedOf(job), job.maxSecs) : false });
+    } catch (err) {
+      await fs.rm(partPath(job.id), { force: true }).catch(() => undefined);
+      const nothing = err.empty ? 'No video arrived' : 'The video stopped before it could be saved';
       Object.assign(job, { state: 'failed', error: `${nothing}. Try again in a moment.` });
-      if (stderrTail.trim()) logger.warn(`ffmpeg for ${job.id} ended (code ${code}): ${redactUrls(stderrTail.trim())}`);
+      const detail = stderrTail.trim() ? `ffmpeg ended (code ${code}): ${redactUrls(stderrTail.trim())}` : err.message;
+      logger.warn(`Saving ${job.id} failed: ${redactUrls(detail)}`);
     }
     jobs.delete(job.id);
     if (job.state === 'failed') rememberFailure(job);
-    await Promise.resolve().then(job.onEnd).catch((err) => logger.warn(`Cleaning up after ${job.id} failed: ${err?.message ?? err}`));
+    else if (job.watchEnd) rememberFinished(job);
+    await Promise.resolve(view(job)).then(job.onEnd).catch((err) => logger.warn(`Cleaning up after ${job.id} failed: ${err?.message ?? err}`));
+  }
+
+  /**
+   * An export part ended cleanly well before the end asked for: keeps it as a piece and starts the
+   * next part from where it got to. Resolves false when the export should finish instead.
+   */
+  async function continueIfShort(job, code) {
+    if (!job.continueFrom || job.stopAsked || code !== 0 || !(await fileSize(partPath(job.id)))) return false;
+    const plan = nextPart({
+      maxSecs: job.maxSecs, offsetSecs: job.offsetSecs, reachedSecs: job.watch?.reachedSecs(), parts: job.pieces.length, stalls: job.stalls,
+    });
+    if (!plan) return false;
+    if (plan.cutSecs > 0) {
+      const name = pieceName(job.id, job.pieces.length + 1);
+      await fs.rename(partPath(job.id), path.join(dir, name));
+      job.pieces.push({ name, cutSecs: plan.cutSecs });
+    } else {
+      await fs.rm(partPath(job.id), { force: true });
+    }
+    Object.assign(job, { offsetSecs: plan.nextOffset, stalls: plan.stalls, lastReached: 0 });
+    let next = null;
+    try {
+      next = await job.continueFrom(plan.nextOffset);
+    } catch (err) {
+      logger.warn(`Saving ${job.id}: the next part could not be opened: ${redactUrls(err?.message ?? String(err))}`);
+    }
+    if (!next || job.stopAsked) return false;
+    logger.info?.(`Saving ${job.id}: the recording stopped at ${plan.nextOffset} s of ${job.maxSecs} s; going on from there (part ${job.pieces.length + 1}).`);
+    job.state = 'recording';
+    job.lastReached = null;
+    spawnPart(job, next.inputArgs, job.maxSecs - plan.nextOffset);
+    return true;
+  }
+
+  /** One ffmpeg run (an export may need several) has ended. */
+  async function partEnded(job, code, tail) {
+    clearTimer(job.wallTimer);
+    clearTimer(job.killTimer);
+    job.watch?.close();
+    try {
+      if (await continueIfShort(job, code)) return;
+    } catch (err) {
+      logger.warn(`Saving ${job.id}: going on failed: ${err.message}`);
+    }
+    await finish(job, code, tail);
+    job.resolveDone();
   }
 
   const names = async () => { try { return await fs.readdir(dir); } catch { return []; } };
@@ -172,7 +252,7 @@ export function createMp4Jobs({
 
   /** Bytes used by saved and half-written videos. */
   async function usedBytes() {
-    const ours = (await names()).filter((n) => isFileId(n) || isPartName(n));
+    const ours = (await names()).filter((n) => isFileId(n) || isPartName(n) || isPieceName(n));
     const sizes = await Promise.all(ours.map((n) => fileSize(path.join(dir, n))));
     return sizes.reduce((sum, n) => sum + n, 0);
   }
@@ -182,9 +262,9 @@ export function createMp4Jobs({
     try { const s = await statfsFn(dir); return Number(s.bavail) * Number(s.bsize); } catch { return Infinity; }
   }
 
-  /** Removes "<id>.mp4.part" files an earlier run left behind (it stopped mid-recording). */
+  /** Removes "<id>.mp4.part" files and export parts an earlier run left behind (it stopped mid-recording). */
   async function removeLeftovers() {
-    const parts = (await names()).filter(isPartName);
+    const parts = (await names()).filter((n) => isPartName(n) || isPieceName(n));
     await Promise.all(parts.map((n) => fs.rm(path.join(dir, n), { force: true }).catch(() => undefined)));
     if (parts.length) logger.warn(`Removed ${parts.length} unfinished video file(s) left from an earlier run.`);
   }
@@ -208,8 +288,11 @@ export function createMp4Jobs({
    * Starts one ffmpeg run. Its place among the jobs at once is held from the first moment (before
    * any await) and given back if it is refused later.
    * @param {{ kind: 'live'|'rec', nvrId: string, source: number|string, stamp: string, inputArgs: string[],
-   *   maxSecs: number, wallLimitMs: number, meta?: object, onEnd?: () => unknown, watchEnd?: boolean }} spec
+   *   maxSecs: number, wallLimitMs: number, meta?: object, onEnd?: (clip: object) => unknown, watchEnd?: boolean,
+   *   continueFrom?: (offsetSecs: number) => Promise<{ inputArgs: string[] }|null> }} spec
    *   onEnd: called once ffmpeg has ended and the file is kept or thrown away (e.g. closes a play stream)
+   *   continueFrom (with watchEnd): opens the recording again from offsetSecs after its start, when
+   *   a part stopped well before the end (export-parts.js); null when it cannot
    *   watchEnd: the source is a recording with an end; the file is finished once it is over, even
    *   if go2rtc opens the source again (see export-watch.js)
    */
@@ -223,33 +306,41 @@ export function createMp4Jobs({
     return launch(spec, release).finally(release);
   }
 
-  async function launch({ kind, nvrId, source, stamp, inputArgs, maxSecs, wallLimitMs, meta = {}, onEnd, watchEnd = false }, release) {
+  async function launch({
+    kind, nvrId, source, stamp, inputArgs, maxSecs, wallLimitMs, meta = {}, onEnd, watchEnd = false, continueFrom = null,
+  }, release) {
     const ffmpeg = await available();
     if (!ffmpeg.available) throw new ClipError('UNAVAILABLE', ffmpeg.reason);
     await checkRoom();
     const id = makeClipId(kind, nvrId, source, stamp);
-    const progress = watchEnd ? PROGRESS_ARGS : [];
-    const args = ['-hide_banner', '-loglevel', 'error', ...progress, ...inputArgs, ...mp4OutputArgs(maxSecs, partPath(id))];
-    const child = spawnFn(ffmpegBin, args, { stdio: ['pipe', watchEnd ? 'pipe' : 'ignore', 'pipe'], windowsHide: true });
     const job = {
-      id, kind, nvrId, source: Number(source), state: 'recording', startedAt: now(), maxSecs, meta: Object.freeze({ ...meta }), child, onEnd,
+      id, kind, nvrId, source: Number(source), state: 'recording', startedAt: now(), maxSecs, meta: Object.freeze({ ...meta }), onEnd,
+      watchEnd, wallLimitMs, continueFrom: watchEnd ? continueFrom : null, pieces: [], offsetSecs: 0, stalls: 0, stopAsked: false,
     };
+    job.done = new Promise((resolve) => { job.resolveDone = resolve; });
     release(); // the held place becomes this job, in the same step
     jobs.set(id, job);
-    if (watchEnd) watchForEnd(job);
+    spawnPart(job, inputArgs, maxSecs);
+    return view(job);
+  }
+
+  /** Starts one ffmpeg run of a job, writing "<id>.mp4.part": `secs` of the source at most. */
+  function spawnPart(job, inputArgs, secs) {
+    const progress = job.watchEnd ? PROGRESS_ARGS : [];
+    const args = ['-hide_banner', '-loglevel', 'error', ...progress, ...inputArgs, ...mp4OutputArgs(secs, partPath(job.id))];
+    const child = spawnFn(ffmpegBin, args, { stdio: ['pipe', job.watchEnd ? 'pipe' : 'ignore', 'pipe'], windowsHide: true });
+    job.child = child;
+    if (job.watchEnd) watchForEnd(job, secs);
     let tail = '';
     // Each piece is redacted before it is added, so cutting the tail never splits a login out of reach.
     child.stderr?.on('data', (d) => { tail = (tail + redactUrls(String(d))).slice(-ERROR_TAIL_CHARS); });
     child.stdin?.on('error', () => undefined); // ffmpeg may already be gone when "q" is sent
-    job.done = new Promise((resolve) => {
-      let settled = false;
-      const end = (code) => { if (settled) return; settled = true; finish(job, code, tail).then(resolve, resolve); };
-      child.on('error', (err) => { tail += ` ${redactUrls(err.message)}`; end(null); });
-      child.on('exit', (code) => end(code));
-    });
-    // ffmpeg stops itself at maxSecs; this catches a source that never sends anything.
-    job.wallTimer = setTimer(() => { stop(id).catch(() => undefined); }, wallLimitMs);
-    return view(job);
+    let settled = false;
+    const end = (code) => { if (settled) return; settled = true; partEnded(job, code, tail).catch(job.resolveDone); };
+    child.on('error', (err) => { tail += ` ${redactUrls(err.message)}`; end(null); });
+    child.on('exit', (code) => end(code));
+    // ffmpeg stops itself at its length; this catches a source that never sends anything.
+    job.wallTimer = setTimer(() => { stop(job.id).catch(() => undefined); }, job.wallLimitMs);
   }
 
   /** Asks a recording ffmpeg to finish the file ("q"); stops it hard if it has not after `grace` ms. */
@@ -261,9 +352,9 @@ export function createMp4Jobs({
   }
 
   /** Reads an export's -progress reports and finishes the file once the recording is over. */
-  function watchForEnd(job) {
+  function watchForEnd(job, secs) {
     job.watch = createExportWatch({
-      maxSecs: job.maxSecs, setTimer, clearTimer,
+      maxSecs: secs, setTimer, clearTimer,
       onOver: (reason) => {
         const why = reason === 'restarted' ? 'the source started over' : 'the source ended';
         logger.info?.(`Saving ${job.id}: the recording is over (${why}); finishing the file.`);
@@ -277,6 +368,7 @@ export function createMp4Jobs({
   async function stop(id) {
     const job = jobs.get(id);
     if (!job) return status(id);
+    job.stopAsked = true; // a stopped export is not carried on in another part
     askToFinish(job, graceMs);
     await job.done;
     return view(job);
@@ -290,6 +382,7 @@ export function createMp4Jobs({
     if (failures.has(id)) return failures.get(id);
     const stat = await statOf(finalPath(id));
     if (!stat?.size) return null;
+    if (finished.has(id)) return finished.get(id);
     const p = parseClipId(id);
     return Object.freeze({
       id, kind: p.kind, nvrId: p.nvrId, source: p.source, state: 'done', startedAt: null, endedAt: Math.round(stat.mtimeMs),
@@ -318,6 +411,7 @@ export function createMp4Jobs({
     if (!parseClipId(id)) return false;
     if (jobs.has(id)) throw new ClipError('BUSY', 'This video is still being saved. Stop it first.');
     failures.delete(id);
+    finished.delete(id);
     const there = (await fileSize(finalPath(id))) > 0;
     await fs.rm(finalPath(id), { force: true });
     return there;
