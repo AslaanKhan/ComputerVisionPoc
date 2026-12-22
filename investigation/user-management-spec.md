@@ -2470,6 +2470,28 @@ Rows with `actor.kind` `staff` or `impersonation` are shown as "Platform support
 `…/confirm` straight away; those must not ask for step-up right after the account was made. Sign-in may return to
 `#/invite?token=…` (the only auth page allowed as a return address).
 
+**Sites, recorders' sites and groups** (`#/settings/sites`, `#/settings/groups`)
+
+| Route | Request | Answer | Codes |
+|---|---|---|---|
+| `GET /api/orgs/:org/sites` | – | `[{id, name, timezone, address: string\|null, recorderCount: number, createdAt}]` (the sites where the caller sees recorders) | |
+| `POST /api/orgs/:org/sites` | `{name (1–80), timezone (IANA), address? (≤300)}` | `201` the site | `VALIDATION`, `409 NAME_TAKEN`, `NOT_IN_PLAN` |
+| `PATCH /api/orgs/:org/sites/:id` | only the changed fields of `{name, timezone, address}`; `address: null` clears it | the site | as POST, `NOT_FOUND` |
+| `DELETE /api/orgs/:org/sites/:id` | – | `204` | `409 SITE_NOT_EMPTY` with `details: {recorders: n}` |
+| `GET /api/nvrs` | – | as today, plus `siteId` on each recorder when sign-in is on | recorders without a `siteId` the UI knows are listed under "Other recorders" |
+| `PUT /api/nvrs/:id/site` | `{siteId}`; `:id` is the recorder's public id (as in every `/api/nvrs/:id` route) | `{id, siteId}` | `PERMISSION_DENIED` (needs `recorders.manage` on both sites), `NOT_FOUND` |
+| `GET /api/orgs/:org/groups` | – | `[{id, name, description, memberCount: number}]` | needs `groups.manage` |
+| `POST /api/orgs/:org/groups` | `{name (1–60), description? (≤300)}` | `201` the group | `VALIDATION`, `409 NAME_TAKEN` |
+| `PATCH /api/orgs/:org/groups/:id` | `{name, description}` (both, when either changed) | the group | as POST, `NOT_FOUND` |
+| `DELETE /api/orgs/:org/groups/:id` | – | `204` | `NOT_FOUND` |
+| `PUT /api/orgs/:org/groups/:id/members` | `{userIds: string[]}` (the whole new list) | `{id, userIds}` | `403 PERMISSION_DENIED` (the group holds a grant the caller couldn't give) |
+
+A group's members are read from `GET /api/orgs/:org/members` (each member's `groups`), not from the group routes.
+The UI moves a recorder with its own route rather than `PUT /api/nvrs/:id`, which replaces the whole recorder. A
+new group with members is two requests (POST, then PUT members); the UI does not repeat the POST when only the
+second one failed. The invite form offers groups only to someone holding `groups.manage` with `members.groups` on,
+and sends `groupIds` only when some are ticked.
+
 **Support session (the banner)**
 
 | Route | Request | Answer |
