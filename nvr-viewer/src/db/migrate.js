@@ -129,7 +129,8 @@ export async function migrate({ driver, dir, role, readers = [], log }) {
       const current = Math.max(...rows.map((r) => r.version), ...files.map((f) => f.version), -1);
       return { applied, current: current < 0 ? null : current };
     } finally {
-      await s.query('select pg_advisory_unlock($1)', [MIGRATION_LOCK_ID]);
+      // Never let a failed unlock hide the real error; the server drops the lock with the connection anyway.
+      await s.query('select pg_advisory_unlock($1)', [MIGRATION_LOCK_ID]).catch(() => {});
     }
   });
 }
