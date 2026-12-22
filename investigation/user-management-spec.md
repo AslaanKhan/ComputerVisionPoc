@@ -1730,7 +1730,9 @@ when the org changes or the server's `X-Nvr-Policy` response header (a hash of t
   "mode": "member",                     // legacy | member | enter | impersonate | guest | apiKey
   "user": { "id": "…", "name": "Asha", "email": "asha@…", "mfa": true },
   "org": { "id": "…", "name": "Acme", "kind": "business", "plan": "business", "status": "active" },
-  "support": null,                      // or { "mode": "enter", "staffName": "…", "expiresAt": "…", "writeAllowed": false }
+  "support": null,                      // or { "id": "…", "mode": "enter", "staffName": "…", "expiresAt": "…", "writeAllowed": false }
+                                        // id: the support session, for "Request write access" (POST
+                                        // /api/platform/support-sessions/:id/elevate) and "Leave" (…/:id/end)
   "features": { "live.view": true, "live.tours": false, "…": true },
   "featureWhyOff": { "live.tours": "NOT_IN_PLAN" },
   "limits": { "limit.recorders": { "max": 25, "used": 3 }, "limit.playbackDays": { "max": 90 } },

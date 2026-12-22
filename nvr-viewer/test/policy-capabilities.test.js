@@ -99,7 +99,7 @@ test('support sessions: the mode, the banner fields and the write mask', () => {
   const snap = snapshot();
   const ro = doc(staffUser('support', { support: support('enter') }), snap, { staffName: 'Ravi' });
   assert.equal(ro.mode, 'enter');
-  assert.deepEqual(ro.support, { mode: 'enter', staffName: 'Ravi', expiresAt: new Date(NOW + 30 * MIN).toISOString(),
+  assert.deepEqual(ro.support, { id: 'ss-1', mode: 'enter', staffName: 'Ravi', expiresAt: new Date(NOW + 30 * MIN).toISOString(),
     writeAllowed: false });
   assert.ok(ro.orgPerms.includes('live.view') && !ro.orgPerms.includes('ptz.control'), 'writes hidden while read-only');
   assert.equal(ro.constraints.until, NOW + 30 * MIN, 'reload when the session ends');
