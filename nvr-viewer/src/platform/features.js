@@ -9,7 +9,7 @@ import { z } from 'zod';
 import { FEATURES, FEATURE_KEYS } from '../features/catalogue.js';
 import { ceilingFor, planToggle } from '../features/dependencies.js';
 import { blocked, checkOverrideInput, needsConfirm, orgState, overrideWrites, writeOverrides } from './overrides.js';
-import { parseInput } from '../tenancy/errors.js';
+import { invalid, parseInput } from '../tenancy/errors.js';
 import { checkPlatformDeps, platformAudit, readOrg, refuse, requirePlatform } from './common.js';
 
 const featureKey = z.string().refine((k) => Object.hasOwn(FEATURES, k), { message: 'Unknown feature.' });
@@ -45,6 +45,18 @@ export function createFeaturesService(deps) {
   checkPlatformDeps(deps);
   const run = (fn) => deps.sys.system('platform-console', fn);
 
+  // A plan limit back to Off: not enabled, no number (the engine reads it as 0). Nothing depends on a limit.
+  async function limitOff(actor, body) {
+    if (body.on) throw invalid('on', 'Turn a limit on by setting its number.');
+    return run(async (q) => {
+      await requirePlan(q, body.planKey);
+      await upsertPlanValue(q, body.planKey, body.featureKey, false, null);
+      await platformAudit(deps, actor, q, { orgId: null, action: 'platform.plan.limit', resourceType: 'plan',
+        resourceId: body.planKey, details: { featureKey: body.featureKey, on: false } });
+      return { planKey: body.planKey, featureKey: body.featureKey, on: false, changes: [] };
+    });
+  }
+
   return Object.freeze({
     /** The catalogue, every plan with its values, and the kill switches. Needs platform.orgs.read. */
     async catalogue(actor) {
@@ -66,11 +78,15 @@ export function createFeaturesService(deps) {
       });
     },
 
-    /** A plan's switch, with its cascade. Needs platform.features.manage (step-up). */
+    /**
+     * A plan's switch, with its cascade. For a limit, {on:false} sets it back to Off (nothing allowed); it is
+     * turned on again by setting its number (setPlanLimit). Needs platform.features.manage (step-up).
+     */
     async setPlanSwitch(actor, input) {
       const body = parseInput(planSwitchSchema, input);
       requirePlatform(actor, 'platform.features.manage');
-      if (FEATURES[body.featureKey].kind !== 'switch') throw refuse('VALIDATION', 400, { featureKey: 'not a switch' });
+      if (FEATURES[body.featureKey].kind === 'limit') return limitOff(actor, body);
+      if (FEATURES[body.featureKey].kind !== 'switch') throw invalid('featureKey', 'This feature is not a switch.');
       return run(async (q) => {
         await requirePlan(q, body.planKey);
         const ceiling = ceilingFor({ orgKind: body.planKey === 'internal' ? 'platform' : 'business' });
@@ -90,7 +106,7 @@ export function createFeaturesService(deps) {
     async setPlanLimit(actor, input) {
       const body = parseInput(planLimitSchema, input);
       requirePlatform(actor, 'platform.features.manage');
-      if (FEATURES[body.featureKey].kind !== 'limit') throw refuse('VALIDATION', 400, { featureKey: 'not a limit' });
+      if (FEATURES[body.featureKey].kind !== 'limit') throw invalid('featureKey', 'This feature is not a limit.');
       return run(async (q) => {
         await requirePlan(q, body.planKey);
         await upsertPlanValue(q, body.planKey, body.featureKey, true, body.limit);

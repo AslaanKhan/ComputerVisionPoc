@@ -13,7 +13,7 @@
 //   PUT    /api/platform/orgs/:id/overrides/:key {on?|limit?, reason, expiresAt?, confirm?}         features.manage
 //   DELETE /api/platform/orgs/:id/overrides/:key         -> 204                                      features.manage
 //   GET    /api/platform/features                        -> {features, plans, killSwitches}          orgs.read
-//   PUT    /api/platform/plans/:plan/features/:key {on, confirm?} or {limit}                        features.manage
+//   PUT    /api/platform/plans/:plan/features/:key {on, confirm?} or {limit}; a limit: {on:false} = Off  features.manage
 //   PUT    /api/platform/switches/:key {enabled, reason}                                            killSwitch
 //   GET    /api/platform/staff                           -> {items, health}                 orgs.read (+ service)
 //   POST   /api/platform/staff {email, roleKey, orgScope, orgs?, note?} -> 201 the staff member     staff.manage
@@ -49,7 +49,7 @@ function route(method, template, access, call, { status = 200, body = false, emp
   };
 }
 
-/** PUT /plans/:plan/features/:key: a switch ({on, confirm?}) or a limit ({limit}). */
+/** PUT /plans/:plan/features/:key: a switch ({on, confirm?}) or a limit ({limit}, or {on:false} for Off). */
 const planFeature = (features) => (actor, body, { plan, key }) => (Object.hasOwn(body, 'limit')
   ? features.setPlanLimit(actor, { planKey: plan, featureKey: key, limit: body.limit, ...rest(body, ['limit']) })
   : features.setPlanSwitch(actor, { ...body, planKey: plan, featureKey: key }));
