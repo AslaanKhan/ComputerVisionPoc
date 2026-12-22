@@ -40,7 +40,7 @@ export {
 export const REPOSITORY_METHODS = Object.freeze({
   recorders: Object.freeze([
     'list', 'get', 'add', 'update', 'pinTls', 'noteWaitingCertificate', 'forgetCertificate', 'remove',
-    'byDevice', 'allForKeySync', 'allForScheduler', 'forScope',
+    'byDevice', 'getByPublicId', 'allForKeySync', 'allForScheduler', 'forScope', 'onWrite',
   ]),
   views: Object.freeze(['list', 'version', 'replace', 'forScope']),
   tours: Object.freeze(['list', 'version', 'replace', 'forScope']),

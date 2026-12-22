@@ -18,7 +18,7 @@ const isup = (overrides = {}) => input({ host: '', registrationId: 'DEV-1', user
 /**
  * @param {string} label  e.g. "JSON"
  * @param {import('./harness.js').RepoFactory} factory  the repository it opens also has the system
- *   methods (byDevice, allForKeySync, allForScheduler)
+ *   methods (byDevice, getByPublicId, allForKeySync, allForScheduler) and onWrite
  */
 export function recordersContract(label, factory) {
   const run = (fn) => withRepo(factory, fn);
@@ -177,6 +177,32 @@ export function recordersContract(label, factory) {
       assert.equal((await repo.byDevice('isup', 'DEV-1'))?.id, hikvision.id);
       assert.equal(await repo.byDevice('isup', 'REG-1'), null);
       assert.equal(await repo.byDevice('autoconnect', 'REG-9'), null, 'a recorder with an address is reached directly');
+    }));
+
+    test('getByPublicId finds a recorder by its id, with its login; null for an unknown one', () => run(async ({ repo }) => {
+      const added = await repo.add(input());
+      const found = await repo.getByPublicId(added.id);
+      assert.equal(found.name, 'Shop');
+      assert.equal(found.password, 'pw');
+      assert.equal(await repo.getByPublicId('0badc0de'), null);
+    }));
+
+    test('onWrite listeners hear adds, edits and removals, not certificate changes, until removed', () => run(async ({ repo }) => {
+      // Arrange
+      let heard = 0;
+      const stop = repo.onWrite(() => { heard += 1; });
+      const remote = await repo.add(autoConnect());
+
+      // Act
+      await repo.update(remote.id, autoConnect({ name: 'Renamed' }));
+      await repo.noteWaitingCertificate(remote.id, { fingerprint: FP1, ip: '203.0.113.9', at: 1 });
+      await repo.pinTls(remote.id, FP1);
+      await repo.remove(remote.id);
+      stop();
+      await repo.add(input());
+
+      // Assert
+      assert.equal(heard, 3);
     }));
 
     test('allForKeySync lists the ISUP recorders with their keys', () => run(async ({ repo }) => {

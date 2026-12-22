@@ -3,6 +3,7 @@ import { promises as fs } from 'node:fs';
 import { randomBytes } from 'node:crypto';
 import { createWriteQueue, writeJsonAtomic } from './json-file.js';
 import { connectionOf, keptPin, keptWaiting, withAttempt } from './recorder-rules.js';
+import { createWriteListeners } from './write-listeners.js';
 
 /** @typedef {import('./recorder-rules.js').NvrRecord} NvrRecord */
 
@@ -96,28 +97,36 @@ function createSavedList(filePath, initial) {
  *   noteWaitingCertificate: (id: string, seen: { fingerprint: string, ip: string, at: number }) => Promise<NvrRecord|null>,
  *   forgetCertificate: (id: string) => Promise<NvrRecord|null>,
  *   remove: (id: string) => Promise<boolean>,
- *   byDevice: (connection: string, deviceId: string) => NvrRecord|null,
+ *   byDevice: (connection: string, deviceId: string) => NvrRecord|null, getByPublicId: (id: string) => NvrRecord|null,
  *   allForKeySync: () => readonly NvrRecord[], allForScheduler: () => readonly NvrRecord[],
- *   forScope: (scope?: unknown) => any }>}
- *   byDevice, allForKeySync and allForScheduler are the Postgres repository's system methods; forScope
- *   is its request-bound view. Here there is one org, so the scope is ignored.
+ *   forScope: (scope?: unknown) => any, onWrite: (listener: () => void) => () => void }>}
+ *   byDevice, getByPublicId, allForKeySync and allForScheduler are the Postgres repository's system
+ *   methods; forScope is its request-bound view. Here there is one org, so the scope is ignored.
+ *   onWrite listeners are told after every add, edit and removal.
  */
 export async function createRecordersJson(filePath) {
   const saved = createSavedList(filePath, await load(filePath));
   const { persist, changeOne } = saved;
   const ofConnection = (connection) => saved.current().filter((n) => connectionOf(n) === connection);
+  const listeners = createWriteListeners();
+  /** A write that then tells the listeners. */
+  const told = (fn) => async (...args) => {
+    const result = await fn(...args);
+    listeners.tell();
+    return result;
+  };
 
   const repo = Object.freeze({
     list: () => saved.current(),
     get: (id) => saved.current().find((n) => n.id === id) ?? null,
-    async add(value) {
+    add: told(async (value) => {
       const now = new Date().toISOString();
       const record = Object.freeze({ ...value, id: randomBytes(4).toString('hex'), createdAt: now, updatedAt: now });
       await persist((current) => Object.freeze([...current, record]));
       return record;
-    },
+    }),
     /** Replaces a saved recorder's settings, keeping its id and createdAt. */
-    update: (id, value) => changeOne(id, edited(value)),
+    update: told((id, value) => changeOne(id, edited(value))),
     /**
      * Pins a recorder's TLS certificate fingerprint (CP Plus Auto Connect, approved by the admin)
      * and drops its waiting list. Not an edit: updatedAt stays, so cached sessions and running
@@ -135,18 +144,19 @@ export async function createRecordersJson(filePath) {
      * for approval again (a replaced or reset recorder). Not an edit (updatedAt stays).
      */
     forgetCertificate: (id) => changeOne(id, certificateForgotten),
-    remove(id) {
-      return persist((current) => (current.some((n) => n.id === id)
-        ? Object.freeze(current.filter((n) => n.id !== id))
-        : null));
-    },
+    remove: told((id) => persist((current) => (current.some((n) => n.id === id)
+      ? Object.freeze(current.filter((n) => n.id !== id))
+      : null))),
     /** The recorder that claimed a device ID over that connection (Auto Connect or ISUP), or null. */
     byDevice: (connection, deviceId) => ofConnection(connection).find((n) => n.registrationId === deviceId) ?? null,
     /** The ISUP recorders, with their keys (the gateway's key list). */
     allForKeySync: () => Object.freeze(ofConnection('isup')),
     /** Every recorder (the previews scheduler and the warm keeper). */
     allForScheduler: () => saved.current(),
+    /** The recorder with this id (every recorder here is in the one org). */
+    getByPublicId: (id) => saved.current().find((n) => n.id === id) ?? null,
     forScope: () => repo,
+    onWrite: listeners.onWrite,
   });
   return repo;
 }

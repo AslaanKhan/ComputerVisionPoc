@@ -4,9 +4,10 @@
 //   - forScope(scope): the repository a request uses, with the JSON repository's method names and
 //     answers (async here). Reads see the scope's orgs; writes go to its write org. Row-level security
 //     backs both up.
-//   - byDevice, allForKeySync, allForScheduler: for callers with no request (Auto Connect, the ISUP key
-//     sync and alert hub, the previews scheduler and warm keeper). They read every org, through
-//     db.system() with the reasons SYSTEM_CALLERS gives this file.
+//   - byDevice, getByPublicId, allForKeySync, allForScheduler: for callers with no request (Auto Connect,
+//     the ISUP key sync and alert hub, CP Plus video, the previews scheduler and warm keeper). They read
+//     every org, through db.system() with the reasons SYSTEM_CALLERS gives this file.
+//   - onWrite(listener): told after every add, edit and removal through any request-bound copy.
 //
 // Secrets (the login password and the ISUP key) are encrypted with the org's key, bound to the row
 // (recorder-row.js). PGlite has one connection, so encryption happens before the transaction and
@@ -17,6 +18,7 @@ import { columnsOf, recordOf, secretOf, secretPlace } from './recorder-row.js';
 import { keptPin, keptWaiting, withAttempt } from './recorder-rules.js';
 import { createRecorderCache, RECORDER_CACHE_TTL_MS } from './recorder-cache.js';
 import { isUniqueViolation, writeOrgOf } from './pg-common.js';
+import { createWriteListeners } from './write-listeners.js';
 import { checkLimit } from '../tenancy/limits.js';
 
 /** Attempts at a free public id (8 hex digits: a clash is rare but possible, spec §5.4). */
@@ -97,6 +99,7 @@ export function createRecordersPg({
 }) {
   if (!db?.tenant || typeof system?.system !== 'function' || !orgKeys?.decryptField) throw new TypeError('the recorder repository needs db, system and orgKeys');
   const cache = createRecorderCache({ ttlMs: cacheTtlMs, now });
+  const listeners = createWriteListeners();
 
   /** A row as the record callers see, its secret decrypted. */
   const toRecord = async (row) => {
@@ -105,9 +108,12 @@ export function createRecordersPg({
     return recordOf(row, secret);
   };
   const toRecords = async (rows) => Object.freeze(await Promise.all(rows.map(toRecord)));
-  /** Runs a write and drops the cache afterwards, whatever happened. */
-  const writing = async (fn) => {
-    try { return await fn(); } finally { cache.clear(); }
+  /** Runs a write and drops the cache afterwards, whatever happened; `tell`: then tells the listeners. */
+  const writing = async (fn, tell = false) => {
+    let result;
+    try { result = await fn(); } finally { cache.clear(); }
+    if (tell) listeners.tell();
+    return result;
   };
 
   const systemMethods = {
@@ -115,6 +121,13 @@ export function createRecordersPg({
     async byDevice(connection, deviceId) {
       const rows = await system.system('device-lookup', async (q) => (await q.query(
         `select ${ROW} from app.recorders where connection = $1 and device_id = $2`, [connection, deviceId],
+      )).rows);
+      return rows[0] ? toRecord(rows[0]) : null;
+    },
+    /** The recorder with this public id, in any org, or null (a media or alert link names only the id). */
+    async getByPublicId(publicId) {
+      const rows = await system.system('device-lookup', async (q) => (await q.query(
+        `select ${ROW} from app.recorders where public_id = $1`, [publicId],
       )).rows);
       return rows[0] ? toRecord(rows[0]) : null;
     },
@@ -134,15 +147,15 @@ export function createRecordersPg({
    *   entitlements: the write org's, from the request snapshot; adding a recorder checks limit.recorders with them
    */
   const forScope = (scope, { entitlements } = {}) => scopedRecorders({
-    db, orgKeys, scope, entitlements, cache, now, newPublicId, toRecord, toRecords, writing,
+    db, orgKeys, scope, entitlements, cache, now, newPublicId, toRecord, toRecords, writing, onWrite: listeners.onWrite,
   });
 
-  return Object.freeze({ forScope, ...systemMethods });
+  return Object.freeze({ forScope, onWrite: listeners.onWrite, ...systemMethods });
 }
 
 /** The request-bound methods: the JSON repository's, async. */
 function scopedRecorders(ctx) {
-  const { db, scope, cache, toRecord, toRecords, writing } = ctx;
+  const { db, scope, cache, toRecord, toRecords, writing, onWrite } = ctx;
   const read = (fn) => db.tenant(scope, fn);
 
   return Object.freeze({
@@ -159,8 +172,10 @@ function scopedRecorders(ctx) {
       cache.set(row.org_id, record, readIn);
       return record;
     },
-    add: (value, opts) => writing(() => addRecorder(ctx, value, opts)),
-    update: (id, value) => writing(() => editRecorder(ctx, id, value)),
+    /** The root's listeners (shared by every copy): told after adds, edits and removals. */
+    onWrite,
+    add: (value, opts) => writing(() => addRecorder(ctx, value, opts), true),
+    update: (id, value) => writing(() => editRecorder(ctx, id, value), true),
     pinTls: (id, fingerprint) => writing(() => changeTls(ctx, id, TLS_CHANGES.pinned(fingerprint))),
     noteWaitingCertificate: (id, seen) => writing(() => changeTls(ctx, id, TLS_CHANGES.waiting(seen))),
     forgetCertificate: (id) => writing(() => changeTls(ctx, id, TLS_CHANGES.forgotten)),
@@ -168,7 +183,7 @@ function scopedRecorders(ctx) {
       const org = writeOrgOf(scope);
       const out = await db.tenant(scope, (q) => q.query('delete from app.recorders where public_id = $1 and org_id = $2', [id, org]));
       return out.rowCount > 0;
-    }),
+    }, true),
   });
 }
 

@@ -107,15 +107,20 @@ test('createPgRepositories builds every Postgres repository; bindScope binds eac
 
     // Assert
     for (const [name, methods] of Object.entries(REPOSITORY_METHODS)) {
-      for (const m of methods.filter((x) => !['forScope', 'byDevice', 'allForKeySync', 'allForScheduler'].includes(x))) {
+      for (const m of methods.filter((x) => !['forScope', 'byDevice', 'getByPublicId', 'allForKeySync', 'allForScheduler'].includes(x))) {
         assert.equal(typeof bound[name][m], 'function', `${name}.${m}`);
       }
     }
-    for (const m of ['byDevice', 'allForKeySync', 'allForScheduler']) assert.equal(typeof roots.recorders[m], 'function', m);
+    for (const m of ['byDevice', 'getByPublicId', 'allForKeySync', 'allForScheduler', 'onWrite']) assert.equal(typeof roots.recorders[m], 'function', m);
+    let told = 0;
+    roots.recorders.onWrite(() => { told += 1; });
     const added = await bound.recorders.add({ name: 'A', vendor: 'hikvision', host: '10.0.0.2', username: 'u', password: 'p' });
     await assert.rejects(bound.recorders.add({ name: 'B', vendor: 'hikvision', host: '10.0.0.3', username: 'u', password: 'p' }),
       (err) => err.code === 'LIMIT_REACHED', 'the entitlements given to bindScope reach the repositories');
     assert.equal((await bound.recorders.get(added.id)).name, 'A');
+    assert.equal(told, 1, 'a write through a bound copy tells the root\'s listeners (the ISUP key sync)');
+    await repos.bindScope(roots, w.scopeOf(a.org)).recorders.remove(added.id);
+    assert.equal(told, 2);
     const json = { list: () => [] };
     assert.equal(repos.bindScope({ json }, w.scopeOf(a.org)).json, json);
   } finally {
