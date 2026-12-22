@@ -101,7 +101,8 @@ export function meRoutes(deps) {
   };
   return userOnly([
     { method: 'GET', pattern: /^\/api\/me$/, access: SIGNED_IN, handler: getMe },
-    { method: 'PATCH', pattern: /^\/api\/me$/, access: SIGNED_IN, handler: patchMe },
+    // Own profile: never through impersonation, or it would rename the staff member (userId is the staff's).
+    { method: 'PATCH', pattern: /^\/api\/me$/, access: SIGNED_IN_SELF, handler: patchMe },
     { method: 'POST', pattern: /^\/api\/me\/password$/, access: { ...SIGNED_IN_SELF, audit: 'account.password_change' }, handler: passwordHandler(deps) },
     ...sessionRoutes(deps),
   ]).concat(capabilityRoutes(deps));

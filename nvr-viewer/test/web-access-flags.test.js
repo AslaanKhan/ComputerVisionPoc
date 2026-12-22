@@ -156,7 +156,7 @@ test('the routes of the user\'s own sign-in are closed to impersonation (§11.3)
   const { authRecoveryRoutes } = await import('../src/web/auth-recovery-routes.js');
   const routes = [...meRoutes({}), ...authMfaRoutes({}), ...authPasskeyRoutes({}), ...authRecoveryRoutes({})];
   const own = [
-    ['POST', '/api/me/password'], ['POST', '/api/me/email'], ['POST', '/api/me/mfa/totp'], ['POST', '/api/me/mfa/totp/confirm'],
+    ['PATCH', '/api/me'], ['POST', '/api/me/password'], ['POST', '/api/me/email'], ['POST', '/api/me/mfa/totp'], ['POST', '/api/me/mfa/totp/confirm'],
     ['DELETE', '/api/me/mfa/totp'], ['POST', '/api/me/recovery-codes'], ['GET', '/api/me/passkeys'], ['POST', '/api/me/passkeys'],
     ['POST', '/api/me/passkeys/options'], ['PATCH', '/api/me/passkeys/p1'], ['DELETE', '/api/me/passkeys/p1'],
     ['GET', '/api/me/sessions'], ['DELETE', '/api/me/sessions/s1'], ['POST', '/api/me/sessions/revoke-all'],
