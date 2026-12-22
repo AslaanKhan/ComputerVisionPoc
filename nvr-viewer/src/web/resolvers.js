@@ -16,7 +16,8 @@ import { parseClipId } from '../clips/mp4-jobs.js';
 const RECORDER_RE = /^[a-f0-9]{8}$/;
 const MAX_CAMERA_NO = 256;
 
-const orgOf = (context) => context.snap.org.id;
+/** The active org; null without one (every resolver then names nothing, so can() answers NOT_FOUND). */
+const orgOf = (context) => context.snap?.org.id ?? null;
 const validCamera = (n) => Number.isInteger(n) && n >= 1 && n <= MAX_CAMERA_NO;
 
 /** @returns {ResourceRef|null} */

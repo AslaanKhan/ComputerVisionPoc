@@ -3,9 +3,9 @@
 //                                         the user's own orgs
 //   PUT /api/me/active-org {orgId}     -> {capabilities}; switches this session's org (a member only, for now;
 //                                         orgs reached through grants and support sessions come later)
-// The document is built from can() (src/policy/capabilities.js). While the policy cache is not wired, or
-// the session has no org, a signed-in user acts as the legacy principal (context.js's M2 bridge), and the
-// document says so (mode 'legacy').
+// The document is built from can() (src/policy/capabilities.js) on the request's own snapshot when it asks
+// about the request's org (so a support session gets the org it is in), else on the user's snapshot of one
+// of their own orgs. Without an org there is no document (404).
 import { z } from 'zod';
 import { fail, ok } from './http-utils.js';
 import { SIGNED_IN } from './access-constants.js';
@@ -22,18 +22,19 @@ const ActiveOrg = z.object({ orgId: z.string().regex(UUID_RE) }).strict();
  *   policy?: import('./context.js').PolicyDeps|null }} CapabilityRouteDeps
  */
 
-/** The capability document of `orgId` for the request's user, or null when it is not one of their orgs. */
+/** The capability document of `orgId` for the request's user, or null when it is not an org they reach. */
 export async function documentFor({ account, policy }, context, orgId) {
-  const me = await account.me(context.principal.userId, orgId);
+  const me = orgId ? await account.me(context.principal.userId, orgId) : null;
   if (!me) return null;
-  const org = me.orgs.find((o) => o.id === orgId);
   const user = { id: me.user.id, name: me.user.displayName, email: me.user.email, mfa: me.user.mfa.totp || me.user.mfa.passkeys > 0 };
-  if (!policy || !orgId) return buildCapabilities({ principal: LEGACY_PRINCIPAL, snap: context.snap, ctx: context.policyCtx, user });
-  if (!org) return null;
-  const { snapshot, versions } = orgId === context.session?.activeOrgId && context.versions
+  if (!policy) return buildCapabilities({ principal: LEGACY_PRINCIPAL, snap: context.snap, ctx: context.policyCtx, user });
+  const org = me.orgs.find((o) => o.id === orgId);
+  const current = Boolean(context.snap && context.versions) && context.snap.org.id === orgId;
+  if (!current && !org) return null;
+  const { snapshot, versions } = current
     ? { snapshot: context.snap, versions: context.versions }
     : await policy.cache.getBuilt({ principalKey: `user:${me.user.id}`, orgId, userId: me.user.id });
-  return buildCapabilities({ principal: context.principal, snap: snapshot, ctx: context.policyCtx, versions, user, orgName: org.name });
+  return buildCapabilities({ principal: context.principal, snap: snapshot, ctx: context.policyCtx, versions, user, orgName: org?.name ?? null });
 }
 
 /**
@@ -44,7 +45,7 @@ export function capabilityRoutes(deps) {
   const get = async ({ res, url, context }) => {
     const asked = url.searchParams.get('org');
     if (asked !== null && !UUID_RE.test(asked)) return fail(res, 404, 'Not found.', { code: 'NOT_FOUND' });
-    const doc = await documentFor(deps, context, asked ?? context.session?.activeOrgId ?? null);
+    const doc = await documentFor(deps, context, asked ?? context.snap?.org.id ?? null);
     return doc ? ok(res, doc) : fail(res, 404, 'Not found.', { code: 'NOT_FOUND' });
   };
   const setActive = async ({ req, res, context }) => {
@@ -53,7 +54,7 @@ export function capabilityRoutes(deps) {
     const { userId, sessionId } = context.principal;
     if (!(await deps.sessions.setActiveOrg(sessionId, userId, body.orgId))) return fail(res, 404, 'Not found.', { code: 'NOT_FOUND' });
     const session = { ...context.session, activeOrgId: body.orgId };
-    const doc = await documentFor(deps, { ...context, session, versions: null }, body.orgId);
+    const doc = await documentFor(deps, { ...context, session, snap: null, versions: null }, body.orgId);
     return ok(res, { capabilities: doc });
   };
   return userOnly([

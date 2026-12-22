@@ -90,7 +90,7 @@ export function meRoutes(deps) {
   const getMe = async ({ res, context }) => {
     const doc = await account.me(context.principal.userId, context.session?.activeOrgId ?? null);
     if (!doc) return fail(res, 401, 'Sign in to continue.', { code: 'UNAUTHENTICATED' });
-    const capabilities = await documentFor(deps, context, context.session?.activeOrgId ?? null);
+    const capabilities = await documentFor(deps, context, context.snap?.org.id ?? null);
     return ok(res, { ...doc, capabilities });
   };
   const patchMe = async ({ req, res, context }) => {

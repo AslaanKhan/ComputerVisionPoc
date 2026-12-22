@@ -10,7 +10,7 @@ let clock = T0;
 let w; let ann; let acme; let beta; let other;
 
 before(async () => {
-  w = await openIdentityApp({ now: () => clock, withPolicy: true });
+  w = await openIdentityApp({ now: () => clock });
   ann = await w.addUser('ann@example.com');
   acme = await seedOrg(w.t.admin, { slug: 'acme', plan: 'business' });
   beta = await seedOrg(w.t.admin, { slug: 'beta', plan: 'business' });

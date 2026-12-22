@@ -7,6 +7,7 @@
 // only ever reads or changes the rows of the user id it is given; the routes pass the session's own.
 import { checkPasswordPolicy } from './password-policy.js';
 import { frozenMap, frozenSet } from '../policy/frozen.js';
+import { readSupport } from '../platform/support-sessions.js';
 
 /**
  * @typedef {Readonly<{ id: string, email: string, displayName: string, locale: string, timezone: string|null,
@@ -124,5 +125,13 @@ export function createAccount({ sys, sessions, hasher, notify = () => {} }) {
     });
   });
 
-  return Object.freeze({ me, updateProfile, changePassword, staffScope });
+  /**
+   * The live support session a staff member's auth session is linked to, in the shape can() reads as
+   * principal.support (platform/support-sessions.js), or null when it has ended or expired.
+   * @param {string|null} supportSessionId @param {number} at
+   */
+  const supportOf = (supportSessionId, at) => (supportSessionId
+    ? sys.system('auth', (q) => readSupport(q, supportSessionId, at)) : Promise.resolve(null));
+
+  return Object.freeze({ me, updateProfile, changePassword, staffScope, supportOf });
 }

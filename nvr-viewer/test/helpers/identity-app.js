@@ -5,7 +5,7 @@ import http from 'node:http';
 import { once } from 'node:events';
 import { openTestDb } from './test-db.js';
 import { randomBytes, createSecretKey } from 'node:crypto';
-import { seedUser, seedCatalogue, seedOrg } from './db-seed.js';
+import { seedUser, seedOrg, seedMembership, ownerRole } from './db-seed.js';
 import { createOrgKeys } from '../../src/crypto/org-keys.js';
 import { createIdentity } from '../../src/identity/index.js';
 import { createPasswordHasher } from '../../src/identity/passwords.js';
@@ -16,6 +16,7 @@ import { createRequestContexts } from '../../src/web/context.js';
 import { createRouter, fail, ok, BodyError } from '../../src/web/http-utils.js';
 import { checkRequest } from '../../src/web/guard.js';
 import { SIGNED_IN } from '../../src/web/access-constants.js';
+import { currentScope } from '../../src/web/request-scope.js';
 import { ORG, PLATFORM } from '../../src/web/resolvers.js';
 import { syncCatalogue } from '../../src/policy/sync.js';
 import { loadSnapshot, fetchVersions } from '../../src/policy/snapshot.js';
@@ -23,26 +24,26 @@ import { createSnapshotCache } from '../../src/policy/cache.js';
 
 export const PASSWORD = 'correct horse battery staple 42';
 
-/** Probe routes: one signed-in, one sensitive, one passkey-only. */
+/** Probes (signed-in, a read, a sensitive write, a passkey-only one). What a handler sees: the principal's kind, the org, and the database scope (from the context and the async store). */
+const seen = ({ res, context }) => ok(res, {
+  kind: context.principal.kind, org: context.snap?.org.id ?? null, scope: context.scope, stored: currentScope()?.scope ?? null,
+});
 const PROBES = [
-  { method: 'GET', pattern: /^\/api\/probe\/signed-in$/, access: SIGNED_IN, handler: ({ res, context }) => ok(res, { kind: context.principal.kind }) },
-  { method: 'POST', pattern: /^\/api\/probe\/sensitive$/, access: { perm: 'org.settings', resource: ORG }, handler: ({ res }) => ok(res, { done: true }) },
+  { method: 'GET', pattern: /^\/api\/probe\/signed-in$/, access: SIGNED_IN, handler: seen },
+  { method: 'GET', pattern: /^\/api\/probe\/read$/, access: { perm: 'recorders.read', resource: ORG }, handler: seen },
+  { method: 'POST', pattern: /^\/api\/probe\/sensitive$/, access: { perm: 'org.settings', resource: ORG }, handler: seen },
   { method: 'POST', pattern: /^\/api\/probe\/kill-switch$/, access: { perm: 'platform.killSwitch', resource: PLATFORM }, handler: ({ res }) => ok(res, { done: true }) },
 ];
 
 /**
+ * The policy cache is always wired (context.js judges every user with the real can()).
  * @param {{ now?: () => number, totpForPasskey?: boolean, hasher?: object, logger?: object, extendIdentity?: (core: object) => object }} [opts]
  */
-export async function openIdentityApp({ now = Date.now, totpForPasskey = true, hasher = createPasswordHasher(), extendIdentity, withPolicy = false } = {}) {
+export async function openIdentityApp({ now = Date.now, totpForPasskey = true, hasher = createPasswordHasher(), extendIdentity, sources = [] } = {}) {
   const t = await openTestDb();
-  let policy = null;
-  if (withPolicy) {
-    const sys = t.systemFor('src/policy/snapshot.js');
-    await t.systemFor('src/server.js').system('policy-load', (q) => syncCatalogue(q));
-    policy = { cache: createSnapshotCache({ load: (input) => loadSnapshot(sys, input), fetchVersions: (ids, user) => fetchVersions(sys, ids, user), clock: now }) };
-  } else {
-    await seedCatalogue(t.admin);
-  }
+  const sys = t.systemFor('src/policy/snapshot.js');
+  await t.systemFor('src/server.js').system('policy-load', (q) => syncCatalogue(q));
+  const policy = { cache: createSnapshotCache({ load: (input) => loadSnapshot(sys, input), fetchVersions: (ids, user) => fetchVersions(sys, ids, user), clock: now }) };
   // The platform org and its data key: TOTP secrets are encrypted with it.
   const platformOrg = await seedOrg(t.admin, { slug: 'platform', kind: 'platform', plan: 'internal' });
   const orgKeys = createOrgKeys({ db: t.systemFor('src/crypto/org-keys.js'), masterKey: { kekId: 'file:v1', version: 1, key: createSecretKey(randomBytes(32)) } });
@@ -58,10 +59,9 @@ export async function openIdentityApp({ now = Date.now, totpForPasskey = true, h
   const identity = createIdentity({
     systems, orgKeys, cookieSettings: cookieSettings({ secure: false, hostPrefix: false }), hasher, totpForPasskey, now,
     notify: (e) => { notified.push(e); }, audit: { write: (e) => { audited.push(e); } }, extend: extendIdentity,
-    policy: policy && { ...policy, staffOf: (userId) => staffOf(userId) },
+    policy: { ...policy, staffOf: (userId) => identity.account.staffScope(userId), supportOf: (id, at) => identity.account.supportOf(id, at) },
   });
-  const staffOf = (userId) => identity.account.staffScope(userId);
-  const contexts = createRequestContexts({ now, auth: { sessions: identity.sessions, cookies: identity.cookies, totpForPasskey, policy: identity.policy } });
+  const contexts = createRequestContexts({ now, auth: { sessions: identity.sessions, cookies: identity.cookies, totpForPasskey, policy: identity.policy, sources } });
   const route = createRouter(guardRoutes([...identityRoutes(identity), ...PROBES], { contexts }));
   const server = http.createServer(async (req, res) => {
     const rejection = checkRequest(req, []);
@@ -101,11 +101,20 @@ export async function openIdentityApp({ now = Date.now, totpForPasskey = true, h
     return { call, jar };
   }
 
-  /** A user with a password; returns the id. */
-  async function addUser(email, { password = PASSWORD, status = 'active' } = {}) {
+  let homeOrg = null;
+  /** A user with a password; with member, the Owner of the org 'home'; with staff, a platform role. Returns the id. */
+  async function addUser(email, { password = PASSWORD, status = 'active', member = false, staff = null } = {}) {
     const id = await seedUser(t.admin, email);
     await t.admin.query('update app.users set status = $2 where id = $1', [id, status]);
     await t.admin.query('insert into app.password_credentials (user_id, phc) values ($1, $2)', [id, await hasher.hash(password)]);
+    if (member) {
+      homeOrg ??= await seedOrg(t.admin, { slug: 'home', plan: 'business' });
+      await seedMembership(t.admin, homeOrg, id, await ownerRole(t.admin));
+    }
+    if (staff) {
+      await t.admin.query(`insert into app.platform_staff (user_id, platform_role_id, org_scope, granted_by)
+        select $1, r.id, 'all', $1 from app.roles r where r.key = $2 and r.org_id is null`, [id, staff]);
+    }
     return id;
   }
 

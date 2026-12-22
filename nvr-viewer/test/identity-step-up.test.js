@@ -14,7 +14,7 @@ const SID = 'nvr_sid';
 /** A signed-in client for a new user, with TOTP set up when asked; the clock is set to T0 first. */
 async function signedIn(w, setClock, email, { totp = false } = {}) {
   setClock(T0);
-  await w.addUser(email);
+  await w.addUser(email, { member: true, staff: 'super_admin' });
   const c = w.client();
   assert.equal((await c.call('POST', '/api/auth/sign-in', { email, password: PASSWORD })).status, 200);
   if (!totp) return { c, secret: null };

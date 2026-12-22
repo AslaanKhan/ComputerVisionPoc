@@ -11,11 +11,15 @@
 //   console), and the answer to give when it is off (default: the deny code's own answer).
 // The legacy principal is judged without a resource (can() allows it everything its features allow),
 // so resolvers run only for real principals: in milestone M0 nothing reads a body or a row early.
+// Each handler runs in its database scope (§4.2: orgIds, writeOrgId from the decision), given as
+// context.scope and through request-scope.js; an X-Nvr-Org out of reach answers 404 (context.js).
 import { fail } from './http-utils.js';
 import { checkFeature } from '../policy/can.js';
 import { getPermission } from '../policy/permissions.js';
 import { getFeature } from '../features/catalogue.js';
 import { POLICY_HEADER } from '../policy/capabilities.js';
+import { deny } from '../policy/decision.js';
+import { runInScope } from './request-scope.js';
 
 /** Plain words for each deny code; the code itself goes in the body for the page. */
 const DENY_TEXT = Object.freeze({
@@ -79,9 +83,9 @@ const extraPerms = (access, arg) => [
 async function decide(access, arg, context) {
   const ref = context.principal.kind === 'legacy' ? null : await resolveResource(access.resource, { ...arg, context });
   const decision = context.can(access.perm, ref);
-  if (!decision.allow) return decision;
+  if (!decision.allow) return { decision, ref };
   const denied = extraPerms(access, arg).map((perm) => context.can(perm, ref)).find((d) => !d.allow);
-  return denied ?? decision;
+  return { decision: denied ?? decision, ref };
 }
 
 /** Sends a deny decision, or the route's own answer for a feature gate that is off. */
@@ -106,6 +110,36 @@ function kindDeny(kind, principal) {
   return null;
 }
 
+/**
+ * The database scope of the handler (§9.1, §4.2): orgIds = the active org and the resource's org; writeOrgId =
+ * the resource's org (else the active one) when the permission writes. The legacy principal's comes with its
+ * context (the one org its rows live in).
+ * @param {import('./context.js').RequestContext} context @param {string|null} perm
+ * @param {import('../policy/tree.js').ResourceRef|null} ref
+ * @returns {import('./context.js').DbScope}
+ */
+function scopeFor(context, perm, ref) {
+  if (context.scope) return context.scope;
+  const active = context.snap?.org.id ?? null;
+  const resOrg = ref?.orgId ?? null;
+  const writes = perm !== null && getPermission(perm).isWrite;
+  return Object.freeze({
+    orgIds: Object.freeze([...new Set([active, resOrg].filter(Boolean))]),
+    writeOrgId: writes ? resOrg ?? active : null,
+    userId: context.principal.userId ?? null,
+    requestId: context.requestId,
+  });
+}
+
+/** Runs the handler with the scope (and the decision) in its context and in the async store (request-scope.js). */
+const handleIn = (route, arg, context, extra) => runInScope(
+  { scope: extra.scope, entitlements: context.snap?.entitlements ?? null },
+  () => route.handler({ ...arg, context: Object.freeze({ ...context, ...extra }) }),
+);
+
+/** A feature gate; without an org there is nothing to switch on. */
+const featureGate = (snap, feature) => (snap ? checkFeature(snap, feature) : deny('NOT_FOUND'));
+
 const resolveResource = async (resource, arg) => (typeof resource === 'function' ? resource(arg) : resource ?? null);
 
 /**
@@ -126,12 +160,18 @@ export function withAccess(route, { contexts }) {
     // Who is asking comes first: a feature's state is not told to someone who may not ask at all.
     const denied = kindDeny(kind, context.principal);
     if (denied) return sendDeny(arg.res, denied, null);
-    const gate = access.feature ? checkFeature(context.snap, access.feature) : null;
+    // X-Nvr-Org named an org out of reach: nothing is told about it.
+    if (kind !== 'public' && context.orgRefused) return sendDeny(arg.res, deny('NOT_FOUND'), null);
+    const gate = access.feature ? featureGate(context.snap, access.feature) : null;
     if (gate) return sendDeny(arg.res, gate, access.whenOff);
-    if (kind !== 'perm') return route.handler({ ...arg, context });
-    const decision = await decide(access, arg, context);
+    if (kind !== 'perm') {
+      const scope = scopeFor(context, null, null);
+      return handleIn(route, arg, context, { scope });
+    }
+    const { decision, ref } = await decide(access, arg, context);
     if (!decision.allow) return sendDeny(arg.res, decision, null);
-    return route.handler({ ...arg, context: Object.freeze({ ...context, decision }) });
+    const scope = scopeFor(context, access.perm, ref);
+    return handleIn(route, arg, context, { decision, scope });
   };
   return Object.freeze({ ...route, handler });
 }
