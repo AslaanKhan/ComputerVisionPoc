@@ -5,11 +5,19 @@
 // Outside a request (the previews scheduler, the ISUP key sync, live alerts, the media proxy's stream
 // check until T3.9 gives the upgrade its own principal) the recorders can still be read: list() and get()
 // then come from the system read of every org's recorders (allForScheduler), cached for a few seconds.
-// Nothing can be written outside a request; every other repository refuses to be used there.
+// Outside a request, only the bookkeeping in BACKGROUND_WRITES is written, through the root's narrow system
+// method (device-lookup), into the org that owns the recorder: a certificate waiting for approval (Auto
+// Connect) and the cameras a recorder listed. Anything else refuses to be used there.
 import { currentScope } from './request-scope.js';
 
 /** How long the system list of recorders is reused outside a request. */
 export const BACKGROUND_TTL_MS = 5_000;
+
+/** repository -> method -> the root's system method that does it with no request. */
+export const BACKGROUND_WRITES = Object.freeze({
+  recorders: Object.freeze({ noteWaitingCertificate: 'noteWaitingForDevice' }),
+  cameras: Object.freeze({ seen: 'seenForDevice' }),
+});
 
 /** Thrown when a repository is used where no request scope exists. */
 export class NoScopeError extends Error {
@@ -54,6 +62,8 @@ function scoped(name, root, methods, background) {
       return out;
     }
     if (background && (method === 'list' || method === 'get')) return background[method](...args);
+    const system = BACKGROUND_WRITES[name]?.[method];
+    if (system && typeof root[system] === 'function') return root[system](...args);
     throw new NoScopeError(name, method);
   }]);
   return Object.fromEntries(entries);

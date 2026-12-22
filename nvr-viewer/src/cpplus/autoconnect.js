@@ -69,16 +69,19 @@ export const plainAddress = (address) => String(address ?? 'an unknown address')
  *   subLinks?: ReturnType<typeof import('./sub-links.js').createSubLinkRegistry> | null,
  *   firstFrameWaitMs?: number, timeoutMs?: number, handshakeMs?: number, probeMs?: number,
  *   maxConnections?: number, maxHandshakesPerIp?: number, maxHandshakes?: number,
- *   maxHandshakesPerKnownIp?: number, now?: () => number, logger?: typeof defaultLogger }} deps
+ *   maxHandshakesPerKnownIp?: number, now?: () => number, logger?: typeof defaultLogger,
+ *   onSignedIn?: (nvr: object) => unknown }} deps
  *   handshakeMs: dial to login, at most HANDSHAKE_MS (and 3 step timeouts) unless given.
  *   subLinks: given only with live video on; then connections are classified (see above).
  *   store.noteWaitingCertificate: notes a certificate waiting for the admin's approval (see above).
+ *   onSignedIn: told once a recorder is signed in and its session handed over (server.js: its cameras are
+ *   listed into the camera book); not awaited, and a failure there never touches the session.
  */
 export function createAutoConnectServer({
   port = DEFAULT_PORT, host = '0.0.0.0', store, sessions, subLinks = null,
   firstFrameWaitMs = FIRST_FRAME_WAIT_MS, timeoutMs, handshakeMs, probeMs = PROBE_MS,
   maxConnections = MAX_CONNECTIONS, maxHandshakesPerIp = MAX_HANDSHAKES_PER_IP, maxHandshakes = MAX_HANDSHAKES,
-  maxHandshakesPerKnownIp = MAX_HANDSHAKES_PER_KNOWN_IP, now = Date.now, logger = defaultLogger,
+  maxHandshakesPerKnownIp = MAX_HANDSHAKES_PER_KNOWN_IP, now = Date.now, logger = defaultLogger, onSignedIn = null,
 }) {
   const handshakeLimitMs = handshakeMs ?? (timeoutMs ? Math.min(HANDSHAKE_MS, timeoutMs * 3) : HANDSHAKE_MS);
   const limited = createLogLimiter();
@@ -167,6 +170,10 @@ export function createAutoConnectServer({
       rememberAddress(ip);
       logger.info(`Auto Connect: "${shortId(registrationId)}" from ${from} registered and logged in.`);
       logRemoteSession(session, nvr, ip, { logger });
+      if (onSignedIn) {
+        Promise.resolve().then(() => onSignedIn(nvr))
+          .catch((err) => logger.warn(`Auto Connect: after the sign-in of ${nvr.name || nvr.id}: ${err?.message ?? err}`));
+      }
     } catch (err) {
       // A first dial that drops right after the preamble is normal (a stale retry); it redials.
       warnFrom(ip, 'failed', `Auto Connect from ${from} failed: ${err.message}`);

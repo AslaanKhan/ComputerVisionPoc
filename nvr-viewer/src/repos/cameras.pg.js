@@ -11,6 +11,9 @@
 //
 // ensure() is not bookkeeping: it runs before a grant or a share link is made, so it needs a scope that
 // may write the recorder's org, and makes rows in that transaction only.
+//
+// seenForDevice() on the root is the same bookkeeping with no request (a recorder that dialled in, the
+// previews scheduler): db.system('device-lookup'), one transaction, the rows in the recorder's own org.
 import { writeOrgOf } from './pg-common.js';
 
 const MAX_CAMERA_NO = 256;
@@ -47,10 +50,19 @@ const INSERT_MISSING = `insert into app.cameras (org_id, recorder_id, camera_no)
   select $1, $2, no from unnest($3::int[]) as u(no)
   on conflict (recorder_id, camera_no) do nothing`;
 
+/** Writes the reported cameras of one recorder row (the caller's transaction decides the org). */
+async function writeSeen(q, rec, cameras) {
+  const { nos, names } = reported(cameras);
+  if (nos.length === 0) return;
+  await q.query(UPSERT_SEEN, [rec.org_id, rec.id, nos, names]);
+  await q.query(MARK_GONE, [rec.id, nos]);
+}
+
 /**
- * @param {{ db: import('../db/tx.js').Db }} deps
+ * @param {{ db: import('../db/tx.js').Db, system?: import('../db/tx.js').SystemDb|null }} deps
+ *   system: systemFor('src/repos/cameras.pg.js'), for seenForDevice (without it, that refuses)
  */
-export function createCamerasPg({ db }) {
+export function createCamerasPg({ db, system = null }) {
   if (!db?.tenant) throw new TypeError('the camera repository needs db');
 
   /** @param {import('./pg-common.js').Scope} scope */
@@ -75,12 +87,7 @@ export function createCamerasPg({ db }) {
       async seen(publicId, cameras) {
         const rec = await recorderOf(publicId);
         if (!rec) return false;
-        const { nos, names } = reported(cameras);
-        await inRecorderOrg(rec, async (q) => {
-          if (nos.length === 0) return;
-          await q.query(UPSERT_SEEN, [rec.org_id, rec.id, nos, names]);
-          await q.query(MARK_GONE, [rec.id, nos]);
-        });
+        await inRecorderOrg(rec, (q) => writeSeen(q, rec, cameras));
         return true;
       },
       /**
@@ -111,5 +118,20 @@ export function createCamerasPg({ db }) {
     });
   };
 
-  return Object.freeze({ forScope });
+  /**
+   * seen() with no request: the recorder of this public id in any org, its cameras written in its org.
+   * @param {string} publicId @param {readonly { cameraNo: number, name?: string }[]} cameras
+   * @returns {Promise<boolean>} false for an unknown recorder
+   */
+  async function seenForDevice(publicId, cameras) {
+    if (typeof system?.system !== 'function') throw new TypeError('seenForDevice needs the camera repository\'s system capability');
+    return system.system('device-lookup', async (q) => {
+      const rec = (await q.query('select id, org_id from app.recorders where public_id = $1', [publicId])).rows[0];
+      if (!rec) return false;
+      await writeSeen(q, rec, cameras);
+      return true;
+    });
+  }
+
+  return Object.freeze({ forScope, seenForDevice });
 }

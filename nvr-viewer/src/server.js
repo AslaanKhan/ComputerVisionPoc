@@ -32,7 +32,8 @@ import { createOrgKeys } from './crypto/org-keys.js';
 import { syncCatalogue } from './policy/sync.js';
 import { createBootstrap } from './platform/bootstrap.js';
 import { createSessions } from './identity/sessions.js';
-import { runInScope } from './web/request-scope.js';
+import { runInScope, currentScope } from './web/request-scope.js';
+import { withCameraBook } from './compose/camera-book.js';
 import { legacySnapshot } from './web/legacy-snapshot.js';
 import { createPostgresStack } from './compose/postgres-stack.js';
 import { ORG_SERVICE_MODULES } from './compose/org-services.js';
@@ -52,13 +53,30 @@ export const CAPABILITY_MODULES = Object.freeze([
   'src/identity/step-up.js', 'src/identity/throttle.js', 'src/identity/recovery.js', 'src/identity/webauthn.js',
   'src/identity/email/worker.js', 'src/crypto/org-keys.js', 'src/policy/snapshot.js', 'src/repos/recorders.pg.js',
   'src/platform/support-sessions.js', 'src/platform/approvals.js', 'src/platform/bootstrap.js',
-  'src/repos/live-alerts.pg.js', 'scripts/migrate-json-to-pg.js', 'src/tenancy/share-links.js',
+  'src/repos/live-alerts.pg.js', 'src/repos/cameras.pg.js', 'scripts/migrate-json-to-pg.js', 'src/tenancy/share-links.js',
   'src/platform/org-deletion.js', 'src/identity/passkey-hooks.js', 'src/identity/oidc/oidc.js', ...ORG_SERVICE_MODULES,
 ]);
 
 /** The platform org, the org today's data lives in (NVR_APP_LEGACY_ORG, default moreyeahs), and one with a data key. */
 const ORG_IDS = `select o.id, o.kind, o.slug, exists (select 1 from app.org_keys k where k.org_id = o.id) as keyed
   from app.orgs o where o.kind = 'platform' or o.slug = $1 order by o.created_at`;
+
+/** Every org, oldest first: the startup work runs once in each. */
+const ALL_ORGS = 'select id from app.orgs order by created_at, id';
+
+/**
+ * The scopes the startup work runs in (saved-video notes, evidence records): one per org, each reading and
+ * writing only that org, so every org's data is covered and none is written under another's.
+ * @param {import('./db/tx.js').SystemDb} sys  the composition root's capability (policy-load)
+ * @param {import('./features/entitlements.js').Entitlements} entitlements
+ * @returns {Promise<readonly import('./web/request-scope.js').RequestScope[]>}
+ */
+export async function startupScopes(sys, entitlements) {
+  const ids = await sys.system('policy-load', async (q) => (await q.query(ALL_ORGS)).rows.map((r) => r.id));
+  return Object.freeze(ids.map((id) => Object.freeze({
+    scope: Object.freeze({ orgIds: Object.freeze([id]), writeOrgId: id, userId: null, requestId: 'startup' }), entitlements,
+  })));
+}
 
 /**
  * Opens Postgres (NVR_APP_STORAGE=postgres, spec §2.4): the two pools from their secret files, the master key,
@@ -85,7 +103,7 @@ export async function openPostgres(env, log = logger) {
     platformOrgId: orgs.find((o) => o.kind === 'platform')?.id ?? null,
     legacyOrgId: orgs.find((o) => o.slug === legacySlug)?.id ?? null,
   };
-  return { database, caps, orgKeys, ids };
+  return { database, caps, orgKeys, ids, serverSys: root };
 }
 
 /**
@@ -158,7 +176,9 @@ async function main() {
   const cpplusPlayback = cpplusVideo?.ready && CONFIG.cpplusPlayback
     ? createPlaybackSessions({ cpplus, video: cpplusVideo, logger }) : null;
   if (cpplusPlayback) logger.info('CP Plus recordings: playback and saving over the private protocol (NVR_APP_CPPLUS_PLAYBACK=1).');
-  const service = createNvrService({ timeoutMs: CONFIG.isapiTimeoutMs, isup, cpplus, cpplusVideo, cpplusPlayback });
+  const nvrService = createNvrService({ timeoutMs: CONFIG.isapiTimeoutMs, isup, cpplus, cpplusVideo, cpplusPlayback });
+  // Postgres: every camera list read from a recorder is noted in app.cameras (with no request too).
+  const service = pg ? withCameraBook(nvrService, { cameras: repos.cameras, logger }) : nvrService;
   // Settings changes with a backup, a read-back and undo; CP Plus only with NVR_APP_CPPLUS_WRITES=1.
   const settingsChanges = createSettingsChangeService({ service, backups: repos.settingsBackups, cpplusWrites: CONFIG.cpplusWrites, logger });
   if (CONFIG.cpplusWrites) logger.info('CP Plus settings can be changed (NVR_APP_CPPLUS_WRITES=1).');
@@ -187,12 +207,17 @@ async function main() {
     dir: CONFIG.clipsDir, ffmpegBin: CONFIG.ffmpegBin, maxBytes: CONFIG.clipsMaxBytes, logger,
   });
   // Evidence packs from saved recordings, and what each saved recording asked for (src/evidence).
-  const atStartup = (fn) => (pg ? runInScope(pg.startupScope, fn) : fn());
-  await atStartup(() => exportNotes.prune((id) => clips.file(id)));
-  const evidence = await atStartup(() => createEvidencePacks({
-    dir: CONFIG.evidenceDir, records: repos.evidence, clips, notes: exportNotes, ffmpegBin: CONFIG.ffmpegBin,
+  // Postgres: once per org, in that org's scope; the evidence records stay bound to their own org.
+  const eachOrg = async (fn) => {
+    if (!pg) { await fn(); return; }
+    for (const s of pg.startupOrgs) await runInScope(s, fn);
+  };
+  const bindRecords = () => (pg && currentScope() ? pg.stack.roots.evidence.forScope(currentScope().scope) : repos.evidence);
+  await eachOrg(() => exportNotes.prune((id) => clips.file(id)));
+  const evidence = await createEvidencePacks({
+    dir: CONFIG.evidenceDir, records: repos.evidence, bindRecords, eachOrg, clips, notes: exportNotes, ffmpegBin: CONFIG.ffmpegBin,
     fontFile: findFont(CONFIG.watermarkFont), appVersion: CONFIG.appVersion, logger,
-  }));
+  });
   // Timeline preview pictures, off unless NVR_APP_PREVIEWS=1 (see src/previews).
   const previews = await createPreviews({ settings: CONFIG.previews, store, service, media, ffmpegBin: CONFIG.ffmpegBin, logger });
   if (previews) {
@@ -220,6 +245,8 @@ async function main() {
   if (CONFIG.autoConnectPort) {
     autoConnect = createAutoConnectServer({
       port: CONFIG.autoConnectPort, store, sessions: service.sessions, subLinks, timeoutMs: CONFIG.isapiTimeoutMs,
+      // Postgres: a recorder that signed in has its cameras listed into the camera book.
+      onSignedIn: service.refreshCameras ?? null,
     });
     await autoConnect.start();
   }
@@ -250,7 +277,7 @@ async function main() {
 
 /**
  * Postgres mode: the database (openPostgres) and its services; the legacy principal's rows live in
- * legacyOrgId, and the work done at startup (evidence records, saved-video notes) runs in that org's scope.
+ * legacyOrgId; the work done at startup (evidence records, saved-video notes) runs once in each org's scope.
  */
 async function startPostgres(authMode) {
   const opened = await openPostgres(process.env);
@@ -263,12 +290,9 @@ async function startPostgres(authMode) {
     platformOrgId, authRequired: authMode.mode === 'required', totpForPasskey: authMode.totpForPasskey, logger,
   });
   const { entitlements } = legacySnapshot({ rpcConsole: CONFIG.rpcConsole, cpplusWrites: CONFIG.cpplusWrites, lab: CONFIG.lab, now: Date.now() });
-  const startupScope = {
-    scope: Object.freeze({ orgIds: legacyOrgId ? [legacyOrgId] : [], writeOrgId: legacyOrgId, userId: null, requestId: 'startup' }),
-    entitlements,
-  };
+  const startupOrgs = await startupScopes(opened.serverSys, entitlements);
   logger.info(`Storage: Postgres; sign-in ${authMode.mode === 'required' ? 'required' : 'off'}.`);
-  return { ...opened, stack, legacyOrgId, startupScope };
+  return { ...opened, stack, legacyOrgId, startupOrgs };
 }
 
 // Started only when run as the app (node src/server.js), not when scripts/bootstrap.js imports openBootstrap.

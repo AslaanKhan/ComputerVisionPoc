@@ -59,15 +59,23 @@ function failureText(err) {
  * @param {{ dir: string, clips: { status: Function, file: Function, available: Function }, notes: { read: Function },
  *   ffmpegBin: string, fontFile: string|null, appVersion: string, logger?: { warn: Function, info?: Function },
  *   now?: () => number, statfsFn?: typeof fs.statfs, spawnFn?: Function, setPriority?: Function, maxKept?: number,
- *   records?: ReturnType<typeof createEvidenceRecordsJson> }} deps
- *   `records`: where pack records are kept (the JSON evidence repository on `dir` by default)
+ *   records?: ReturnType<typeof createEvidenceRecordsJson>, bindRecords?: () => ReturnType<typeof createEvidenceRecordsJson>,
+ *   eachOrg?: (fn: () => Promise<void>) => Promise<void> }} deps
+ *   `records`: where pack records are kept (the JSON evidence repository on `dir` by default).
+ *   `bindRecords`: the records bound to the org this code runs for now (Postgres: the request's or startup
+ *   org's scope). Each pack keeps the binding it was made or loaded with, so the queue, which runs on after
+ *   its first request, saves every pack in its own org. Default: `records`.
+ *   `eachOrg`: runs the start-up load once per org, each in that org's scope (Postgres); default: once.
  */
 export async function createEvidencePacks({
   dir, clips, notes, ffmpegBin, fontFile, appVersion, logger = { warn() {} }, now = Date.now, statfsFn = fs.statfs,
   spawnFn, setPriority, maxKept = MAX_KEPT_PACKS, records = createEvidenceRecordsJson({ dir, logger }),
+  bindRecords = () => records, eachOrg = (fn) => fn(),
 }) {
   /** id -> pack record (all of them: waiting, building, done, failed) */
   const packs = new Map();
+  /** id -> the records bound to the pack's own org (see bindRecords) */
+  const stores = new Map();
   const queue = [];
   let running = null;
   let idle = Promise.resolve();
@@ -75,11 +83,21 @@ export async function createEvidencePacks({
   const zipPath = (id) => path.join(dir, `${id}.zip`);
   const workPath = (id) => path.join(dir, `${id}.work`);
 
-  const save = (pack) => records.save(view(pack));
+  const save = (pack) => (stores.get(pack.id) ?? records).save(view(pack));
 
   /** Reads the records left by earlier runs; a pack an earlier run did not finish is marked failed. */
   async function load() {
-    for (const pack of await records.loadAll()) {
+    await eachOrg(loadRecords);
+    const names = await fs.readdir(dir).catch(() => []);
+    const leftovers = names.filter((n) => n.endsWith('.work') || n.endsWith('.zip.part'));
+    await Promise.all(leftovers.map((n) => fs.rm(path.join(dir, n), { recursive: true, force: true }).catch(() => undefined)));
+  }
+
+  /** The records of one org (or all, in JSON mode). */
+  async function loadRecords() {
+    const store = bindRecords();
+    for (const pack of await store.loadAll()) {
+      stores.set(pack.id, store);
       try {
         if (!FINAL_STATES.has(pack.state)) {
           Object.assign(pack, { state: 'failed', step: '', error: 'The server restarted before this pack was finished. Make it again.' });
@@ -90,9 +108,6 @@ export async function createEvidencePacks({
         logger.warn(`Evidence pack record ${pack.id}.json could not be read: ${err.message}`);
       }
     }
-    const names = await fs.readdir(dir).catch(() => []);
-    const leftovers = names.filter((n) => n.endsWith('.work') || n.endsWith('.zip.part'));
-    await Promise.all(leftovers.map((n) => fs.rm(path.join(dir, n), { recursive: true, force: true }).catch(() => undefined)));
   }
 
   async function freeBytes() {
@@ -172,6 +187,7 @@ export async function createEvidencePacks({
       facts, recorder: recorderFacts(nvr, facts.recorderName),
     };
     packs.set(pack.id, pack);
+    stores.set(pack.id, bindRecords());
     queue.push(pack);
     await save(pack);
     kick();
@@ -198,6 +214,7 @@ export async function createEvidencePacks({
     const waiting = queue.indexOf(pack);
     if (waiting >= 0) queue.splice(waiting, 1);
     packs.delete(id);
+    stores.delete(id);
     await Promise.all([fs.rm(zipPath(id), { force: true }).catch(() => undefined), records.remove(id)]);
     return true;
   }

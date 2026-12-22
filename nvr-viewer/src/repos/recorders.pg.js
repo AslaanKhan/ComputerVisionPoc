@@ -7,6 +7,8 @@
 //   - byDevice, getByPublicId, allForKeySync, allForScheduler: for callers with no request (Auto Connect,
 //     the ISUP key sync and alert hub, CP Plus video, the previews scheduler and warm keeper). They read
 //     every org, through db.system() with the reasons SYSTEM_CALLERS gives this file.
+//   - noteWaitingForDevice: the one write with no request, Auto Connect noting a certificate that waits for
+//     approval on the recorder's row, in whichever org owns it (device-lookup).
 //   - onWrite(listener): told after every add, edit and removal through any request-bound copy.
 //
 // Secrets (the login password and the ISUP key) are encrypted with the org's key, bound to the row
@@ -139,6 +141,22 @@ export function createRecordersPg({
     allForScheduler: async () => toRecords(await system.system('scheduler', async (q) => (await q.query(
       `select ${ROW} from app.recorders order by created_at, public_id`,
     )).rows)),
+    /**
+     * Auto Connect, with no request: notes a certificate waiting for approval on the recorder of this public
+     * id, in its own org. Nothing else on the row changes, and a pinned recorder is left alone.
+     * @returns {Promise<object|null>} the record as it is now, or null for an unknown id
+     */
+    noteWaitingForDevice: (publicId, seen) => writing(async () => {
+      const row = await system.system('device-lookup', async (q) => {
+        const old = (await q.query(`select ${ROW} from app.recorders where public_id = $1 for update`, [publicId])).rows[0];
+        if (!old) return null;
+        const next = TLS_CHANGES.waiting(seen)(recordOf(old, null));
+        if (!next) return old;
+        const { sql, params } = updateSql(old.id, { tls_pin: next.pin, tls_waiting: JSON.stringify(next.waiting) });
+        return (await q.query(sql, params)).rows[0];
+      });
+      return row ? toRecord(row) : null;
+    }),
   };
 
   /**

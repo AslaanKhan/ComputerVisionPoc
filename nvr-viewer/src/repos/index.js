@@ -99,17 +99,19 @@ export async function createJsonRepositories({ files, logger = defaultLogger }) 
 /**
  * Builds the Postgres repositories (NVR_APP_STORAGE=postgres). Each is a root: forScope(scope) gives
  * the request-bound methods; the recorders root also has the system methods (byDevice, getByPublicId,
- * allForKeySync, allForScheduler) and onWrite; the live-alerts root has enabledAcrossOrgs.
+ * allForKeySync, allForScheduler, noteWaitingForDevice) and onWrite; the live-alerts root has enabledAcrossOrgs;
+ * the cameras root has seenForDevice.
  * @param {{ db: import('../db/tx.js').Db, system: import('../db/tx.js').SystemDb,
- *   liveAlertsSystem?: import('../db/tx.js').SystemDb|null,
+ *   liveAlertsSystem?: import('../db/tx.js').SystemDb|null, camerasSystem?: import('../db/tx.js').SystemDb|null,
  *   orgKeys: import('../crypto/org-keys.js').OrgKeys, logger?: typeof defaultLogger }} deps
  *   system: systemFor('src/repos/recorders.pg.js'); liveAlertsSystem: systemFor('src/repos/live-alerts.pg.js')
- *   (without it enabledAcrossOrgs refuses); both from the composition root
+ *   (without it enabledAcrossOrgs refuses); camerasSystem: systemFor('src/repos/cameras.pg.js'); all from the
+ *   composition root
  */
-export function createPgRepositories({ db, system, liveAlertsSystem = null, orgKeys, logger = defaultLogger }) {
+export function createPgRepositories({ db, system, liveAlertsSystem = null, camerasSystem = null, orgKeys, logger = defaultLogger }) {
   return Object.freeze({
     recorders: createRecordersPg({ db, system, orgKeys }),
-    cameras: createCamerasPg({ db }),
+    cameras: createCamerasPg({ db, system: camerasSystem }),
     views: createViewsPg({ db }),
     tours: createToursPg({ db }),
     bookmarks: createBookmarksPg({ db }),
