@@ -89,14 +89,18 @@ export function fakeHikvision() {
   return { client, docs, puts };
 }
 
+/** The engine's waits take no real time (one turn of the event loop), so load never decides an outcome. */
+export const noWait = () => new Promise((r) => setImmediate(r));
+
 export async function serviceFor(brand, client, { cpplusWrites = true, engine = {} } = {}) {
   const dir = await mkdtemp(path.join(tmpdir(), 'nvr-settings-'));
   const service = { settingsBrand: () => brand, settingsClient: async () => ({ brand, client }) };
-  const changes = createSettingsChangeService({ service, dir, cpplusWrites, engine: { sleep: (ms) => new Promise((r) => setTimeout(r, ms)), pollMs: 5, settleMs: 1, ...engine } });
+  const changes = createSettingsChangeService({ service, dir, cpplusWrites, engine: { sleep: noWait, pollMs: 5, settleMs: 1, ...engine } });
   return { changes, dir };
 }
 
-export const until = async (check, ms = 2000) => {
+/** Polls `check` until it gives a value; `ms` is only an upper bound for a hung test. */
+export const until = async (check, ms = 30_000) => {
   const end = Date.now() + ms;
   while (Date.now() < end) {
     const value = await check();

@@ -105,7 +105,7 @@ test('CP Plus: a recorder that does not come back in time is reported plainly', 
   };
   const started = await changes.change(NVR, { field: 'ipAddress', value: '192.0.2.99', confirm: true });
   assert.equal(started.status, 'reconnecting');
-  const settled = await until(async () => { const c = await changes.get(NVR, started.id); return c.status !== 'reconnecting' && c; }, 10_000);
+  const settled = await until(async () => { const c = await changes.get(NVR, started.id); return c.status !== 'reconnecting' && c; });
   assert.equal(settled.status, 'not-back');
   assert.match(settled.message, /has not come back.*waited 60 s/);
 });

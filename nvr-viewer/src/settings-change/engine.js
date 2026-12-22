@@ -233,10 +233,17 @@ export function createSettingsChanges({
     }
   }
 
-  /** A record left running by an app that stopped is closed as unknown. */
+  const isStale = (nvr, r) => RUNNING.has(r.status) && !busy.has(nvr.id) && !settling.has(r.id);
+
+  /**
+   * A record left running by an app that stopped is closed as unknown. Decided again on the
+   * record as it is in the store's write queue: a change that ended while this read was on its
+   * way (a reconnect wait finishing) keeps its final status.
+   */
   async function resolveStale(nvr, record) {
-    if (!RUNNING.has(record.status) || busy.has(nvr.id) || settling.has(record.id)) return record;
-    return save(nvr, { ...record, status: 'unknown', message: STALE_TEXT });
+    if (!isStale(nvr, record)) return record;
+    const now = await backups.updateChange(nvr.id, record.id, (current) => (isStale(nvr, current) ? { ...current, status: 'unknown', message: STALE_TEXT } : null));
+    return now ?? record;
   }
 
   /** The confirmation for a network field, with a subnet warning when the gateway would sit outside it. */
