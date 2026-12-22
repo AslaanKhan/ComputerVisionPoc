@@ -1,8 +1,9 @@
 // Enforces each route's `access` declaration (user-management spec §9.1, §9.2) before its handler
 // runs, and hands the handler the request context. Declarations:
 //   PUBLIC                         anyone
-//   SIGNED_IN                      any signed-in principal
-//   LEGACY_ANY                     any principal (the M0 placeholder)
+//   SIGNED_IN                      any signed-in principal (user, guest, API key; the legacy
+//                                  principal, which exists only while NVR_APP_AUTH=off)
+//   LEGACY_ANY                     the legacy principal only (the M0 placeholder)
 //   { perm, resource, also? }      can(perm, resource) must allow, and each of `also`; `resource` is a
 //                                  resolver ({ params, url, req, context }) => ResourceRef|null
 //                                  (src/web/resolvers.js), or a constant
@@ -30,13 +31,22 @@ const DENY_TEXT = Object.freeze({
   ORG_SUSPENDED: 'This organisation is suspended.',
   LIMIT_REACHED: 'Your plan limit has been reached.',
   PLAYBACK_TOO_OLD: 'Recordings that old are outside your access.',
+  NOT_SIGNED_IN: 'Sign in to continue.',
 });
+
+/** Principal kinds that count as signed in. The legacy one is made only while auth is off (context.js). */
+const SIGNED_IN_KINDS = Object.freeze(new Set(['user', 'guest', 'apiKey', 'legacy']));
+const NOT_SIGNED_IN = Object.freeze({ allow: false, code: 'NOT_SIGNED_IN', status: 401 });
+const NOT_LEGACY = Object.freeze({ allow: false, code: 'PERMISSION_DENIED', status: 403 });
+const isSignedIn = (principal) => SIGNED_IN_KINDS.has(principal?.kind);
 
 const KINDS = Object.freeze(['public', 'signedIn', 'legacyAny', 'perm']);
 
-/** Which kind of declaration this is; throws on anything else (a programming error). */
+/** Which kind of declaration this is; throws on anything else, or on more than one kind (programming errors). */
 function kindOf(access) {
-  const kind = KINDS.find((k) => (k === 'perm' ? typeof access.perm === 'string' : access[k] === true));
+  const kinds = KINDS.filter((k) => (k === 'perm' ? typeof access.perm === 'string' : access[k] === true));
+  if (kinds.length > 1) throw new Error(`Access declaration of more than one kind (${kinds.join(', ')}): ${JSON.stringify(access)}`);
+  const [kind] = kinds;
   if (!kind) throw new Error(`Unknown access declaration: ${JSON.stringify(access)}`);
   if (kind === 'perm') checkPermFields(access);
   if (access.feature !== undefined && !getFeature(access.feature)) throw new Error(`unknown feature in access: ${access.feature}`);
@@ -76,6 +86,13 @@ function sendDeny(res, decision, whenOff) {
   return fail(res, decision.status, DENY_TEXT[decision.code] ?? DENY_TEXT.PERMISSION_DENIED, extra);
 }
 
+/** The refusal for a declaration with no permission of its own, or null when the principal may pass. */
+function kindDeny(kind, principal) {
+  if (kind === 'signedIn') return isSignedIn(principal) ? null : NOT_SIGNED_IN;
+  if (kind === 'legacyAny') return principal?.kind === 'legacy' ? null : NOT_LEGACY;
+  return null;
+}
+
 const resolveResource = async (resource, arg) => (typeof resource === 'function' ? resource(arg) : resource ?? null);
 
 /**
@@ -89,6 +106,9 @@ export function withAccess(route, { contexts }) {
   const kind = kindOf(access);
   const handler = async (arg) => {
     const context = contexts.forRequest(arg.req);
+    // Who is asking comes first: a feature's state is not told to someone who may not ask at all.
+    const denied = kindDeny(kind, context.principal);
+    if (denied) return sendDeny(arg.res, denied, null);
     const gate = access.feature ? checkFeature(context.snap, access.feature) : null;
     if (gate) return sendDeny(arg.res, gate, access.whenOff);
     if (kind !== 'perm') return route.handler({ ...arg, context });

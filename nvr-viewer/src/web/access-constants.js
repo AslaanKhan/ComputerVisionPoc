@@ -1,7 +1,7 @@
 // Route access declarations (user-management spec §9.1). Every route carries an `access` field and
 // the router refuses to start without one. `PUBLIC` is the short, reviewed list of routes anyone may
-// call; `LEGACY_ANY` is the placeholder of milestone M0 (any principal; the legacy one is the only
-// one until sign-in exists). Real routes declare `{ perm, resource, filter? }` instead.
+// call; `LEGACY_ANY` is the placeholder of milestone M0 (the legacy principal only, the one there is
+// until sign-in exists). Real routes declare `{ perm, resource, filter? }` instead.
 
 /**
  * @typedef {{ public: true }} PublicAccess
@@ -23,7 +23,7 @@ export const PUBLIC = Object.freeze({ public: true });
 /** @type {Readonly<SignedInAccess>} Any signed-in principal, no particular permission. */
 export const SIGNED_IN = Object.freeze({ signedIn: true });
 
-/** @type {Readonly<LegacyAnyAccess>} Any principal; replaced by real permissions in T0.17. */
+/** @type {Readonly<LegacyAnyAccess>} The legacy principal only; replaced by real permissions in T0.17. */
 export const LEGACY_ANY = Object.freeze({ legacyAny: true });
 
 /**

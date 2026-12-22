@@ -174,3 +174,56 @@ test('an unknown permission or access shape is refused when the routes are built
   assert.throws(() => withAccess(spyRoute({ perm: 'exports.read', also: ['no.such'] }).route, { contexts }), /unknown permission/);
   assert.throws(() => withAccess(spyRoute({ perm: 'exports.read', owner: { orPerm: 'no.such' } }).route, { contexts }), /unknown permission/);
 });
+
+/** Request contexts whose principal is the given one (null: nobody signed in). */
+const contextsOf = (principal) => ({
+  forRequest: () => Object.freeze({ principal, snap: { org: { id: 'o1' } }, can: () => ({ allow: true }) }),
+});
+
+test('a SIGNED_IN route refuses a request with nobody signed in', async () => {
+  for (const principal of [null, { kind: 'anonymous' }]) {
+    // Arrange
+    const { route, seen } = spyRoute(SIGNED_IN);
+
+    // Act
+    const res = await call(withAccess(route, { contexts: contextsOf(principal) }));
+
+    // Assert
+    assert.equal(seen.length, 0);
+    assert.equal(res.statusCode, 401);
+    assert.equal(res.body.code, 'NOT_SIGNED_IN');
+  }
+});
+
+test('a SIGNED_IN route runs for a user, a guest, an API key and the legacy principal (auth off)', async () => {
+  for (const kind of ['user', 'guest', 'apiKey', 'legacy']) {
+    const { route, seen } = spyRoute(SIGNED_IN);
+    await call(withAccess(route, { contexts: contextsOf({ kind, userId: 'u1' }) }));
+    assert.equal(seen.length, 1, kind);
+  }
+});
+
+test('a LEGACY_ANY route runs only for the legacy principal', async () => {
+  // Arrange
+  const { route, seen } = spyRoute(LEGACY_ANY);
+
+  // Act
+  const res = await call(withAccess(route, { contexts: contextsOf({ kind: 'user', userId: 'u1' }) }));
+
+  // Assert
+  assert.equal(seen.length, 0);
+  assert.equal(res.statusCode, 403);
+  assert.equal(res.body.code, 'PERMISSION_DENIED');
+});
+
+test('a declaration of more than one kind is refused when the routes are built', () => {
+  const contexts = contextsWith();
+  for (const access of [
+    { public: true, perm: 'platform.diagnostics' },
+    { signedIn: true, perm: 'platform.diagnostics' },
+    { public: true, legacyAny: true },
+    { ...SIGNED_IN, ...PUBLIC },
+  ]) {
+    assert.throws(() => withAccess(spyRoute(access).route, { contexts }), /more than one kind/, JSON.stringify(access));
+  }
+});
