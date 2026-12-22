@@ -38,7 +38,7 @@ import { stableMailId } from './email/outbox.js';
 import { NO_AUDIT } from './sign-in.js';
 import { DISPLAY_NAME_MAX } from './names.js';
 import {
-  INVITE_DAYS, assertGroups, assertNotMember, findLive, giveableRole, hasTotp, hashOf, insertInvitation,
+  INVITE_DAYS, assertGroups, assertNotMember, assertNotSelf, findLive, giveableRole, hasTotp, hashOf, insertInvitation,
   invitationError, isToken, joinOrg, listPending, lockOutranked, mailNames, newToken, readPending,
   renewToken, replacePending, toPublicView,
 } from './invitation-rows.js';
@@ -121,6 +121,7 @@ export function createInvitations(deps) {
     await limited(`invite:${orgId}`, perDay, DAY);
     const token = newToken();
     const made = await runInOrg(tenancy, actor, { write: true }, async (q) => {
+      await assertNotSelf(q, invitedBy, body.email);
       await assertNotMember(q, orgId, body.email);
       const role = await giveableRole(actor, q, orgId, body.roleId);
       await assertGroups(actor, q, orgId, body.groupIds);

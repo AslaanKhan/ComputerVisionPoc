@@ -80,6 +80,12 @@ export async function assertNotMember(q, orgId, email) {
   if (rows.length > 0) throw invitationError('ALREADY_MEMBER');
 }
 
+/** Nobody invites themselves (a support or integrator person who is not a member included). */
+export async function assertNotSelf(q, userId, email) {
+  const { rows } = await q.query('select 1 from app.users where id = $1 and email = $2::citext', [userId, email]);
+  if (rows.length > 0) throw new TenancyError('VALIDATION', { message: 'You cannot invite yourself.' });
+}
+
 /** The role, which must be one of this org's and within the actor's rights. */
 export async function giveableRole(actor, q, orgId, roleId) {
   const role = await readRole(q, orgId, roleId);

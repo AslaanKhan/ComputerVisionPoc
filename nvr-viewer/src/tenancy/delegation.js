@@ -31,15 +31,31 @@ export function assertEntitled(actor, perms) {
 }
 
 /**
- * Refuses giving permissions the actor does not hold at `res` (only the ones the org is entitled to count).
+ * What the actor may give at `res`: the rights they hold there through their membership (or a support
+ * or integrator role), never those that come only from a grant. A grant carries its own limits (time,
+ * schedule, network, playback days) that what is given away would not keep, so grants are left out.
+ * @param {import('./actor.js').Actor} actor
+ * @param {import('../policy/tree.js').ResourceRef} [res]
+ * @returns {Set<string>}
+ */
+export function delegableAt(actor, res) {
+  const snapshot = Object.freeze({ ...actor.snapshot, grants: Object.freeze([]) });
+  return heldAt({ ...actor, snapshot }, res);
+}
+
+/**
+ * Refuses giving permissions the actor cannot give at `res` (only the ones the org is entitled to count).
  * @param {import('./actor.js').Actor} actor
  * @param {Iterable<string>} perms
  * @param {import('../policy/tree.js').ResourceRef} [res]
  */
 export function assertCanGive(actor, perms, res) {
   const wanted = [...perms].filter((p) => isEntitled(actor, p));
-  const check = canDelegate(heldAt(actor, res), wanted);
-  if (!check.ok) throw new TenancyError('ESCALATION', { details: { missing: [...check.missing] } });
+  const check = canDelegate(delegableAt(actor, res), wanted);
+  if (!check.ok) {
+    throw new TenancyError('ESCALATION', { details: { missing: [...check.missing] },
+      message: 'You can only give permissions your own role gives you here.' });
+  }
 }
 
 /**

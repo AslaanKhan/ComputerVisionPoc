@@ -127,6 +127,9 @@ export function createMembersService(deps) {
         if (!self) await assertOutranks(actor, q, orgId, current);
         if (current.is_owner && current.status === 'active') await keepAnOwner(q, orgId, userId);
         await q.query('delete from app.memberships where org_id = $1 and user_id = $2', [orgId, userId]);
+        // Their direct grants here go too: left alone they would turn into cross-org grants.
+        await q.query(`update app.grants set revoked_at = now(), revoked_by = $3
+          where org_id = $1 and subject_user_id = $2 and revoked_at is null`, [orgId, userId, userIdOf(actor)]);
         await audited(deps, actor, q, { action: self ? 'member.leave' : 'member.remove', resourceType: 'user',
           resourceId: userId, details: { roleId: current.role_id } });
       });

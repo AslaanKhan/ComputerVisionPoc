@@ -60,6 +60,7 @@ async function patchRole(deps, actor, roleId, body, { ifMatch }) {
     const removed = role.permissions.filter((p) => !next.includes(p));
     assertEntitled(actor, added);
     assertCanGive(actor, added);
+    assertCanGive(actor, removed); // weakening a role above your own rights is refused too
     const { rows } = await q.query(`update app.roles r set name = coalesce($3, name),
         description = coalesce($4, description),
         updated_at = greatest(clock_timestamp(), updated_at + interval '1 microsecond')

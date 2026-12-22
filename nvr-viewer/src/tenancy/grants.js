@@ -65,6 +65,7 @@ async function isCrossOrg(actor, q, subject) {
     return true;
   }
   if (subject.type === 'group') return false;
+  if (subject.id === userIdOf(actor)) throw invalid('subject', 'You cannot give yourself a grant.');
   const { rows } = await q.query('select 1 from app.memberships where org_id = $1 and user_id = $2', [orgId, subject.id]);
   return rows.length === 0;
 }
@@ -192,8 +193,9 @@ export function createGrantsService(deps) {
       parseInput(uuid, grantId);
       authorize(actor, 'grants.manage');
       await runInOrg(deps, actor, { write: true }, async (q) => {
-        const { row } = await lockGrant(actor, q, grantId);
+        const { row, ref } = await lockGrant(actor, q, grantId);
         if (row.revoked_at) return;
+        await roleToGive(actor, q, row.role_id, ref); // no revoking a grant above your own rights
         await q.query('update app.grants set revoked_at = now(), revoked_by = $3 where org_id = $1 and id = $2',
           [orgIdOf(actor), grantId, userIdOf(actor)]);
         await audited(deps, actor, q, { action: 'grant.revoke', resourceType: 'grant', resourceId: grantId,
