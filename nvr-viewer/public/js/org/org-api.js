@@ -23,6 +23,8 @@ export function createOrgApi(request) {
     /** @returns {Promise<{ capabilities: object }>} */
     setActiveOrg: (orgId) => request('PUT', 'api/me/active-org', { orgId }),
     children: async (orgId) => itemsOf(await request('GET', `${org(orgId)}/children`)),
+    /** Opens a customer org read-only: {reason, minutes} -> 201 {session} (+ the session cookie). */
+    enterChild: (orgId, childId, body) => request('POST', `${org(orgId)}/children/${enc(childId)}/enter`, body),
     shared: async () => itemsOf(await request('GET', 'api/me/shared')),
     /** The signed-in person: {user, orgs: [{id, name, kind, role, isActive}]}. */
     me: () => request('GET', 'api/me'),

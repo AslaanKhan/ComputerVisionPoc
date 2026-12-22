@@ -163,6 +163,14 @@ export function createMockOrgServer({ auth, orgPerms = ALL, platformPerms = [], 
     }],
     ['GET', /^api\/me\/shared$/, () => ok({ items: [{ org: { id: 'o3', name: 'Beta Stores' }, recorders: [{ id: 'b1', name: 'Shop floor', cameras: [1] }] }] })],
     ['GET', /^api\/orgs\/(o\d)\/children$/, (m) => (m[1] === 'o2' ? ok({ items: [{ org: state.orgs.o1 }, { org: state.orgs.o3 }] }) : fail(403, 'PERMISSION_DENIED', 'You can\'t do that here.'))],
+    ['POST', /^api\/orgs\/(o\d)\/children\/(o\d)\/enter$/, (m, body) => {
+      if (m[1] !== 'o2' || m[2] !== 'o3') return fail(403, 'PERMISSION_DENIED', 'You can\'t do that here.');
+      if (state.support) return fail(409, 'SUPPORT_SESSION_ACTIVE', 'Leave the current organisation first.');
+      if (String(body?.reason ?? '').trim().length < 10) return fail(400, 'VALIDATION', 'Check the reason.');
+      state.support = { id: 'ss-int', mode: 'enter', via: 'integrator', staffName: 'Ana Khan', expiresAt: new Date(Date.now() + 3_600_000).toISOString(), writeAllowed: false };
+      state.activeOrg = m[2];
+      return ok({ session: { id: 'ss-int', orgId: m[2], mode: 'enter', via: 'integrator' } }, 201);
+    }],
     ['GET', /^api\/orgs\/o\d\/members$/, () => ok({ items: state.members, nextCursor: null })],
     ['PATCH', /^api\/orgs\/o\d\/members\/([^/]+)$/, (m, body) => {
       const target = state.members.find((x) => x.user.id === decodeURIComponent(m[1]));

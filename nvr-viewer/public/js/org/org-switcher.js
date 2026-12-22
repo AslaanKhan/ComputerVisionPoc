@@ -1,12 +1,15 @@
 /**
  * The org switcher at the top of the section rail, above Home (spec §13): the current
  * organisation's name and plan, and a menu of the person's organisations, an integrator's
- * customers under it, and "Shared with me". Switching calls PUT /api/me/active-org, then starts the
- * page again on Home, so Live, Recordings and Settings start fresh with the new rights.
+ * customers under it, and "Shared with me". Switching to one of my orgs calls PUT /api/me/active-org;
+ * a customer is opened instead (customer-enter.js: a reason, then POST …/children/:child/enter), since
+ * its integrator's people are not its members. Either way the page starts again on Home, so Live,
+ * Recordings and Settings start fresh with the new rights.
  */
 import { el } from '../dom.js';
 import { noticeDialog, toggleMenu } from '../ui-kit.js';
 import { initialsOf } from '../account/account-model.js';
+import { enterCustomerDialog } from './customer-enter.js';
 
 export const PLAN_NAMES = Object.freeze({
   free: 'Free', pro: 'Pro', business: 'Business', integrator: 'Integrator', enterprise: 'Enterprise', internal: 'Internal',
@@ -17,19 +20,21 @@ export const planName = (plan) => PLAN_NAMES[plan] ?? (plan ? String(plan) : '')
 
 /**
  * The menu: my orgs (the active one checked), each integrator's customers, then orgs that share
- * something with me. An org already listed is not listed again. Pure, for tests.
+ * something with me. An org already listed is not listed again. A customer is opened through its
+ * integrator (onEnter(integrator, customer)); the rest are switched to (onPick(id)). Pure, for tests.
  * @param {{ orgs: { id: string, name: string, role?: string, kind?: string }[], activeId: string|undefined,
  *   customers: Record<string, { org: { id: string, name: string } }[]>,
- *   shared: { org: { id: string, name: string } }[], onPick: (id: string) => void }} input
+ *   shared: { org: { id: string, name: string } }[], onPick: (id: string) => void,
+ *   onEnter?: (integrator: { id: string, name: string }, customer: { id: string, name: string }) => void }} input
  */
-export function switcherItems({ orgs, activeId, customers, shared, onPick }) {
+export function switcherItems({ orgs, activeId, customers, shared, onPick, onEnter = () => undefined }) {
   const seen = new Set(orgs.map((o) => o.id));
-  const item = (o, reason) => ({ label: o.name, reason, checked: o.id === activeId, onSelect: () => { if (o.id !== activeId) onPick(o.id); } });
+  const item = (o, reason, open = () => onPick(o.id)) => ({ label: o.name, reason, checked: o.id === activeId, onSelect: () => { if (o.id !== activeId) open(); } });
   const items = [{ heading: 'Your organisations' }, ...orgs.map((o) => item(o, o.role))];
   orgs.forEach((o) => {
     const list = (customers[o.id] ?? []).map((c) => c.org).filter((c) => c && !seen.has(c.id));
     list.forEach((c) => seen.add(c.id));
-    if (list.length) items.push({ heading: `Customers of ${o.name}` }, ...list.map((c) => item(c)));
+    if (list.length) items.push({ heading: `Customers of ${o.name}` }, ...list.map((c) => item(c, 'Opens read-only', () => onEnter(o, c))));
   });
   const others = shared.map((s) => s.org).filter((o) => o && !seen.has(o.id));
   if (others.length) items.push({ heading: 'Shared with me' }, ...others.map((o) => item(o, 'Shared with you')));
@@ -82,10 +87,15 @@ export function startOrgSwitcher({ api, caps, me, doc = document, restart = defa
     }
   }
 
+  async function enter(integrator, customer) {
+    const session = await enterCustomerDialog({ api, parent: integrator, child: customer });
+    if (session) restart();
+  }
+
   button.addEventListener('click', async () => {
     if (button.getAttribute('aria-expanded') === 'true') { toggleMenu(button, []); return; }
     const { shared, customers } = await loadExtras();
-    toggleMenu(button, switcherItems({ orgs: me?.orgs ?? [], activeId: caps.current()?.org?.id, customers, shared, onPick: pick }),
+    toggleMenu(button, switcherItems({ orgs: me?.orgs ?? [], activeId: caps.current()?.org?.id, customers, shared, onPick: pick, onEnter: enter }),
       { label: 'Switch organisation' });
   });
   caps.onChange(render);

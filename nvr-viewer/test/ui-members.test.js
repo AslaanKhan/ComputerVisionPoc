@@ -7,6 +7,7 @@ import {
   assignableRoles, invitationMessage, lastActiveText, resetLinkMessage, roleInUseMessage,
 } from '../public/js/org/members-model.js';
 import { planName, switcherItems } from '../public/js/org/org-switcher.js';
+import { enterCustomerDialog, readCustomerEnter } from '../public/js/org/customer-enter.js';
 import { settingsPageOf } from '../public/js/org/settings-pages.js';
 import { createCaps } from '../public/js/caps.js';
 import { createMockAuthServer } from './helpers/mock-auth-server.js';
@@ -50,13 +51,45 @@ test('the switcher lists my orgs, then customers, then what is shared with me, o
     customers: { o2: [{ org: { id: 'o1', name: 'Acme' } }, { org: { id: 'o3', name: 'Beta Stores' } }] },
     shared: [{ org: { id: 'o3', name: 'Beta Stores' } }, { org: { id: 'o4', name: 'Gamma' } }],
     onPick: (id) => picked.push(id),
+    onEnter: (integrator, customer) => picked.push(`enter ${integrator.id}/${customer.id}`),
   });
   assert.deepEqual(items.map((i) => i.heading ?? i.label), ['Your organisations', 'Acme', 'SecureCo', 'Customers of SecureCo', 'Beta Stores', 'Shared with me', 'Gamma']);
   assert.equal(items[1].checked, true);
   items[1].onSelect();
   items[4].onSelect();
-  assert.deepEqual(picked, ['o3']);
+  items[6].onSelect();
+  assert.deepEqual(picked, ['enter o2/o3', 'o4'], 'a customer is opened through its integrator; the rest are switched to');
+  assert.equal(items[4].reason, 'Opens read-only');
   assert.equal(planName('business'), 'Business');
+});
+
+test('opening a customer: a reason and a time limit, sent to the integrator\'s enter route, not active-org', async () => {
+  assert.throws(() => readCustomerEnter('short', '60'), /at least 10 characters/);
+  assert.deepEqual(readCustomerEnter('  Checking the camera clock ', '999'), { reason: 'Checking the camera clock', minutes: 60 });
+  const dom = installAuthDom({ hash: '#/home' });
+  const auth = createMockAuthServer({ signedIn: 'ana@example.com', stepUpFresh: true });
+  const org = createMockOrgServer({ auth });
+  const api = createOrgApi(createRequest({ fetchImpl: org.fetch }));
+  try {
+    const done = enterCustomerDialog({ api, parent: { id: 'o2', name: 'SecureCo' }, child: { id: 'o3', name: 'Beta Stores' } });
+    await settle();
+    const dialog = dom.findAll('dialog').at(-1);
+    assert.match(dom.texts(dialog), /As SecureCo, you see Beta Stores read-only/);
+    const reason = dialog.querySelectorAll('input').find((i) => i.getAttribute('name') === 'enter-reason');
+    reason.value = 'Too short';
+    dialog.querySelector('form').dispatch('submit');
+    await settle(5);
+    assert.match(dom.texts(dialog), /at least 10 characters/);
+    reason.value = 'Customer asked us to check camera 3';
+    dialog.querySelector('select').value = '30';
+    dialog.querySelector('form').dispatch('submit');
+    assert.equal((await done).id, 'ss-int');
+    const posts = org.log.filter((l) => l.method !== 'GET');
+    assert.deepEqual(posts.map((l) => [l.method, l.path]), [['POST', 'api/orgs/o2/children/o3/enter']]);
+    assert.deepEqual(posts[0].body, { reason: 'Customer asked us to check camera 3', minutes: 30 });
+  } finally {
+    dom.restore();
+  }
 });
 
 test('settings addresses pick the page', () => {
