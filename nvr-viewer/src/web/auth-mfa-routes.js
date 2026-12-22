@@ -1,6 +1,7 @@
 // Second-factor routes (user-management spec §10.3, §10.4, §12.1):
 //   POST   /api/auth/mfa {code} | {recoveryCode} | {webauthn}   with the mfa cookie -> {next: 'done'} + session
-//          401 MFA_EXPIRED (no live challenge: sign in again) | 401 INVALID_CODE | 429 RATE_LIMITED
+//          401 MFA_EXPIRED (no live challenge: sign in again) | 401 INVALID_CODE | 401 INVALID_RECOVERY_CODE
+//          | 429 RATE_LIMITED
 //   POST   /api/me/mfa/totp          -> {uri, secret}       step-up, or the limited session of 'mfa_setup'
 //   POST   /api/me/mfa/totp/confirm {code} -> {recoveryCodes}; with the limited session this finishes the
 //          sign-in: the session becomes a full one (new token, amr pwd+otp) and GET /api/me then answers
@@ -29,6 +30,7 @@ const Empty = z.object({}).strict();
 const ANSWERS = Object.freeze({
   MFA_EXPIRED: [401, 'This sign-in has expired. Sign in again.'],
   INVALID_CODE: [401, "That code didn't work. Check your authenticator app and try again."],
+  INVALID_RECOVERY_CODE: [401, "That recovery code didn't work. Each code works once."],
   NO_SETUP: [409, 'Start setting up two-step sign-in again.'],
   ALREADY_SET_UP: [409, 'Two-step sign-in is already on. Remove it first to set it up again.'],
   MFA_REQUIRED: [409, 'An organisation you belong to requires two-step sign-in, so it stays on.'],

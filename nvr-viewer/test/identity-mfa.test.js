@@ -88,7 +88,9 @@ test('a recovery code works once', async () => {
   assert.equal((await c.call('POST', '/api/auth/mfa', { recoveryCode: recoveryCodes[0].toUpperCase() })).status, 200);
   const d = w.client();
   await signIn(d, 'rae@example.com');
-  assert.equal((await d.call('POST', '/api/auth/mfa', { recoveryCode: recoveryCodes[0] })).body.code, 'INVALID_CODE');
+  const reused = await d.call('POST', '/api/auth/mfa', { recoveryCode: recoveryCodes[0] });
+  assert.deepEqual([reused.status, reused.body.code], [401, 'INVALID_RECOVERY_CODE'], 'a recovery code says so, for the page\'s own message');
+  assert.match(reused.body.error, /recovery code/);
 });
 
 test('a challenge takes 5 codes, then is dead; it also dies after 5 minutes', async () => {

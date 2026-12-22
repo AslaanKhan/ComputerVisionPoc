@@ -27,7 +27,7 @@ const sha256 = (token) => createHash('sha256').update(token, 'utf8').digest();
 export const firstStepOf = (row) => (row?.challenge === 'oidc' ? 'oidc' : 'pwd');
 
 export class MfaError extends Error {
-  /** @param {'NO_SETUP'|'ALREADY_SET_UP'|'INVALID_CODE'|'MFA_EXPIRED'|'MFA_REQUIRED'|'RATE_LIMITED'} code @param {number} [retryAfter] */
+  /** @param {'NO_SETUP'|'ALREADY_SET_UP'|'INVALID_CODE'|'INVALID_RECOVERY_CODE'|'MFA_EXPIRED'|'MFA_REQUIRED'|'RATE_LIMITED'} code @param {number} [retryAfter] */
   constructor(code, retryAfter = 0) {
     super(code);
     this.name = 'MfaError';
@@ -172,7 +172,8 @@ export function createMfa({ sys, orgKeys, sessions, throttle, audit = NO_AUDIT, 
    * Finishes a sign-in waiting for its second factor.
    * @param {{ mfaToken: string|null, code?: string, recoveryCode?: string, ip?: string, userAgent?: string }} input
    * @returns {Promise<{ token: string, session: import('./sessions.js').Session, userId: string }>}
-   * @throws {MfaError} MFA_EXPIRED (no live challenge, or its last attempt failed), INVALID_CODE, RATE_LIMITED
+   * @throws {MfaError} MFA_EXPIRED (no live challenge, or its last attempt failed), INVALID_CODE (an app code),
+   *   INVALID_RECOVERY_CODE (a recovery code), RATE_LIMITED
    */
   async function completeSignIn({ mfaToken, code, recoveryCode, ip, userAgent }) {
     const challenge = mfaToken ? await takeAttempt(mfaToken) : null;
@@ -184,7 +185,8 @@ export function createMfa({ sys, orgKeys, sessions, throttle, audit = NO_AUDIT, 
     if (!good) {
       await throttle.recordFailure({ ip, userId });
       await audit.write({ action: 'auth.mfa', outcome: 'denied', userId, ip: ip ?? null });
-      throw new MfaError(challenge.attempts >= MFA_MAX_ATTEMPTS ? 'MFA_EXPIRED' : 'INVALID_CODE');
+      const wrong = recoveryCode !== undefined ? 'INVALID_RECOVERY_CODE' : 'INVALID_CODE';
+      throw new MfaError(challenge.attempts >= MFA_MAX_ATTEMPTS ? 'MFA_EXPIRED' : wrong);
     }
     const amr = [firstStepOf(challenge), recoveryCode !== undefined ? 'recovery' : 'otp'];
     const made = await auth(async (q) => {
