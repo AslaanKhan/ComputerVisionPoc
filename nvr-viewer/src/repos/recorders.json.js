@@ -17,6 +17,74 @@ async function load(filePath) {
   }
 }
 
+// Each change to one saved record: given the record as it is, the new one, or null to leave it.
+
+/** A saved recorder's new settings, keeping its id, createdAt and certificate state. */
+const edited = (value) => (old) => {
+  // updatedAt must change even within the same millisecond: it versions cached sessions.
+  const stamp = new Date(Math.max(Date.now(), Date.parse(old.updatedAt) + 1 || 0)).toISOString();
+  return Object.freeze({
+    ...value, ...keptPin(old, value), ...keptWaiting(old, value), id: old.id, createdAt: old.createdAt, updatedAt: stamp,
+  });
+};
+
+/** The approved certificate pinned; the waiting list dropped. */
+const pinned = (fingerprint) => (old) => {
+  const { tlsWaiting: _approvedOrDropped, ...rest } = old;
+  return Object.freeze({ ...rest, tlsPin: fingerprint });
+};
+
+/** A certificate added to the waiting list; null when the recorder has a pin or nothing is new. */
+const waiting = (seen) => (old) => {
+  if (old.tlsPin) return null;
+  const tlsWaiting = withAttempt(old.tlsWaiting ?? [], seen);
+  return tlsWaiting ? Object.freeze({ ...old, tlsWaiting }) : null;
+};
+
+/** No approved certificate and no waiting list. */
+const certificateForgotten = (old) => {
+  const { tlsPin: _pin, tlsWaiting: _waiting, ...rest } = old;
+  return Object.freeze({ ...rest, tlsPin: '' });
+};
+
+/**
+ * The list in memory and its file, changed only inside the write queue so overlapping changes
+ * never overwrite each other.
+ * @param {string} filePath @param {readonly NvrRecord[]} initial
+ */
+function createSavedList(filePath, initial) {
+  let nvrs = initial;
+  const queue = createWriteQueue();
+
+  /** Runs `update` against the latest list and saves its answer; `update` returns null to skip writing. */
+  const persist = (update) => queue(async () => {
+    const next = update(nvrs);
+    if (next === null) return false;
+    await writeJsonAtomic(filePath, { nvrs: next });
+    nvrs = next;
+    return true;
+  });
+
+  /**
+   * Applies `change` to one record and saves the list (nothing is written when it answers null).
+   * @returns {Promise<NvrRecord|null>} the record as it is now, or null for an unknown id
+   */
+  const changeOne = async (id, change) => {
+    let result = null;
+    await persist((current) => {
+      const old = current.find((n) => n.id === id);
+      result = old ?? null;
+      const next = old ? change(old) : null;
+      if (!next) return null;
+      result = next;
+      return Object.freeze(current.map((n) => (n.id === id ? next : n)));
+    });
+    return result;
+  };
+
+  return Object.freeze({ current: () => nvrs, persist, changeOne });
+}
+
 /**
  * File-backed list of saved recorders. Credentials are stored in plain JSON on this
  * machine only (file mode 600 where the OS supports it); the API never returns them.
@@ -30,102 +98,37 @@ async function load(filePath) {
  *   remove: (id: string) => Promise<boolean> }>}
  */
 export async function createRecordersJson(filePath) {
-  let nvrs = await load(filePath);
-  const queue = createWriteQueue();
-
-  /**
-   * Runs `update` against the latest list inside the write queue, so overlapping
-   * changes never overwrite each other. `update` returns null to skip writing.
-   */
-  const persist = (update) => queue(async () => {
-    const next = update(nvrs);
-    if (next === null) return false;
-    await writeJsonAtomic(filePath, { nvrs: next });
-    nvrs = next;
-    return true;
-  });
+  const saved = createSavedList(filePath, await load(filePath));
+  const { persist, changeOne } = saved;
 
   return Object.freeze({
-    list: () => nvrs,
-    get: (id) => nvrs.find((n) => n.id === id) ?? null,
+    list: () => saved.current(),
+    get: (id) => saved.current().find((n) => n.id === id) ?? null,
     async add(value) {
       const now = new Date().toISOString();
       const record = Object.freeze({ ...value, id: randomBytes(4).toString('hex'), createdAt: now, updatedAt: now });
       await persist((current) => Object.freeze([...current, record]));
       return record;
     },
-    /**
-     * Replaces a saved recorder's settings, keeping its id and createdAt.
-     * @returns {Promise<NvrRecord|null>} the new record, or null for an unknown id
-     */
-    async update(id, value) {
-      let updated = null;
-      await persist((current) => {
-        const old = current.find((n) => n.id === id);
-        if (!old) return null;
-        // updatedAt must change even within the same millisecond: it versions cached sessions.
-        const stamp = new Date(Math.max(Date.now(), Date.parse(old.updatedAt) + 1 || 0)).toISOString();
-        updated = Object.freeze({
-          ...value, ...keptPin(old, value), ...keptWaiting(old, value), id, createdAt: old.createdAt, updatedAt: stamp,
-        });
-        return Object.freeze(current.map((n) => (n.id === id ? updated : n)));
-      });
-      return updated;
-    },
+    /** Replaces a saved recorder's settings, keeping its id and createdAt. */
+    update: (id, value) => changeOne(id, edited(value)),
     /**
      * Pins a recorder's TLS certificate fingerprint (CP Plus Auto Connect, approved by the admin)
      * and drops its waiting list. Not an edit: updatedAt stays, so cached sessions and running
      * streams are kept.
-     * @param {string} id @param {string} fingerprint
-     * @returns {Promise<NvrRecord|null>} the new record, or null for an unknown id
      */
-    async pinTls(id, fingerprint) {
-      let updated = null;
-      await persist((current) => {
-        const old = current.find((n) => n.id === id);
-        if (!old) return null;
-        const { tlsWaiting: _approvedOrDropped, ...rest } = old;
-        updated = Object.freeze({ ...rest, tlsPin: fingerprint });
-        return Object.freeze(current.map((n) => (n.id === id ? updated : n)));
-      });
-      return updated;
-    },
+    pinTls: (id, fingerprint) => changeOne(id, pinned(fingerprint)),
     /**
      * Notes a certificate that signed in under a recorder with no approved certificate, for the
      * admin to approve. Not an edit (updatedAt stays). Only for a recorder with no pin.
-     * @param {string} id @param {{ fingerprint: string, ip: string, at: number }} seen
-     * @returns {Promise<NvrRecord|null>} the record (unchanged when nothing new), or null
+     * @returns the record (unchanged when nothing new), or null
      */
-    async noteWaitingCertificate(id, seen) {
-      let result = null;
-      await persist((current) => {
-        const old = current.find((n) => n.id === id);
-        result = old ?? null;
-        if (!old || old.tlsPin) return null;
-        const tlsWaiting = withAttempt(old.tlsWaiting ?? [], seen);
-        if (!tlsWaiting) return null;
-        result = Object.freeze({ ...old, tlsWaiting });
-        return Object.freeze(current.map((n) => (n.id === id ? result : n)));
-      });
-      return result;
-    },
+    noteWaitingCertificate: (id, seen) => changeOne(id, waiting(seen)),
     /**
      * Forgets the approved certificate and the waiting list: the recorder's next sign-in waits
      * for approval again (a replaced or reset recorder). Not an edit (updatedAt stays).
-     * @param {string} id
-     * @returns {Promise<NvrRecord|null>}
      */
-    async forgetCertificate(id) {
-      let updated = null;
-      await persist((current) => {
-        const old = current.find((n) => n.id === id);
-        if (!old) return null;
-        const { tlsPin: _pin, tlsWaiting: _waiting, ...rest } = old;
-        updated = Object.freeze({ ...rest, tlsPin: '' });
-        return Object.freeze(current.map((n) => (n.id === id ? updated : n)));
-      });
-      return updated;
-    },
+    forgetCertificate: (id) => changeOne(id, certificateForgotten),
     remove(id) {
       return persist((current) => (current.some((n) => n.id === id)
         ? Object.freeze(current.filter((n) => n.id !== id))
