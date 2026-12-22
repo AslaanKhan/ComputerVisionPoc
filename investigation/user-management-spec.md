@@ -1477,7 +1477,7 @@ Platform roles (`scope = 'platform'`):
 |---|---|---|
 | **Super Admin** | all of §7.2 | as Admin (`org.owner` and `billing.manage` only with step-up) |
 | **Platform Admin** | all except `platform.staff.manage`, `platform.killSwitch` and `platform.breakGlass` | as Admin, without `org.owner` |
-| **Support** | `platform.orgs.read`, `platform.orgs.enter`, `platform.impersonate`, `platform.audit.read`, `platform.diagnostics` | as Operator, **read-only** unless elevated |
+| **Support** | `platform.orgs.read`, `platform.orgs.enter`, `platform.impersonate`, `platform.audit.read`, `platform.diagnostics` | as Operator, **read-only**: elevating needs `platform.impersonate.write` or `platform.orgs.manage` (§11.2), which this role does not hold, so a Support session only writes if the staff record is given a role that does |
 | **Billing** | `platform.orgs.read`, `platform.orgs.enter`, `platform.billing` | `members.read` only, **always read-only** |
 | **Read-only auditor** | `platform.orgs.read`, `platform.orgs.enter`, `platform.audit.read` | Viewer plus `audit.read`, **always read-only** |
 
@@ -1539,15 +1539,24 @@ can(principal, perm, res, ctx, snap):                   # as built in src/policy
 
   # 0. Who and where
   if principal.kind == 'legacy': return feature(P) on ? ALLOW (no obligations) : DENY its code  # §9.2
-  if snap.org.status == 'suspended' and not principal.support: return DENY ORG_SUSPENDED (403)
-  if P.scope == 'platform': return platformCan(principal, perm, ctx)      # §8.3
+  if P.scope == 'platform':                       # before any org status check: staff restore suspended orgs
+     if snap is null: return res ? DENY PERMISSION_DENIED : platformCan(principal, perm, ctx)   # platform-wide
+     d = platformCanForOrg(principal, perm, snap.org, ctx)                                      # §8.3
+     if d.allow and res and (res.orgId != snap.org.id or snap.tree.pathOf(res) is null): return DENY NOT_FOUND
+     return d
+  session = supportSessionFor(principal, ctx, snap)   # a signed-in user's live session for this org, in scope
+  if session?.mode != 'enter' and snap.org.security.ipAllowlist excludes ctx.ip:
+     return DENY IP_NOT_ALLOWED                       # one answer for everything, before the lookup
 
   # 1. Where is it, and does this principal hold anything there?
   path = snap.tree.pathOf(res)          # [org, site, recorder, camera], from the snapshot's resource index
   if path is null: return DENY NOT_FOUND                    # not in this org (or a camera without a row)
-  sources = rightsAt(principal, path, snap)                 # active AND sleeping sources (below)
+  sources = rightsAt(principal, path, snap) minus gone ones # active AND sleeping sources (below); a source
+                                                            # whose validity ended > 30 days ago is gone
   if sources is empty: return DENY NOT_FOUND                # holds nothing here: existence is not revealed,
                                                             # nor the org's plan
+  if snap.org.status != 'active' and not session: return DENY ORG_SUSPENDED (403)
+  if no source is active: return DENY sleepingReason(sources, perm) ?? NOT_FOUND     # before the plan
 
   # 2. Layers 1 + 2: the feature, judged on the org that OWNS the resource
   for f in [principal feature (api.keys for an API key, sharing.guestLinks for a guest link), P.feature]:
@@ -1564,14 +1573,18 @@ can(principal, perm, res, ctx, snap):                   # as built in src/policy
 
   # 4. Support session mode
   if principal.support and P.is_write and not supportWrites(principal): return DENY SUPPORT_READ_ONLY
-        # supportWrites: writeAllowed, and never for an "enter" by a role with enterReadOnly (§7.3)
+        # supportWrites: writeAllowed, and, checked on every call in both the staff record and its role:
+        # impersonate -> platform.impersonate.write; enter -> that or platform.orgs.manage (§11.2), never for
+        # a role with enterReadOnly (§7.3)
   if P.is_sensitive:
      if principal.support?.mode == 'impersonate': return DENY PERMISSION_DENIED          # never
      if principal.kind in ('apiKey', 'guest'): return DENY PERMISSION_DENIED             # they can't step up
-     if ctx.now - principal.authAt > 10 min: return DENY STEP_UP_REQUIRED (401)
+     if not (principal.authAt <= ctx.now and ctx.now - principal.authAt <= 10 min):
+        return DENY STEP_UP_REQUIRED (401)                    # a sign-in time in the future is not fresh
 
   # 5. Obligations from the granting sources (union semantics: the most generous active source wins)
   maxDays = min(max(c.playbackMaxDays ?? ∞), snap.entitlements['limit.playbackDays'] (off = 0))
+            # a limit or cap that is NaN, ±Infinity, negative or not a number counts as 0 (cleanLimit)
   until   = max(c.until), null if any source is open-ended; then min with principal.support.expiresAt
             (a source's until is the earlier of its valid_until and the end of its schedule window)
   playbackFrom = maxDays == ∞ ? null : ctx.now - maxDays*86400e3
@@ -1585,13 +1598,13 @@ constraints, and marks each one **active now** or sleeping (with the reason):
 | Source | Applies when | Gives |
 |---|---|---|
 | Membership | `principal.userId` is an active member of `snap.org` | the role's permissions on the org node (covers every node below) |
-| User grant | `subject_user_id = userId`, and the grant's node is on `path` | the grant role's permissions |
-| Group grant | the subject group is in the user's groups **in the grant's org** | same |
-| Org grant | the subject org is one where the user is an active member | grant role ∩ **the user's own role in the subject org** (the receiving org decides who among its people uses it) |
-| Staff "enter" | `principal.support.mode == 'enter'`, `support.orgId == snap.org.id`, the session has not expired, the staff member holds `platform.orgs.enter`, and their org scope covers `snap.org` (directly, or through `include_children` on its parent) | the platform role's "rights when entering" (§7.3) on the org node, until the session ends; the staff member's own membership and grants there count too |
-| Impersonation | `mode == 'impersonate'`, the same session checks, and the staff member holds `platform.impersonate` | **the target user's** rights only, computed by this same function with `userId = targetUserId`, then the support masks in step 4 |
-| API key | `principal.apiKey.orgId == snap.org.id`, and `site_ids` is empty or contains the path's site (a key limited to sites holds nothing on the org node) | `scopes` (org permissions only), on the org node; the key's `expires_at` acts as a `valid_until` |
-| Share link | `principal.shareLink.resource` (or one of `resources`, for a view link: the view's cameras, resolved at load) is on `path` | `perms` ∩ {`live.view`, `playback.view`, `exports.download`, `evidence.download`}; the link's validity and `ip_allow` act like a grant's |
+| User grant | `subject_user_id = userId`, and the grant's node is on `path`; the org has `sharing.grants`, and also `sharing.crossOrg` when the user is not an active member of the org | the grant role's permissions |
+| Group grant | the subject group is in the user's groups **in the grant's org**; the org has `sharing.grants` | same |
+| Org grant | the subject org is one where the user is an active member; the org has `sharing.crossOrg` | grant role ∩ **the user's own role in the subject org** (the receiving org decides who among its people uses it) |
+| Staff "enter" | the principal is a signed-in user, `principal.support.mode == 'enter'`, `support.orgId == snap.org.id`, the session has not expired, the staff record **and** its built-in role hold `platform.orgs.enter`, and the org scope covers `snap.org` (directly, or through `include_children` on its parent) | the platform role's "rights when entering" (§7.3) on the org node, until the session ends; the staff member's own membership and grants there count too |
+| Impersonation | `mode == 'impersonate'`, the same session checks, and the staff record **and** its role hold `platform.impersonate` | **the target user's** rights only, computed by this same function with `userId = targetUserId`, then the support masks in step 4 |
+| API key | `principal.apiKey.orgId == snap.org.id`, and `site_ids` is empty (the whole org) or contains the path's site (a key limited to sites holds nothing on the org node) | `scopes` ∩ what a key may hold (`apiKeyMayHold`: org permissions that are neither sensitive nor management: never `members.manage`, `groups.manage`, `roles.manage`, `grants.manage`, `grants.crossOrg`, `shareLinks.manage`, `apiKeys.manage`, `org.settings`, `org.owner`, `billing.manage`, `customers.manage`, `support.approve`), on the org node; the key's `expires_at` acts as a `valid_until` |
+| Share link | the link's ref (or one of `resources`: a view link's cameras, a clip's or evidence pack's camera, resolved at load) resolves to a **camera** on `path`; an org, site or recorder ref gives nothing | `perms` ∩ its kind's: camera and view links `live.view`, `playback.view`; clip links `exports.download`; evidence links `evidence.download`; an unknown kind gives nothing. The link's validity and `ip_allow` act like a grant's |
 
 Each grant is active now when all of these hold:
 1. `valid_from <= now < valid_until` (nulls are open ends);
@@ -1601,7 +1614,9 @@ Each grant is active now when all of these hold:
 4. it is not revoked.
 
 An org whose `security.ipAllowlist` is set applies the same IP check to every source except platform staff, who
-are audited instead.
+are audited instead. For everyone but staff entering the org it is checked first, before the resource is looked
+up: outside the list every request gets the one answer `IP_NOT_ALLOWED`, so an off-network caller learns nothing
+about which cameras exist (decision 2026-12-22).
 
 Rules settled while building `src/policy` (2026-12-22):
 - **Unreadable input fails closed.** A date that can't be read makes the grant invalid; a schedule that can't be
@@ -1615,12 +1630,25 @@ Rules settled while building `src/policy` (2026-12-22):
   `sharing.schedules` or `sharing.ipAllowlist`: they only ever narrow access.
 - **"View as" checks IPs too.** The target's grant IP lists and the org IP list are checked against the staff
   member's own address; only "enter" (the staff source) is exempt.
-- **Sleeping grants tell their holder why** (decision 2026-12-22). When every right someone holds at a resource is
-  asleep, they get the reason (`OUTSIDE_VALIDITY`, `OUTSIDE_SCHEDULE`, `IP_NOT_ALLOWED`), not `NOT_FOUND`: it is
-  their own grant, so nothing leaks. Someone who holds nothing there still gets `NOT_FOUND`. A sleeping grant
-  that doesn't hold the asked permission gives `PERMISSION_DENIED`. With several sleeping grants, the reason
-  closest to working now wins: a grant refused only for the network would work at once from an allowed one; a
-  schedule comes back by itself; a validity window may never come back.
+- **Sleeping grants tell their holder why** (decisions 2026-12-22). When every right someone holds at a resource
+  is asleep, they get the reason (`OUTSIDE_VALIDITY`, `OUTSIDE_SCHEDULE`, `IP_NOT_ALLOWED`) of a sleeping grant
+  that holds the asked permission, **before the feature layer**, so the plan is not revealed either. If none of
+  the sleeping grants holds that permission, it is `NOT_FOUND`. When some other right there is active, a sleeping
+  grant that holds the permission still gives its reason, else `PERMISSION_DENIED`. With several sleeping
+  grants, the reason closest to working now wins: a grant refused only for the network would work at once from
+  an allowed one; a schedule comes back by itself; a validity window may never come back.
+- **Long-expired is gone.** A grant, API key or link whose validity ended more than 30 days ago counts as never
+  held (`NOT_FOUND`), not `OUTSIDE_VALIDITY`.
+- **Only active orgs.** An org's own people (members, grantees, API keys, guest links) act only while
+  `orgs.status = 'active'`; any other status (`suspended`, `pending_deletion`, or an unknown value) gives
+  `ORG_SUSPENDED`, checked after "holds anything here" so outsiders still get `NOT_FOUND`. Staff with a live
+  support session in scope still act, so they can restore the org or finish its deletion.
+- **Grants follow their sharing feature.** User and group grants stop working when the org loses
+  `sharing.grants`; org grants, and user grants to non-members, stop when it loses `sharing.crossOrg`. Membership
+  roles are not grants and keep working. (Schedules and IP lists on a grant still only narrow, above.)
+- **What you give is within your rights.** Roles, grants, share links and API key scopes are checked with one
+  helper, `canDelegate(principalRights, wanted)` in `src/policy/delegate.js` (§12.3); platform permissions are
+  never givable.
 - **Cameras need a row.** A camera is found by uuid or by recorder + `camera_no`; one without a `cameras` row is
   `NOT_FOUND`, so the camera upsert (T1.7) and the snapshot loader (T3.1) must make sure the rows exist.
 
@@ -1642,7 +1670,11 @@ platformCan(principal, perm, ctx):                       # as built in src/polic
 ```
 
 Org-targeted platform actions (enter, impersonate, break-glass) use `platformCanForOrg`, which also checks the
-staff member's org scope against the target org: an org outside the scope is `NOT_FOUND`.
+staff member's org scope against the target org: an org outside the scope is `NOT_FOUND`. `can()` does the same
+for a platform permission whenever it is given a snapshot: the snapshot's org is the target, and a resource must
+be in it. Platform-wide actions (kill switches, staff, plans) call `can()` with no snapshot and no resource; a
+resource without a snapshot is refused. Read-only collections in `src/policy` are facades (`has`, `get`, `size`,
+iteration), so not even `Set.prototype.add.call(...)` can change a role or an entitlement.
 
 ### 8.4 Snapshots, caching and invalidation
 
@@ -2573,6 +2605,20 @@ Also recorded from the M0 build (the code is safer than or more precise than the
 7. "View as" checks the org and grant IP lists against the staff member's address; "enter" is exempt (§8.2).
 8. Shapes: the `platformOnly` entitlement source; a limit that is off is 0; platform permissions at level `org`;
    `playbackTo` on guest-link decisions; `LIMIT_REACHED` is 409 and `STEP_UP_REQUIRED` 401 (§6.1, §7.2, §8.1).
+
+Decided after the independent review of `src/policy` (2026-12-22; §8.2, §8.3):
+- **A platform permission through `can()` respects the staff scope and the resource**, and is judged before any
+  org status check, so staff can restore a suspended org.
+- **Only `status = 'active'` lets an org's own people act**; staff in scope still can.
+- **Support needs the role as well as the record**: enter and impersonation need the permission in both; a write
+  also needs the elevation permission (`platform.impersonate.write`, or for enter `platform.orgs.manage`) in both,
+  checked on every request. The built-in Support role holds neither, so its sessions stay read-only.
+- **Outside the org IP list, one answer**: `IP_NOT_ALLOWED` before the resource lookup (staff entering exempt).
+- **All rights asleep**: the sleeping reason or `NOT_FOUND`, before the feature layer. **Expired > 30 days**: gone.
+- **Grants need their sharing feature**; **share links** resolve to a camera and carry only their kind's
+  permissions; **API keys** never hold management or sensitive permissions (`siteIds: []` = the whole org).
+- **Bad numbers fail closed**: a non-finite or negative limit or cap is 0; a future sign-in time is not fresh.
+- **`planToggle` needs a ceiling** and repairs switches already on without what they need (reason `repair`).
 
 Decided later the same day (user, 2026-12-22):
 - **Customer orgs created from the platform org are top-level orgs.** The org depth rule (§3.4,
