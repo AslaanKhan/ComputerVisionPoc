@@ -53,7 +53,10 @@ export function legacyPolicyVersion(snap) {
  *   user: { id: string, name: string|null, email: string|null, mfa: boolean } | null,
  *   org: { id: string, name: string|null, kind: string, plan: string, status: string },
  *   support: { id: string, mode: 'enter'|'impersonate', via: 'platform'|'integrator', staffName: string|null, expiresAt: string,
- *     writeAllowed: boolean } | null,  id: the support session, for its elevate and end routes
+ *     writeAllowed: boolean, breakGlass: boolean } | null,  id: the support session, for its elevate and end routes;
+ *     breakGlass: an emergency entry (§11.6), the banner is red
+ *   breakGlass?: { at: string, staffName: string, endedAt: string|null },  only for the org's own people, after
+ *     a break-glass entry into their org (src/platform/break-glass-notice.js)
  *   features: Record<string, boolean>, featureWhyOff: Record<string, string>,
  *   limits: Record<string, { max: number|null, used?: number }>,
  *   orgPerms: string[], platformPerms: string[],
@@ -70,12 +73,13 @@ export function legacyPolicyVersion(snap) {
  *   principal: import('./can.js').Principal, snap: import('./can.js').PolicySnapshot,
  *   ctx: import('./can.js').PolicyContext, versions?: import('./snapshot-build.js').SnapshotVersions,
  *   user?: UserInfo|null, orgName?: string|null, staffName?: string|null, usage?: Record<string, number>,
+ *   breakGlassNotice?: { at: string, staffName: string, endedAt: string|null }|null,
  * }} input  versions: required except for the legacy principal; user: the person the UI shows as "you" (for
  *   an impersonation, the target); usage: current counts for limits (e.g. { 'limit.recorders': 3 }).
  * @returns {CapabilityDocument}
  */
 export function buildCapabilities({ principal, snap, ctx, versions, user = null, orgName = null, staffName = null,
-  usage = {} }) {
+  usage = {}, breakGlassNotice = null }) {
   const legacy = principal.kind === 'legacy';
   if (!legacy && !versions) throw new TypeError('capabilities: the snapshot versions are required');
   const session = legacy ? null : supportSessionFor(principal, ctx, snap);
@@ -87,7 +91,9 @@ export function buildCapabilities({ principal, snap, ctx, versions, user = null,
     org: { id: snap.org.id, name: orgName ?? snap.org.name ?? null, kind: snap.org.kind, plan: snap.org.planKey,
       status: snap.org.status },
     support: session ? { id: session.id, mode: session.mode, via: session.via ?? 'platform', staffName, expiresAt: new Date(session.expiresAt).toISOString(),
-      writeAllowed: supportWrites(principal) } : null,
+      writeAllowed: supportWrites(principal), breakGlass: session.breakGlass === true } : null,
+    // The org's own people are told of a break-glass entry; staff in a session are not (they see the banner).
+    ...(breakGlassNotice && !principal.support && principal.kind === 'user' ? { breakGlass: breakGlassNotice } : {}),
     ...featureParts(snap, usage),
     orgPerms: rights.orgPerms,
     platformPerms: PLATFORM_PERMISSION_KEYS.filter((p) => rights.held(p, null)),

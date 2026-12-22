@@ -95,12 +95,26 @@ test('constraints: until is the next change (a window closing, a grant starting)
   assert.deepEqual(onlyLater.visible, { recorders: ['a1b2c3d4'] }, 'the sleeping grant shows nothing yet');
 });
 
+test('break-glass: a red banner for the staff member, and a notice for the org\'s own people', () => {
+  const snap = snapshot({ userId: 'u-own', role: 'owner' });
+  const glass = doc(staffUser('super_admin', { support: support('enter', { breakGlass: true }) }), snap);
+  assert.equal(glass.support.breakGlass, true);
+  assert.equal(Object.hasOwn(glass, 'breakGlass'), false, 'the notice is for the org, not the staff member in it');
+  const notice = { at: new Date(NOW - DAY).toISOString(), staffName: 'Ravi', endedAt: new Date(NOW - DAY + 30 * MIN).toISOString() };
+  const member = doc(user('u-own'), snap, { breakGlassNotice: notice });
+  assert.deepEqual(member.breakGlass, notice);
+  assert.equal(member.support, null);
+  assert.equal(Object.hasOwn(doc(user('u-own'), snap), 'breakGlass'), false, 'no notice: no field');
+  const inSession = doc(staffUser('support', { support: support('enter') }), snap, { breakGlassNotice: notice });
+  assert.equal(Object.hasOwn(inSession, 'breakGlass'), false);
+});
+
 test('support sessions: the mode, the banner fields and the write mask', () => {
   const snap = snapshot();
   const ro = doc(staffUser('support', { support: support('enter') }), snap, { staffName: 'Ravi' });
   assert.equal(ro.mode, 'enter');
   assert.deepEqual(ro.support, { id: 'ss-1', mode: 'enter', via: 'platform', staffName: 'Ravi', expiresAt: new Date(NOW + 30 * MIN).toISOString(),
-    writeAllowed: false });
+    writeAllowed: false, breakGlass: false });
   assert.ok(ro.orgPerms.includes('live.view') && !ro.orgPerms.includes('ptz.control'), 'writes hidden while read-only');
   assert.equal(ro.constraints.until, NOW + 30 * MIN, 'reload when the session ends');
   const rw = doc(staffUser('support', { support: support('enter', { writeAllowed: true }) }), snap);

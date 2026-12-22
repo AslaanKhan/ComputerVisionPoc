@@ -8,6 +8,7 @@
 import { checkPasswordPolicy } from './password-policy.js';
 import { frozenMap, frozenSet } from '../policy/frozen.js';
 import { readSupport } from '../platform/support-sessions.js';
+import { readBreakGlassNotice } from '../platform/break-glass-notice.js';
 
 /** The email template of each account event the identity services report. */
 const NOTICE_TEMPLATES = Object.freeze({ sign_in_failures: 'account_locked', password_changed: 'password_changed' });
@@ -139,6 +140,12 @@ export function createAccount({ sys, sessions, hasher, notify = () => {}, outbox
     ? sys.system('auth', (q) => readSupport(q, supportSessionId, at)) : Promise.resolve(null));
 
   /**
+   * The org's latest break-glass entry for its own people's notice (§11.6), or null.
+   * @param {string} orgId @param {number} at
+   */
+  const breakGlassOf = (orgId, at) => sys.system('auth', (q) => readBreakGlassNotice(q, orgId, at));
+
+  /**
    * Emails the user about an event on their account (the identity services' notify): 10 failed sign-ins or
    * step-ups in a row, a password change. The mail is composed (encrypted) outside the transaction that
    * writes it, as PGlite has one connection. Unknown kinds, and users without an email, send nothing.
@@ -154,5 +161,5 @@ export function createAccount({ sys, sessions, hasher, notify = () => {}, outbox
     await sys.system('auth', (q) => outbox.enqueue(q, mail));
   };
 
-  return Object.freeze({ me, updateProfile, changePassword, staffScope, supportOf, notice });
+  return Object.freeze({ me, updateProfile, changePassword, staffScope, supportOf, breakGlassOf, notice });
 }

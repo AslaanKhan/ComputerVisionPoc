@@ -35,7 +35,11 @@ export async function documentFor({ account, policy }, context, orgId) {
   const { snapshot, versions } = current
     ? { snapshot: context.snap, versions: context.versions }
     : await policy.cache.getBuilt({ principalKey: `user:${me.user.id}`, orgId, userId: me.user.id });
-  return buildCapabilities({ principal: context.principal, snap: snapshot, ctx: context.policyCtx, versions, user, orgName: org?.name ?? null });
+  // The org's own people are told of a break-glass entry (§11.6); staff in a support session are not.
+  const member = context.principal.kind === 'user' && !context.principal.support;
+  const breakGlassNotice = member && account.breakGlassOf ? await account.breakGlassOf(orgId, context.policyCtx.now) : null;
+  return buildCapabilities({ principal: context.principal, snap: snapshot, ctx: context.policyCtx, versions, user,
+    orgName: org?.name ?? null, breakGlassNotice });
 }
 
 /**
