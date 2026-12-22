@@ -42,12 +42,13 @@ The build itself (M0–M7 in `user-management-tasks.md`) is finished. What follo
    - ~~Passkey removal honours require-2FA.~~ **Done:** `771156a` (409 MFA_REQUIRED; the account page explains it, for TOTP too).
    - ~~A removed member's API keys revoked.~~ **Done:** `7967621` (revoked on removal or leaving; paused while suspended; keys made by staff or an integrator unaffected; spec §12.3). Part 2 suites: 591 tests, 590 pass, 1 skipped. **Part 2 complete.**
 3. **Access and video**
-   - View guest links keep the cameras they were made with.
-   - The creator can stop their own clip and edit their own bookmark.
-   - Revoked sockets fully closed.
-   - The stream lease taken only after the proxy accepts.
-   - Rate limits on PTZ and the camera list.
-   - The `NVR_APP_BLOCK_PRIVATE_TARGETS` setting, off by default.
+   - ~~View guest links keep the cameras they were made with.~~ **Done:** `b0d6d80` (migration 0032, `share_links.view_cameras`; a camera added to the view later never reaches the link).
+   - ~~The creator can stop their own clip and edit their own bookmark.~~ **Done:** `888279a` (also: own clips always listed; an export's maker kept in `clips.created_by`; and PUT/DELETE bookmark on Postgres no longer fails with NO_SCOPE for everyone).
+   - ~~Revoked sockets fully closed.~~ **Done:** `3f83926`.
+   - ~~The stream lease taken only after the proxy accepts.~~ **Done:** `3d9167d` (place reserved when judged, counted and audited on 101).
+   - ~~Rate limits on PTZ and the camera list.~~ **Done:** `9383848` (PTZ 20/s per user; camera list 10 at once per person and recorder, then one per 3 s).
+   - ~~The `NVR_APP_BLOCK_PRIVATE_TARGETS` setting, off by default.~~ **Done:** `aa41787` (turning it on for the VM is the user's decision). Part 3 suites: 609 tests, 608 pass, 1 skipped. **Part 3 complete.**
+   - Found on the way, for later: (a) in Postgres mode a live clip has no `app.clips` row (only exports write notes), so a guest link to a live clip is refused as "does not exist"; and a live clip's maker is remembered only while the server runs. (b) `tenancy-leak-routes.test.js` "point 1" once failed with 429 on invitation accept when run alongside many files; it passes alone and in the part 3 run. Check in the full run (part 7).
 4. **Database hardening**
    - Usage limits reserved up front (parallel exports can't overshoot).
    - tx-guard quoted identifiers.
