@@ -180,7 +180,7 @@ test('show answers the public page; unknown, malformed and expired tokens are TO
   const made = await invites.create(await adminOf(acme), { email: 'show@example.com', roleId: await roleId(t.admin, 'viewer') });
   const shown = await invites.show({ token: tokenIn(made.link) });
   assert.deepEqual(shown, {
-    org: { id: acme.org, name: 'acme' }, invitedBy: { name: 'admin' }, email: 'show@example.com',
+    kind: 'invitation', org: { id: acme.org, name: 'acme' }, invitedBy: { name: 'admin' }, email: 'show@example.com',
     role: { id: made.role.id, name: 'Viewer' }, expiresAt: made.expiresAt, accountExists: false, requireMfa: false,
   });
   assert.equal((await refused(() => invites.show({ token: 'short' }))).code, 'TOKEN_INVALID');

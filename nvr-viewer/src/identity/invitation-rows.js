@@ -159,6 +159,7 @@ export async function findLive(q, tokenHash, { lock = false } = {}) {
 
 /** The public page's view of a live invitation. */
 export const toPublicView = (row) => Object.freeze({
+  kind: row.kind === 'share' ? 'share' : 'invitation', // share: access to part of the org, without joining it
   org: Object.freeze({ id: row.org_id, name: row.org_name }),
   invitedBy: Object.freeze({ name: row.inviter_name ?? 'Someone' }),
   email: row.email,

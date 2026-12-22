@@ -14,6 +14,10 @@
 //     a session is made there: a 'setup' session (TOTP only) when the org requires 2FA.
 // The invitation is spent in the same transaction as the membership, so a link joins once.
 //
+// The same page and routes take a share invitation (share-email.js, deps.shares): someone given access
+// to part of the org by email before they had an account. Accepting one makes the account (or takes the
+// signed-in one) but joins nothing; once that has committed, the grant is given as the sharer.
+//
 // The email (option (a) of the T3.13 brief): the outbox is nvr_system only, and the invitation is made in
 // a tenant transaction. So the invitation commits first, then the email is enqueued in its own
 // db.system('auth') transaction, under an id derived from the invitation id and its token hash
@@ -72,12 +76,13 @@ const newAccountSchema = z.strictObject({
  *   audit?: import('../tenancy/actor.js').Audit,
  *   log?: { warn?: (m: string) => void },
  *   perDay?: number, publicPerMinute?: number,
+ *   shares?: { findLive: Function, spend: Function, give: (inv: object, userId: string) => Promise<object|null> },
  * }} deps
  */
 export function createInvitations(deps) {
   checkDeps(deps);
   const { sys, outbox, sessions, throttle, publicUrl, delivers = false, hasher = { hash: hashPassword },
-    audit = NO_AUDIT, log, perDay = INVITES_PER_DAY, publicPerMinute = PUBLIC_PER_MINUTE } = deps;
+    audit = NO_AUDIT, log, perDay = INVITES_PER_DAY, publicPerMinute = PUBLIC_PER_MINUTE, shares = null } = deps;
   if (!sys || typeof sys.system !== 'function') throw new TypeError('invitations need the system capability');
   tokenLink(publicUrl, 'invite', 'x'.repeat(43)); // checks the public URL at start
   const tenancy = { db: deps.db, audit };
@@ -167,17 +172,24 @@ export function createInvitations(deps) {
   async function show({ token, ip }) {
     await limited(`invite-open:${ipSubject(ip)}`, publicPerMinute, MINUTE);
     if (!isToken(token)) throw invitationError('TOKEN_INVALID');
-    const row = await sys.system('auth', (q) => findLive(q, hashOf(token)));
+    const row = await sys.system('auth', (q) => findAny(q, hashOf(token)));
     if (!row) throw invitationError('TOKEN_INVALID');
     return toPublicView(row);
   }
 
-  /** Spends the invitation for userId and joins; ALREADY_MEMBER / TOKEN_INVALID roll it all back. */
+  /** A live invitation to join, else a live share invitation (when shares are set up), else null. */
+  const findAny = async (q, tokenHash, opts) => (await findLive(q, tokenHash, opts))
+    ?? (shares ? shares.findLive(q, tokenHash, opts) : null);
+
+  /**
+   * Spends the invitation for userId: joins the org, or (a share invitation) only marks it accepted.
+   * ALREADY_MEMBER / TOKEN_INVALID roll it all back.
+   */
   async function spend(q, tokenHash, check) {
-    const inv = await findLive(q, tokenHash, { lock: true });
+    const inv = await findAny(q, tokenHash, { lock: true });
     if (!inv) throw invitationError('TOKEN_INVALID');
     const userId = await check(inv);
-    await joinOrg(q, inv, userId);
+    await (inv.kind === 'share' ? shares.spend(q, inv, userId) : joinOrg(q, inv, userId));
     return { inv, userId };
   }
 
@@ -195,7 +207,7 @@ export function createInvitations(deps) {
 
   async function acceptNew({ tokenHash, displayName, password, ip, userAgent }) {
     const body = parseInput(newAccountSchema, { displayName, password });
-    const peek = await sys.system('auth', (q) => findLive(q, tokenHash));
+    const peek = await sys.system('auth', (q) => findAny(q, tokenHash));
     if (!peek) throw invitationError('TOKEN_INVALID');
     if (peek.account_id) throw invitationError('ACCOUNT_EXISTS');
     const policy = checkPasswordPolicy(body.password, { email: peek.email });
@@ -210,7 +222,8 @@ export function createInvitations(deps) {
         return user.id;
       });
       const kind = inv.require_mfa ? 'setup' : 'user';
-      const made = await sessions.create({ userId, amr: ['pwd'], kind, ip, userAgent, activeOrgId: inv.org_id }, q);
+      const activeOrgId = inv.kind === 'share' ? null : inv.org_id; // a share joins nothing
+      const made = await sessions.create({ userId, amr: ['pwd'], kind, ip, userAgent, activeOrgId }, q);
       return { inv, userId, needsTotp: inv.require_mfa, made };
     });
   }
@@ -229,10 +242,13 @@ export function createInvitations(deps) {
     const done = signedIn
       ? await acceptSignedIn({ tokenHash, principal })
       : await acceptNew({ tokenHash, displayName, password, ip, userAgent });
-    if (signedIn && principal.sessionId) await sessions.setActiveOrg(principal.sessionId, done.userId, done.inv.org_id);
-    await audit.write({ orgId: done.inv.org_id, action: 'invitation.accept', actorUserId: done.userId,
-      resourceType: 'invitation', resourceId: done.inv.id, ip: ip ?? null, details: { newAccount: !signedIn } });
-    return Object.freeze({ orgId: done.inv.org_id, next: done.needsTotp ? 'mfa_setup' : 'done', made: done.made ?? null });
+    const isShare = done.inv.kind === 'share';
+    if (signedIn && principal.sessionId && !isShare) await sessions.setActiveOrg(principal.sessionId, done.userId, done.inv.org_id);
+    const kind = isShare ? 'share_invitation' : 'invitation';
+    await audit.write({ orgId: done.inv.org_id, action: `${kind}.accept`, actorUserId: done.userId,
+      resourceType: kind, resourceId: done.inv.id, ip: ip ?? null, details: { newAccount: !signedIn } });
+    if (isShare) await shares.give(done.inv, done.userId);
+    return Object.freeze({ orgId: isShare ? null : done.inv.org_id, next: done.needsTotp ? 'mfa_setup' : 'done', made: done.made ?? null });
   }
 
   return Object.freeze({ list, create, resend, revoke, show, accept });

@@ -13,6 +13,8 @@ import { createSharedWithMe } from '../tenancy/shared.js';
 import { createAuditLog } from '../audit/query.js';
 import { createMfaSummary } from '../identity/mfa-summary.js';
 import { createInvitations } from '../identity/invitations.js';
+import { createShareEmail } from '../identity/share-email.js';
+import { shareEmailRoutes } from '../web/share-email-routes.js';
 import { createApiKeys, apiKeySource } from '../identity/api-keys.js';
 import { createMemberResetLinks } from '../identity/member-reset.js';
 import { createOrgsService as createPlatformOrgs } from '../platform/orgs.js';
@@ -45,7 +47,7 @@ import { setupRoutes } from '../web/setup-routes.js';
 export const ORG_SERVICE_MODULES = Object.freeze([
   'src/platform/orgs.js', 'src/platform/features.js', 'src/platform/staff.js', 'src/platform/platform-audit.js',
   'src/platform/integrators.js', 'src/platform/fleet.js', 'src/platform/break-glass.js',
-  'src/identity/mfa-summary.js', 'src/identity/invitations.js', 'src/identity/api-keys.js',
+  'src/identity/mfa-summary.js', 'src/identity/invitations.js', 'src/identity/api-keys.js', 'src/identity/share-email.js',
 ]);
 
 /**
@@ -108,8 +110,12 @@ function platformRoutes({ db, audit, core, identity, publicUrl, passkeysAvailabl
 export function createOrgServices(input) {
   const { db, caps, audit, outbox, identity, recovery, publicUrl, now, delivers = false } = input;
   const platformAudit = createPlatformAudit(input.core.deps('platform-audit.js'));
+  // Sharing by email: a grant, or a link that makes the account first (accepted through the invitation routes).
+  const shares = createShareEmail({ db, sys: caps['src/identity/share-email.js'], grants: createGrantsService({ db, audit }),
+    throttle: identity.throttle, publicUrl, audit });
   const invitations = createInvitations({
     db, sys: caps['src/identity/invitations.js'], outbox, sessions: identity.sessions, throttle: identity.throttle, publicUrl, audit, delivers,
+    shares,
   });
   const apiKeys = createApiKeys({ db, sys: caps['src/identity/api-keys.js'], throttle: identity.throttle, audit, now });
   const routes = [
@@ -117,6 +123,7 @@ export function createOrgServices(input) {
     ...platformRoutes({ ...input, platformAudit }),
     ...apiKeyRoutes({ apiKeys }),
     ...invitationRoutes({ invitations, cookies: identity.cookies, now }),
+    ...shareEmailRoutes({ shares }),
     ...(recovery ? memberResetRoutes({ resets: createMemberResetLinks({ db, recovery, audit }) }) : []),
     // The first-run link scripts/bootstrap.js prints (§11.1).
     ...setupRoutes({ bootstrap: createBootstrap({ sys: caps['src/platform/bootstrap.js'], publicUrl, sessions: identity.sessions,
