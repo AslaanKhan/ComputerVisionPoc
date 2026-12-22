@@ -2453,6 +2453,17 @@ are in the caller's `orgPerms`. The server still checks (§7.3).
 
 Rows with `actor.kind` `staff` or `impersonation` are shown as "Platform support".
 
+**Invitations (public; the page `#/invite?token=…`)**
+
+| Route | Request | Answer | Codes |
+|---|---|---|---|
+| `GET /api/invitations/:token` | – | `{org: {id, name}, invitedBy: {name}, email, role: {id, name}, expiresAt, accountExists: boolean, requireMfa: boolean}` | `404 TOKEN_INVALID` (unknown, used, revoked or expired; also `400`/`410`) |
+| `POST /api/invitations/:token/accept` | signed in with the invited email: `{}`; no account yet: `{displayName (1–100), password}` | `{orgId, next: 'done'\|'mfa_setup'}`; it signs a new account in, joins the org and makes it the session's active org | `TOKEN_INVALID`, `403 EMAIL_MISMATCH` (signed in as another email), `409 ACCOUNT_EXISTS` (signed out, the email has an account), `VALIDATION` (`details`: password problems) |
+
+`next: 'mfa_setup'` (the org requires 2FA and the person has none) makes the UI run `POST /api/me/mfa/totp` and
+`…/confirm` straight away; those must not ask for step-up right after the account was made. Sign-in may return to
+`#/invite?token=…` (the only auth page allowed as a return address).
+
 **Support session (the banner)**
 
 | Route | Request | Answer |
