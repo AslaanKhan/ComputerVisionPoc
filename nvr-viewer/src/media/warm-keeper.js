@@ -28,8 +28,10 @@ const recorderOf = (name) => partsOf(name)?.nvr ?? null;
 
 /**
  * @param {{ target: () => ({ apiUrl: string, authorization: string }|null), holdMs: number,
- *   canKeep?: (name: string) => boolean, maxUnwatched?: number, connect?: typeof net.connect,
+ *   canKeep?: (name: string) => boolean|Promise<boolean>, maxUnwatched?: number, connect?: typeof net.connect,
  *   logger?: typeof defaultLogger }} opts  holdMs 0 holds nothing
+ *   canKeep may answer with a promise (a recorder read from Postgres): the hold is attached once it says
+ *   yes, if the stream is still watched and not held by then; a lookup that fails holds nothing.
  */
 export function createWarmKeeper({
   target, holdMs, canKeep = () => true, maxUnwatched = MAX_UNWATCHED_PER_RECORDER,
@@ -96,8 +98,16 @@ export function createWarmKeeper({
 
     /** A player's stream really plays (its first video came): attach our hold now. @param {string} name */
     viewerPlaying(name) {
-      if (holdMs <= 0 || holds.has(name) || !watched(name) || partsOf(name)?.type !== SUB || !canKeep(name)) return;
-      attach(name);
+      const holdable = () => holdMs > 0 && !holds.has(name) && watched(name);
+      if (!holdable() || partsOf(name)?.type !== SUB) return undefined;
+      const kept = canKeep(name);
+      if (typeof kept?.then !== 'function') {
+        if (kept) attach(name);
+        return undefined;
+      }
+      return kept.then((yes) => { if (yes && holdable()) attach(name); }).catch((err) => {
+        logger.warn(`Warm keeper: could not tell whether ${name} may be held (${err.message}); not held.`);
+      });
     },
 
     /** A browser player of a live stream went away. @param {string} name */

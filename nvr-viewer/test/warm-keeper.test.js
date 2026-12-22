@@ -168,3 +168,17 @@ test('a refused hold (wrong go2rtc password) is dropped quietly', async () => {
   await until(() => !keeper.isWarm('nvr_0a1b2c3d_102'));
   keeper.stop();
 });
+
+test('canKeep may answer with a promise: a yes holds the stream, a no or a failed lookup does not', async () => {
+  conns.length = 0;
+  const yes = keeperWith({ canKeep: async () => true });
+  const no = keeperWith({ canKeep: async () => false });
+  const broken = keeperWith({ canKeep: async () => { throw new Error('database away'); } });
+  watch(no, 'nvr_0a1b2c3d_202');
+  watch(broken, 'nvr_0a1b2c3d_302');
+  await delay(60);
+  assert.equal(conns.length, 0);
+  watch(yes, 'nvr_0a1b2c3d_102');
+  await until(() => conns.length === 1);
+  [yes, no, broken].forEach((k) => k.stop());
+});
