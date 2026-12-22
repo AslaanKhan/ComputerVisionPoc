@@ -2,35 +2,47 @@
 // synchronous: it reads only its arguments, so it is cheap to call per camera and easy to test.
 //
 // Layers: (1+2) the feature, judged on the org that owns the resource; (3) the person's rights there,
-// from membership and grants, inherited down org -> site -> recorder -> camera; then the obligations.
+// from membership, grants, a staff "enter" session, an API key or a guest link, inherited down
+// org -> site -> recorder -> camera; then the support masks, step-up and the obligations.
 // There are no deny rules: the union of every active source is the answer. Anything not granted is denied.
 
 import { getPermission } from './permissions.js';
 import { allow, deny } from './decision.js';
 import { featureDenyCode } from '../features/entitlements.js';
-import { userSources } from './rights.js';
-import { evaluateSource } from './constraints.js';
+import { collectSources } from './rights.js';
+import { evaluateSource, toMs } from './constraints.js';
+import { isFreshAuth, platformCan } from './platform.js';
 
 const DAY_MS = 86400e3;
+/** The feature an API key or guest link principal needs, on top of the permission's own. */
+const PRINCIPAL_FEATURE = Object.freeze({ apiKey: 'api.keys', guest: 'sharing.guestLinks' });
 
 /**
  * @typedef {{
  *   kind: 'legacy'|'user'|'guest'|'apiKey', userId?: string, sessionId?: string, authAt?: number,
  *   amr?: string[],
- * }} Principal
+ *   support?: { id: string, orgId: string, mode: 'enter'|'impersonate', staffUserId: string,
+ *               targetUserId?: string, writeAllowed: boolean, expiresAt: number, breakGlass: boolean },
+ *   staff?: import('./platform.js').StaffScope,
+ *   apiKey?: { id: string, orgId: string, scopes: ReadonlySet<string>, siteIds?: string[], expiresAt?: number },
+ *   shareLink?: { id: string, orgId: string, resource?: import('./tree.js').ResourceRef,
+ *                 resources?: import('./tree.js').ResourceRef[], perms: ReadonlySet<string>,
+ *                 validFrom?: number, validUntil?: number, ipAllow?: string[]|null,
+ *                 playbackFrom?: number, playbackTo?: number },
+ * }} Principal  support.orgId: the org the support session is for (it gives nothing anywhere else).
  */
 /** @typedef {{ now: number, ip?: string, requestId?: string }} PolicyContext */
 /**
  * @typedef {{
  *   org: { id: string, kind: string, status: string, parentOrgId?: string|null,
- *          security?: { ipAllowlist?: string[] } },
+ *          security?: { ipAllowlist?: string[]|null } },
  *   entitlements: import('../features/entitlements.js').Entitlements,
  *   tree?: import('./tree.js').ResourceTree,
  *   membership?: { userId: string, status: string, perms: ReadonlySet<string> } | null,
  *   groupIds?: ReadonlySet<string>,
  *   grants?: readonly import('./rights.js').Grant[],
  *   subjectOrgPerms?: ReadonlyMap<string, ReadonlySet<string>>,
- * }} PolicySnapshot
+ * }} PolicySnapshot  For an impersonation, membership, groups and grants are the target user's.
  */
 
 /**
@@ -47,19 +59,19 @@ export function can(principal, perm, res, ctx, snap) {
 
   // JSON mode or auth off (§9.2): every permission, features from the env flags, no obligations.
   if (principal.kind === 'legacy') return checkFeature(snap, P.feature) ?? allow();
-  if (snap.org.status === 'suspended') return deny('ORG_SUSPENDED');
-  if (P.scope === 'platform') return deny('PERMISSION_DENIED');
+  if (snap.org.status === 'suspended' && !principal.support) return deny('ORG_SUSPENDED');
+  if (P.scope === 'platform') return platformCan(principal, perm, ctx);
 
   const path = snap.tree?.pathOf(res) ?? null;
   if (!path) return deny('NOT_FOUND');
 
-  const sources = collectSources(principal, path, snap)
+  const sources = collectSources(principal, path, ctx, snap)
     .map((s) => ({ ...s, state: evaluateSource(s, ctx, snap) }));
   const active = sources.filter((s) => s.state.active);
   // Sees nothing here (now): don't reveal that it exists, nor what the org's plan holds.
   if (active.length === 0) return deny('NOT_FOUND');
 
-  const featureDenied = checkFeature(snap, P.feature);
+  const featureDenied = checkFeature(snap, PRINCIPAL_FEATURE[principal.kind] ?? null) ?? checkFeature(snap, P.feature);
   if (featureDenied) return featureDenied;
 
   const granting = active.filter((s) => s.perms.has(perm));
@@ -69,7 +81,7 @@ export function can(principal, perm, res, ctx, snap) {
     return deny(sleeping?.state.code ?? 'PERMISSION_DENIED');
   }
 
-  return allow(obligationsFor(granting, ctx, snap));
+  return modeDenial(principal, P, ctx) ?? allow(obligationsFor(principal, granting, ctx, snap));
 }
 
 /**
@@ -81,8 +93,7 @@ export function can(principal, perm, res, ctx, snap) {
  */
 export function checkFeature(snap, featureKey) {
   if (!featureKey) return null;
-  const e = snap.entitlements.get(featureKey);
-  const code = featureDenyCode(e);
+  const code = featureDenyCode(snap.entitlements.get(featureKey));
   return code ? deny(code, { feature: featureKey }) : null;
 }
 
@@ -92,19 +103,42 @@ function assertInputs(principal, ctx, snap) {
   if (!snap || !snap.org || !snap.entitlements) throw new TypeError('can: a policy snapshot is required');
 }
 
-function collectSources(principal, path, snap) {
-  if (principal.kind === 'user' && principal.userId) return userSources(principal.userId, path, snap);
-  return [];
+// Steps 3 and 4: support masks, then step-up for sensitive permissions.
+function modeDenial(principal, P, ctx) {
+  const support = principal.support;
+  if (support && P.isWrite && !support.writeAllowed) return deny('SUPPORT_READ_ONLY');
+  if (!P.isSensitive) return null;
+  // Never while impersonating; never for API keys or guests, who cannot sign in again.
+  if (support?.mode === 'impersonate' || principal.kind !== 'user') return deny('PERMISSION_DENIED');
+  return isFreshAuth(principal, ctx.now) ? null : deny('STEP_UP_REQUIRED');
 }
 
-// Union semantics: the most generous active source wins, then the plan caps it.
-function obligationsFor(granting, ctx, snap) {
+// Step 5. Union semantics: the most generous active source wins, then the plan caps it.
+function obligationsFor(principal, granting, ctx, snap) {
   const planDays = snap.entitlements.get('limit.playbackDays');
   const planMax = planDays?.enabled ? planDays.limit ?? Infinity : 0;
   const grantMax = Math.max(...granting.map((s) => s.state.playbackMaxDays ?? Infinity));
   const maxDays = Math.min(planMax, grantMax);
+  let playbackFrom = maxDays === Infinity ? null : ctx.now - maxDays * DAY_MS;
+
   // The right lapses when the last source holding it lapses; one open-ended source keeps it open.
   const untils = granting.map((s) => s.state.until);
-  const until = untils.includes(null) ? null : Math.max(...untils);
-  return { playbackFrom: maxDays === Infinity ? null : ctx.now - maxDays * DAY_MS, until, readOnly: false };
+  let until = untils.includes(null) ? null : Math.max(...untils);
+  const support = principal.support;
+  if (support) until = until === null ? support.expiresAt : Math.min(until, support.expiresAt);
+
+  const link = principal.kind === 'guest' ? principal.shareLink : null;
+  const linkFrom = linkTime(link?.playbackFrom, ctx.now);
+  if (linkFrom !== null) playbackFrom = playbackFrom === null ? linkFrom : Math.max(playbackFrom, linkFrom);
+  const obligations = { playbackFrom, until, readOnly: Boolean(support && !support.writeAllowed) };
+  const linkTo = linkTime(link?.playbackTo, 0);
+  return linkTo === null ? obligations : { ...obligations, playbackTo: linkTo };
+}
+
+// A guest link's stretch of recordings. An unreadable bound shuts the stretch: `from` becomes now and
+// `to` the epoch, so no recording falls inside it.
+function linkTime(value, ifUnreadable) {
+  if (value === undefined || value === null) return null;
+  const ms = toMs(value);
+  return Number.isFinite(ms) ? ms : ifUnreadable;
 }

@@ -17,7 +17,11 @@ import { scheduleState } from './schedule.js';
 
 const inactive = (code) => ({ active: false, code });
 
-function toMs(value) {
+/**
+ * @param {unknown} value  ms, a Date or an ISO string
+ * @returns {number}  NaN when unreadable
+ */
+export function toMs(value) {
   if (value instanceof Date) return value.getTime();
   if (typeof value === 'string') return Date.parse(value);
   return value;
