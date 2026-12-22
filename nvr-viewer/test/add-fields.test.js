@@ -144,3 +144,15 @@ test("server answers about a moved recorder or this server's own address get the
   assert.equal(fieldErrorsFromDetails(["host: that name belongs to this server's own services, not a recorder"]).fields.host, copy.hostForbidden);
   assert.equal(fieldErrorsFromDetails(['password: required']).fields.password, copy.password);
 });
+
+test('validation details: the standard issues list and the older "field: message" strings read the same', async () => {
+  const { fieldErrorsFromDetails, detailLines, FIELD_MESSAGES: copy } = await import('../public/js/add-copy.js');
+  const issues = { issues: [{ path: ['registrationId'], message: 'already used by another recorder' }, { path: ['ports', 0], message: 'too big' }] };
+  assert.deepEqual(detailLines(issues), ['registrationId: already used by another recorder', 'ports.0: too big']);
+  assert.deepEqual(fieldErrorsFromDetails(issues), fieldErrorsFromDetails(['registrationId: already used by another recorder', 'ports.0: too big']));
+  assert.equal(fieldErrorsFromDetails(issues).fields.registrationId, copy.registrationIdTaken);
+  assert.deepEqual(fieldErrorsFromDetails({ issues: [{ path: 'password', message: 'required' }] }).fields, { password: copy.password });
+  assert.deepEqual(fieldErrorsFromDetails({ issues: [{ path: [], message: 'Check the form.' }] }).other, ['Check the form.']);
+  assert.deepEqual(fieldErrorsFromDetails(undefined), { fields: {}, other: [] });
+  assert.deepEqual(fieldErrorsFromDetails({}), { fields: {}, other: [] });
+});

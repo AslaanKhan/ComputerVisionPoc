@@ -154,12 +154,29 @@ function specialFieldMessage(path, text) {
 }
 
 /**
- * Turns server validation details ("host: …") into plain per-field messages.
- * @param {string[]} details
+ * A VALIDATION answer's details as "path: message" lines. Two shapes: the standard
+ * { issues: [{ path, message }] } (preferred when present), and the older list of "field: message"
+ * strings some routes still send.
+ * @param {unknown} details @returns {string[]}
+ */
+export function detailLines(details) {
+  const issues = details && !Array.isArray(details) ? details.issues : null;
+  if (Array.isArray(issues)) {
+    return issues.filter((i) => i && i.message).map((i) => {
+      const path = Array.isArray(i.path) ? i.path.join('.') : String(i.path ?? '');
+      return path ? `${path}: ${i.message}` : String(i.message);
+    });
+  }
+  return Array.isArray(details) ? details.map(String) : [];
+}
+
+/**
+ * Turns server validation details into plain per-field messages.
+ * @param {{ issues: { path: (string|number)[]|string, message: string }[] } | string[]} details
  * @returns {{ fields: Record<string, string>, other: string[] }}
  */
 export function fieldErrorsFromDetails(details = []) {
-  return details.reduce((acc, line) => {
+  return detailLines(details).reduce((acc, line) => {
     const [path, ...rest] = String(line).split(':');
     const key = specialFieldMessage(path?.trim(), rest.join(':')) ?? SERVER_FIELD[path?.trim()];
     if (!key) return { ...acc, other: [...acc.other, String(line)] };
