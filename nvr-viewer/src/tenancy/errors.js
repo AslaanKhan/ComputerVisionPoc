@@ -91,6 +91,9 @@ export function rethrowDb(err, uniqueCodes = {}) {
   const e = /** @type {any} */ (err);
   if (e?.code === '23505' && uniqueCodes[e.constraint]) throw new TenancyError(uniqueCodes[e.constraint]);
   if (e?.code === '23505') throw new TenancyError('NAME_TAKEN');
+  if (e?.code === '23503') {
+    throw new TenancyError('VALIDATION', { message: 'Something this refers to does not exist here.' });
+  }
   if (e?.code === '23514' && /at least one active Owner/.test(e.message ?? '')) throw new TenancyError('LAST_OWNER');
   if (e?.code === '22P02' || e?.code === '22007' || e?.code === '22008') throw new TenancyError('VALIDATION');
   throw err;

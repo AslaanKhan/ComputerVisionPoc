@@ -27,9 +27,22 @@ export function isCidr(s) {
 export const cidrList = z.array(z.string().trim().refine(isCidr, { message: 'Not an IP address or range.' }))
   .min(1, { message: 'Give at least one address, or clear the list.' }).max(MAX_IP_RANGES);
 
-const ZONES = new Set([...Intl.supportedValuesOf('timeZone'), 'UTC']);
+const ZONE_NAME = /^[A-Za-z][A-Za-z0-9_+-]*(\/[A-Za-z0-9_+-]+){0,2}$/;
 
-/** @param {string} tz @returns {boolean} */
-export const isTimeZone = (tz) => ZONES.has(tz);
+/**
+ * Is `tz` an IANA time zone this runtime knows? Intl.supportedValuesOf('timeZone') lists only canonical
+ * names (Asia/Calcutta, not Asia/Kolkata), so the zone is tried instead, which accepts the aliases too.
+ * @param {string} tz
+ * @returns {boolean}
+ */
+export function isTimeZone(tz) {
+  if (typeof tz !== 'string' || !ZONE_NAME.test(tz)) return false;
+  try {
+    new Intl.DateTimeFormat('en-US', { timeZone: tz }); // eslint-disable-line no-new
+    return true;
+  } catch {
+    return false;
+  }
+}
 
 export const timeZone = z.string().refine(isTimeZone, { message: 'Not a known time zone.' });
