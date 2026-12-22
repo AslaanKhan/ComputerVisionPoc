@@ -4,8 +4,9 @@ NVR Viewer lets you watch your security cameras in a web browser. It connects to
 records your cameras. That box is called an NVR or DVR. In this guide we call it the
 **recorder**.
 
-You can watch live video, look back at recordings, save a piece of video, and check that the
-recorders and their disks are working. It works with **Hikvision** recorders (also sold as Prama
+You can watch live video, look back at recordings, bookmark a moment, save a piece of video (or
+pack it with a certificate to hand over), and check that the recorders and their disks are
+working. It works with **Hikvision** recorders (also sold as Prama
 and HiLook) and **CP Plus** recorders (also Dahua). The recorder can be in the same building or
 at another site.
 
@@ -169,7 +170,7 @@ the window), live video stops to save internet data. It starts again when you co
 Recordings stay on the recorder. The app asks the recorder for them when you want to watch.
 
 Click **Recordings** in the left bar. The page has tabs at the top: **Timeline** (the usual
-view), **Events** and **Several cameras**.
+view), **Events**, **Bookmarks** and **Several cameras**.
 
 ### Finding a recording
 
@@ -225,6 +226,49 @@ recording…" meanwhile.
 A CP Plus recording plays to the end of one recorded part and then carries on with the next part
 by itself.
 
+### Marks on the day bar (events and bookmarks)
+
+When one camera and one day are chosen, small marks appear just above the day bar:
+
+- **Event marks** show what the recorder wrote in its log for this camera: motion, alarms,
+  camera problems and so on. Events of one kind that are close together share one mark.
+- **Bookmark marks** show the moments you or others marked on this camera (see below).
+
+Point at a mark to read what it is. Click it to play from there. An event plays from a few
+seconds before it, so you see what led up to it.
+
+Under the day bar, the **Events on the bar** list picks which events are shown: **All events**,
+**Motion**, **Alarms and smart events**, **Video loss and camera problems**, **Disk,
+temperature and recorder**, or **No events**. The text next to it says how many events are on
+the bar.
+
+### Bookmarks: marking a moment
+
+A bookmark is a moment (or a stretch of time) with a short note, such as "Van at the gate".
+
+To add one:
+
+1. Choose one camera and play the recording near the moment.
+2. Press **Bookmark this moment** under the day bar.
+3. **From** is filled in with the time you are watching. Change it if needed.
+4. To mark a stretch of time instead of one moment, fill in **To (optional)**. It must be later
+   on the same day.
+5. Type a **Note** (up to 1,000 characters; leave out the < and > signs).
+6. Press **Save bookmark**.
+
+The **Bookmarks** tab lists every bookmark of the chosen recorder, newest first. Each one has
+these buttons:
+
+- **Play**: opens the Timeline and plays from that moment.
+- **Copy link**: copies a link that opens this moment of the recording. Send it to a colleague.
+  They still have to sign in to see it.
+- **Edit**: change the times or the note, then press **Save changes**.
+- **Delete**: removes the bookmark. The recording itself is not changed.
+
+Bookmarks are kept on the server and visible to everyone who signs in. They point at the
+recording on the recorder: when the recorder overwrites old video, the bookmark stays but there
+is nothing left to play. To keep the video itself, save it (below) or make an evidence pack.
+
 ### Saving a clip (Save as MP4)
 
 Under the day bar is **Save part of this recording**.
@@ -244,11 +288,51 @@ recorded on Live. Each one has these buttons:
 - **Play**: plays it in the page. Use **Slower** and **Faster** for the speed, and the
   one-picture-back and one-picture-forward buttons while it is paused.
 - **Download**: saves the MP4 file to your computer.
+- **Evidence pack**: makes a pack to hand over (see below). Shown on saved parts of recordings,
+  not on clips recorded on Live.
 - **Delete**: removes it from the server.
 - **Stop**: shown while a video is still being saved.
 
 Saved videos are on the server and visible to everyone who signs in. There is a limit to the
 space they may use. Download the videos you need to keep, then delete them.
+
+### Evidence packs: video to hand over
+
+An evidence pack is one zip file you can give to the police, an insurer or a lawyer. It is made
+from a saved part of a recording and shows that the video has not been changed since it was
+exported.
+
+To make one:
+
+1. Save the part of the recording you need (see **Save as MP4** above) and wait until it is
+   ready.
+2. In **Saved videos**, press **Evidence pack** next to it.
+3. Type your name in **Exported by**.
+4. If you want the camera, recorder, times and your name written on the picture, tick **Add a
+   visible watermark**. This takes longer. If the box cannot be ticked, the page says "A
+   watermark is not available on this server." The pack is complete without it.
+5. Press **Make evidence pack**.
+6. The pack appears under **Evidence packs**. It says what it is doing ("Fingerprinting the
+   video…", "Packing…") and then **Ready**.
+7. Press **Download** to save the zip file to your computer.
+
+What is in the pack:
+
+- **The original video**, exactly as it was saved from the recorder.
+- **A watermarked copy**, only if you ticked the box. The original is still included,
+  unchanged.
+- **The export certificate** (`certificate.html`): a page you can open in a browser and print.
+  It says which recorder and camera the video comes from, the time asked for and the time the
+  video really holds (on the recorder's own clock), who exported it and when.
+- **A fingerprint of every file** (in the certificate and in `SHA256SUMS.txt`). A fingerprint
+  is a long code worked out from the file. If anyone changes even a small part of the video,
+  its fingerprint no longer matches. The certificate says how to check it.
+- The same certificate for computers (`certificate.json`).
+
+The name in **Exported by** is what the person typed. The app does not check it.
+
+Evidence packs are kept on the server and visible to everyone who signs in, up to 50 packs.
+**Delete** removes a pack; the saved video stays. Download the packs you need, then delete them.
 
 ### Events
 
@@ -256,9 +340,9 @@ The **Events** tab lists what the recorder wrote in its own log on the chosen da
 alarms, camera and network problems, disk and temperature warnings. Use **Show** to pick a kind
 of event, and **Refresh** to read the log again.
 
-- On a **Hikvision** recorder, click an event to play its recording from just before it.
-- On a **CP Plus** recorder, events are listed, but you cannot jump to their recording from the
-  list yet.
+Click an event to play its recording from just before it. This works when the recorder's
+recordings can be played here, and only for events that name a camera. Other events are listed
+without a link.
 
 ### Several cameras together
 
@@ -453,7 +537,10 @@ Plus calls it Auto Connect).
 | Playback speed while playing | Normal speed only (save a part to watch it at 1/8× to 8×) | 1/8× to 8× |
 | Save part of a recording as MP4 | Yes | Yes \*\* \*\*\* |
 | Several cameras together | Yes | Yes \*\* \*\*\* |
-| Events list | Yes, and click an event to play it | Yes, list only |
+| Events list, click an event to play it | Yes | Yes \*\* \*\*\* (events that name a camera) |
+| Events and bookmarks as marks on the day bar | Yes | Yes \*\* |
+| Bookmarks with notes, copy a link to a moment | Yes | Yes \*\* |
+| Evidence packs (video, certificate, fingerprints) | Yes | Yes \*\* \*\*\* |
 | Health window | Recording per camera, disks, CPU, memory, temperature (where the recorder gives them), record schedules, users, network | Cameras, disks, name, model, firmware and clock, last day's temperature, disk and restart log, record plan, storage, user groups, network, remote access |
 | Change settings with backup and undo | Yes (fewer settings, see section 5) \* | Yes, when the administrator turns it on \*\*\* |
 | Two-way talk and live alerts | Only at another site, and only if the administrator turns them on | No |
@@ -679,10 +766,6 @@ Recordings themselves stay on the recorders' disks. The app does not copy them.
 
 ## 9. Coming soon
 
-- **Evidence export:** a saved recording packed with a fingerprint and a certificate, ready to hand
-  over.
-- **Bookmarks:** mark a moment in a recording with a note and come back to it.
-- **Timeline event markers:** the recorder's events shown as marks on the day bar.
 - **Wall tours:** the wall moves through your saved views by itself.
 - **Pop-outs:** a camera in its own window, for a second screen.
 - **Instant replay:** watch the last moments of a live camera again with one click.
