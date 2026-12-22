@@ -237,6 +237,11 @@ export function createSessions({ sys, now = Date.now, idleMs = IDLE_MS, absolute
     await q.query(`update app.sessions set revoked_at = $3, revoked_reason = $4
       where user_id = $1 and revoked_at is null and ($2::uuid is null or id <> $2)`,
     [userId, keepSessionId, new Date(now()), reason]);
+    // A pending address change (or verification) asked for before this point dies with the old sessions:
+    // someone who briefly held the account must not move it to their own address after the owner reset the
+    // password, changed it or 2FA, or signed out everywhere (security review, finding 5).
+    await q.query(`update app.email_tokens set used_at = $2 where user_id = $1
+      and purpose in ('change_email', 'verify_email') and used_at is null`, [userId, new Date(now())]);
     if (keepSessionId) {
       await q.query('update app.sessions set security_version = $2 where id = $1 and user_id = $3', [keepSessionId, rows[0].sv, userId]);
     }
