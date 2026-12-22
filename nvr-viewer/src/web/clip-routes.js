@@ -13,7 +13,7 @@ import { SAVE_LEAD_SECS } from '../cpplus/start-trim.js';
 import { playbackStreamName } from '../recordings/playback-streams.js';
 import { ORG, cameraFromBody, clipItemParam, clipParam } from './resolvers.js';
 import { BODY_CAMERA } from './body-camera.js';
-import { clipCamera, filterItems } from './list-filter.js';
+import { cameraObligations, clipCamera, filterItems, playbackWindowOf } from './list-filter.js';
 import { TenancyError } from '../tenancy/errors.js';
 import { sendTenancyError } from './tenancy-route-kit.js';
 
@@ -27,6 +27,7 @@ const NO_CLIPS = 'Saving video is not set up on this server.';
 const NOT_LIVE = "This camera's live video isn't available right now, so it cannot be recorded.";
 const NO_EXPORT = "Saving recordings from this recorder isn't available yet.";
 const NO_PLAY_STREAM = 'The recording could not be opened for saving. Try again in a moment.';
+const TOO_OLD = 'Recordings from that time are outside your access.';
 const CLIP_STATUS = Object.freeze({ UNAVAILABLE: 503, BUSY: 409, LIMIT: 409, NOT_FOUND: 404, VALIDATION: 400, NOT_LIVE: 409 });
 const RECORDER_STATUS = Object.freeze({ UNREACHABLE: 504, TIMEOUT: 504, NOT_SUPPORTED: 409, CANCELLED: 499 });
 
@@ -42,6 +43,22 @@ function sendError(res, err) {
 export function downloadName(clip) {
   if (clip.kind === 'rec') return `recording-camera${clip.source}-${clip.id.split('_')[3]}.mp4`;
   return `clip-stream${clip.source}-${clip.id.split('_')[3]}.mp4`;
+}
+
+/**
+ * The stretch of an export the principal may save (spec §9.3): it must start inside its camera's playback window
+ * (playback.view's, as a play session's), and is cut at the window's end. Null when nothing of it is allowed.
+ * @param {import('./context.js').RequestContext} context @param {string} recorderId
+ * @param {{ cameraNo: number, start: number, end: number }} asked  recorder-clock seconds
+ * @returns {{ start: number, end: number }|null}
+ */
+export function exportRange(context, recorderId, { cameraNo, start, end }) {
+  const obligations = cameraObligations(context, 'playback.view', recorderId, cameraNo);
+  if (!obligations) return null;
+  const { from, to } = playbackWindowOf(context, recorderId, obligations);
+  if (from !== null && start < from) return null;
+  const until = to === null ? end : Math.min(end, to);
+  return until > start ? { start, end: until } : null;
 }
 
 /**
@@ -161,14 +178,17 @@ export function clipRoutes({
     return { name, inputArgs: input.inputArgs, leadSecs: 0, firstSecs: () => null, close: async () => { endSession(); return playback.close(name); } };
   }
 
-  async function startExport({ req, res, params }) {
+  async function startExport({ req, res, params, context }) {
     const nvr = await findNvr(res, params.id);
     if (!nvr) return undefined;
     const request = await readParsed(req, BODY_CAMERA.export.parse);
     if (request.error) return fail(res, 400, request.error, { code: 'VALIDATION' });
+    const range = exportRange(context, nvr.id, request.value);
+    if (!range) return fail(res, 403, TOO_OLD, { code: 'PLAYBACK_TOO_OLD' });
     const ffmpeg = await clips.available();
     if (!ffmpeg.available) return fail(res, 503, ffmpeg.reason, { code: 'UNAVAILABLE' });
-    const { cameraNo, start, end, stamp } = request.value;
+    const { cameraNo, stamp } = request.value;
+    const { start, end } = range;
     const metered = meter?.bind() ?? null;
     await metered?.beforeExport(end - start);
     await metered?.beforeStore(0);
@@ -186,6 +206,8 @@ export function clipRoutes({
     };
     // The recorder's playback may stop well before the end: the export goes on from where it got to.
     const continueFrom = async (offsetSecs) => {
+      // Never past the end asked for (and the playback window it was cut to).
+      if (start + offsetSecs >= end) return null;
       noteStart();
       await current.close().catch(() => undefined);
       const next = await openRecording(nvr, cameraNo, start + offsetSecs, end);

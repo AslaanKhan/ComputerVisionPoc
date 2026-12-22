@@ -85,14 +85,16 @@ async function call(routes, method, path, body, headers = {}) {
 const recorders = [{ id: SHOP, name: 'Shop', brand: 'hikvision' }, { id: DEPOT, name: 'Depot', brand: 'hikvision' }];
 const store = { list: async () => recorders, get: async (id) => recorders.find((r) => r.id === id) ?? null };
 const searched = [];
+/** The events below happened a day ago (inside Ann's two-day window), on the recorder's UTC clock. */
+const EVENT_SECS = Math.floor((NOW - DAY) / 1000);
 const service = {
   recordingSupport: async () => ({ search: true, playback: true, controls: false }),
   searchRecordings: async (_nvr, q) => { searched.push(q); return q.cameraNos.map((cameraNo) => ({ cameraNo, truncated: false, segments: [] })); },
   playbackSource: async () => 'rtsp://example.invalid/x',
   searchEvents: async () => ({ truncated: false, notes: [], events: [
-    { time: 1, end: null, category: 'motion', label: 'Motion', cameraNo: 1, detail: '', source: 'x' },
-    { time: 2, end: null, category: 'motion', label: 'Motion', cameraNo: 2, detail: '', source: 'x' },
-    { time: 3, end: null, category: 'disk', label: 'Disk', cameraNo: null, detail: '', source: 'x' },
+    { time: EVENT_SECS + 1, end: null, category: 'motion', label: 'Motion', cameraNo: 1, detail: '', source: 'x' },
+    { time: EVENT_SECS + 2, end: null, category: 'motion', label: 'Motion', cameraNo: 2, detail: '', source: 'x' },
+    { time: EVENT_SECS + 3, end: null, category: 'disk', label: 'Disk', cameraNo: null, detail: '', source: 'x' },
   ] }),
   ptzCapabilities: async () => [],
 };

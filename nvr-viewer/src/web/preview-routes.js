@@ -20,6 +20,17 @@ const readTime = (raw) => {
   return n >= 0 && n <= MAX_AT ? n : null;
 };
 
+/**
+ * The playback window of the route's decision as moments (ms since 1970), each null when open (spec §9.3:
+ * timeline pictures follow playbackFrom / playbackTo like recordings).
+ * @param {{ decision?: { obligations?: { playbackFrom?: number|null, playbackTo?: number|null } } }} context
+ */
+const windowOf = (context) => {
+  const ob = context?.decision?.obligations ?? {};
+  return { from: Number.isFinite(ob.playbackFrom) ? ob.playbackFrom : null, to: Number.isFinite(ob.playbackTo) ? ob.playbackTo : null };
+};
+const inWindow = ({ from, to }, at) => (from === null || at >= from) && (to === null || at <= to);
+
 const readCamera = (raw) => {
   const n = Number(raw);
   return Number.isInteger(n) && n >= 1 && n <= MAX_CAMERA_NO ? n : null;
@@ -64,14 +75,16 @@ export function previewRoutes({ findNvr, previews }) {
     {
       method: 'GET', pattern: /^\/api\/nvrs\/(?<id>[a-f0-9]{8})\/previews\/(?<no>\d{1,4})$/,
       access: { perm: 'previews.view', resource: cameraParam('id', 'no') },
-      handler: async ({ res, params, url }) => {
+      handler: async ({ res, params, url, context }) => {
         const where = await target(res, params);
         if (!where) return undefined;
         const at = readTime(url.searchParams.get('at'));
         if (at === null || at < MIN_AT) return fail(res, 400, 'Send the time as ?at=<milliseconds since 1970>.', { code: 'VALIDATION' });
         const gap = maxGapMs(previews.settings.everySecs);
-        const entry = previews.store.nearest(where.nvr.id, where.cameraNo, at, gap);
-        if (!entry) return fail(res, 404, 'No picture near that time.', { code: 'NO_PREVIEW' });
+        const window = windowOf(context);
+        // Nothing from outside the window: neither the time asked nor the picture found near it.
+        const entry = inWindow(window, at) ? previews.store.nearest(where.nvr.id, where.cameraNo, at, gap) : null;
+        if (!entry || !inWindow(window, entry.at)) return fail(res, 404, 'No picture near that time.', { code: 'NO_PREVIEW' });
         const jpeg = await previews.store.read(entry).catch(() => null);
         if (!jpeg) return fail(res, 404, 'No picture near that time.', { code: 'NO_PREVIEW' });
         res.writeHead(200, {
@@ -85,7 +98,7 @@ export function previewRoutes({ findNvr, previews }) {
     {
       method: 'GET', pattern: /^\/api\/nvrs\/(?<id>[a-f0-9]{8})\/previews\/(?<no>\d{1,4})\/times$/,
       access: { perm: 'previews.view', resource: cameraParam('id', 'no') },
-      handler: async ({ res, params, url }) => {
+      handler: async ({ res, params, url, context }) => {
         const where = await target(res, params);
         if (!where) return undefined;
         const from = readTime(url.searchParams.get('from'));
@@ -93,7 +106,10 @@ export function previewRoutes({ findNvr, previews }) {
         if (from === null || to === null || to < from || to - from > MAX_RANGE_MS) {
           return fail(res, 400, 'Send ?from= and ?to= (milliseconds since 1970), at most two days apart.', { code: 'VALIDATION' });
         }
-        return ok(res, { times: previews.store.times(where.nvr.id, where.cameraNo, from, to) });
+        const window = windowOf(context);
+        const first = window.from === null ? from : Math.max(from, window.from);
+        const last = window.to === null ? to : Math.min(to, window.to);
+        return ok(res, { times: last < first ? [] : previews.store.times(where.nvr.id, where.cameraNo, first, last) });
       },
     },
   ];

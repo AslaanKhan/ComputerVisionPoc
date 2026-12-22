@@ -54,8 +54,9 @@ test('the events route asks the recorder once for the same day and camera', asyn
   const answers = [];
   const res = () => ({ on() {}, writeHead() {}, end(body) { answers.push(JSON.parse(body)); } });
   const url = new URL('http://x/api/nvrs/1a2b3c4d/events?from=2026-12-21T00:00:00&to=2026-12-21T23:59:59&camera=3');
-  await route.handler({ res: res(), params: { id: NVR.id }, url });
-  await route.handler({ res: res(), params: { id: NVR.id }, url });
+  const context = { principal: { kind: 'legacy' } }; // sign-in off: the route is judged as the local admin
+  await route.handler({ res: res(), params: { id: NVR.id }, url, context });
+  await route.handler({ res: res(), params: { id: NVR.id }, url, context });
   assert.equal(searches, 1);
   assert.equal(answers[1].data.cached, true);
 });
