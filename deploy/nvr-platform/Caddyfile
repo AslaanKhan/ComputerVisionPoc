@@ -17,6 +17,43 @@
 	redir /nvr /nvr/ 308
 
 	handle /nvr/* {
+		# Browser security headers for every app response (security review MEDIUM-4). `defer` applies
+		# them after the app's response, so they always win.
+		# frame-ancestors 'self' / SAMEORIGIN, not 'none' / DENY: the app frames its own pages (the
+		# go2rtc player /nvr/media/stream.html in every live tile and the Recordings player, and
+		# live-rtc.html) and reads their documents. Other sites still cannot frame it (clickjacking).
+		# Content-Security-Policy, built from nvr-viewer/public (checked in Chromium and WebKit, 2026-12-22):
+		#   script-src  only this app's files plus two inline scripts, allowed by hash:
+		#               - index.html's theme <script> (around line 10). EDITING THAT SCRIPT, EVEN ITS
+		#                 WHITESPACE, NEEDS A NEW HASH here or the theme stops applying before paint:
+		#                 node -e "const h=require('fs').readFileSync('public/index.html','utf8').match(/<script>([\s\S]*?)<\/script>/)[1];console.log(require('crypto').createHash('sha256').update(h).digest('base64'))"
+		#               - go2rtc's stream.html inline module (go2rtc v1.11.0). The binary embeds it with
+		#                 CRLF; browsers hash it after turning CRLF into LF, so hash the LF text. A go2rtc
+		#                 upgrade may change it: take the hash Chrome prints in the console error from a
+		#                 live tile, or live tiles and the Recordings player stay black.
+		#               (Two more console errors from that frame are expected and harmless: its <link>s
+		#               to go2rtc.org icons are blocked, so the browser never calls go2rtc.org.)
+		#   style-src   'unsafe-inline' because go2rtc's player writes a <style> through innerHTML,
+		#               the app injects the player's CSS into that frame, live-rtc.html has a <style>,
+		#               and the timeline / bars set style="" attributes. Styles cannot run code.
+		#   img-src     data: (favicon, go2rtc's MJPEG poster) and blob: (snapshots, QR scan, previews).
+		#   media-src   blob: (Media Source Extensions: live video and the replay buffer).
+		#   connect-src 'self' plus wss:// to this same host, for browsers that do not count
+		#               same-origin WebSockets as 'self' (live video, talk). No outside origins.
+		# The AI lab (wasm, workers, model files) never runs here: tools/lab and the models are not
+		# in the image, so the policy does not allow 'wasm-unsafe-eval'.
+		header {
+			defer
+			Content-Security-Policy "default-src 'self'; script-src 'self' 'sha256-OysUgkTSJ6dJ93xV8Ku6PHOdyd0DVoSqhOzwkkVpK/k=' 'sha256-lAXc95AE8ABpmPiXiBfczCFWVJVWKhPXjMzQjMq1gLs='; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self' wss://{hostport}; frame-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'self'"
+			X-Frame-Options SAMEORIGIN
+			X-Content-Type-Options nosniff
+			Referrer-Policy no-referrer
+			# HSTS: enable once a real domain + Let's Encrypt cert exists (DOMAIN and TLS_EMAIL set in
+			# .env). Browsers ignore it on a bare IP with Caddy's own certificate; with a domain it makes
+			# them refuse plain HTTP and certificate warnings for max-age, so only add it when the
+			# certificate is a real one.
+			# Strict-Transport-Security "max-age=31536000"
+		}
 		# The app has no login of its own and holds recorder credentials: keep a login in front.
 		basic_auth {
 			import /etc/caddy/secrets/basicauth.caddy
