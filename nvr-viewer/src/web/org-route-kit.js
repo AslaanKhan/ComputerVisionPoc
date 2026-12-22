@@ -2,9 +2,8 @@
 // /api/orgs/:org, a body read as "some JSON object" (the services check the fields and answer VALIDATION
 // with the problems), and the resource every org route is judged on. The actor, the :org check and the
 // error answers come from tenancy-route-kit.js.
-import { z } from 'zod';
 import { ORG } from './resolvers.js';
-import { parseBody } from './auth-http.js';
+import { fail, readJson } from './http-utils.js';
 
 const SEGMENT = '[^/]+';
 const escape = (s) => s.replace(/[.*+?^${}()|[\]\\-]/g, '\\$&');
@@ -24,13 +23,21 @@ export const orgPath = (rest = '') => pathOf(`/api/orgs/:org${rest}`);
 /** The access of an org route: the permission on the org of the path (the session's active org). */
 export const onOrg = (perm) => Object.freeze({ perm, resource: ORG });
 
-const AnyObject = z.record(z.string(), z.unknown());
+const NOT_AN_OBJECT = 'Send the details as a JSON object.';
+const isObject = (v) => typeof v === 'object' && v !== null && !Array.isArray(v);
 
 /**
- * The JSON object of the request (the service checks its fields), or null after a 400.
+ * The JSON object of the request (the service checks its fields), or null after 400 VALIDATION in the
+ * standard shape, details.issues [{path, message}] (§12.9).
  * @param {import('node:http').IncomingMessage} req @param {import('node:http').ServerResponse} res
+ * @returns {Promise<Record<string, unknown>|null>}
  */
-export const objectBody = (req, res) => parseBody(req, res, AnyObject);
+export async function objectBody(req, res) {
+  const body = await readJson(req);
+  if (isObject(body)) return body;
+  fail(res, 400, NOT_AN_OBJECT, { code: 'VALIDATION', details: { issues: [{ path: '', message: NOT_AN_OBJECT }] } });
+  return null;
+}
 
 /** A path parameter as given (percent-decoded; the services answer VALIDATION or NOT_FOUND for a bad one). */
 export const param = (params, name) => {

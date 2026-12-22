@@ -43,8 +43,26 @@ export class TenancyError extends Error {
     this.name = 'TenancyError';
     this.code = code;
     this.status = status ?? STATUS[code] ?? 400;
-    this.details = details ? Object.freeze({ ...details }) : undefined;
+    this.details = code === 'VALIDATION' ? withIssues(details, this.message) : frozen(details);
   }
+}
+
+const frozen = (details) => (details ? Object.freeze({ ...details }) : undefined);
+
+/** VALIDATION always carries details.issues (§12.9); one at the top level ('') when no field is named. */
+function withIssues(details, message) {
+  if (Array.isArray(details?.issues) && details.issues.length > 0) return frozen(details);
+  return Object.freeze({ ...details, issues: [{ path: '', message }] });
+}
+
+/**
+ * VALIDATION about one field: the message is the error text and the one issue, at `path`.
+ * @param {string} path e.g. 'roleId' or 'security.ipAllowlist'
+ * @param {string} message
+ * @returns {TenancyError}
+ */
+export function invalid(path, message) {
+  return new TenancyError('VALIDATION', { message, details: { issues: [{ path, message }] } });
 }
 
 /**

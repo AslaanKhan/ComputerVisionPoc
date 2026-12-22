@@ -2,7 +2,7 @@
 // sets it; recorder updates bump policy_version only when the site or org changes; revoking a
 // cross-org grant bumps the subject org too; clips.started_at and evidence_packs.detail exist. Also 0012:
 // clips.contained_secs holds tenths of a second; 0013: settings ids are unique per recorder; 0016:
-// support_sessions.via, and nvr_system may delete support sessions.
+// support_sessions.via, and nvr_system may delete support sessions; 0018: display names up to 100.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { openTestDb } from './helpers/test-db.js';
@@ -223,4 +223,11 @@ test('0016: a support session says how it was reached, and nvr_system may delete
   assert.match(checks, /via.*'platform'.*'integrator'/s);
   const can = (await t.admin.query("select has_table_privilege('nvr_system', 'app.support_sessions', 'DELETE') ok")).rows[0].ok;
   assert.equal(can, true);
+});
+
+test('0018: a display name holds 1-100 characters', async () => {
+  const add = (name) => t.admin.query('insert into app.users (email, display_name) values ($1, $2)', [`n${name.length}@names.test`, name]);
+  await add('x'.repeat(100));
+  await assert.rejects(add('y'.repeat(101)), /check constraint/);
+  await assert.rejects(add(''), /check constraint/);
 });

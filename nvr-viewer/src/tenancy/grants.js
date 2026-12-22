@@ -6,7 +6,7 @@
 import { checkFeature } from '../policy/can.js';
 import { audited, authorize, checkDeps, notFound, orgIdOf, runInOrg, userIdOf } from './actor.js';
 import { assertCanGive, readRole } from './delegation.js';
-import { TenancyError, fromDeny, parseInput } from './errors.js';
+import { fromDeny, invalid, parseInput } from './errors.js';
 import {
   GRANT_CASTS, GRANT_COLUMNS, RESOURCE_COLUMN, SUBJECT_COLUMN, createGrantSchema, grantFilterSchema,
   grantResourceRef, inputResourceRef, patchGrantSchema, toGrantView, toParam, validWindow,
@@ -47,7 +47,7 @@ function checkFieldFeatures(actor, body) {
   }
 }
 
-const invalidWindow = () => new TenancyError('VALIDATION', { message: 'The grant must end after it starts.' });
+const invalidWindow = () => invalid('validUntil', 'The grant must end after it starts.');
 
 /** The resource must be in the org (and in the caller's snapshot of it). */
 function resourceRefOf(actor, resource) {
@@ -61,7 +61,7 @@ function resourceRefOf(actor, resource) {
 async function isCrossOrg(actor, q, subject) {
   const orgId = orgIdOf(actor);
   if (subject.type === 'org') {
-    if (subject.id === orgId) throw new TenancyError('VALIDATION', { message: 'Give your own org a role, not a grant.' });
+    if (subject.id === orgId) throw invalid('subject', 'Give your own org a role, not a grant.');
     return true;
   }
   if (subject.type === 'group') return false;
@@ -71,7 +71,7 @@ async function isCrossOrg(actor, q, subject) {
 
 async function roleToGive(actor, q, roleId, ref) {
   const role = await readRole(q, orgIdOf(actor), roleId);
-  if (!role) throw new TenancyError('VALIDATION', { message: 'That role does not exist here.' });
+  if (!role) throw invalid('roleId', 'That role does not exist here.');
   assertCanGive(actor, role.permissions, ref);
   return role;
 }

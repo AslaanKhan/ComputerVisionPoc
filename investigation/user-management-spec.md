@@ -2371,6 +2371,10 @@ an optional field; `→` is the `data` of a `{success: true}` envelope.
 - `403 {code: 'NOT_IN_PLAN'}` and `403 {code: 'SUPPORT_READ_ONLY'}` get fixed UI wording; the server's `error` text is
   not shown for these two. Other codes show the server's `error` text, which must be plain English.
 - `429` carries `Retry-After` (seconds); the UI reads it as `err.retryAfter`.
+- `400 {code: 'VALIDATION'}` has one shape on every route: `details.issues: [{path, message}]`, never empty.
+  `path` is the field in dot form (`name`, `security.ipAllowlist`, `roleId`), or `''` for the body as a whole or a
+  problem not tied to one field; `message` is plain English and never repeats the rejected value. The UI shows each
+  message by its field (an unknown or empty `path` goes with `error`, at the top of the form).
 - Codes listed for the management routes are the ones the server is expected to send; unless a row says
   otherwise, the UI shows their `error` text as it is.
 - Every answer (including errors and `204`) carries `X-Nvr-Policy: <version>`; a value different from the last one
@@ -2585,7 +2589,7 @@ caller has `recorders.read`. A member's `lastActiveAt` is `null` until the sessi
 | `POST /api/orgs/:org/groups` | `{name (1–60), description? (≤300)}` | `201` the group | `VALIDATION`, `409 NAME_TAKEN` |
 | `PATCH /api/orgs/:org/groups/:id` | `{name, description}` (both, when either changed) | the group | as POST, `NOT_FOUND` |
 | `DELETE /api/orgs/:org/groups/:id` | – | `204` | `NOT_FOUND` |
-| `PUT /api/orgs/:org/groups/:id/members` | `{userIds: string[]}` (the whole new list) | `{id, userIds}` | `403 PERMISSION_DENIED` (the group holds a grant the caller couldn't give) |
+| `PUT /api/orgs/:org/groups/:id/members` | `{userIds: string[]}` (the whole new list) | `{id, userIds}` | `403 ESCALATION` with `details.missing` (the group holds a grant whose rights the caller lacks; the UI maps it) |
 
 A group's members are read from `GET /api/orgs/:org/members` (each member's `groups`), not from the group routes.
 The UI moves a recorder with its own route rather than `PUT /api/nvrs/:id`, which replaces the whole recorder. A

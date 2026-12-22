@@ -7,7 +7,7 @@
 import { z } from 'zod';
 import { checkFeature } from '../policy/can.js';
 import { authorize, orgIdOf, runInOrg } from '../tenancy/actor.js';
-import { TenancyError, fromDeny, parseInput } from '../tenancy/errors.js';
+import { fromDeny, invalid, parseInput } from '../tenancy/errors.js';
 import { csvLine, CSV_HEADER, csvRow } from './csv.js';
 
 const DEFAULT_LIMIT = 50;
@@ -15,6 +15,8 @@ const MAX_LIMIT = 200;
 const EXPORT_PAGE = 500;
 const MAX_EXPORT_DAYS = 31;
 const DAY_MS = 86400e3;
+/** 31 calendar days may be an hour longer across a daylight-saving change. */
+const MAX_EXPORT_MS = MAX_EXPORT_DAYS * DAY_MS + 3600e3;
 
 const when = z.iso.datetime({ offset: true });
 const text = (max) => z.string().trim().min(1).max(max);
@@ -25,12 +27,29 @@ const filtersSchema = z.strictObject({
 }).refine((f) => !f.from || !f.to || Date.parse(f.to) > Date.parse(f.from), { message: '`to` must be after `from`.' });
 const exportSchema = z.strictObject({ from: when, to: when })
   .refine((f) => Date.parse(f.to) > Date.parse(f.from), { message: '`to` must be after `from`.' })
-  .refine((f) => Date.parse(f.to) - Date.parse(f.from) <= MAX_EXPORT_DAYS * DAY_MS,
+  .refine((f) => Date.parse(f.to) - Date.parse(f.from) <= MAX_EXPORT_MS,
     { message: `Export at most ${MAX_EXPORT_DAYS} days at a time.` });
+
+/**
+ * The name of an item's resource while the row still exists (null once it is gone, or for a kind with
+ * no name). Members are named only while they are still members of the row's org.
+ */
+const RESOURCE_NAME = `case e.resource_type
+    when 'site' then (select s.name from app.sites s where s.org_id = e.org_id and s.id::text = e.resource_id)
+    when 'recorder' then (select r.name from app.recorders r where r.org_id = e.org_id
+      and (r.id::text = e.resource_id or r.public_id = e.resource_id))
+    when 'camera' then (select coalesce(c.name, 'Camera ' || c.camera_no) from app.cameras c
+      where c.org_id = e.org_id and c.id::text = e.resource_id)
+    when 'role' then (select ro.name from app.roles ro where ro.id::text = e.resource_id
+      and (ro.org_id is null or ro.org_id = e.org_id))
+    when 'group' then (select g.name from app.groups g where g.org_id = e.org_id and g.id::text = e.resource_id)
+    when 'user' then (select mu.display_name from app.memberships m join app.users mu on mu.id = m.user_id
+      where m.org_id = e.org_id and m.user_id::text = e.resource_id)
+  end`;
 
 const COLUMNS = `e.id, e.at, to_char(e.at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') as at_key, e.org_id,
   e.actor_kind, coalesce(e.actor_label, u.display_name) as actor_label, e.action, e.outcome, e.resource_type,
-  e.resource_id, host(e.ip) as ip, e.request_id, e.details`;
+  e.resource_id, ${RESOURCE_NAME} as resource_name, host(e.ip) as ip, e.request_id, e.details`;
 const FROM = 'from app.audit_events e left join app.users u on u.id = e.actor_user_id';
 
 /** `like` text with its wildcards taken literally. */
@@ -42,7 +61,7 @@ function decodeCursor(cursor) {
     const [at, id] = JSON.parse(Buffer.from(cursor, 'base64url').toString('utf8'));
     if (typeof at === 'string' && !Number.isNaN(Date.parse(at)) && /^[0-9a-f-]{36}$/.test(id)) return { at, id };
   } catch { /* falls through */ }
-  throw new TenancyError('VALIDATION', { message: 'That page link is no longer valid.' });
+  throw invalid('cursor', 'That page link is no longer valid.');
 }
 
 /** The where-clauses of the filters, appended to the scope's. */
@@ -69,7 +88,7 @@ function filterClauses(filters, params) {
 }
 
 /** @typedef {{ id: string, at: Date, actor: { kind: string, label: string|null }, action: string,
- *   outcome: string, resource: { type: string, id: string|null }|null, ip: string|null,
+ *   outcome: string, resource: { type: string, id: string|null, name: string|null }|null, ip: string|null,
  *   details: Record<string, unknown>|null, orgId?: string|null }} AuditItem */
 
 function toItem(row, withOrg) {
@@ -77,7 +96,8 @@ function toItem(row, withOrg) {
   return Object.freeze({
     id: row.id, at: row.at, actor: Object.freeze({ kind: row.actor_kind, label: row.actor_label ?? null }),
     action: row.action, outcome: row.outcome,
-    resource: row.resource_type ? Object.freeze({ type: row.resource_type, id: row.resource_id ?? null }) : null,
+    resource: row.resource_type
+      ? Object.freeze({ type: row.resource_type, id: row.resource_id ?? null, name: row.resource_name ?? null }) : null,
     ip: row.ip ?? null, details, ...(withOrg ? { orgId: row.org_id ?? null } : {}),
   });
 }

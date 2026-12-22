@@ -7,7 +7,7 @@ import { z } from 'zod';
 import { audited, authorize, checkDeps, notFound, orgIdOf, runInOrg, userIdOf } from './actor.js';
 import { assertCanGive, readRole } from './delegation.js';
 import { checkLimit } from './limits.js';
-import { TenancyError, parseInput } from './errors.js';
+import { TenancyError, invalid, parseInput } from './errors.js';
 import { uuid } from './validate.js';
 
 const patchSchema = z.strictObject({
@@ -82,7 +82,7 @@ async function changeMember(deps, actor, userId, body) {
     const current = await lockMember(q, orgId, userId);
     await assertOutranks(actor, q, orgId, current);
     const role = body.roleId ? await readRole(q, orgId, body.roleId) : null;
-    if (body.roleId && !role) throw new TenancyError('VALIDATION', { message: 'That role does not exist here.' });
+    if (body.roleId && !role) throw invalid('roleId', 'That role does not exist here.');
     if (role) assertCanGive(actor, role.permissions);
     const losesOwner = current.is_owner && current.status === 'active'
       && ((role && role.key !== 'owner') || body.status === 'suspended');

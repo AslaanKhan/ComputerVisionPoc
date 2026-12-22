@@ -222,3 +222,38 @@ test('the catalogues: permissions with description and entitled; features withou
   assert.ok(features.some((f) => f.key === 'settings.writeCpplus' && f.requires.includes('settings.write')));
   assert.ok(!features.some((f) => f.key === 'ai.lab'));
 });
+
+/** The one VALIDATION shape (§12.9): details.issues, each {path, message} with a non-empty message. */
+function assertIssues(res, path) {
+  assert.equal(res.status, 400, JSON.stringify(res.body));
+  assert.equal(res.body.code, 'VALIDATION');
+  const { issues } = res.body.details;
+  assert.ok(Array.isArray(issues) && issues.length > 0, JSON.stringify(res.body));
+  for (const i of issues) {
+    assert.equal(typeof i.path, 'string');
+    assert.ok(typeof i.message === 'string' && i.message.length > 0);
+  }
+  assert.ok(issues.some((i) => i.path === path), `an issue at "${path}": ${JSON.stringify(issues)}`);
+}
+
+test('every VALIDATION answers details.issues [{path, message}]', async () => {
+  assertIssues(await ownerC.call('POST', o('/sites'), [1, 2]), '');
+  assertIssues(await ownerC.call('POST', o('/sites'), { name: '', timezone: 'Asia/Kolkata' }), 'name');
+  const site = await seedSite(app.t.admin, org, 'Issues');
+  const subject = { type: 'user', id: viewer };
+  const resource = { type: 'site', id: site };
+  assertIssues(await ownerC.call('POST', o('/grants'), { subject, resource, roleId: '00000000-0000-4000-8000-000000000000' }), 'roleId');
+  assertIssues(await ownerC.call('POST', o('/grants'), { subject, resource, roleId: await roleId(app.t.admin, 'viewer'),
+    validFrom: '2027-02-01T00:00:00Z', validUntil: '2027-01-01T00:00:00Z' }), 'validUntil');
+  assertIssues(await ownerC.call('POST', o('/grants'), { subject: { type: 'org', id: org }, resource, roleId: await roleId(app.t.admin, 'viewer') }), 'subject');
+  assertIssues(await ownerC.call('GET', o('/grants?resource=nonsense')), 'resource');
+  assertIssues(await ownerC.call('GET', o('/audit?cursor=nonsense')), 'cursor');
+  assertIssues(await ownerC.call('PATCH', o(`/members/${viewer}`), { roleId: '00000000-0000-4000-8000-000000000000' }), 'roleId');
+});
+
+test('a VALIDATION thrown without a field still carries one issue, at the top level', async () => {
+  const { TenancyError, invalid } = await import('../src/tenancy/errors.js');
+  assert.deepEqual(new TenancyError('VALIDATION').details, { issues: [{ path: '', message: 'Some details are not valid.' }] });
+  assert.deepEqual(invalid('name', 'Too long.').details, { issues: [{ path: 'name', message: 'Too long.' }] });
+  assert.equal(new TenancyError('STALE').details, undefined);
+});

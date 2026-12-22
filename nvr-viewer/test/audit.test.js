@@ -212,6 +212,35 @@ test('the platform log: an integrator\'s customers only for a scope entry that i
   assert.ok(all.has(customer) && all.has(integrator));
 });
 
+test('items name their resource where it can still be resolved, and null once it is gone', async () => {
+  const org = await makeOrg(t, 'audit-names');
+  const viewerRole = await roleId(t.admin, 'viewer');
+  const gone = '0190f0c0-0000-7000-8000-0000000000ff';
+  const rows = [['site', org.site], ['recorder', org.recorder], ['camera', org.cameras[0]], ['role', viewerRole],
+    ['user', org.viewer], ['site', gone], ['grant', gone]];
+  for (const [type, id] of rows) {
+    await t.admin.query(`insert into app.audit_events (org_id, platform_visible, actor_kind, actor_label, action, outcome,
+      resource_type, resource_id) values ($1, false, 'user', 'Ann', 'thing.update', 'success', $2, $3)`, [org.org, type, id]);
+  }
+  const { items } = await log.list(await actorFor(t, org.org, org.owner), { action: 'thing.' });
+  const nameOf = (type, id) => items.find((i) => i.resource.type === type && i.resource.id === id).resource.name;
+  assert.equal(nameOf('site', org.site), 'Main');
+  assert.equal(typeof nameOf('recorder', org.recorder), 'string');
+  assert.equal(typeof nameOf('camera', org.cameras[0]), 'string');
+  assert.equal(nameOf('role', viewerRole), 'Viewer');
+  assert.equal(nameOf('user', org.viewer), 'viewer');
+  assert.equal(nameOf('site', gone), null);
+  assert.equal(nameOf('grant', gone), null);
+});
+
+test('CSV export: 31 calendar days still fit across a daylight-saving change (31 x 24 h + 1 h)', async () => {
+  const actor = await actorFor(t, ent.org, ent.admin);
+  const autumn = await log.exportCsv(actor, { from: '2026-10-01T00:00:00+02:00', to: '2026-11-01T00:00:00+01:00' });
+  assert.match(autumn.filename, /\.csv$/);
+  const over = await refused(() => log.exportCsv(actor, { from: '2026-10-01T00:00:00+02:00', to: '2026-11-01T01:00:00+01:00' }));
+  assert.equal(over.code, 'VALIDATION');
+});
+
 test('CSV export: audit.export, at most 31 days, one header line, cells safe for spreadsheets', async () => {
   const biz = await actorFor(t, w.org, w.owner);
   const range = { from: new Date(NOW - 86400e3).toISOString(), to: new Date(NOW + 86400e3).toISOString() };
