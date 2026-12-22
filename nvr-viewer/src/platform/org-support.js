@@ -41,8 +41,30 @@ function requireAny(actor, perms) {
   throw last;
 }
 
+/** What the org reads for a person without a display name (their email stays with the platform). */
+const NO_NAME = Object.freeze({ staff: 'Support staff', target: 'A member' });
+
 /**
- * @param {{ db: { tenant: Function }, audit?: { write: Function } }} deps
+ * The names of the staff members and the people viewed as, for the org's list. The org cannot read users
+ * outside it (the staff member is not a member), so they are read with the platform-console capability, by
+ * the ids of the org's own sessions only. Without the capability the fallbacks are given.
+ * @param {{ system: Function }|undefined} sys @param {string[]} ids @returns {Promise<Map<string, string>>}
+ */
+async function namesOf(sys, ids) {
+  if (!sys || ids.length === 0) return new Map();
+  const { rows } = await sys.system('platform-console', (q) => q.query(
+    `select id, nullif(display_name, '') as name from app.users where id = any($1::uuid[])`, [ids]));
+  return new Map(rows.filter((r) => r.name).map((r) => [r.id, r.name]));
+}
+
+function withNames(view, names) {
+  return Object.freeze({ ...view, staffName: names.get(view.staffUserId) ?? NO_NAME.staff,
+    targetName: view.targetUserId ? names.get(view.targetUserId) ?? NO_NAME.target : null });
+}
+
+/**
+ * @param {{ db: { tenant: Function }, audit?: { write: Function }, sys?: { system: Function } }} deps
+ *   sys: the platform-console capability, to name the staff member and the person viewed as
  */
 export function createOrgSupport(deps) {
   checkDeps(deps);
@@ -60,7 +82,11 @@ export function createOrgSupport(deps) {
         const { rows } = await q.query(`select ${RETURNING} from app.support_sessions where org_id = $1
             and ($2::boolean is not true or (ended_at is null and expires_at > $3::timestamptz))
           order by started_at desc, id desc limit $4`, [orgIdOf(actor), body.live === true, now, body.limit ?? 50]);
-        return Object.freeze({ items: Object.freeze(rows.map(toView)) });
+        return rows.map(toView);
+      }).then(async (views) => {
+        const ids = [...new Set(views.flatMap((v) => [v.staffUserId, v.targetUserId].filter(Boolean)))];
+        const names = await namesOf(deps.sys, ids);
+        return Object.freeze({ items: Object.freeze(views.map((v) => withNames(v, names))) });
       });
     },
 

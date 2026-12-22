@@ -48,6 +48,8 @@ const COLUMNS = `s.id, s.staff_user_id, s.org_id, s.mode, s.target_user_id, s.re
   s.write_elevated_at, s.approval_request_id, s.break_glass, s.auth_session_id, s.started_at, s.expires_at,
   s.ended_at, s.ended_reason, s.via`;
 export const RETURNING = COLUMNS.replaceAll('s.', '');
+/** A person's name for the session lists: their display name, else their email (staff side only). */
+const PERSON_NAME = (u) => `coalesce(nullif(${u}.display_name, ''), ${u}.email::text)`;
 const iso = (v) => (v instanceof Date ? v.toISOString() : v ?? null);
 
 export function toView(r) {
@@ -257,9 +259,13 @@ export function createSupportSessions(deps) {
         if (filter.cursor) add('s.id < ?', filter.cursor);
         const limit = filter.limit ?? 50;
         params.push(limit + 1);
-        const { rows } = await q.query(`select ${COLUMNS}, o.name as org_name from app.support_sessions s
-          join app.orgs o on o.id = s.org_id where ${where.join(' and ')} order by s.id desc limit $${params.length}`, params);
-        const items = rows.slice(0, limit).map((r) => Object.freeze({ ...toView(r), orgName: r.org_name }));
+        const { rows } = await q.query(`select ${COLUMNS}, o.name as org_name, ${PERSON_NAME('su')} as staff_name,
+            ${PERSON_NAME('tu')} as target_name
+          from app.support_sessions s join app.orgs o on o.id = s.org_id
+            left join app.users su on su.id = s.staff_user_id left join app.users tu on tu.id = s.target_user_id
+          where ${where.join(' and ')} order by s.id desc limit $${params.length}`, params);
+        const items = rows.slice(0, limit).map((r) => Object.freeze({ ...toView(r), orgName: r.org_name,
+          staffName: r.staff_name ?? '', targetName: r.target_user_id ? r.target_name ?? '' : null }));
         return Object.freeze({ items: Object.freeze(items), nextCursor: rows.length > limit ? items.at(-1).id : null });
       });
     },

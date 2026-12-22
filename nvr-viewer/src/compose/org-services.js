@@ -47,7 +47,7 @@ import { setupRoutes } from '../web/setup-routes.js';
 /** The modules that hold a system() capability here; src/server.js makes one for each. */
 export const ORG_SERVICE_MODULES = Object.freeze([
   'src/platform/orgs.js', 'src/platform/features.js', 'src/platform/staff.js', 'src/platform/platform-audit.js',
-  'src/platform/integrators.js', 'src/platform/fleet.js', 'src/platform/break-glass.js',
+  'src/platform/integrators.js', 'src/platform/fleet.js', 'src/platform/break-glass.js', 'src/platform/org-support.js',
   'src/identity/mfa-summary.js', 'src/identity/invitations.js', 'src/identity/api-keys.js', 'src/identity/share-email.js',
 ]);
 
@@ -96,7 +96,7 @@ function platformRoutes({ db, audit, core, identity, publicUrl, passkeysAvailabl
     sessions: core.sessions,
     integrators: createIntegratorService({ ...deps('integrators.js'), publicUrl }),
     fleet: createFleetService({ sys: deps('fleet.js').sys, status: fleetStatus }),
-    orgSupport: createOrgSupport({ db, audit }),
+    orgSupport: createOrgSupport({ db, audit, sys: deps('org-support.js').sys }),
     approvals: createOrgApprovals({ db, audit }),
     cookies: identity.cookies,
   });
