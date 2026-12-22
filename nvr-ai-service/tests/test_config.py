@@ -18,6 +18,9 @@ def test_defaults_are_local_only():
     ({'NVR_AI_PORT': '80'}, 'NVR_AI_PORT'),
     ({'NVR_AI_DFINE_SIZES': '480'}, 'NVR_AI_DFINE_SIZES'),
     ({'NVR_AI_DFINE_BATCHES': '2,4'}, 'NVR_AI_DFINE_BATCHES'),
+    ({'NVR_AI_MAX_CONNECTIONS': '0'}, 'NVR_AI_MAX_CONNECTIONS'),
+    ({'NVR_AI_MAX_CONNECTIONS': '65'}, 'NVR_AI_MAX_CONNECTIONS'),
+    ({'NVR_AI_MAX_CONNECTIONS': 'many'}, 'NVR_AI_MAX_CONNECTIONS'),
 ])
 def test_unsafe_or_unknown_settings_are_refused(env, message):
     with pytest.raises(ValueError, match=message):
@@ -58,3 +61,11 @@ def test_detectors_can_be_chosen_and_dfine_left_out():
 def test_bad_detector_settings_are_refused(env, message):
     with pytest.raises(ValueError, match=message):
         from_env(env)
+
+
+def test_enough_connections_for_one_lab_page_each():
+    # Each lab page holds one connection; the GPU work is capped by the shared queue, not by connections.
+    cfg = from_env({})
+    assert cfg.max_connections == 16
+    assert cfg.max_queue == 32
+    assert from_env({'NVR_AI_MAX_CONNECTIONS': '4'}).max_connections == 4

@@ -41,7 +41,11 @@ class Config:
     dfine_sizes: tuple[int, ...] = (320, 640)
     dfine_batches: tuple[int, ...] = (1,)     # the fallback detector: single pictures unless asked (memory)
     build_on_start: bool = True
-    max_connections: int = 4
+    # One connection per lab page (each page's detection worker has its own). Each connection costs only a
+    # socket and a little bookkeeping; the GPU work stays capped by max_queue (pictures waiting per model,
+    # all connections together) and max_inflight, and every connection still needs this run's token.
+    # 16 covers 4 cameras a page up to 64 cameras, well past the ~16 the browser on this PC can decode.
+    max_connections: int = 16
     max_inflight: int = 8          # requests one connection may have open at once
     max_queue: int = 32            # pictures waiting per model, all connections together
     hello_timeout_s: float = 5.0
@@ -75,6 +79,19 @@ def _batches(get, key: str, default: str, most: int) -> tuple[int, ...]:
     return batches
 
 
+MAX_CONNECTIONS = 64   # NVR_AI_MAX_CONNECTIONS may not go past this
+
+
+def _bounded(get, key: str, default: int, lo: int, hi: int) -> int:
+    try:
+        value = int(get(key, default))
+    except ValueError:
+        raise ValueError(f'{key} must be a whole number {lo}..{hi}') from None
+    if not lo <= value <= hi:
+        raise ValueError(f'{key} must be {lo}..{hi}')
+    return value
+
+
 def from_env(env: dict[str, str] | None = None) -> Config:
     env = os.environ if env is None else env
     get = env.get
@@ -105,6 +122,6 @@ def from_env(env: dict[str, str] | None = None) -> Config:
         log_dir=path('NVR_AI_LOG_DIR', ROOT / 'logs'), run_dir=path('NVR_AI_RUN_DIR', ROOT / 'run'),
         detectors=detectors, rfdetr_sizes=rf_sizes, rfdetr_batches=rf_batches, rfdetr_precision=precision,
         dfine_sizes=sizes, dfine_batches=batches, build_on_start=get('NVR_AI_BUILD_ON_START', '1') != '0',
-        max_connections=int(get('NVR_AI_MAX_CONNECTIONS', 4)), max_inflight=int(get('NVR_AI_MAX_INFLIGHT', 8)),
+        max_connections=_bounded(get, 'NVR_AI_MAX_CONNECTIONS', 16, 1, MAX_CONNECTIONS), max_inflight=int(get('NVR_AI_MAX_INFLIGHT', 8)),
         max_queue=int(get('NVR_AI_MAX_QUEUE', 32)),
     )

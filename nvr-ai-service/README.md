@@ -76,7 +76,7 @@ Settings (environment variables, all optional):
 | `NVR_AI_RFDETR_SIZES` / `NVR_AI_RFDETR_BATCHES` | `640,960` / `1,2,4,8` | RF-DETR shapes (960 always batch 1 only: bigger 960 batches do not fit a 6 GB card) |
 | `NVR_AI_RFDETR_PRECISION` | `auto` | `auto`: RF-DETR in fp16 for every shape whose fp16 engine passed the gate (below; today all five), fp32 for the rest. **`fp32` puts every RF-DETR shape back on fp32** (the one setting to undo fp16). `fp16` forces fp16 unchecked (testing only) |
 | `NVR_AI_DFINE_SIZES` / `NVR_AI_DFINE_BATCHES` | `320,640` / `1` | D-FINE shapes to keep engines for (each costs ~43 MB disk, ~150 MB GPU memory) |
-| `NVR_AI_MAX_CONNECTIONS` / `NVR_AI_MAX_INFLIGHT` / `NVR_AI_MAX_QUEUE` | 4 / 8 / 32 | limits |
+| `NVR_AI_MAX_CONNECTIONS` / `NVR_AI_MAX_INFLIGHT` / `NVR_AI_MAX_QUEUE` | 16 / 8 / 32 | limits. Connections: one per lab page (1..64); a 5th page was refused at the old 4. A connection costs only a socket: the GPU work stays capped by the queue (pictures waiting per model, all connections together), and every connection needs this run's token |
 | `NVR_AI_BUILD_ON_START` | 1 | 0: do not build or load engines (testing) |
 | `NVR_AI_PROVIDER` | trt | `cuda` or `cpu` for comparison |
 | `NVR_AI_CACHE_DIR`, `NVR_AI_LOG_DIR`, `NVR_AI_RUN_DIR`, `NVR_AI_MODELS_DIR` | folders below | |

@@ -10,7 +10,8 @@ Text frames are JSON control messages; binary frames carry pictures in and model
 2. The browser opens the socket. The service refuses the handshake (HTTP 403) unless
    - `Origin` is one of `NVR_AI_ORIGINS` (default `http://127.0.0.1:8795`, `http://localhost:8795`), and
    - `Host` is `127.0.0.1:<port>` or `localhost:<port>` (stops DNS-rebinding pages).
-   It answers 503 when 4 connections are already open or it is stopping, 404 for another path.
+   It answers 503 when 16 connections (`NVR_AI_MAX_CONNECTIONS`) are already open or it is stopping, 404 for another path.
+   Each lab page holds one connection; the GPU work is capped by the shared queue (`NVR_AI_MAX_QUEUE`), not by connections.
 3. The first message must be, within 5 s:
    `{"type":"hello","token":"<token>","v":1}`
    Wrong or missing token: close code **4401**. Nothing sent in time: close code **4408**.
