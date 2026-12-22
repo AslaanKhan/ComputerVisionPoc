@@ -229,3 +229,83 @@ Rollback: `sudo docker tag isup-gateway:vm-20261221 isup-gateway:latest`, restor
 - **Side effect in volume V1:** the app's own backup store `/data/settings-backups/` now exists (`8bf6a946/` 4 snapshots, `69ad3db5/` 6 snapshots + `changes.json`, 396 KB, mode 700/600; the documents may hold the recorders' own e-mail/DDNS settings). These are the app's backups list, kept on purpose. Removal: with V1, or `sudo rm -rf /var/lib/docker/volumes/nvr-viewer-data/_data/settings-backups` (the app then shows no backups).
 - Temporary `/tmp/nvr-cmp.py` (a read-only backup comparer) was used and deleted. No gateway, Caddy, `.env` or other change. Both recorders online after; live video started for both (NVR001 cams 1–2, J13218363 9 cams) at 07:36–07:37.
 - Known with the deployed image (vm-20261222): a CP Plus picture change reports "did not keep … putting back failed" although the recorder took it (it shows new picture values only after a few seconds), and Undo is not offered; a restore reports "differs" although it worked. Fixed on the PC (wait for the read-back), goes out with the next deploy; until then use "Back up all settings" first and restore that backup to go back.
+
+## 13. Pending deploy (not applied): container hardening, Node 24, browser security headers
+
+**NOT APPLIED. Nothing below has been done on the VM.** Prepared and tested on the dev PC on 2026-12-22 (commits `b92cbf0` Caddy headers, `deab567` Dockerfile, `e579673` compose; security review MEDIUM-4, MEDIUM-5, MEDIUM-6, LOW-5, LOW-7). Tested locally with the same Caddyfile and compose (test image, test names and ports, no gateway): the app runs as uid 10001 on Node 24 with a read-only root and no capabilities; Caddy sends the headers; live video, the low-delay page, a live clip (saved to `/data/clips`, downloaded through Caddy, valid MP4) and an ffmpeg watermark with the DejaVu font all worked with no CSP errors in Chromium; WebKit loaded every page with no CSP errors. **Not tested locally:** CP Plus Auto Connect with a real recorder (only a TCP connect to 7000), ISUP, recordings playback, MP4 export from recordings and evidence packs (the mock recorder has no recordings), Firefox.
+
+| # | What | Change | Effect |
+|---|------|--------|--------|
+| PH1 | Image I1 `nvr-viewer` | Rebuilt as in section 4 from a commit that has `deab567`: `node:24-bookworm-slim`, user `app` uid/gid **10001**, `USER app`. | The app, go2rtc and ffmpeg run as uid 10001 instead of root. Node 20 → 24. |
+| PH2 | Volume V1 `nvr-viewer-data` | One-time `chown -R 10001:10001` of everything in it. Modes stay as they are (600 files, 700 folders): fine, since the owner changes. | **Required:** without it the new image cannot read `nvrs.json` and restart-loops (`EACCES … /data/nvrs.json`, seen in the local test). |
+| PH3 | `/opt/nvr-platform/compose.yaml` | Edited in place (see step 4; **do not copy the repo file over it**: the VM's file has `NVR_APP_CPPLUS_PLAYBACK` and `NVR_APP_CPPLUS_WRITES`, and maybe the WebRTC lines of section 12, which the repo file does not). nvr-viewer gets `cap_drop: [ALL]`, `read_only: true`, `tmpfs: ["/tmp:size=64m,mode=1777"]`; every published port gets `0.0.0.0:` in front. | Host ports listen on IPv4 only (no more `[::]`). The app writes only to `/data` (recorders, views, tours, alerts, bookmarks, settings backups, go2rtc.yaml, clips, evidence, previews), never `/tmp`, so 64 MB of tmpfs is plenty. |
+| PH4 | `/opt/nvr-platform/Caddyfile` | Replaced by `deploy/nvr-platform/Caddyfile` (only change: the `header { … }` block inside `handle /nvr/*`). | Every `/nvr/` response gets Content-Security-Policy, `X-Frame-Options SAMEORIGIN`, `X-Content-Type-Options nosniff`, `Referrer-Policy no-referrer`. HSTS stays commented out until a domain with a Let's Encrypt certificate exists. |
+| PH5 | Containers C1–C3 | `docker compose up -d` recreates nvr-viewer (image + settings), isup-gateway and Caddy (port bindings changed). | Both recorders drop and re-register (CP Plus ~10 s, Hikvision ~10–60 s). |
+
+**Steps (on the VM, in this order):**
+
+```bash
+# 0. Backup first (as on 2026-12-22 04:04): data volume without clips, plus /opt/nvr-platform.
+ts=$(date -u +%Y%m%dT%H%M%SZ); B=/root/nvr-backup-$ts; sudo install -d -m 700 "$B"
+sudo tar czf "$B/nvr-viewer-data.tgz" -C /var/lib/docker/volumes/nvr-viewer-data/_data --exclude=./clips .
+sudo tar czf "$B/opt.tgz" -C /opt nvr-platform
+cd /opt/nvr-platform && sudo cp -p compose.yaml compose.yaml.bak-$ts && sudo cp -p Caddyfile Caddyfile.bak-$ts
+
+# 1. Build the new image as in section 4 (upload the build context, docker build with a dated tag
+#    nvr-viewer:vm-<YYYYMMDD> and :latest). Do NOT run "docker compose up" yet. Keep the current
+#    image tag (today nvr-viewer:vm-20261222) for rollback.
+sudo docker run --rm --entrypoint id nvr-viewer:latest        # expect uid=10001(app) gid=10001(app)
+
+# 2. Stop the app, then give the data volume to uid 10001 (uses the new image, nothing to pull).
+sudo docker compose stop nvr-viewer
+sudo docker run --rm --user 0 --network none --entrypoint chown -v nvr-viewer-data:/data nvr-viewer:latest -R 10001:10001 /data
+sudo ls -lnR /var/lib/docker/volumes/nvr-viewer-data/_data | awk '$3!="10001" && NF>8'   # expect no output
+
+# 3. Caddyfile: upload deploy/nvr-platform/Caddyfile as /opt/nvr-platform/Caddyfile.new, then
+sudo diff Caddyfile Caddyfile.new        # expect only the added header block
+sudo mv Caddyfile.new Caddyfile && sudo chown root:root Caddyfile && sudo chmod 644 Caddyfile
+```
+
+```yaml
+# 4. compose.yaml: edit by hand (sudo nano /opt/nvr-platform/compose.yaml); keep every other line.
+#    nvr-viewer: replace its "security_opt" line with these four lines
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    read_only: true
+    tmpfs: ["/tmp:size=64m,mode=1777"]
+#    and put 0.0.0.0: in front of every published port, e.g.
+      - "0.0.0.0:7000:7000/tcp"          # nvr-viewer
+      - "0.0.0.0:7660:7660/tcp"          # isup-gateway: 7660/tcp, 7660/udp, 7661/tcp, 7662/tcp
+      - "0.0.0.0:80:80/tcp"              # caddy: 80 and 443
+#    (if section 12 was applied first: "0.0.0.0:8555:8555/tcp" and "0.0.0.0:8555:8555/udp";
+#     if section 11 events/talk are on: "0.0.0.0:7663:7663/tcp" etc.)
+```
+
+```bash
+# 5. Check and apply.
+sudo docker compose config -q && echo OK
+sudo docker compose up -d && sudo docker compose ps        # all Up, nvr-viewer and isup-gateway (healthy)
+```
+
+**Checks after step 5 (read only):**
+
+- Container: `sudo docker exec nvr-viewer id` → `uid=10001(app)`; `sudo docker exec nvr-viewer node --version` → `v24.…`; `sudo docker inspect nvr-viewer --format '{{.HostConfig.ReadonlyRootfs}} {{.HostConfig.CapDrop}} {{.Config.User}}'` → `true [ALL] app`; `sudo docker top nvr-viewer` → node, go2rtc (and any ffmpeg) under uid 10001, none as root.
+- Ports: `sudo ss -ltnup | grep -E ':(80|443|7000|766[0-2]) '` → only `0.0.0.0:…`, no `[::]:…`.
+- Logs: `sudo docker compose logs --since 5m nvr-viewer | grep -iE 'running|auto connect|go2rtc|EACCES|EROFS'` → "NVR Viewer running", "Auto Connect listener on 0.0.0.0:7000", go2rtc running; no EACCES/EROFS.
+- Headers, with your own login (curl asks for the password; never put it on the command line or in a document): `curl -sk -u nvradmin -o /dev/null -D - https://3.110.37.141/nvr/` → `Content-Security-Policy: default-src 'self'; script-src 'self' 'sha256-…' …`, `X-Frame-Options: SAMEORIGIN`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`.
+- Recorders: CP Plus NVR001 comes back online over Auto Connect on 7000 and the Hikvision over ISUP (Home page shows both online; allow up to a minute).
+- Browser (Chrome/Edge/Brave, DevTools console open): Home, Live (both recorders, live video plays), Recordings (play a CP Plus and a Hikvision recording), Settings, a recorder's Health and settings (its settings backups are listed). **No** "Content-Security-Policy" errors, except two expected lines from the player frame about `https://go2rtc.org/icons/…` (go2rtc's own icon links, blocked on purpose).
+- One short export (Save as MP4, 1 min) downloads and plays; then delete it in the app. `sudo ls /var/lib/docker/volumes/nvr-viewer-data/_data/clips` → empty afterwards. Optionally an evidence pack with watermark from it (needs the DejaVu font, present in the image), then delete it.
+
+**Rollback:**
+
+```bash
+cd /opt/nvr-platform
+sudo docker tag nvr-viewer:vm-20261222 nvr-viewer:latest        # the image that ran before (root, Node 20)
+sudo cp -p compose.yaml.bak-<ts> compose.yaml && sudo cp -p Caddyfile.bak-<ts> Caddyfile
+sudo docker compose up -d && sudo docker compose ps
+```
+
+No chown back is needed: the old image runs as root and reads uid-10001 files. Files it writes while rolled back are root-owned again, so repeat step 2 before the next hardened deploy. Caddy headers only (if a page breaks): restore `Caddyfile.bak-<ts>` and `sudo docker compose restart caddy`. If needed, restore the data tgz from step 0 into the volume. Once accepted: `sudo rm -rf /root/nvr-backup-<ts>`, remove the `.bak-<ts>` files, and remove the old image tag (section 4).
+
+**Keeping the CSP in step with the app:** the policy allows two inline scripts by hash: index.html's theme script and go2rtc v1.11.0's `stream.html` script. Editing the theme script, or upgrading go2rtc, needs a new hash in the Caddyfile (how: comment above the `header` block). The symptom of a stale hash: the theme flashes before paint (theme script), or live tiles and the Recordings player stay black with a "Executing inline script violates … script-src" console error (go2rtc).
