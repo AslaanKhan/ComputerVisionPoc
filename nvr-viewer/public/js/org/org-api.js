@@ -28,6 +28,13 @@ export function createOrgApi(request) {
     /** Opens a customer org read-only: {reason, minutes} -> 201 {session} (+ the session cookie). */
     enterChild: (orgId, childId, body) => request('POST', `${org(orgId)}/children/${enc(childId)}/enter`, body,
       inOrg(orgId)),
+    /** A new customer org and its Owner's invitation: 201 {org, invitation: {id, email, link, expiresAt}}. */
+    createChild: (orgId, input) => request('POST', `${org(orgId)}/children`, input, inOrg(orgId)),
+    /** A customer's feature, within the integrator's own: {on?|limit?, reason, expiresAt?, confirm?} → {orgId, writes}. */
+    setChildOverride: (orgId, childId, key, body) => request('PUT', `${org(orgId)}/children/${enc(childId)}/overrides/${enc(key)}`, body, inOrg(orgId)),
+    clearChildOverride: (orgId, childId, key) => request('DELETE', `${org(orgId)}/children/${enc(childId)}/overrides/${enc(key)}`, undefined, inOrg(orgId)),
+    /** {items: [{org, recorders, health: {recorders, online, offline, cameras, lastSeenAt}|null}], totals}. */
+    fleet: (orgId) => request('GET', `${org(orgId)}/fleet`, undefined, inOrg(orgId)),
     shared: async () => itemsOf(await request('GET', 'api/me/shared')),
     /** The signed-in person: {user, orgs: [{id, name, kind, role, isActive}]}. */
     me: () => request('GET', 'api/me'),

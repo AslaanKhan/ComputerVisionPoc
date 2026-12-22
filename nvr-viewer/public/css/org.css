@@ -224,3 +224,16 @@ body[data-support] { height: calc(100% - var(--support-h)); margin-top: var(--su
 body[data-no-org] #section-home { display: none; }
 #section-home[hidden] + .no-org-view { display: none; }
 .no-org-shared { margin: 0; padding-left: 1.2em; display: grid; gap: 6px; }
+
+/* An integrator's customers: the fleet's totals over the list, then one row per customer. */
+.org-totals { display: flex; flex-wrap: wrap; gap: 8px 28px; margin: 4px 0 8px; padding: 10px 0; list-style: none; border-block: 1px solid var(--line); }
+.org-totals li { display: grid; gap: 2px; }
+.org-total-value { font-size: 20px; font-weight: 650; font-variant-numeric: tabular-nums; }
+.org-total-label { font-size: 12px; color: var(--text-2); }
+.org-total-label.state::before { display: none; }
+.org-customer .settings-item-text > * { white-space: normal; overflow-wrap: anywhere; }
+@media (max-width: 560px) {
+  /* A phone: the two buttons go under the customer's details. */
+  .org-customer { grid-template-columns: 24px minmax(0, 1fr); }
+  .org-customer > :nth-child(n + 3) { grid-column: 2; justify-self: start; }
+}

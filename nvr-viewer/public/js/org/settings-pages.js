@@ -1,6 +1,6 @@
 /**
  * For a signed-in person only: the Settings section's pages (spec §13) — Recorders (the page that
- * was always there), Sites, Members, Groups, Roles, the Audit log and Usage (#/settings/<page>) — with a row of tabs on top. A tab the person can't use is hidden (caps.js);
+ * was always there), Sites, Members, Groups, Roles, the Audit log, Usage and an integrator's Customers (#/settings/<page>) — with a row of tabs on top. A tab the person can't use is hidden (caps.js);
  * opening its address anyway says so. With sign-in off this file is never loaded and Settings is
  * exactly as before.
  */
@@ -22,6 +22,7 @@ export const SETTINGS_PAGES = Object.freeze([
   { sub: 'audit', label: 'Audit log', icon: 'scroll', perm: 'audit.read', cap: 'audit.log' },
   { sub: 'usage', label: 'Usage', icon: 'chart-bar', perm: 'members.read' },
   { sub: 'api-keys', label: 'API keys', icon: 'key', perm: 'apiKeys.manage', cap: 'api.keys' },
+  { sub: 'customers', label: 'Customers', icon: 'buildings', perm: 'customers.manage', cap: 'integrator.customers' },
   { sub: 'security', label: 'Support access', icon: 'headset', perm: 'support.approve audit.read org.owner' },
 ]);
 

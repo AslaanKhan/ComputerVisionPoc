@@ -16,6 +16,7 @@ import { sharingHandlers, sharingState } from './mock-org-sharing.js';
 import { linksHandlers, linksState } from './mock-org-links.js';
 import { platformHandlers, platformState } from './mock-platform.js';
 import { extraHandlers, extraState } from './mock-org-extras.js';
+import { INTEGRATOR, customerHandlers, customersState, integratorCaps } from './mock-org-customers.js';
 import { ORG_PERMISSION_KEYS, PERMISSIONS as REAL_PERMISSIONS } from '../../src/policy/permissions.js';
 
 // The org permissions as GET /api/permissions gives them (src/web/permission-routes.js), from the real
@@ -95,6 +96,7 @@ export function createMockOrgServer({ auth, orgPerms = ALL, platformPerms = [], 
     ...sharingState(),
     ...linksState(),
     ...extraState(),
+    ...customersState(),
     platformPerms: [...platformPerms],
   };
   const log = [];
@@ -108,9 +110,10 @@ export function createMockOrgServer({ auth, orgPerms = ALL, platformPerms = [], 
       'audit.log': true, 'audit.export': true, 'roles.custom': true, 'members.invite': true, 'live.talk': false,
       'org.sites': true, 'members.groups': true, 'support.approvalRequired': true,
       'sharing.grants': true, 'sharing.schedules': true, 'sharing.ipAllowlist': true, 'sharing.crossOrg': true, 'sharing.guestLinks': true,
-      'live.views': true, 'live.tours': true, ...features },
+      'live.views': true, 'live.tours': true, ...(state.activeOrg === INTEGRATOR ? integratorCaps().features : {}), ...features },
     featureWhyOff: { 'live.talk': 'NOT_IN_PLAN' },
-    limits: { 'limit.members': { max: 25, used: state.members.length }, 'limit.guestLinks': { max: state.guestLinkMax ?? 10, used: 1 }, 'limit.guestLinkDays': { max: 30 } },
+    limits: state.activeOrg === INTEGRATOR ? { ...integratorCaps().limits, ...(state.customerMax === undefined ? {} : { 'limit.customerOrgs': { max: state.customerMax } }) }
+      : { 'limit.members': { max: 25, used: state.members.length }, 'limit.guestLinks': { max: state.guestLinkMax ?? 10, used: 1 }, 'limit.guestLinkDays': { max: 30 } },
     orgPerms: state.orgPerms, platformPerms: state.platformPerms, recorderPerms: {}, cameraPerms: {}, visible: null,
     constraints: { playbackMaxDays: null, until: null },
     ...(state.guestCaps ?? {}), // a guest link's document (mode 'guest'), when a test sets one
@@ -131,11 +134,11 @@ export function createMockOrgServer({ auth, orgPerms = ALL, platformPerms = [], 
       return ok({ capabilities: capabilities() });
     }],
     ['GET', /^api\/me\/shared$/, () => ok({ items: [{ org: { id: 'o3', name: 'Beta Stores' }, recorders: [{ id: 'b1', name: 'Shop floor', cameras: [1] }] }] })],
-    // integrators.js: only an integrator lists or enters customers (409); a customer not its own is NOT_FOUND.
-    ['GET', /^api\/orgs\/(o\d)\/children$/, (m) => (m[1] === 'o2' ? ok({ items: [{ org: state.orgs.o1 }, { org: state.orgs.o3 }] }) : NOT_AN_INTEGRATOR)],
-    ['POST', /^api\/orgs\/(o\d)\/children\/(o\d)\/enter$/, (m, body) => {
-      if (m[1] !== 'o2') return NOT_AN_INTEGRATOR;
-      if (m[2] !== 'o3') return fail(404, 'NOT_FOUND', 'Not found.');
+    // integrators.js: only an integrator enters customers (409); a customer not its own is NOT_FOUND.
+    // The customer list, creating one, its features and the fleet: mock-org-customers.js.
+    ['POST', /^api\/orgs\/(o\d+)\/children\/(o\d+)\/enter$/, (m, body) => {
+      if (m[1] !== INTEGRATOR) return NOT_AN_INTEGRATOR;
+      if (!state.customerIds.includes(m[2])) return fail(404, 'NOT_FOUND', 'Not found.');
       if (String(body?.reason ?? '').trim().length < 10) return schemaInvalid([{ path: 'reason', message: 'Use at least 10 characters.' }]);
       if (state.support) return fail(409, 'SUPPORT_SESSION_ACTIVE', 'Leave the current organisation first.');
       state.support = { id: 'ss-int', mode: 'enter', via: 'integrator', staffName: 'Ana Khan', expiresAt: new Date(Date.now() + 3_600_000).toISOString(), writeAllowed: false };
@@ -221,6 +224,7 @@ export function createMockOrgServer({ auth, orgPerms = ALL, platformPerms = [], 
     ...orgSupportHandlers(state),
     ...sharingHandlers(state),
     ...linksHandlers(state),
+    ...customerHandlers(state),
   ];
 
   async function fetchImpl(url, init = {}) {

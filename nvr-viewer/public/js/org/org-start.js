@@ -18,6 +18,7 @@ const PAGES = Object.freeze({
   usage: async () => (await import('./usage-page.js')).createUsagePage,
   security: async () => (await import('./support-access-page.js')).createSupportAccessPage,
   'api-keys': async () => (await import('./api-keys-page.js')).createApiKeysPage,
+  customers: async () => (await import('./customers-page.js')).createCustomersPage,
 });
 
 /** A page whose code loads the first time it is opened. */

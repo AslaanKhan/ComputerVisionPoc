@@ -47,7 +47,7 @@ test('group members come from the member list; long lists are shortened', () => 
 
 test('Sites and Groups are Settings tabs, Groups only with the feature', () => {
   const subs = SETTINGS_PAGES.map((p) => p.sub);
-  assert.deepEqual(subs, ['', 'sites', 'members', 'groups', 'sharing', 'links', 'roles', 'audit', 'usage', 'api-keys', 'security']);
+  assert.deepEqual(subs, ['', 'sites', 'members', 'groups', 'sharing', 'links', 'roles', 'audit', 'usage', 'api-keys', 'customers', 'security']);
   const groups = SETTINGS_PAGES.find((p) => p.sub === 'groups');
   assert.equal(groups.perm, 'groups.manage');
   assert.equal(groups.cap, 'members.groups');
