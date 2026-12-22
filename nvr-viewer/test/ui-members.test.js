@@ -87,9 +87,21 @@ test('opening a customer: a reason and a time limit, sent to the integrator\'s e
     const posts = org.log.filter((l) => l.method !== 'GET');
     assert.deepEqual(posts.map((l) => [l.method, l.path]), [['POST', 'api/orgs/o2/children/o3/enter']]);
     assert.deepEqual(posts[0].body, { reason: 'Customer asked us to check camera 3', minutes: 30 });
+    assert.equal(posts[0].org, 'o2', 'sent in the integrator\'s org, which need not be the active one');
   } finally {
     dom.restore();
   }
+});
+
+test('an integrator\'s customer routes name the integrator in X-Nvr-Org', async () => {
+  const calls = [];
+  const api = createOrgApi(async (method, url, body, opts) => { calls.push({ method, url, opts }); return []; });
+  await api.children('o2');
+  await api.enterChild('o2', 'o3', { reason: 'Customer asked us to check camera 3', minutes: 60 });
+  assert.deepEqual(calls.map((c) => [c.method, c.url, c.opts?.headers?.['X-Nvr-Org']]), [
+    ['GET', 'api/orgs/o2/children', 'o2'],
+    ['POST', 'api/orgs/o2/children/o3/enter', 'o2'],
+  ]);
 });
 
 test('settings addresses pick the page', () => {
