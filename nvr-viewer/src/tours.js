@@ -1,9 +1,6 @@
 // Wall tours: the live wall moves through saved views and recorders' cameras on a timer.
 // Stored as JSON next to the saved views; replaced as a whole like them.
-import { promises as fs } from 'node:fs';
-import path from 'node:path';
 import { z } from 'zod';
-import { logger as defaultLogger } from './logger.js';
 
 export const MAX_TOURS = 20;
 export const MAX_TOUR_STEPS = 30;
@@ -97,56 +94,16 @@ export function stampTours(next, previous, nowIso) {
   }));
 }
 
-/** Reads the tours file. Missing gives []; damaged is kept aside as *.bad and gives []. */
-async function loadTours(filePath, logger) {
-  let raw;
-  try {
-    raw = await fs.readFile(filePath, 'utf8');
-  } catch (err) {
-    if (err.code !== 'ENOENT') logger.warn(`Wall tours: cannot read ${filePath} (${err.message}); starting with none.`);
-    return Object.freeze([]);
-  }
-  let reason;
-  try {
-    const parsed = listSchema.safeParse(JSON.parse(raw)?.tours);
-    if (parsed.success) return Object.freeze(parsed.data.map(freezeTour));
-    reason = issuesOf(parsed.error).slice(0, 3).join('; ');
-  } catch (err) {
-    reason = err.message;
-  }
-  const backup = `${filePath}.bad`;
-  await fs.copyFile(filePath, backup).catch(() => undefined);
-  logger.warn(`Wall tours: ${filePath} is damaged (${reason}); starting with none. The old file was kept as ${backup}.`);
-  return Object.freeze([]);
-}
-
 /**
- * File-backed list of tours, replaced as a whole. Writes are atomic (temp file + rename) and
- * queued so overlapping saves never interleave.
- * @param {string} filePath
- * @param {{ logger?: typeof defaultLogger, now?: () => string }} [opts]
- * @returns {Promise<{ list: () => readonly Tour[], replace: (tours: readonly Tour[]) => Promise<readonly Tour[]> }>}
+ * Checks a tour list read back from storage (the same rules as a save).
+ * @param {unknown} items
+ * @returns {{ ok: true, value: readonly Tour[] } | { ok: false, reason: string }}
  */
-export async function createTourStore(filePath, { logger = defaultLogger, now = () => new Date().toISOString() } = {}) {
-  let tours = await loadTours(filePath, logger);
-  let writes = Promise.resolve();
-
-  const write = async (next) => {
-    const stamped = stampTours(next, tours, now());
-    await fs.mkdir(path.dirname(filePath), { recursive: true });
-    const tmp = `${filePath}.${process.pid}.tmp`;
-    await fs.writeFile(tmp, JSON.stringify({ tours: stamped }, null, 2), { mode: 0o600 });
-    await fs.rename(tmp, filePath);
-    tours = stamped;
-    return stamped;
-  };
-
-  return Object.freeze({
-    list: () => tours,
-    replace(next) {
-      const run = writes.then(() => write(next), () => write(next));
-      writes = run.catch(() => undefined);
-      return run;
-    },
-  });
+export function parseStoredTours(items) {
+  const parsed = listSchema.safeParse(items);
+  if (parsed.success) return { ok: true, value: Object.freeze(parsed.data.map(freezeTour)) };
+  return { ok: false, reason: issuesOf(parsed.error).slice(0, 3).join('; ') };
 }
+
+// The file-backed store lives in the tour repository (src/repos); this name is kept for callers.
+export { createToursJson as createTourStore } from './repos/tours.json.js';

@@ -1,8 +1,6 @@
 import { CONFIG } from './config.js';
 import { createApp } from './app.js';
-import { createStore } from './store.js';
-import { createViewStore } from './views.js';
-import { createTourStore } from './tours.js';
+import { createJsonRepositories } from './repos/index.js';
 import { createNvrService } from './nvr-service.js';
 import { createMediaServer } from './media/go2rtc.js';
 import { createAutoConnectServer } from './cpplus/autoconnect.js';
@@ -35,9 +33,10 @@ const CLIPS_SHUTDOWN_MS = STOP_GRACE_MS + 1_000;
 const HARD_EXIT_MS = CLIPS_SHUTDOWN_MS + 7_000;
 
 async function main() {
-  const savedRecorders = await createStore(CONFIG.storeFile);
-  const views = await createViewStore(CONFIG.viewsFile);
-  const tours = await createTourStore(CONFIG.toursFile);
+  const repos = await createJsonRepositories({
+    files: { recorders: CONFIG.storeFile, views: CONFIG.viewsFile, tours: CONFIG.toursFile }, logger,
+  });
+  const { recorders: savedRecorders, views, tours } = repos;
   // Sound from ISUP cameras goes through a relay inside this container (see sound-relay.js).
   const soundRelay = CONFIG.isupGatewayUrl && CONFIG.isupGatewayToken
     ? createSoundRelay({ gatewayUrl: CONFIG.isupGatewayUrl, token: CONFIG.isupGatewayToken, logger })

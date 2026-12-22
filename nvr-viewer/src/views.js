@@ -1,10 +1,7 @@
 // Saved camera views ("walls"): named layouts of tiles, each tile pointing at one camera
 // of one recorder. Stored as JSON next to the recorder list. The built-in "All cameras"
 // view is computed in the browser and is never stored here.
-import { promises as fs } from 'node:fs';
-import path from 'node:path';
 import { z } from 'zod';
-import { logger as defaultLogger } from './logger.js';
 import { MAX_SHAPE_TILES, sanitizeShape, shapeCount } from '../public/js/shapes.js';
 
 export const VIEW_LAYOUTS = Object.freeze([1, 4, 9, 16]);
@@ -110,57 +107,16 @@ export function stampViews(next, previous, nowIso) {
   }));
 }
 
-/** Reads the views file. Missing gives []; unreadable is kept aside as *.bad and gives []. */
-async function loadViews(filePath, logger) {
-  let raw;
-  try {
-    raw = await fs.readFile(filePath, 'utf8');
-  } catch (err) {
-    if (err.code === 'ENOENT') return Object.freeze([]);
-    logger.warn(`Saved views: cannot read ${filePath} (${err.message}); starting with none.`);
-    return Object.freeze([]);
-  }
-  let reason;
-  try {
-    const parsed = listSchema.safeParse(JSON.parse(raw)?.views);
-    if (parsed.success) return Object.freeze(parsed.data.map(freezeView));
-    reason = issuesOf(parsed.error).slice(0, 3).join('; ');
-  } catch (err) {
-    reason = err.message;
-  }
-  const backup = `${filePath}.bad`;
-  await fs.copyFile(filePath, backup).catch(() => undefined);
-  logger.warn(`Saved views: ${filePath} is damaged (${reason}); starting with none. The old file was kept as ${backup}.`);
-  return Object.freeze([]);
-}
-
 /**
- * File-backed list of saved views, replaced as a whole. Writes are atomic (temp file +
- * rename) and queued so overlapping saves never interleave.
- * @param {string} filePath
- * @param {{ logger?: typeof defaultLogger, now?: () => string }} [opts]
- * @returns {Promise<{ list: () => readonly View[], replace: (views: readonly View[]) => Promise<readonly View[]> }>}
+ * Checks a view list read back from storage (the same rules as a save).
+ * @param {unknown} items
+ * @returns {{ ok: true, value: readonly View[] } | { ok: false, reason: string }}
  */
-export async function createViewStore(filePath, { logger = defaultLogger, now = () => new Date().toISOString() } = {}) {
-  let views = await loadViews(filePath, logger);
-  let writes = Promise.resolve();
-
-  const write = async (next) => {
-    const stamped = stampViews(next, views, now());
-    await fs.mkdir(path.dirname(filePath), { recursive: true });
-    const tmp = `${filePath}.${process.pid}.tmp`;
-    await fs.writeFile(tmp, JSON.stringify({ views: stamped }, null, 2), { mode: 0o600 });
-    await fs.rename(tmp, filePath);
-    views = stamped;
-    return stamped;
-  };
-
-  return Object.freeze({
-    list: () => views,
-    replace(next) {
-      const run = writes.then(() => write(next), () => write(next));
-      writes = run.catch(() => undefined);
-      return run;
-    },
-  });
+export function parseStoredViews(items) {
+  const parsed = listSchema.safeParse(items);
+  if (parsed.success) return { ok: true, value: Object.freeze(parsed.data.map(freezeView)) };
+  return { ok: false, reason: issuesOf(parsed.error).slice(0, 3).join('; ') };
 }
+
+// The file-backed store lives in the view repository (src/repos); this name is kept for callers.
+export { createViewsJson as createViewStore } from './repos/views.json.js';
