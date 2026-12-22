@@ -1,6 +1,7 @@
 import { fail, ok } from './http-utils.js';
 import { maxGapMs } from '../previews/index.js';
 import { ORG, cameraParam } from './resolvers.js';
+import { allows, seesEverything } from './list-filter.js';
 
 const MAX_CAMERA_NO = 256;
 const MAX_RANGE_MS = 2 * 24 * 3600 * 1000;
@@ -30,6 +31,17 @@ const windowOf = (context) => {
   return { from: Number.isFinite(ob.playbackFrom) ? ob.playbackFrom : null, to: Number.isFinite(ob.playbackTo) ? ob.playbackTo : null };
 };
 const inWindow = ({ from, to }, at) => (from === null || at >= from) && (to === null || at <= to);
+
+/** Does the principal see pictures of this recorder: previews.view on it, or on one of its cameras? */
+function seesPreviews(context, recorderId) {
+  if (seesEverything(context) || allows(context, 'previews.view', recorderId)) return true;
+  const tree = context.snap?.tree;
+  const row = tree?.recorders.find((r) => r.publicId === recorderId);
+  return Boolean(row) && tree.cameras.some((c) => c.recorderId === row.id && allows(context, 'previews.view', recorderId, c.cameraNo));
+}
+
+/** The server-wide disk use of the pictures holds every org's: told only to platform.diagnostics (and sign-in off). */
+const seesDiskUse = (context) => seesEverything(context) || Boolean(context.can?.('platform.diagnostics', null)?.allow);
 
 const readCamera = (raw) => {
   const n = Number(raw);
@@ -63,12 +75,13 @@ export function previewRoutes({ findNvr, previews }) {
     {
       method: 'GET', pattern: /^\/api\/previews$/,
       access: { perm: 'previews.view', resource: ORG, anyCamera: true },
-      handler: async ({ res }) => {
+      handler: async ({ res, context }) => {
         if (!previews) return ok(res, { enabled: false });
         const { settings, store, scheduler } = previews;
         return ok(res, {
           enabled: true, everySecs: settings.everySecs, keepDays: settings.keepDays, maxMb: settings.maxMb,
-          maxGapMs: maxGapMs(settings.everySecs), ...store.usage(), recorders: scheduler.status(),
+          maxGapMs: maxGapMs(settings.everySecs), ...(seesDiskUse(context) ? store.usage() : {}),
+          recorders: scheduler.status().filter((r) => seesPreviews(context, r.id)),
         });
       },
     },
