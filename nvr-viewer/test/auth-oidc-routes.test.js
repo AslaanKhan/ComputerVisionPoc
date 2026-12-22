@@ -122,3 +122,12 @@ test('an unlinked identity or a broken round trip lands on the sign-in page with
   assert.equal(offline.statusCode, 302);
   assert.equal(offline.headers.location, `${PUBLIC_URL}/#/sign-in?sso=not_set_up`);
 });
+
+test('a second step after the provider: the sign-in page is told which methods the account has', async () => {
+  const oidc = { enabled: ['google'], finish: async () => ({ status: 'mfa', mfaToken: 'mfa-token-for-the-test', methods: ['totp', 'recovery', 'passkey'] }) };
+  const rs = authOidcRoutes({ oidc, sessions: w.sessions, cookies, cookieSettings: settings, publicUrl: PUBLIC_URL });
+  const res = await get(rs, '/api/auth/oidc/google/callback?code=x&state=y');
+  assert.equal(res.statusCode, 302);
+  assert.equal(res.headers.location, `${PUBLIC_URL}/#/sign-in?sso=mfa&methods=totp,recovery,passkey`);
+  assert.ok(setCookie(res, cookies.names.mfa), 'the challenge cookie');
+});

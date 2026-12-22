@@ -6,7 +6,7 @@ import { mountAuthView } from './auth-view.js';
 import { parseAuthRoute, signInHash } from './auth-routes.js';
 import { createSignInFlow } from './sign-in-flow.js';
 import { passkeysOffered } from './webauthn-client.js';
-import { showPassword, showSecondFactor } from './sign-in-page.js';
+import { secondStepKind, showPassword, showSecondFactor } from './sign-in-page.js';
 import { ssoMessage } from './auth-copy.js';
 import { showForgot, showReset, showVerifyEmail } from './recovery-pages.js';
 import { showMfaSetup, showSetup } from './setup-page.js';
@@ -69,13 +69,13 @@ export async function startAuthPages({ authApi, session, onSignedIn, onStartApp,
     else if (route.page === 'verify-email') {
       showVerifyEmail({ ...pageDeps, signedIn, onContinue: () => { stop(); view.remove(); onStartApp(); } }, route.token);
     } else if (signedIn) { stop(); view.remove(); onStartApp(); }
-    else signInStep(route.sso);
+    else signInStep(route.sso, route.methods);
   }
 
-  /** The sign-in page, or where the Google / Microsoft sign-in left off (`#/signin?sso=…`). */
-  function signInStep(sso) {
+  /** The sign-in page, or where the Google / Microsoft sign-in left off (`#/signin?sso=…[&methods=totp,…]`). */
+  function signInStep(sso, methods) {
     if (sso) history.replaceState(history.state, '', '#/sign-in'); // said once, not again on reload
-    if (sso === 'mfa') showSecondFactor(signInDeps, {}, 'code');
+    if (sso === 'mfa') showSecondFactor(signInDeps, { methods }, secondStepKind(methods));
     else if (sso === 'mfa_setup') showMfaSetup(setupDeps);
     else showPassword(signInDeps, { error: ssoMessage(sso) });
   }

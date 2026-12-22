@@ -14,6 +14,7 @@ const SSO_WORDS = Object.freeze({
   not_linked: 'No account here uses that sign-in yet. Sign in with your email and password, then link it from your account page.',
   failed: 'Signing in with Google or Microsoft didn\'t work. Try again, or use your email and password.',
   rate_limited: 'Too many tries. Wait a few minutes, then try again.',
+  not_set_up: 'Signing in with Google or Microsoft isn\'t set up here yet. Use your email and password.',
 });
 /** @param {string} sso @returns {string} '' when there is nothing to say */
 export const ssoMessage = (sso) => SSO_WORDS[sso] ?? '';

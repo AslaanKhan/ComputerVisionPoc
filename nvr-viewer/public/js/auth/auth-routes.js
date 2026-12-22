@@ -8,7 +8,7 @@
  * The token is in the fragment, so it never reaches a server log or a Referer header.
  *
  * @typedef {'sign-in'|'forgot'|'reset'|'setup'|'verify-email'|'invite'} AuthPage
- * @typedef {{ page: AuthPage, token: string, returnHash: string }} AuthRoute
+ * @typedef {{ page: AuthPage, token: string, returnHash: string, sso?: string, methods?: string[] }} AuthRoute
  * @typedef {{ mode: 'off' } | { mode: 'signed-out' } | { mode: 'signed-in', me: object }} Session
  */
 
@@ -19,7 +19,12 @@ const PAGES_WHEN_SIGNED_IN = Object.freeze(['reset', 'verify-email', 'setup', 'i
 const RETURN_PAGES = Object.freeze(['invite']);
 const HOME_HASH = '#/home';
 /** What the OIDC callback can say on the sign-in page. */
-const SSO_RESULTS = Object.freeze(['mfa', 'mfa_setup', 'not_linked', 'failed', 'rate_limited']);
+const SSO_RESULTS = Object.freeze(['mfa', 'mfa_setup', 'not_linked', 'failed', 'rate_limited', 'not_set_up']);
+/** The second-step methods `sso=mfa` may carry (`&methods=totp,recovery,passkey`). */
+const MFA_METHODS = Object.freeze(['totp', 'recovery', 'passkey']);
+
+/** The known methods in "totp,recovery", in order, without repeats. @param {string|null} raw */
+const methodsOf = (raw) => [...new Set(String(raw ?? '').split(',').map((m) => m.trim()))].filter((m) => MFA_METHODS.includes(m));
 const MAX_RETURN = 512;
 /** Tokens are base64url (the server makes 32 random bytes); a pasted one may lose a few characters. */
 const TOKEN_PATTERN = /^[A-Za-z0-9_-]{16,256}$/;
@@ -62,6 +67,7 @@ export function parseAuthRoute(hash) {
     token: TOKEN_PATTERN.test(token) ? token : '',
     returnHash: safeReturnHash(params.get('return')),
     ...(SSO_RESULTS.includes(sso) ? { sso } : {}),
+    ...(sso === 'mfa' && methodsOf(params.get('methods')).length ? { methods: Object.freeze(methodsOf(params.get('methods'))) } : {}),
   });
 }
 

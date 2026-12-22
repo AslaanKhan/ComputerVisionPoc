@@ -250,11 +250,27 @@ test('Google and Microsoft sign-in: buttons only for the providers the server li
   assert.equal(dom.location.hash, '#/sign-in', 'said once');
   await go(pages, '#/signin?sso=mfa');
   assert.ok(input('code'), 'the second step, as after a password');
+  await go(pages, '#/signin?sso=not_set_up');
+  assert.match(dom.find('.auth-message').textContent, /isn't set up here yet\. Use your email and password\./);
 
   dom.restore();
   dom = installAuthDom();
   await open('#/sign-in');
   assert.equal(dom.findAll('a').some((a) => /^Sign in with /.test(a.textContent)), false, 'none set up: none shown');
+});
+
+test('after Google or Microsoft, the second step offers the methods the server named', async () => {
+  const { pages } = await open('#/sign-in', { passkeys: true });
+  await go(pages, '#/signin?sso=mfa&methods=recovery,passkey');
+  assert.ok(input('recovery-code'), 'no authenticator app: a recovery code');
+  assert.equal(input('code'), null);
+  const buttons = dom.findAll('button').map((b) => b.textContent);
+  assert.ok(buttons.includes('Use a passkey instead'));
+  assert.equal(buttons.includes('Use the code from your app instead'), false);
+  await go(pages, '#/signin?sso=mfa&methods=totp');
+  assert.ok(input('code'));
+  assert.equal(dom.findAll('button').some((b) => b.textContent === 'Use a recovery code instead'), false, 'no recovery codes: not offered');
+  assert.equal(dom.findAll('button').some((b) => b.textContent === 'Use a passkey instead'), false);
 });
 
 test('a refused new password is shown under the field, not as a dead link', async () => {

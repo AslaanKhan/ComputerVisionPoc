@@ -22,7 +22,7 @@ import { asyncForm, field, linkButton, messageLine, passwordField, submitButton 
 function follow(deps, outcome) {
   if (outcome.step === 'done') deps.onDone();
   else if (outcome.step === 'mfa_setup') deps.onMfaSetup();
-  else if (outcome.step === 'mfa') showSecondFactor(deps, outcome, 'code');
+  else if (outcome.step === 'mfa') showSecondFactor(deps, outcome, secondStepKind(outcome.methods));
   else if (outcome.error) showPassword(deps, { error: outcome.error });
 }
 
@@ -118,12 +118,21 @@ function secondFactorField(kind) {
   });
 }
 
+/** What the second step offers when the server did not say (an older answer). */
+const DEFAULT_METHODS = Object.freeze(['totp', 'recovery']);
+
+/**
+ * The box the second step opens with: the app's code, unless the account has only recovery codes.
+ * @param {string[]|undefined} methods @returns {'code'|'recovery'}
+ */
+export const secondStepKind = (methods) => (methods?.length && !methods.includes('totp') && methods.includes('recovery') ? 'recovery' : 'code');
+
 /**
  * The 2FA step.
  * @param {SignInDeps} deps @param {{ methods?: string[], error?: string }} outcome @param {'code'|'recovery'} kind
  */
 export function showSecondFactor(deps, outcome, kind) {
-  const methods = outcome.methods ?? ['totp', 'recovery'];
+  const methods = outcome.methods?.length ? outcome.methods : DEFAULT_METHODS;
   const message = messageLine();
   const input = secondFactorField(kind);
   const submit = submitButton('Continue');
@@ -165,7 +174,7 @@ export function showSecondFactor(deps, outcome, kind) {
 function otherChoices(deps, methods, kind) {
   const other = kind === 'code' ? 'recovery' : 'code';
   const switchText = kind === 'code' ? 'Use a recovery code instead' : 'Use the code from your app instead';
-  const canSwitch = other === 'code' || methods.includes('recovery');
+  const canSwitch = methods.includes(other === 'code' ? 'totp' : 'recovery');
   return [
     canSwitch ? el('p', { className: 'auth-aside' }, [linkButton(switchText, () => showSecondFactor(deps, { methods }, other))]) : null,
     el('p', { className: 'auth-aside' }, [linkButton('Back to sign in', () => showPassword(deps))]),

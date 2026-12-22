@@ -15,6 +15,14 @@ test('the auth pages have their own addresses', () => {
   assert.equal(parseAuthRoute(`#/verify-email?token=${TOKEN}`).token, TOKEN);
 });
 
+test('the OIDC callback\'s sso= and methods= are read; unknown ones are dropped', () => {
+  assert.deepEqual(parseAuthRoute('#/sign-in?sso=mfa&methods=recovery,passkey,bogus,recovery'),
+    { page: 'sign-in', token: '', returnHash: '#/home', sso: 'mfa', methods: ['recovery', 'passkey'] });
+  assert.deepEqual(parseAuthRoute('#/sign-in?sso=mfa'), { page: 'sign-in', token: '', returnHash: '#/home', sso: 'mfa' });
+  assert.deepEqual(parseAuthRoute('#/sign-in?sso=not_set_up&methods=totp'), { page: 'sign-in', token: '', returnHash: '#/home', sso: 'not_set_up' });
+  assert.deepEqual(parseAuthRoute('#/sign-in?sso=other'), { page: 'sign-in', token: '', returnHash: '#/home' });
+});
+
 test('app sections and unknown addresses are not auth pages', () => {
   assert.equal(parseAuthRoute('#/live'), null);
   assert.equal(parseAuthRoute(''), null);

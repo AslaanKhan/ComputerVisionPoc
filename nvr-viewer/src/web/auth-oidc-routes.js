@@ -3,7 +3,7 @@
 //   GET    /api/auth/oidc/:provider/start?intent=sign-in|link -> 302 to the provider + the round-trip cookie
 //          (409 OIDC_NOT_SET_UP when that provider is off; link needs a recent sign-in: 401)
 //   GET    /api/auth/oidc/:provider/callback       -> 302 to a page of the app:
-//          #/ (signed in), #/sign-in?sso=mfa | mfa_setup | not_linked | failed | rate_limited | not_set_up,
+//          #/ (signed in), #/sign-in?sso=mfa&methods=totp,recovery,passkey | mfa_setup | not_linked | failed | rate_limited | not_set_up,
 //          #/account?sso=linked | link_failed&reason=email_unverified|email_mismatch|taken|already_linked|step_up|not_signed_in
 //   GET    /api/me/oidc                            -> {items: [{provider, email, linkedAt}]}
 //   DELETE /api/me/oidc/:provider                  -> 204 (step-up)
@@ -34,6 +34,10 @@ function sendOidcError(res, err) {
 
 /** The sso reason the sign-in page shows for a refusal the callback throws. */
 const CALLBACK_REASON = Object.freeze({ RATE_LIMITED: 'rate_limited', OIDC_NOT_SET_UP: 'not_set_up' });
+
+/** The account's second-step methods for the sign-in page ("totp,recovery,passkey"), known words only. */
+const MFA_METHODS = new Set(['totp', 'recovery', 'passkey']);
+const methodsParam = (methods) => (Array.isArray(methods) ? methods : []).filter((m) => MFA_METHODS.has(m)).join(',');
 
 const redirect = (res, location, ...cookieValues) => {
   if (cookieValues.length > 0) setCookies(res, ...cookieValues);
@@ -78,7 +82,7 @@ export function authOidcRoutes(deps) {
         return redirect(res, page(out.status === 'done' ? '' : 'sign-in?sso=mfa_setup'), clear);
       case 'mfa':
         await endPresentedSession(req, deps, 'signed_in_again');
-        return redirect(res, page('sign-in?sso=mfa'), clear, cookies.mfa(out.mfaToken), cookies.clearSession());
+        return redirect(res, page(`sign-in?sso=mfa&methods=${methodsParam(out.methods)}`), clear, cookies.mfa(out.mfaToken), cookies.clearSession());
       case 'linked': return redirect(res, page('account?sso=linked'), clear);
       case 'link_failed': return redirect(res, page(`account?sso=link_failed&reason=${encodeURIComponent(out.reason)}`), clear);
       case 'not_linked': return redirect(res, page('sign-in?sso=not_linked'), clear);
