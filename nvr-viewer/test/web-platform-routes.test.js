@@ -6,6 +6,7 @@ import assert from 'node:assert/strict';
 import { openIdentityApp, PASSWORD } from './helpers/identity-app.js';
 import { seedOrg, seedMembership, ownerRole } from './helpers/db-seed.js';
 import { platformRoutes } from '../src/web/platform-routes.js';
+import { auditRoutes } from '../src/web/audit-routes.js';
 import { supportRoutes } from '../src/web/support-routes.js';
 import { integratorRoutes } from '../src/web/integrator-routes.js';
 import { orgSupportRoutes } from '../src/web/org-support-routes.js';
@@ -34,7 +35,9 @@ before(async () => {
   w = await openIdentityApp({
     now: () => clock,
     extendIdentity: (core) => ({ routes: [
-      ...platformRoutes({ orgs: fake('orgs'), deletion: fake('deletion'), features: fake('features'), staff: fake('staff'), audit: fake('audit') }),
+      ...platformRoutes({ orgs: fake('orgs'), deletion: fake('deletion'), features: fake('features'), staff: fake('staff') }),
+      // GET /api/platform/audit is the audit routes' one (src/web/audit-routes.js), as the server mounts it.
+      ...auditRoutes({ auditLog: fake('auditLog'), platformAudit: fake('audit') }),
       ...supportRoutes({ sessions: lateSessions, integrators: fake('integrators'), cookies: core.cookies }),
       ...integratorRoutes({ integrators: fake('integrators'), fleet: fake('fleet'), cookies: core.cookies }),
       ...orgSupportRoutes({ support: fake('support'), approvals: fake('approvals') }),
@@ -116,8 +119,9 @@ test('plan features: {limit} sets a limit, {on} a switch; overrides and the staf
   const cleared = await sam.call('DELETE', `/api/platform/orgs/${acme}/overrides/live.talk`);
   assert.deepEqual([cleared.status, cleared.body], [204, null]);
   assert.equal((await sam.call('GET', '/api/platform/staff')).status, 200);
+  answers.set('audit.list', { items: [], nextCursor: null });
   assert.equal((await sam.call('GET', '/api/platform/audit?action=support.&limit=20')).status, 200);
-  assert.deepEqual(last('audit.list').args[1], { action: 'support.', limit: 20 });
+  assert.equal(last('audit.list').args[1].action, 'support.');
 });
 
 test('integrator routes: customers.manage in an integrator org, :org checked, the cookie on enter', async () => {

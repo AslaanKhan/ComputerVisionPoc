@@ -17,7 +17,7 @@
 //   POST   /api/platform/staff {email, roleKey, orgScope, orgs?, note?} -> 201 the staff member     staff.manage
 //   PATCH  /api/platform/staff/:userId {roleKey?, orgScope?, orgs?, note?}                          staff.manage
 //   DELETE /api/platform/staff/:userId {reason}                                                     staff.manage
-//   GET    /api/platform/audit?from&to&actor&action&resource&cursor&limit -> {items, nextCursor}    audit.read
+//   GET    /api/platform/audit is served by src/web/audit-routes.js (one route, the same platformAudit service)
 // The staff list is read behind platform.orgs.read: holding platform.staff.manage is enough to read it
 // (the service checks that), while can() would ask for a passkey step-up for the permission itself.
 import { PLATFORM } from './resolvers.js';
@@ -57,12 +57,11 @@ const rest = (body, keys) => Object.fromEntries(Object.entries(body).filter(([k]
  * @typedef {{ orgs: ReturnType<typeof import('../platform/orgs.js').createOrgsService>,
  *   deletion: ReturnType<typeof import('../platform/org-deletion.js').createOrgDeletion>,
  *   features: ReturnType<typeof import('../platform/features.js').createFeaturesService>,
- *   staff: ReturnType<typeof import('../platform/staff.js').createStaffService>,
- *   audit: ReturnType<typeof import('../platform/platform-audit.js').createPlatformAudit> }} PlatformRouteDeps
+ *   staff: ReturnType<typeof import('../platform/staff.js').createStaffService> }} PlatformRouteDeps
  */
 
 /** @param {PlatformRouteDeps} deps @returns {import('./http-utils.js').Route[]} */
-export function platformRoutes({ orgs, deletion, features, staff, audit }) {
+export function platformRoutes({ orgs, deletion, features, staff }) {
   const orgRoutes = [
     route('GET', '/api/platform/orgs', READ, (a, _b, _p, url) => orgs.list(a, queryOf(url, { numbers: ['limit'] }))),
     route('POST', '/api/platform/orgs', P('orgs.manage'), (a, b) => orgs.create(a, b), { status: 201, body: true }),
@@ -88,10 +87,7 @@ export function platformRoutes({ orgs, deletion, features, staff, audit }) {
     route('PATCH', '/api/platform/staff/:userId', P('staff.manage'), (a, b, p) => staff.update(a, p.userId, b), { body: true }),
     route('DELETE', '/api/platform/staff/:userId', P('staff.manage'), (a, b, p) => staff.revoke(a, p.userId, b), { body: true }),
   ];
-  const auditRoutes = [
-    route('GET', '/api/platform/audit', P('audit.read'), (a, _b, _p, url) => audit.list(a, queryOf(url, { numbers: ['limit'] }))),
-  ];
-  return [...orgRoutes, ...featureRoutes, ...staffRoutes, ...auditRoutes];
+  return [...orgRoutes, ...featureRoutes, ...staffRoutes];
 }
 
 /**
