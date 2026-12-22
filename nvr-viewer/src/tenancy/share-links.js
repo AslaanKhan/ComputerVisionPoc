@@ -48,6 +48,14 @@ const CODES = Object.freeze({
 const linkError = (code, details) => new TenancyError(code, { status: CODES[code][0], message: CODES[code][1], details });
 
 const ms = (d) => new Date(d).getTime();
+const DOWNLOAD_URL = Object.freeze({
+  clip: (id) => `api/clips/${encodeURIComponent(id)}/file?download=1`,
+  evidence: (id) => `api/evidence/${encodeURIComponent(id)}/file`,
+});
+/** A clip or evidence link's download (relative to the app, as the UI's requests are), else null. */
+const downloadOf = (row) => (DOWNLOAD_URL[row.resource_type]
+  ? Object.freeze({ id: row.resource_id, name: row.resource_name ?? null, url: DOWNLOAD_URL[row.resource_type](row.resource_id) })
+  : null);
 const cleanIp = (ip) => (typeof ip === 'string' && isIP(ip) ? ip : null);
 
 /** The guest-link lifetime cap of the actor's plan (null: none); refuses a link that lasts longer. */
@@ -217,5 +225,27 @@ export function createShareLinks(deps) {
     });
   }
 
-  return Object.freeze({ list, create, revoke, open, guestFor });
+  /**
+   * What a guest sees of their own link (GET /api/guest/link): its kind, label, when it stops working for
+   * them (the earlier of the link's end and their session's), and for a clip or evidence link the
+   * download. Null when the link or session is no longer live. Nothing about the org or its other links.
+   * @param {{ kind: string, sessionId?: string, shareLink?: { id: string } }} principal
+   * @returns {Promise<{ kind: string, label: string|null, expiresAt: string,
+   *   clip: { id: string, name: string|null, url: string }|null }|null>}
+   */
+  async function describe(principal) {
+    if (principal?.kind !== 'guest' || !principal.shareLink || !principal.sessionId) return null;
+    const at = new Date(now());
+    const row = await sys.system('share-link', (q) => q.query(`select ${LINK_COLUMNS}, s.absolute_expires_at
+      from app.share_links l join app.sessions s on s.share_link_id = l.id
+      where l.id = $1 and s.id = $2 and s.kind = 'guest' and s.revoked_at is null and s.absolute_expires_at > $3
+        and l.revoked_at is null and l.valid_until > $3`, [principal.shareLink.id, principal.sessionId, at]))
+      .then((r) => r.rows[0] ?? null);
+    if (!row) return null;
+    const end = Math.min(ms(row.valid_until), ms(row.absolute_expires_at));
+    return Object.freeze({ kind: row.resource_type, label: row.label ?? null, expiresAt: new Date(end).toISOString(),
+      clip: downloadOf(row) });
+  }
+
+  return Object.freeze({ list, create, revoke, open, guestFor, describe });
 }

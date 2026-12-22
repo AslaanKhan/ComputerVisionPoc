@@ -48,7 +48,7 @@ test('create gives the URL once and stores only the token hash; list shows the l
   assert.deepEqual(Buffer.from(row.token_hash), sha(token));
   assert.equal(row.resource_type, 'camera');
   const listed = (await links.list(await adminOf(acme))).find((l) => l.id === made.id);
-  assert.deepEqual(listed.resource, { type: 'camera', id: acme.cameras[0] });
+  assert.deepEqual(listed.resource, { type: 'camera', id: acme.cameras[0], name: 'Camera 1' }, 'an unnamed camera is named by its number');
   assert.equal(listed.active, true);
   assert.equal(listed.hasPassword, false);
   assert.equal(listed.label, 'Front gate for the plumber');
@@ -190,4 +190,47 @@ test('clip and view links resolve to their cameras (by recorder id and camera nu
   assert.equal(vg.principal.shareLink.resources.length, 1);
   const { snapshot } = await t.db.system('policy-load', (q) => readSnapshot(q, { orgId: acme.org, userId: null, now: at }));
   assert.equal(can(vg.principal, 'live.view', { type: 'camera', orgId: acme.org, cameraId: acme.cameras[0] }, { now: at, ip: '198.51.100.9' }, snapshot).allow, true);
+});
+
+test('list rows name their resource: the camera, view, clip or evidence pack', async () => {
+  const admin = await adminOf(acme);
+  await t.admin.query("update app.cameras set name = 'Back door' where id = $1", [acme.cameras[1]]);
+  const { rows: [rec] } = await t.admin.query('select public_id::text as pid from app.recorders where id = $1', [acme.recorder]);
+  await t.admin.query(`insert into app.clips (id, org_id, recorder_id, recorder_public_id, camera_no, kind, state, start_at)
+    values ('clip-named', $1, $2, $3, 2, 'export', 'done', '2026-12-20T09:05:00Z')`, [acme.org, acme.recorder, rec.pid]);
+  await t.admin.query(`insert into app.evidence_packs (id, org_id, clip_id, recorder_public_id, camera_no, state, watermark, exported_by_name)
+    values ('ev_named', $1, 'clip-named', $2, 2, 'done', true, 'Admin')`, [acme.org, rec.pid]);
+  const cam = await links.create(admin, { resource: { type: 'camera', id: acme.cameras[1] }, permissions: ['live.view'], validUntil: inDays(1) });
+  const clip = await links.create(admin, { resource: { type: 'clip', id: 'clip-named' }, permissions: ['exports.download'], validUntil: inDays(1) });
+  const ev = await links.create(admin, { resource: { type: 'evidence', id: 'ev_named' }, permissions: ['evidence.download'], validUntil: inDays(1) });
+  const byId = new Map((await links.list(admin)).map((l) => [l.id, l.resource.name]));
+  assert.equal(byId.get(cam.id), 'Back door');
+  assert.equal(byId.get(clip.id), 'Back door, 2026-12-20 09:05 UTC');
+  assert.equal(byId.get(ev.id), 'Evidence: Back door');
+  const view = [...byId.entries()].find(([, name]) => name === 'Lobby');
+  assert.ok(view, 'the view link from the earlier test is named by the view');
+});
+
+test('describe: what a guest sees of their own link (kind, label, end, the download)', async () => {
+  const admin = await adminOf(acme);
+  const clip = await links.create(admin, { resource: { type: 'clip', id: 'clip-named' }, permissions: ['exports.download'],
+    validUntil: inDays(2), label: 'For the insurer' });
+  const guest = await links.guestFor((await links.open({ token: tokenOf(clip.url), ip: freshIp() })).token);
+  const seen = await links.describe(guest.principal);
+  assert.equal(seen.kind, 'clip');
+  assert.equal(seen.label, 'For the insurer');
+  assert.equal(seen.expiresAt, new Date(guest.expiresAt).toISOString(), 'the guest session ends before the link (12 hours)');
+  assert.deepEqual(seen.clip, { id: 'clip-named', name: 'Back door, 2026-12-20 09:05 UTC', url: 'api/clips/clip-named/file?download=1' });
+
+  const ev = await links.create(admin, { resource: { type: 'evidence', id: 'ev_named' }, permissions: ['evidence.download'], validUntil: inDays(1) });
+  const evGuest = await links.guestFor((await links.open({ token: tokenOf(ev.url), ip: freshIp() })).token);
+  assert.deepEqual((await links.describe(evGuest.principal)).clip, { id: 'ev_named', name: 'Evidence: Back door', url: 'api/evidence/ev_named/file' });
+
+  const cam = await links.create(admin, cameraLink(acme));
+  const camGuest = await links.guestFor((await links.open({ token: tokenOf(cam.url), ip: freshIp() })).token);
+  const camSeen = await links.describe(camGuest.principal);
+  assert.deepEqual([camSeen.kind, camSeen.label, camSeen.clip], ['camera', null, null]);
+  assert.ok(!JSON.stringify(camSeen).includes(acme.org), 'nothing about the org');
+  await links.revoke(admin, cam.id);
+  assert.equal(await links.describe(camGuest.principal), null, 'a withdrawn link describes nothing');
 });

@@ -87,12 +87,30 @@ export function requireRefs(refs) {
 const ms = (d) => (d === null || d === undefined ? null : new Date(d).getTime());
 const iso = (d) => (d === null || d === undefined ? null : new Date(d).toISOString());
 
+// A camera's name, or "Camera <n>" when the recorder gave none. `c` is the camera row, `n` its number.
+const cameraLabel = (c, n) => `coalesce(nullif(${c}.name, ''), 'Camera ' || ${n})`;
+// The camera a clip or evidence pack was taken from: its recorder by public id, then the camera number.
+const takenFrom = (t) => `left join app.recorders r on r.org_id = ${t}.org_id and r.public_id = ${t}.recorder_public_id
+  left join app.cameras c on c.recorder_id = r.id and c.camera_no = ${t}.camera_no`;
+
+/** The resource's name for people (spec §12.3 list rows): a camera's or view's own, a clip's camera and start. */
+const RESOURCE_NAME = `case l.resource_type
+    when 'camera' then (select ${cameraLabel('c', 'c.camera_no')} from app.cameras c where c.org_id = l.org_id and c.id = l.camera_id)
+    when 'view' then (select v.name from app.views v where v.org_id = l.org_id and v.id = l.view_id)
+    when 'clip' then (select ${cameraLabel('c', 'k.camera_no')}
+        || coalesce(', ' || to_char(k.start_at at time zone 'UTC', 'YYYY-MM-DD HH24:MI') || ' UTC', '')
+      from app.clips k ${takenFrom('k')} where k.org_id = l.org_id and k.id = l.clip_id)
+    when 'evidence' then (select 'Evidence: ' || ${cameraLabel('c', 'e.camera_no')}
+      from app.evidence_packs e ${takenFrom('e')} where e.org_id = l.org_id and e.id = l.evidence_id)
+  end`;
+
 export const LINK_COLUMNS = `l.id, l.org_id, l.resource_type, coalesce(l.camera_id::text, l.view_id::text, l.clip_id, l.evidence_id) as resource_id,
+  ${RESOURCE_NAME} as resource_name,
   l.permissions, l.playback_from, l.playback_to, l.valid_from, l.valid_until, (l.password_phc is not null) as has_password,
   l.max_uses, l.use_count, l.ip_allow::text[] as ip_allow, l.label, l.created_by, l.created_at, l.revoked_at`;
 
 /**
- * @typedef {{ id: string, resource: { type: string, id: string }, permissions: string[], validFrom: string,
+ * @typedef {{ id: string, resource: { type: string, id: string, name: string|null }, permissions: string[], validFrom: string,
  *   validUntil: string, hasPassword: boolean, maxUses: number|null, useCount: number, ipAllow: string[]|null,
  *   playbackFrom: string|null, playbackTo: string|null, label: string|null, createdBy: string,
  *   createdAt: string, revokedAt: string|null, active: boolean }} ShareLinkView
@@ -103,7 +121,7 @@ export function toLinkView(row, now) {
   const active = row.revoked_at === null && ms(row.valid_until) > now
     && (row.max_uses === null || row.use_count < row.max_uses);
   return Object.freeze({
-    id: row.id, resource: Object.freeze({ type: row.resource_type, id: row.resource_id }),
+    id: row.id, resource: Object.freeze({ type: row.resource_type, id: row.resource_id, name: row.resource_name ?? null }),
     permissions: Object.freeze([...row.permissions]), validFrom: iso(row.valid_from), validUntil: iso(row.valid_until),
     hasPassword: row.has_password, maxUses: row.max_uses, useCount: row.use_count,
     ipAllow: row.ip_allow ? Object.freeze([...row.ip_allow]) : null, playbackFrom: iso(row.playback_from),
