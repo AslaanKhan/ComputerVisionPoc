@@ -5,6 +5,7 @@
 import { createOrgApi } from './org-api.js';
 import { startOrgSwitcher } from './org-switcher.js';
 import { startSettingsPages } from './settings-pages.js';
+import { startNoOrg } from './no-org.js';
 
 const PAGES = Object.freeze({
   sites: async () => (await import('./sites-page.js')).createSitesPage,
@@ -35,7 +36,9 @@ function lazyPage(sub, root, deps) {
 export function startOrg({ caps, request, session }) {
   const api = createOrgApi(request);
   const deps = { api, caps, meId: session.me?.user?.id };
-  startOrgSwitcher({ api, caps, me: session.me });
+  // In no organisation (only shares): no switcher, and Home says so (no-org.js).
+  if (caps.current()?.noOrg) startNoOrg({ caps, api });
+  else startOrgSwitcher({ api, caps, me: session.me });
   startSettingsPages({ caps, makePage: (sub, root) => lazyPage(sub, root, deps) });
   // Staff only: customers never load the console's code.
   if (caps.current()?.platformPerms?.length) {

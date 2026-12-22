@@ -15,7 +15,9 @@ import { readSession, setSession } from './session.js';
  */
 async function startCaps(session) {
   const [{ caps }, { setStorageScope }] = await Promise.all([import('../caps.js'), import('../storage-scope.js')]);
-  await caps.start(session.me?.capabilities);
+  // /api/me says capabilities: null when the person is in no organisation (only shares): no document.
+  const noOrg = Boolean(session.me) && session.me.capabilities === null;
+  await caps.start(session.me?.capabilities, { noOrg });
   setStorageScope(caps.current()?.org?.id); // the wall this browser remembers is kept per organisation
   caps.observe(document.body);
   return caps;

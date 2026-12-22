@@ -47,6 +47,12 @@ export class FakeElement {
   dispatch(type, event = {}) { (this.listeners.get(type) ?? []).forEach((fn) => fn({ preventDefault() {}, stopPropagation() {}, target: this, ...event })); }
   append(...nodes) { nodes.forEach((n) => { if (typeof n === 'object' && n) { n.parent = this; this.children.push(n); } }); }
   replaceChildren(...nodes) { this.children = []; this.append(...nodes); }
+  after(...nodes) {
+    if (!this.parent) return;
+    const at = this.parent.children.indexOf(this) + 1;
+    nodes.forEach((n) => { n.parent = this.parent; });
+    this.parent.children.splice(at, 0, ...nodes);
+  }
   remove() { if (this.parent) this.parent.children = this.parent.children.filter((c) => c !== this); this.parent = null; }
   get isConnected() { return true; }
   /** A select's options, each with its value attribute and text. */

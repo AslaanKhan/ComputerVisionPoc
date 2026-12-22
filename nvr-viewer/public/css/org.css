@@ -219,3 +219,8 @@ body[data-support] { height: calc(100% - var(--support-h)); margin-top: var(--su
   .org-request-actions { justify-content: flex-start; }
   .org-request > .btn { justify-self: start; }
 }
+
+/* Signed in but in no organisation (no-org.js): its view stands in for Home. */
+body[data-no-org] #section-home { display: none; }
+#section-home[hidden] + .no-org-view { display: none; }
+.no-org-shared { margin: 0; padding-left: 1.2em; display: grid; gap: 6px; }

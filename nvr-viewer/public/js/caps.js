@@ -45,6 +45,15 @@ export function allows(doc, perm, { nvrId, cameraNo } = {}) {
   return holds(cameras[`${nvrId}:${cameraNo}`], perm);
 }
 
+/**
+ * The document of someone signed in but in no organisation: no rights, no features, `noOrg: true`.
+ * (Not null: null means sign-in is off, where everything is allowed.)
+ */
+export const NO_ORG_DOC = Object.freeze({
+  noOrg: true, org: null, orgPerms: Object.freeze([]), platformPerms: Object.freeze([]),
+  recorderPerms: Object.freeze({}), cameraPerms: Object.freeze({}), features: Object.freeze({}), featureWhyOff: Object.freeze({}),
+});
+
 /** @param {object|null} doc @param {string} key */
 export const featureIn = (doc, key) => !doc || doc.features?.[key] === true;
 
@@ -107,12 +116,16 @@ export function createCaps({ load, watch = watchPolicy, now = Date.now, setTimer
   }
 
   /**
-   * Starts with the document /api/me carried, or reads it. @param {object} [first]
+   * Starts with the document /api/me carried, or reads it. A signed-in person in no organisation yet
+   * (only things shared with them) has no document: `noOrg` starts with NO_ORG_DOC, which allows nothing,
+   * so every org control stays hidden; a later policy change reads the real one if they join an org.
+   * @param {object} [first] @param {{ noOrg?: boolean }} [opts]
    * @returns {Promise<void>}
    */
-  async function start(first) {
+  async function start(first, { noOrg = false } = {}) {
     unwatch ??= watch(onPolicy);
     if (first) set(first, { resetPolicy: true });
+    else if (noOrg) set(NO_ORG_DOC);
     else await reload();
   }
 

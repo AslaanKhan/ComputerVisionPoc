@@ -104,10 +104,11 @@ function auditItems(count) {
  * @param {{ auth: { fetch: Function }, orgPerms?: string[], platformPerms?: string[], support?: object|null, features?: Record<string, boolean>,
  *   emailed?: boolean, policy?: string }} opts
  */
-export function createMockOrgServer({ auth, orgPerms = ALL, platformPerms = [], support = null, features = {}, emailed = false, policy = 'p1' } = {}) {
+export function createMockOrgServer({ auth, orgPerms = ALL, platformPerms = [], support = null, features = {}, emailed = false, policy = 'p1', noOrg = false } = {}) {
   const state = {
     policy,
-    activeOrg: 'o1',
+    noOrg, // signed in, but in no organisation (only shares): /api/me says capabilities: null
+    activeOrg: noOrg ? null : 'o1',
     orgs: { o1: { id: 'o1', name: 'Acme', kind: 'business', plan: 'business', status: 'active' },
       o2: { id: 'o2', name: 'SecureCo', kind: 'integrator', plan: 'integrator', status: 'active' },
       o3: { id: 'o3', name: 'Beta Stores', kind: 'business', plan: 'pro', status: 'active' } },
@@ -155,7 +156,7 @@ export function createMockOrgServer({ auth, orgPerms = ALL, platformPerms = [], 
   const invitationAnswer = (inv) => ({ ...inv, emailed, ...(emailed ? {} : { link: `http://nvr.test/#/invite?token=invite_token_${inv.id}_0123456789` }) });
 
   const handlers = [
-    ['GET', /^api\/me\/capabilities$/, () => ok(capabilities())],
+    ['GET', /^api\/me\/capabilities$/, () => (state.noOrg ? fail(404, 'NOT_FOUND', 'Not found.') : ok(capabilities()))],
     ['PUT', /^api\/me\/active-org$/, (m, { orgId }) => {
       if (!state.orgs[orgId]) return fail(404, 'NOT_FOUND', 'Not found.');
       state.activeOrg = orgId;
@@ -243,7 +244,8 @@ export function createMockOrgServer({ auth, orgPerms = ALL, platformPerms = [], 
       const res = await auth.fetch(url, init);
       if (path !== 'api/me' || !res.ok) return withPolicy(res);
       const json = await res.json();
-      return withPolicy(new Response(JSON.stringify({ ...json, data: { ...json.data, orgs: myOrgs(), capabilities: capabilities() } }), { status: 200, headers: { 'Content-Type': 'application/json' } }));
+      const mine = state.noOrg ? { orgs: [], activeOrgId: null, capabilities: null } : { orgs: myOrgs(), capabilities: capabilities() };
+      return withPolicy(new Response(JSON.stringify({ ...json, data: { ...json.data, ...mine } }), { status: 200, headers: { 'Content-Type': 'application/json' } }));
     }
     log.push({ method, path, body, ifMatch: init.headers?.['If-Match'] });
     const answer = hit[2](hit[1].exec(path), body, init, searchParams);
