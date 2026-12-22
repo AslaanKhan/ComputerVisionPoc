@@ -249,3 +249,15 @@ audit logs, approvals and break-glass.
 - Keep the user-facing words in plain English, consistent with the app.
 - Each milestone's deploy is recorded in `investigation/vm-footprint.md`, and is done only with the user's
   approval.
+
+---
+
+## Notes carried into M1 (from the M0 DB lane, 2026-12-22)
+
+- **Migration runner owns the `app` schema.** The runner creates schema `app` and `app.schema_migrations` itself. Therefore:
+  - T1.1's `0001_base.sql` must use `create schema if not exists app`, not `create schema app authorization nvr_owner`.
+  - The prod `deploy/postgres/init.sql` must give `nvr_owner` CREATE on the database.
+- **Role and settings switching.** The role switch is `set_config('role', $1, true)`. Role, `statement_timeout` (tenant 5 s, system 30 s) and the `app.*` settings are set in one parameterised statement. pg runs in extended protocol only.
+- **`SYSTEM_CALLERS` placeholders.** It lists paths that don't exist yet: `src/identity/sign-in.js`, `src/tenancy/share-links.js` and `src/identity/email/outbox.js`. Adjust them when those modules land.
+- **Password hashing when busy.** At most 4 hashes run at once and 256 can wait. Beyond that, hashing throws `PASSWORD_HASH_BUSY`, and the sign-in route must answer 503.
+- **Today's data goes to the MoreYeahs org,** not the platform org (spec §16.3).
