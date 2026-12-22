@@ -37,11 +37,12 @@ function refusing(name, calls) {
 /** A fetch client with its own cookie jar against base. */
 function makeClient(base) {
   const jar = new Map();
-  return async (method, url, body, headers = {}) => {
+  const cookie = () => [...jar].map(([k, v]) => `${k}=${v}`).join('; ');
+  const call = async (method, url, body, headers = {}) => {
     const res = await fetch(base + url, {
       method, redirect: 'manual',
       headers: { ...(body === undefined ? {} : { 'Content-Type': 'application/json' }), Origin: base, ...FROM_OFFICE, ...headers,
-        Cookie: [...jar].map(([k, v]) => `${k}=${v}`).join('; ') },
+        Cookie: cookie() },
       body: body === undefined ? undefined : JSON.stringify(body),
     });
     for (const line of res.headers.getSetCookie()) {
@@ -53,6 +54,9 @@ function makeClient(base) {
     try { json = text ? JSON.parse(text) : null; } catch { json = null; }
     return { status: res.status, body: json, text, location: res.headers.get('location') };
   };
+  /** A GET whose body is left unread (an event stream): the caller reads and aborts it. */
+  call.open = (url, headers = {}, signal = undefined) => fetch(base + url, { headers: { ...FROM_OFFICE, ...headers, Cookie: cookie() }, signal });
+  return call;
 }
 
 /**
@@ -72,7 +76,7 @@ function codesFor(secret) {
   };
 }
 
-async function startServer(t, world) {
+async function startServer(t, world, alerts) {
   const orgKeys = createOrgKeys({ db: t.systemFor('src/crypto/org-keys.js'),
     masterKey: { kekId: 'file:v1', version: 1, key: createSecretKey(randomBytes(32)) } });
   for (const org of Object.values(world.ids.orgs)) await t.db.system('bootstrap', (q) => orgKeys.createForOrg(q, org));
@@ -89,21 +93,22 @@ async function startServer(t, world) {
   const service = refusing('service', deviceCalls);
   const media = refusing('media', deviceCalls);
   const server = createApp({ store: recorders, views, tours, bookmarks, exportNotes, service, media, publicDir: CONFIG.publicDir,
-    logger: silent, identity: stack.identity, legacyOrgId: null, audit: stack.audit, proxyTrust: PROXY });
+    logger: silent, identity: stack.identity, legacyOrgId: null, audit: stack.audit, proxyTrust: PROXY, alerts });
   await new Promise((r) => server.listen(0, '127.0.0.1', r));
   return { stack, service, media, deviceCalls, server, dataDir };
 }
 
 /**
+ * @param {{ alerts?: object|null }} [options]  alerts: a stand-in for src/alerts (its hub), for the SSE stream
  * @returns {Promise<{ t: any, leak: any, world: any, stack: any, service: any, media: any, deviceCalls: string[],
  *   base: string, client: () => Function, signIn: (user: string) => Promise<Function>,
  *   staffSignIn: (user: string) => Promise<{ call: Function, code: () => Promise<string> }>, close: () => Promise<void> }>}
  */
-export async function openLeakApp() {
+export async function openLeakApp({ alerts = null } = {}) {
   const t = await openTestDb();
   const leak = await buildLeakWorld(t);
   const { world } = leak;
-  const { stack, service, media, deviceCalls, server, dataDir } = await startServer(t, world);
+  const { stack, service, media, deviceCalls, server, dataDir } = await startServer(t, world, alerts);
   const base = `http://127.0.0.1:${server.address().port}`;
   const client = () => makeClient(base);
   const emailOf = async (user) => (await t.admin.query('select email::text as e from app.users where id = $1', [world.ids.users[user]])).rows[0].e;

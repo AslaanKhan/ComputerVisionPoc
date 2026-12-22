@@ -9,114 +9,36 @@
 // No recorder is ever reached: the NVR service and media are stand-ins that refuse every call.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import path from 'node:path';
-import { randomBytes, createSecretKey, createHash } from 'node:crypto';
-import { openTestDb } from './helpers/test-db.js';
-import { buildLeakWorld, ROUTE_IDS } from './helpers/leak-world.js';
+import { randomBytes, createHash } from 'node:crypto';
+import { ROUTE_IDS } from './helpers/leak-world.js';
+import { openLeakApp, FROM_OFFICE } from './helpers/leak-app.js';
 import { IPS } from './fixtures/tenancy.js';
-import { createApp } from '../src/app.js';
-import { CONFIG } from '../src/config.js';
-import { CAPABILITY_MODULES } from '../src/server.js';
-import { createPostgresStack } from '../src/compose/postgres-stack.js';
-import { createOrgKeys } from '../src/crypto/org-keys.js';
-import { createPasswordHasher } from '../src/identity/passwords.js';
 import { appRoutes } from '../src/web/app-routes.js';
 import { identityRoutes } from '../src/web/identity-routes.js';
 
-const PASSWORD = 'correct horse battery staple 42';
-/** Requests come as through Caddy from the office address: Beta allows only 203.0.113.0/24 (fixture). */
-const PROXY = Object.freeze({ trustProxy: true, secret: 'leak-suite-proxy-secret-0123456789' });
-const FROM_OFFICE = Object.freeze({ 'X-Nvr-Proxy-Secret': PROXY.secret, 'X-Forwarded-For': IPS.office });
-const silent = { info() {}, warn() {}, error() {}, debug() {} };
 const ACME_PEOPLE = ['acme-owner', 'acme-admin', 'acme-operator', 'acme-viewer', 'acme-guard', 'acme-contractor'];
 /** Ids of the same shapes that exist nowhere: the answer for them is what a foreign id must get. */
 const NOWHERE = Object.freeze({ recorder: 'd0d0d0d0', clip: 'rec_d0d0d0d0_1_20261222T060000_dddddd', evidence: 'ev_20261222T060000_dddddddd',
   bookmark: 'dddddddddddd', change: 'leak-nowhere-sc', uuid: '0190a000-0000-7000-8000-00000000dddd' });
 
-let t; let world; let leak; let app; let routes; let dataDir;
+let L; let t; let world; let leak; let routes; let deviceCalls; let client;
 let foreign = [];
 const clients = {};
-const deviceCalls = [];
-
-/** The NVR service and media stand-ins: any call is recorded and refused (never a device). */
-const refusing = (name) => new Proxy({}, { get: (_t, key) => (key === 'then' ? undefined : (...args) => {
-  deviceCalls.push(`${name}.${String(key)}`);
-  if (name === 'media' && key === 'status') return { running: false, reason: 'off', url: '/media' };
-  if (name === 'media' && key === 'target') return null;
-  throw Object.assign(new Error('no device in the leak suite'), { code: 'NO_DEVICE' });
-}) });
 
 before(async () => {
-  t = await openTestDb();
-  leak = await buildLeakWorld(t);
-  world = leak.world;
-  const orgKeys = createOrgKeys({ db: t.systemFor('src/crypto/org-keys.js'),
-    masterKey: { kekId: 'file:v1', version: 1, key: createSecretKey(randomBytes(32)) } });
-  for (const org of Object.values(world.ids.orgs)) await t.db.system('bootstrap', (q) => orgKeys.createForOrg(q, org));
-  const hasher = createPasswordHasher();
-  const phc = await hasher.hash(PASSWORD);
-  await t.admin.query("update app.users set status = 'active', email_verified_at = now()").catch(() => t.admin.query("update app.users set status = 'active'"));
-  await t.admin.query('insert into app.password_credentials (user_id, phc) select id, $1 from app.users on conflict do nothing', [phc]);
-  dataDir = await mkdtemp(path.join(tmpdir(), 'nvr-leak-'));
-  const caps = Object.freeze(Object.fromEntries(CAPABILITY_MODULES.map((m) => [m, t.systemFor(m)])));
-  const stack = createPostgresStack({ db: t.db, caps, orgKeys, env: { NVR_APP_PUBLIC_URL: 'http://localhost:8787' }, dataDir,
-    platformOrgId: world.ids.orgs.platform, authRequired: true, totpForPasskey: true, logger: silent, hasher });
-  const { recorders, views, tours, bookmarks, exportNotes } = stack.repos;
-  const service = refusing('service');
-  const media = refusing('media');
-  const server = createApp({ store: recorders, views, tours, bookmarks, exportNotes, service, media, publicDir: CONFIG.publicDir,
-    logger: silent, identity: stack.identity, legacyOrgId: null, audit: stack.audit, proxyTrust: PROXY });
-  await new Promise((r) => server.listen(0, '127.0.0.1', r));
-  const base = `http://127.0.0.1:${server.address().port}`;
-  app = { base, close: () => new Promise((r) => server.close(r)) };
-  routes = [...identityRoutes(stack.identity), ...appRoutes({ store: recorders, service, media, views, tours, bookmarks,
-    exportNotes, findNvr: () => null, playback: { closeRecorder: async () => {} }, ensureStream: async () => null,
+  L = await openLeakApp();
+  ({ t, world, leak, deviceCalls, client } = L);
+  const { recorders, views, tours, bookmarks, exportNotes } = L.stack.repos;
+  routes = [...identityRoutes(L.stack.identity), ...appRoutes({ store: recorders, service: L.service, media: L.media, views, tours,
+    bookmarks, exportNotes, findNvr: () => null, playback: { closeRecorder: async () => {} }, ensureStream: async () => null,
     live: { stats: { summary: () => [] }, keeper: null } })];
   const only = (await t.admin.query(`select u.id from app.users u where not exists (select 1 from app.memberships m
       where m.user_id = u.id and m.org_id <> all($1::uuid[])) and exists (select 1 from app.memberships m where m.user_id = u.id)`,
   [[world.ids.orgs.beta, world.ids.orgs.solo]])).rows.map((r) => r.id);
   foreign = [...await leak.foreignIds('beta'), ...await leak.foreignIds('solo'), ...only, 'beta-owner@x.test', 'solo@x.test'];
-  for (const user of [...ACME_PEOPLE, 'sec-owner', 'my-owner']) clients[user] = await signIn(user);
+  for (const user of [...ACME_PEOPLE, 'sec-owner', 'my-owner']) clients[user] = await L.signIn(user);
 });
-after(async () => {
-  await app?.close();
-  await t?.close();
-  if (dataDir) await rm(dataDir, { recursive: true, force: true });
-});
-
-/** A client with its own cookie jar, signed in as nobody. */
-function client() {
-  const jar = new Map();
-  const call = async (method, url, body, headers = {}) => {
-    const res = await fetch(app.base + url, {
-      method, redirect: 'manual',
-      headers: { ...(body === undefined ? {} : { 'Content-Type': 'application/json' }), Origin: app.base, ...FROM_OFFICE, ...headers,
-        Cookie: [...jar].map(([k, v]) => `${k}=${v}`).join('; ') },
-      body: body === undefined ? undefined : JSON.stringify(body),
-    });
-    for (const line of res.headers.getSetCookie()) {
-      const [name, value] = line.split(';')[0].split('=');
-      if (value) jar.set(name, value); else jar.delete(name);
-    }
-    const text = await res.text();
-    let json = null;
-    try { json = text ? JSON.parse(text) : null; } catch { json = null; }
-    return { status: res.status, body: json, text, location: res.headers.get('location') };
-  };
-  return call;
-}
-
-/** A signed-in client of one fixture user. */
-async function signIn(user) {
-  const call = client();
-  const email = (await t.admin.query('select email::text as e from app.users where id = $1', [world.ids.users[user]])).rows[0].e;
-  const res = await call('POST', '/api/auth/sign-in', { email, password: PASSWORD });
-  assert.equal(res.status, 200, `${user}: ${res.text}`);
-  assert.equal(res.body.data.next, 'done', `${user} signs in without a 2FA step`);
-  return call;
-}
+after(async () => { await L?.close(); });
 
 /** The value a path group takes, foreign (Beta's or Solo's) or nowhere. */
 function valueFor(group, orgKey) {
@@ -134,6 +56,7 @@ function valueFor(group, orgKey) {
     case 'change': return orgKey ? row.change : NOWHERE.change;
     case 'org': case 'child': return uuidOf(world.ids.orgs[orgKey]);
     case 'userId': return uuidOf(world.ids.users[orgKey === 'beta' ? 'beta-viewer' : 'solo']);
+    case 'provider': return 'google';
     case 'key': return 'audit.log';
     case 'plan': return 'pro';
     case 'token': return orgKey ? `leak-${orgKey}-token` : 'leak-nowhere-token';
@@ -180,6 +103,8 @@ test('point 1: a foreign id answers as a missing one, never 2xx, never with fore
     const call = clients[user];
     for (const route of routes.filter(hasPathId)) {
       if (route.method === 'POST' && /\/api\/auth\/|\/api\/setup\/|\/api\/invitations\/|\/s\//.test(route.pattern.source)) continue;
+      // A sign-in provider's name is not an org's resource (and start/callback would talk to the provider).
+      if (/oidc/.test(route.pattern.source)) continue;
       for (const orgKey of ['beta', 'solo']) {
         const groups = { id: valueFor('id', orgKey), org: valueFor('org', orgKey), child: valueFor('child', orgKey),
           ...(orgKey === 'beta' ? { site: generic.site, group: generic.group, role: generic.role, grant: generic.grant,
@@ -312,7 +237,7 @@ test('point 8: an API key reaches its own org and scopes only', async () => {
   await t.admin.query(`insert into app.api_keys (org_id, name, prefix, secret_hash, scopes, created_by) values ($1, 'leak key', 'acmeleak', $2,
     '{recorders.read}', $3)`, [world.ids.orgs.acme, createHash('sha256').update(secret, 'utf8').digest(), world.ids.users['acme-owner']]);
   const headers = { Authorization: `Bearer nvrk_acmeleak_${secret}` };
-  const get = (url, extra = {}) => fetch(app.base + url, { headers: { ...FROM_OFFICE, ...headers, ...extra } }).then(async (r) => ({ status: r.status, text: await r.text() }));
+  const get = (url, extra = {}) => fetch(L.base + url, { headers: { ...FROM_OFFICE, ...headers, ...extra } }).then(async (r) => ({ status: r.status, text: await r.text() }));
   const mine = await get('/api/nvrs');
   assert.equal(mine.status, 200, mine.text);
   assert.ok(mine.text.includes('a1000001'));
@@ -352,19 +277,9 @@ test('point 8: a guest link reaches its one camera, in its own org, and nothing 
   assert.deepEqual(problems, []);
 });
 
-test('point 3: SSE alerts are filtered per subscriber', {
-  todo: 'GET /api/alerts/stream needs the alerts hub fed with events from two orgs; the Postgres stack does not wire '
-    + 'an alerts hub yet (lane A). The list route GET /api/alerts is covered by point 2',
-}, () => { assert.fail('not wired'); });
-
 test('point 3: media WebSocket upgrades check the org and the camera', {
-  todo: 'the media upgrade (go2rtc proxy) is not routed through access.js in the Postgres stack yet (lane A)',
-}, () => { assert.fail('not wired'); });
-
-test('points 5 and 6 over HTTP: staff out of scope, support read-only and impersonation limits', {
-  todo: 'staff are in the platform org, which requires 2FA: sign-in needs a TOTP step this suite does not drive yet; '
-    + 'the same rules are covered at the policy level (policy-*.test.js through world.decide) and the services level '
-    + '(tenancy-leak-services.test.js: support and padmin scopes)',
+  todo: 'the media upgrade (go2rtc proxy) is not judged per org and camera yet (lane A, T3.9/T3.10). SSE alerts: '
+    + 'tenancy-leak-alerts.test.js; staff: tenancy-leak-staff.test.js',
 }, () => { assert.fail('not wired'); });
 
 /** acme-contractor holds only A2 (installer, from 192.0.2.0/24): which lists carry Acme's A1 rows. */
