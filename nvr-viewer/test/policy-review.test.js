@@ -2,7 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { can } from '../src/policy/can.js';
-import { isFreshAuth } from '../src/policy/platform.js';
+import { isFreshAuth, platformCan } from '../src/policy/platform.js';
 import { apiKeyMayHold } from '../src/policy/rights.js';
 import { getPermission } from '../src/policy/permissions.js';
 import { computeEntitlements } from '../src/features/entitlements.js';
@@ -248,4 +248,19 @@ test('L9: canDelegate: a role or grant you give must be within your own rights',
   assert.equal(canDelegate(op, []).ok, true);
   assert.throws(() => canDelegate(op, ['live.teleport']), /unknown permission/);
   assert.ok(Object.isFrozen(up) && Object.isFrozen(up.missing));
+});
+
+test('passkey rules fall back to TOTP behind a flag while passkeys are unavailable (no domain yet)', () => {
+  const otp = staffUser('super_admin', { amr: ['pwd', 'otp'] });
+  const pwd = staffUser('super_admin', { amr: ['pwd'] });
+  const d = (p, c) => platformCan(p, 'platform.killSwitch', c);
+  assert.deepEqual({ ...d(otp, ctx()) }, { allow: false, code: 'STEP_UP_REQUIRED', status: 401, method: 'passkey' },
+    'flag off: only a passkey will do');
+  assert.equal(outcome(d(otp, ctx({ totpForPasskey: true }))), 'ALLOW', 'flag on: TOTP will do');
+  assert.deepEqual({ ...d(pwd, ctx({ totpForPasskey: true })) },
+    { allow: false, code: 'STEP_UP_REQUIRED', status: 401, method: 'totp' }, 'flag on: a password alone will not');
+  assert.equal(outcome(d(staffUser('super_admin', { amr: ['webauthn'] }), ctx({ totpForPasskey: true }))), 'ALLOW',
+    'a passkey always does');
+  assert.equal(outcome(can(otp, 'platform.breakGlass', REF.org, ctx({ totpForPasskey: true }), snapshot())), 'ALLOW');
+  assert.equal(outcome(d(otp, ctx({ totpForPasskey: 'yes' }))), 'STEP_UP_REQUIRED', 'only true turns it on');
 });

@@ -9,7 +9,11 @@ import { frozenSet } from './frozen.js';
 
 /** A sensitive action needs a sign-in within this window (step-up). */
 export const STEP_UP_WINDOW_MS = 10 * 60e3;
-/** These need the step-up to have been made with a passkey. */
+/**
+ * These need the step-up to have been made with a passkey. While passkeys are unavailable (there is no
+ * domain yet, so WebAuthn cannot run), the composition root sets ctx.totpForPasskey from a config flag and
+ * a TOTP step-up (amr 'otp') is accepted instead. Turn the flag off once passkeys are live.
+ */
 export const PASSKEY_PERMS = frozenSet(['platform.breakGlass', 'platform.killSwitch',
   'platform.staff.manage']);
 
@@ -60,7 +64,7 @@ export function staffCoversOrg(staff, org) {
 /**
  * @param {import('./can.js').Principal & { staff?: StaffScope, support?: { mode: string } }} principal
  * @param {string} perm  a platform permission
- * @param {{ now: number }} ctx
+ * @param {{ now: number, totpForPasskey?: boolean }} ctx  totpForPasskey: see PASSKEY_PERMS
  * @returns {import('./decision.js').Decision}
  */
 export function platformCan(principal, perm, ctx) {
@@ -70,10 +74,16 @@ export function platformCan(principal, perm, ctx) {
   if (!staff || principal.support?.mode === 'impersonate') return deny('PERMISSION_DENIED');
   if (!staffHolds(staff, perm)) return deny('PERMISSION_DENIED');
   if (P.isSensitive && !isFreshAuth(principal, ctx.now)) return deny('STEP_UP_REQUIRED');
-  if (PASSKEY_PERMS.has(perm) && !principal.amr?.includes('webauthn')) {
-    return deny('STEP_UP_REQUIRED', { method: 'passkey' });
-  }
+  if (PASSKEY_PERMS.has(perm)) return passkeyDenial(principal, ctx);
   return allow();
+}
+
+function passkeyDenial(principal, ctx) {
+  const amr = principal.amr ?? [];
+  if (amr.includes('webauthn')) return allow();
+  // The TOTP fallback, only while the flag is explicitly on.
+  if (ctx.totpForPasskey !== true) return deny('STEP_UP_REQUIRED', { method: 'passkey' });
+  return amr.includes('otp') ? allow() : deny('STEP_UP_REQUIRED', { method: 'totp' });
 }
 
 /**

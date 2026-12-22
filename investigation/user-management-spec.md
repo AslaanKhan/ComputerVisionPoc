@@ -1666,6 +1666,8 @@ platformCan(principal, perm, ctx):                       # as built in src/polic
   if PERMISSIONS[perm].is_sensitive and ctx.now - principal.authAt > 10 min: DENY STEP_UP_REQUIRED
   if perm in {platform.breakGlass, platform.killSwitch, platform.staff.manage} and 'webauthn' not in principal.amr:
      DENY STEP_UP_REQUIRED (with {method: 'passkey'})
+        # until passkeys are live (no domain yet): with ctx.totpForPasskey (a config flag) a TOTP step-up
+        # ('otp' in amr) is accepted instead; without either, {method: 'totp'}
   ALLOW
 ```
 

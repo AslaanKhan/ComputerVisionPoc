@@ -39,7 +39,10 @@ const PRINCIPAL_FEATURE = Object.freeze({ apiKey: 'api.keys', guest: 'sharing.gu
  *                 playbackFrom?: number, playbackTo?: number },
  * }} Principal  support.orgId: the org the support session is for (it gives nothing anywhere else).
  */
-/** @typedef {{ now: number, ip?: string, requestId?: string }} PolicyContext */
+/**
+ * @typedef {{ now: number, ip?: string, requestId?: string, totpForPasskey?: boolean }} PolicyContext
+ *   totpForPasskey: accept a TOTP step-up where a passkey is required (config flag; see platform.js)
+ */
 /**
  * @typedef {{
  *   org: { id: string, kind: string, status: string, parentOrgId?: string|null,

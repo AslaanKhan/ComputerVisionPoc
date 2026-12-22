@@ -14,7 +14,7 @@
 /** @typedef {Readonly<{ allow: true, obligations: Obligations }>} Allow */
 /**
  * @typedef {Readonly<{ allow: false, code: DenyCode, status: 401|403|404|409, feature?: string,
- *   method?: 'passkey' }>} Deny
+ *   method?: 'passkey'|'totp' }>} Deny
  */
 /** @typedef {Allow | Deny} Decision */
 
@@ -37,7 +37,7 @@ export const DENY_STATUS = Object.freeze({
 
 /**
  * @param {DenyCode} code
- * @param {{ feature?: string, method?: 'passkey' }} [extra]
+ * @param {{ feature?: string, method?: 'passkey'|'totp' }} [extra]
  * @returns {Deny}
  */
 export function deny(code, extra = {}) {
