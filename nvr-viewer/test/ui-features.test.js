@@ -47,10 +47,34 @@ test('matrix: turning a switch on says first what it turns on with it, then send
     assert.match(dom.texts(dialog), /Turning this on also turns on Saved views|Nothing else changes/);
     dialog.querySelector('form').dispatch('submit');
     await settle(10);
-    const put = org.log.find((l) => l.method === 'PUT');
-    assert.equal(put.path, 'api/platform/plans/free/features/live.customLayouts');
-    assert.deepEqual(put.body, { on: true, confirm: true });
+    const puts = org.log.filter((l) => l.method === 'PUT');
+    assert.equal(puts[0].path, 'api/platform/plans/free/features/live.customLayouts');
+    assert.deepEqual(puts.map((p) => p.body), [{ on: true }], 'nothing else changes, so nothing to confirm');
     assert.equal(org.state.plans.free.values.get('live.customLayouts').enabled, true);
+  } finally {
+    dom.restore();
+  }
+});
+
+test('matrix: a repair the server adds is shown before confirm is sent; the cascade shown is confirmed at once', async () => {
+  const { dom, org } = await mountMatrix();
+  try {
+    org.state.plans.free.values.set('recordings.evidence', { enabled: true, limit: null }); // on without Exports
+    const input = switchFor(dom, 'Custom layouts in the Free plan');
+    input.checked = true;
+    input.dispatch('change');
+    await settle();
+    const first = lastDialog(dom);
+    first.querySelector('form').dispatch('submit');
+    await settle(10);
+    const ask = lastDialog(dom);
+    assert.notEqual(ask, first);
+    assert.match(dom.texts(ask), /Evidence packs turns off: it is on without .*, which it needs\. Save all of these\?/);
+    assert.deepEqual(org.log.filter((l) => l.method === 'PUT').map((p) => p.body), [{ on: true }], 'no confirm before it is seen');
+    ask.querySelector('form').dispatch('submit');
+    await settle(15);
+    assert.deepEqual(org.log.filter((l) => l.method === 'PUT').map((p) => p.body), [{ on: true }, { on: true, confirm: true }]);
+    assert.equal(org.state.plans.free.values.get('recordings.evidence').enabled, false);
   } finally {
     dom.restore();
   }
@@ -183,10 +207,10 @@ test('override: turning a switch on for one org saves it with its dependencies',
     off.checked = !on.checked;
     dialog.querySelector('form').dispatch('submit');
     await settle(10);
-    const put = org.log.find((l) => l.method === 'PUT' && l.path.includes('/overrides/'));
+    const put = org.log.filter((l) => l.method === 'PUT' && l.path.includes('/overrides/')).at(-1);
     assert.equal(put.path, 'api/platform/orgs/o1/overrides/live.talk');
     assert.equal(put.body.reason, 'Pilot');
-    assert.equal(put.body.confirm, true);
+    assert.equal(put.body.confirm, undefined, 'nothing else changes with it, so there is nothing to confirm');
     assert.match(dom.texts(), /Two-way talk is changed for Acme/);
   } finally {
     dom.restore();

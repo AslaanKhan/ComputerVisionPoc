@@ -13,6 +13,7 @@ import {
   CATEGORY_NAMES, alsoChanges, catalogueMap, effectSentence, featureErrorMessage, limitText, listWords, nameOf, needsSentence, reachable,
 } from './feature-effects.js';
 import { limitFields, reasonField, readReason } from './feature-fields.js';
+import { saveWithConfirm } from './confirm-changes.js';
 
 const INTERNAL = 'internal';
 
@@ -150,7 +151,7 @@ export function createFeaturesPage(root, { api, caps }) {
       title: `${on ? 'Turn on' : 'Turn off'} ${feature.name} in the ${plan.name} plan?`,
       intro: [effect || 'Nothing else changes with it.', `Every organisation on the ${plan.name} plan gets this at once, unless it has its own override.`].join(' '),
       fields: [], submitLabel: on ? 'Turn on' : 'Turn off', busyText: 'Saving…', danger: !on,
-      submit: () => api.setPlanSwitch(plan.key, feature.key, { on, confirm: true })
+      submit: () => saveWithConfirm({ byKey, shown: changes, send: (confirm) => api.setPlanSwitch(plan.key, feature.key, { on, ...(confirm ? { confirm } : {}) }) })
         .catch((err) => { throw new Error(featureErrorMessage(byKey, feature.key, err), { cause: err }); }),
     });
     if (!answer) return;

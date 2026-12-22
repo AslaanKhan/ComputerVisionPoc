@@ -10,6 +10,7 @@ import { confirmDialog } from '../ui-kit.js';
 import { formDialog } from '../org/org-dialog.js';
 import { alsoChanges, blockSentence, effectSentence, featureErrorMessage, firstBlock } from './feature-effects.js';
 import { limitFields, reasonField, readReason, untilField } from './feature-fields.js';
+import { saveWithConfirm } from './confirm-changes.js';
 
 const BLOCKS = new Set(['killswitch', 'platformOnly', 'parent']);
 
@@ -50,6 +51,7 @@ export async function editOverride({ api, org, feature, row, byKey, rows }) {
 
   const fields = [];
   let body = null;
+  let shown = () => [];
   if (feature.kind === 'limit') {
     const limit = limitFields(feature, row.override ? row.override.limit : row.plan?.limit ?? 0);
     fields.push(...limit.nodes);
@@ -70,8 +72,9 @@ export async function editOverride({ api, org, feature, row, byKey, rows }) {
     fields.push(choice.node, note);
     body = () => {
       if (explain()) throw new Error(note.textContent);
-      return { on: choice.value(), confirm: true };
+      return { on: choice.value() };
     };
+    shown = () => alsoChanges(byKey, isOn, feature.key, choice.value());
   }
   fields.push(reason.node, until.node, clear, clear ? clearError : null);
 
@@ -79,8 +82,15 @@ export async function editOverride({ api, org, feature, row, byKey, rows }) {
     title: `${feature.name} for ${org.name}`,
     intro: row.override?.reason ? `Current override: ${row.override.reason}` : 'An override replaces the plan\'s value for this organisation only.',
     fields, submitLabel: 'Save override', busyText: 'Saving…',
-    submit: () => api.setOverride(org.id, feature.key, { ...body(), reason: readReason(reason), ...(until.value() ? { expiresAt: until.value() } : {}) })
-      .catch((err) => { throw new Error(err.code ? featureErrorMessage(byKey, feature.key, err) : err.message, { cause: err }); }),
+    submit: async () => {
+      const input = { ...body(), reason: readReason(reason), ...(until.value() ? { expiresAt: until.value() } : {}) };
+      const send = (confirm) => api.setOverride(org.id, feature.key, { ...input, ...(confirm ? { confirm } : {}) });
+      try {
+        return await saveWithConfirm({ byKey, shown: shown(), send });
+      } catch (err) {
+        throw new Error(err.code ? featureErrorMessage(byKey, feature.key, err) : err.message, { cause: err });
+      }
+    },
   });
   clear?.addEventListener('click', async () => {
     const yes = await confirmDialog({ title: 'Use the plan\'s value', text: `${org.name} gets ${feature.name} as its plan has it.`, confirmLabel: 'Remove override' });
