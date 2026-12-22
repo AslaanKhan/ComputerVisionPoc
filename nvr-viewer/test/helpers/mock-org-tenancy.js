@@ -102,7 +102,8 @@ function groupHandlers(state) {
     ['PUT', /^api\/orgs\/o\d\/groups\/([^/]+)\/members$/, (m, body) => {
       if (!findGroup(m[1])) return fail(404, 'NOT_FOUND', 'Not found.');
       if (!Array.isArray(body.userIds)) return fail(400, 'VALIDATION', 'userIds must be a list.');
-      if (state.refuseGroupMembers) return fail(403, 'PERMISSION_DENIED', 'You can\'t do that here.');
+      // groups.js: a grant to the group above the caller's own rights is assertCanGive's ESCALATION.
+      if (state.refuseGroupMembers) return fail(403, 'ESCALATION', 'You can only give permissions you have yourself.', { missing: ['ptz.control'] });
       setMembers(m[1], body.userIds);
       return ok({ id: m[1], userIds: body.userIds });
     }],

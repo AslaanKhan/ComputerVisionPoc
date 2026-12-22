@@ -41,7 +41,8 @@ test('group members come from the member list; long lists are shortened', () => 
   assert.equal(memberNames(membersOf(members, 'g1')), 'A, c@x.test');
   assert.equal(memberNames([1, 2, 3, 4, 5, 6].map((i) => ({ user: { name: `P${i}` } }))), 'P1, P2, P3 and 3 more');
   assert.equal(memberNames([]), 'No members yet');
-  assert.match(groupErrorMessage({ code: 'PERMISSION_DENIED' }), /can't share yourself/);
+  assert.match(groupErrorMessage({ code: 'ESCALATION' }), /can't share yourself/);
+  assert.equal(groupErrorMessage({ code: 'PERMISSION_DENIED', message: 'You can\'t do that here.' }), 'You can\'t do that here.');
 });
 
 test('Sites and Groups are Settings tabs, Groups only with the feature', () => {

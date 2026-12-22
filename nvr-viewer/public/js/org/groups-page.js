@@ -32,7 +32,7 @@ export function memberNames(members) {
 /** Plain words for the group routes' refusals. @param {Error & { code?: string }} err */
 export function groupErrorMessage(err) {
   if (err?.code === 'NAME_TAKEN') return 'Another group already has that name.';
-  if (err?.code === 'PERMISSION_DENIED') return 'Something is shared with this group that you can\'t share yourself, so you can\'t add people to it. Ask an owner.';
+  if (err?.code === 'ESCALATION') return 'Something is shared with this group that you can\'t share yourself, so you can\'t add people to it. Ask an owner.';
   return err?.message || 'That didn\'t work. Try again.';
 }
 
