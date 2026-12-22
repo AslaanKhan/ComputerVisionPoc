@@ -13,7 +13,8 @@ import { ORG } from './resolvers.js';
 import { anyBody, noContent, ok, path, personRoute, setSessionToken } from './platform-route-kit.js';
 import { actorOf, sameOrg } from './tenancy-route-kit.js';
 
-const MANAGE = Object.freeze({ perm: 'customers.manage', resource: ORG });
+// The service audits its changes (selfAudit); never while viewing as someone else (noImpersonation).
+const MANAGE = Object.freeze({ perm: 'customers.manage', resource: ORG, selfAudit: true, noImpersonation: true });
 
 /** The org as the UI reads it: `plan` (the plan's key). */
 const childView = ({ org, usage }) => ({ org: { ...org, plan: org.planKey }, usage });

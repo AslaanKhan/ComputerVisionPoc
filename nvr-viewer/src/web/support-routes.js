@@ -41,7 +41,8 @@ export function supportRoutes({ sessions, integrators, cookies }) {
         await sessions.list(actorOf(context), queryOf(url, { numbers: ['limit'], booleans: ['live'] })))),
     },
     {
-      method: 'POST', pattern: LIST, access: { perm: 'platform.orgs.enter', resource: PLATFORM },
+      method: 'POST', pattern: LIST,
+      access: { perm: 'platform.orgs.enter', resource: PLATFORM, selfAudit: true, noSupport: true },
       handler: personRoute({ noSupport: true }, async ({ req, res, context }) => {
         const body = await anyBody(req, res);
         if (!body) return undefined;

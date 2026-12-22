@@ -36,7 +36,8 @@ const READ = P('orgs.read');
  */
 function route(method, template, access, call, { status = 200, body = false, empty = false } = {}) {
   return {
-    method, pattern: path(template), access,
+    // The services write their own audit rows, in the change's transaction.
+    method, pattern: path(template), access: method === 'GET' ? access : Object.freeze({ ...access, selfAudit: true }),
     handler: personRoute({}, async ({ req, res, params, url, context }) => {
       const input = body ? await anyBody(req, res) : null;
       if (body && !input) return undefined;

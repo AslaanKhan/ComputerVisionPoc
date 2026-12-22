@@ -6,14 +6,15 @@
 //   GET  /api/orgs/:org/approval-requests?status        -> [request]                        support.approve
 //   POST /api/orgs/:org/approval-requests/:id/approve {note?} -> the request              support.approve
 //   POST /api/orgs/:org/approval-requests/:id/deny {note?}    -> the request              support.approve
-// The support-session routes are declared signed-in: access.js has no "any of" declaration yet, so the
-// service checks the alternatives (proposed: `anyOf` in access.js).
 import { ORG } from './resolvers.js';
-import { SIGNED_IN } from './access-constants.js';
 import { anyBody, ok, path, personRoute, queryOf } from './platform-route-kit.js';
 import { actorOf, sameOrg } from './tenancy-route-kit.js';
 
-const APPROVE = Object.freeze({ perm: 'support.approve', resource: ORG });
+// Never inside a support session (noSupport); the services audit their changes (selfAudit). Owner first: its
+// refusal is the one given when no alternative allows.
+const APPROVE = Object.freeze({ perm: 'support.approve', resource: ORG, selfAudit: true, noSupport: true });
+const SEE_SUPPORT = Object.freeze({ perm: 'org.owner', anyOf: ['support.approve', 'audit.read'], resource: ORG, selfAudit: true, noSupport: true });
+const END_SUPPORT = Object.freeze({ perm: 'org.owner', anyOf: ['support.approve'], resource: ORG, selfAudit: true, noSupport: true });
 
 /** A person outside any support session, in the org the path names. */
 const orgSideRoute = (handler) => personRoute({ noSupport: true }, async (arg) => {
@@ -36,10 +37,10 @@ export function orgSupportRoutes({ support, approvals }) {
     }),
   });
   return [
-    { method: 'GET', pattern: path('/api/orgs/:org/support-sessions'), access: SIGNED_IN,
+    { method: 'GET', pattern: path('/api/orgs/:org/support-sessions'), access: SEE_SUPPORT,
       handler: orgSideRoute(async ({ res, url, context }) =>
         ok(res, await support.list(actorOf(context), queryOf(url, { numbers: ['limit'], booleans: ['live'] })))) },
-    { method: 'POST', pattern: path('/api/orgs/:org/support-sessions/:id/end'), access: SIGNED_IN,
+    { method: 'POST', pattern: path('/api/orgs/:org/support-sessions/:id/end'), access: END_SUPPORT,
       handler: orgSideRoute(async ({ req, res, params, context }) => {
         const body = await anyBody(req, res);
         if (!body) return undefined;
