@@ -5,7 +5,8 @@
 import { fileURLToPath } from 'node:url';
 import { checkSchema } from '../db/migrate.js';
 import { readSources } from './sources.js';
-import { ensureTargetOrg } from './org.js';
+import { ensureTargetOrg, TARGET_ORG } from './org.js';
+import { legacyOverrides, writeLegacyOverrides } from './legacy-overrides.js';
 import { importBookmarks, importClips, importList, importRecorders } from './import-rows.js';
 import { importEvidence, importSettings, startStorageCounter } from './import-repos.js';
 import { verifyMigration } from './verify.js';
@@ -44,18 +45,26 @@ async function importAll({ inSystem, db, orgKeys, target, sources }) {
 
 /**
  * @param {{ inSystem: import('./import-rows.js').InSystem, db: import('../db/tx.js').Db, orgKeys: any,
- *   dataDir: string, clipsDir?: string, dryRun?: boolean, migrationsDir?: string }} io
- * @returns {Promise<{ dryRun: true, found: Record<string, number> }
+ *   dataDir: string, clipsDir?: string, dryRun?: boolean, migrationsDir?: string,
+ *   env?: Record<string, string|undefined>, now?: () => number }} io  env: the environment the app runs with (its legacy flags)
+ * @returns {Promise<{ dryRun: true, found: Record<string, number>, overrides: string[] }
  *   | { dryRun: false, counts: Record<string, import('./import-rows.js').Count>, mismatches: import('./verify.js').Mismatch[],
- *       org: { created: boolean, ownerUserId: string|null } }>}
+ *       org: { created: boolean, ownerUserId: string|null }, overrides: string[] }>}
  */
-export async function migrateJson({ inSystem, db, orgKeys, dataDir, clipsDir, dryRun = false, migrationsDir = MIGRATIONS_DIR }) {
+export async function migrateJson({
+  inSystem, db, orgKeys, dataDir, clipsDir, dryRun = false, migrationsDir = MIGRATIONS_DIR, env = {}, now = Date.now,
+}) {
   await inSystem((q) => checkSchema(q, migrationsDir));
   const sources = await readSources({ dataDir, clipsDir });
-  if (dryRun) return { dryRun: true, found: jsonCounts(sources) };
+  if (dryRun) {
+    const planKey = (await inSystem((q) => q.query('select plan_key from app.orgs where slug = $1', [TARGET_ORG.slug]))).rows[0]?.plan_key;
+    const overrides = legacyOverrides({ env, planKey: planKey ?? TARGET_ORG.plan, now: now() }).map((o) => o.featureKey);
+    return { dryRun: true, found: jsonCounts(sources), overrides };
+  }
   const org = await inSystem((q) => ensureTargetOrg(q, orgKeys));
+  const overrides = await inSystem((q) => writeLegacyOverrides(q, { orgId: org.orgId, setBy: org.ownerUserId, env, now: now() }));
   const target = Object.freeze({ orgId: org.orgId, siteId: org.siteId });
   const counts = await importAll({ inSystem, db, orgKeys, target, sources });
   const mismatches = await verifyMigration({ db, orgKeys, orgId: org.orgId, sources });
-  return { dryRun: false, counts, mismatches, org: { created: org.created, ownerUserId: org.ownerUserId } };
+  return { dryRun: false, counts, mismatches, org: { created: org.created, ownerUserId: org.ownerUserId }, overrides };
 }

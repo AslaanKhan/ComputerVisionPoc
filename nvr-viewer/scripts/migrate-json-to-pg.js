@@ -9,6 +9,10 @@
 // only: a difference names the kind, the id and the field, never a value. The JSON files are not
 // changed; the marker MIGRATED_TO_PG (time and counts) is written after a verified run.
 //
+// Run it with the app's environment: a legacy flag that is on (NVR_APP_CPPLUS_WRITES=1, ...) and that
+// MoreYeahs' plan has off becomes an override for MoreYeahs, so nothing the server does today is lost
+// (src/migrate-json/legacy-overrides.js; never for platform-only features).
+//
 // The work is done by src/migrate-json/. A script cannot name systemFor() (only the composition root
 // may, test/db-system-callers.test.js), so the database, its system capability for this file and the
 // org keys come from the composition root's openMigrateJson() once it exists; until then the script
@@ -47,9 +51,11 @@ async function report(result, { dataDir, stdout, stderr }) {
   if (result.dryRun) {
     stdout.write('Dry run: nothing was written.\n');
     for (const [key, label] of KINDS) stdout.write(`${label}: ${result.found[key]} in JSON\n`);
+    stdout.write(`overrides from legacy settings (would write): ${result.overrides.join(', ') || 'none'}\n`);
     return 0;
   }
   for (const [key, label] of KINDS) stdout.write(countLine(label, result.counts[key]));
+  stdout.write(`overrides from legacy settings: ${result.overrides.join(', ') || 'none'}\n`);
   stdout.write(result.org.ownerUserId ? 'MoreYeahs Owner: the first super admin.\n' : 'MoreYeahs Owner: none yet (no super admin).\n');
   if (result.mismatches.length) {
     stderr.write(`Verification failed: ${result.mismatches.length} difference(s). The marker was not written.\n`);
@@ -57,7 +63,7 @@ async function report(result, { dataDir, stdout, stderr }) {
     return 1;
   }
   const counts = Object.fromEntries(KINDS.map(([key]) => [key, result.counts[key]]));
-  await writeMarker(dataDir, { at: new Date().toISOString(), counts });
+  await writeMarker(dataDir, { at: new Date().toISOString(), counts, overrides: result.overrides });
   stdout.write('Verified: identical. Marker written.\n');
   return 0;
 }
@@ -65,11 +71,12 @@ async function report(result, { dataDir, stdout, stderr }) {
 /**
  * Runs the command. Exported for the test.
  * @param {{ argv: string[], sys: { system: Function }, db: import('../src/db/tx.js').Db, orgKeys: any,
- *   stdout: { write: (s: string) => unknown }, stderr: { write: (s: string) => unknown }, nowMs?: number }} io
- *   sys: the system capability for this file (reason migrate-json)
+ *   stdout: { write: (s: string) => unknown }, stderr: { write: (s: string) => unknown }, nowMs?: number,
+ *   env?: Record<string, string|undefined> }} io
+ *   sys: the system capability for this file (reason migrate-json); env: the app's environment (legacy flags)
  * @returns {Promise<number>} the exit code: 0 identical, 1 failed or different, 2 bad arguments
  */
-export async function runMigrateJson({ argv, sys, db, orgKeys, stdout, stderr, nowMs = Date.now() }) {
+export async function runMigrateJson({ argv, sys, db, orgKeys, stdout, stderr, nowMs = Date.now(), env = process.env }) {
   const args = parse(argv);
   if (!args || !(await isDir(args.dataDir))) {
     stderr.write(`${args ? 'The data folder does not exist.\n' : ''}${USAGE}\n`);
@@ -81,7 +88,7 @@ export async function runMigrateJson({ argv, sys, db, orgKeys, stdout, stderr, n
   }
   const inSystem = (fn) => sys.system('migrate-json', fn);
   try {
-    const result = await migrateJson({ inSystem, db, orgKeys, ...args });
+    const result = await migrateJson({ inSystem, db, orgKeys, env, ...args });
     return await report(result, { dataDir: args.dataDir, stdout, stderr });
   } catch (err) {
     stderr.write(`Migration stopped: ${err?.message ?? 'unknown error'}\n`);

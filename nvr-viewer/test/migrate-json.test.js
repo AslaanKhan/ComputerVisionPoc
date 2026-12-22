@@ -14,6 +14,7 @@ import { syncCatalogue } from '../src/policy/sync.js';
 import { createOrgKeys } from '../src/crypto/org-keys.js';
 import { runMigrateJson } from '../scripts/migrate-json-to-pg.js';
 import { MARKER_NAME, warnIfMigrated } from '../src/migrate-json/marker.js';
+import { legacyOverrides } from '../src/migrate-json/legacy-overrides.js';
 
 const A = 'a1b2c3d4';
 const B = 'b1b2c3d4';
@@ -89,7 +90,7 @@ async function openWorld() {
   )).rows[0].id;
   await t.admin.query(`insert into app.platform_staff (user_id, platform_role_id, org_scope, granted_by)
     select $1, id, 'all', $1 from app.roles where org_id is null and scope = 'platform' and key = 'super_admin'`, [admin]);
-  const deps = { sys: t.systemFor('scripts/migrate-json-to-pg.js'), db: t.db, orgKeys };
+  const deps = { sys: t.systemFor('scripts/migrate-json-to-pg.js'), db: t.db, orgKeys, env: {} };
   return { t, orgKeys, admin, deps };
 }
 
@@ -178,6 +179,7 @@ test('a dry run reads and counts but writes nothing', async (ctx) => {
   const res = await run(deps, ['--data', dir, '--dry-run']);
   assert.equal(res.code, 0, res.err);
   assert.match(res.out, /Dry run/);
+  assert.match(res.out, /overrides from legacy settings \(would write\): none\n/);
   assert.match(res.out, /recorders: 3 in JSON/);
   assert.equal(await moreYeahs(t), undefined);
   assert.equal(existsSync(path.join(dir, MARKER_NAME)), false);
@@ -255,4 +257,40 @@ test('JSON mode warns once the marker exists', async (ctx) => {
   assert.equal(warnings.length, 1);
   assert.match(warnings[0], /2026-12-22T10:00:00.000Z/);
   assert.match(warnings[0], /Postgres/);
+});
+
+test('legacy flags that are on become MoreYeahs overrides, with what they need, never platform-only ones', () => {
+  const now = Date.parse('2026-12-22T10:00:00Z');
+  const all = { NVR_APP_CPPLUS_WRITES: '1', NVR_APP_LAB: '1', NVR_APP_RPC_CONSOLE: '1', NVR_APP_CPPLUS_PLAYBACK: '1' };
+  assert.deepEqual(legacyOverrides({ env: all, planKey: 'enterprise', now }).map((o) => o.featureKey), ['settings.writeCpplus']);
+  const free = legacyOverrides({ env: { NVR_APP_CPPLUS_WRITES: '1' }, planKey: 'free', now });
+  assert.equal(free.at(-1).featureKey, 'settings.writeCpplus');
+  assert.ok(free.some((o) => o.featureKey === 'settings.write'), 'a dependent switch brings what it requires');
+  assert.ok(free.every((o) => o.reason === 'kept from the legacy setting NVR_APP_CPPLUS_WRITES at migration, 2026-12-22'));
+  assert.deepEqual(legacyOverrides({ env: all, planKey: 'internal', now }), [], 'already on in the plan');
+  assert.deepEqual(legacyOverrides({ env: { NVR_APP_CPPLUS_WRITES: 'yes' }, planKey: 'enterprise', now }), [], 'only "1" turns a flag on');
+});
+
+test('the migration keeps today\'s CP Plus writes for MoreYeahs as an override, once', async (ctx) => {
+  const dir = await makeDataDir();
+  const { t, admin, deps } = await openWorld();
+  ctx.after(async () => { await t.close(); await rm(dir, { recursive: true, force: true }); });
+  const env = { NVR_APP_CPPLUS_WRITES: '1', NVR_APP_CPPLUS_PLAYBACK: '1', NVR_APP_LAB: '1', NVR_APP_RPC_CONSOLE: '1' };
+
+  const res = await run({ ...deps, env }, ['--data', dir]);
+  assert.equal(res.code, 0, res.err);
+  assert.match(res.out, /overrides from legacy settings: settings\.writeCpplus\n/);
+  const org = await moreYeahs(t);
+  const rows = (await t.admin.query(`select feature_key, enabled, reason, expires_at, set_by from app.org_feature_overrides
+    where org_id = $1`, [org.id])).rows;
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].feature_key, 'settings.writeCpplus');
+  assert.equal(rows[0].enabled, true);
+  assert.match(rows[0].reason, /^kept from the legacy setting NVR_APP_CPPLUS_WRITES at migration, \d{4}-\d{2}-\d{2}$/);
+  assert.equal(rows[0].expires_at, null);
+  assert.equal(rows[0].set_by, admin);
+
+  const again = await run({ ...deps, env }, ['--data', dir]);
+  assert.match(again.out, /overrides from legacy settings: none\n/);
+  assert.equal(Number((await t.admin.query('select count(*) n from app.org_feature_overrides where org_id = $1', [org.id])).rows[0].n), 1);
 });
