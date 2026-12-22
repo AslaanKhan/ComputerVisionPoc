@@ -2095,6 +2095,9 @@ verifyAuthenticationResponse({ response, expectedChallenge, expectedOrigin, expe
 - **Device list:** `GET /api/me/sessions` (browser, IP, last seen) and `DELETE /api/me/sessions/:id`.
 - **Step-up:** `POST /api/auth/step-up` with a password plus second factor, or a passkey, sets `auth_at = now()`.
   Sensitive permissions need `auth_at` within 10 minutes.
+  As built (T2.7, `src/identity/step-up.js`): with TOTP on, the password and a code (`amr` pwd + otp; the code's
+  time step is spent); without a second factor, the password alone (`amr` pwd). Every refusal is
+  `401 INVALID_CREDENTIALS` (never which part was wrong); attempts count against the sign-in throttle (`429`).
 - **CSRF:** the existing guard already refuses cross-origin unsafe methods (`Origin` must match `Host`;
   `Sec-Fetch-Site: cross-site` refused) and requires `application/json` bodies, which a plain HTML form can't
   send. Together with `SameSite=Lax`, that meets V4.2.2 without tokens. Two additions:
@@ -2224,6 +2227,9 @@ scope for the first release; the table exists so that nothing has to move later.
 Deleting an org, changing billing, changing owners, kill switches, plan changes and staff changes always need
 step-up. Kill switches, staff changes and break-glass need a **passkey** step-up. Recorder passwords are never
 returned by any API, including to staff.
+Until a domain exists passkeys cannot run, so these three accept a **TOTP step-up** instead while
+`NVR_APP_PASSKEY_REQUIRED_STEPUP` is unset (the default; `ctx.totpForPasskey`, `src/web/auth-mode.js`). Set it to
+`1` once passkeys are live: a TOTP step-up then answers `STEP_UP_REQUIRED` with `{method: 'passkey'}`.
 
 ### 11.6 Break-glass
 
