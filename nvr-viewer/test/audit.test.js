@@ -9,6 +9,8 @@ import { createAuditLog, readPlatformAudit } from '../src/audit/query.js';
 import { redactDetails } from '../src/audit/redact.js';
 import { createMembersService } from '../src/tenancy/members.js';
 import { runInScope } from '../src/web/request-scope.js';
+import { actionOf } from '../src/audit/entry.js';
+import { PERMISSION_KEYS } from '../src/policy/permissions.js';
 
 let t; let w; let ent; let audit; let log;
 
@@ -94,6 +96,18 @@ test('API keys and guest links are their own kinds', async () => {
   assert.equal(guest.actor_kind, 'guest');
   assert.equal(guest.actor_label, 'Guest link');
   assert.equal(guest.details.shareLinkId, 'link-1');
+});
+
+test('a permission named in camelCase is written in lower case (route rows use the permission as the action)', async () => {
+  // Found on the VM (2026-12-22): opening the API keys page logged "audit write failed for apiKeys.manage".
+  const named = { apiKeys: 'api_keys.manage', shareLinks: 'share_links.manage',
+    approveCertificate: 'recorders.approve_certificate', crossOrg: 'grants.cross_org' };
+  const perms = ['apiKeys.manage', 'shareLinks.manage', 'recorders.approveCertificate', 'grants.crossOrg'];
+  await runInScope({ scope: { orgIds: [w.org], writeOrgId: null, userId: null, requestId: 'test' }, entitlements: null },
+    () => Promise.all(perms.map((action) => audit.write({ orgId: w.org, action, actorKind: 'system' }))));
+  const written = (await rowsOf('action = any($1::text[])', [Object.values(named)])).map((r) => r.action).sort();
+  assert.deepEqual(written, Object.values(named).sort());
+  for (const key of PERMISSION_KEYS) assert.match(actionOf(key), /^[a-z][a-z_]*(\.[a-z_]+)+$/, key);
 });
 
 test('a malformed action is a programming error; the database never sees it', async () => {

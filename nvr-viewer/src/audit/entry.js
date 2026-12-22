@@ -10,6 +10,17 @@
 import { cleanIp, clip, redactDetails } from './redact.js';
 
 const ACTION = /^[a-z][a-z_]*(\.[a-z_]+)+$/;
+
+/**
+ * The action as the log stores it (lower case, like migration 0010's check). A route's row is named after its
+ * permission, and a few permissions are camelCase (apiKeys.manage, shareLinks.manage, grants.crossOrg,
+ * recorders.approveCertificate): each hump becomes `_` + its lower-case letter. Nothing else changes, so a
+ * malformed name is still refused.
+ * @param {unknown} action @returns {unknown}
+ */
+export function actionOf(action) {
+  return typeof action === 'string' ? action.replace(/([a-z0-9])([A-Z])/g, (_, before, hump) => `${before}_${hump.toLowerCase()}`) : action;
+}
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const OUTCOMES = Object.freeze({ success: 'success', allowed: 'success', done: 'success', ok: 'success',
   denied: 'denied', failure: 'failure', failed: 'failure', error: 'failure' });
@@ -64,7 +75,8 @@ function outcomeOf(outcome) {
  * @returns {AuditRow}  throws TypeError on a malformed action or outcome (a programming error)
  */
 export function toAuditRow(entry) {
-  if (!entry || typeof entry.action !== 'string' || !ACTION.test(entry.action)) {
+  const action = actionOf(entry?.action);
+  if (typeof action !== 'string' || !ACTION.test(action)) {
     throw new TypeError('audit: the action must look like "thing.verb"');
   }
   const p = fromPrincipal(entry.principal);
@@ -85,7 +97,7 @@ export function toAuditRow(entry) {
     session_id: uuidOrNull(entry.sessionId ?? p.sessionId),
     support_session_id: uuidOrNull(entry.supportSessionId ?? p.supportSessionId),
     api_key_id: uuidOrNull(entry.apiKeyId ?? p.apiKeyId),
-    action: entry.action,
+    action,
     outcome,
     resource_type: clip(entry.resourceType, 40),
     resource_id: entry.resourceId === undefined || entry.resourceId === null ? null : clip(String(entry.resourceId), 200),
