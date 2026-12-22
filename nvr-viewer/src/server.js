@@ -23,6 +23,18 @@ import { createSettingsChangeService } from './settings-change/index.js';
 import { createAlerts } from './alerts/index.js';
 import { createEvidencePacks } from './evidence/packs.js';
 import { findFont } from './evidence/watermark.js';
+import { pathToFileURL } from 'node:url';
+import { createDatabase } from './db/tx.js';
+import { createPgDriver, readUrlFile, poolSizeFromEnv } from './db/pool.js';
+import { readStorageConfig, runStartupChecks } from './db/startup-checks.js';
+import { loadMasterKey } from './crypto/master-key.js';
+import { createOrgKeys } from './crypto/org-keys.js';
+import { syncCatalogue } from './policy/sync.js';
+import { createBootstrap } from './platform/bootstrap.js';
+import { createSessions } from './identity/sessions.js';
+import { runInScope } from './web/request-scope.js';
+import { legacySnapshot } from './web/legacy-snapshot.js';
+import { createPostgresStack } from './compose/postgres-stack.js';
 
 /** Docker or Podman: the network addresses seen inside are the container's own. */
 const IN_CONTAINER = existsSync('/.dockerenv') || existsSync('/run/.containerenv');
@@ -32,19 +44,68 @@ const CLIPS_SHUTDOWN_MS = STOP_GRACE_MS + 1_000;
 /** The app exits by this time whatever is still running (above the clips' time). */
 const HARD_EXIT_MS = CLIPS_SHUTDOWN_MS + 7_000;
 
+/** Every module that gets a system() capability from here (src/db/tx.js SYSTEM_CALLERS), by path. */
+export const CAPABILITY_MODULES = Object.freeze([
+  'src/identity/sessions.js', 'src/identity/sign-in.js', 'src/identity/account.js', 'src/identity/mfa.js',
+  'src/identity/step-up.js', 'src/identity/throttle.js', 'src/identity/recovery.js', 'src/identity/webauthn.js',
+  'src/identity/email/worker.js', 'src/crypto/org-keys.js', 'src/policy/snapshot.js', 'src/repos/recorders.pg.js',
+  'src/platform/support-sessions.js', 'src/platform/approvals.js', 'src/platform/bootstrap.js',
+]);
+
+/** The platform org, the org today's data lives in (NVR_APP_LEGACY_ORG, default moreyeahs), and one with a data key. */
+const ORG_IDS = `select o.id, o.kind, o.slug, exists (select 1 from app.org_keys k where k.org_id = o.id) as keyed
+  from app.orgs o where o.kind = 'platform' or o.slug = $1 order by o.created_at`;
+
+/**
+ * Opens Postgres (NVR_APP_STORAGE=postgres, spec §2.4): the two pools from their secret files, the master key,
+ * the startup checks (§15.3) and the catalogue sync. Exported for scripts/bootstrap.js (openBootstrap).
+ * @param {Record<string, string|undefined>} env
+ */
+export async function openPostgres(env, log = logger) {
+  const config = readStorageConfig(env);
+  const max = poolSizeFromEnv(env);
+  const app = createPgDriver({ connectionString: await readUrlFile(config.appUrlFile), max, log });
+  const system = createPgDriver({ connectionString: await readUrlFile(config.systemUrlFile), max, log });
+  const database = createDatabase({ app, system, log });
+  const caps = Object.freeze(Object.fromEntries(CAPABILITY_MODULES.map((m) => [m, database.systemFor(m)])));
+  const orgKeys = createOrgKeys({ db: caps['src/crypto/org-keys.js'], masterKey: await loadMasterKey(config.masterKeyFile) });
+  const root = database.systemFor('src/server.js');
+  const legacySlug = String(env.NVR_APP_LEGACY_ORG ?? '').trim() || 'moreyeahs';
+  const orgs = await root.system('policy-load', async (q) => {
+    await syncCatalogue(q);
+    return (await q.query(ORG_IDS, [legacySlug])).rows;
+  });
+  const warnings = await runStartupChecks({ app, orgKeys, keyedOrgId: orgs.find((o) => o.keyed)?.id ?? null });
+  warnings.forEach((w) => log.warn(w));
+  const ids = {
+    platformOrgId: orgs.find((o) => o.kind === 'platform')?.id ?? null,
+    legacyOrgId: orgs.find((o) => o.slug === legacySlug)?.id ?? null,
+  };
+  return { database, caps, orgKeys, ids };
+}
+
+/**
+ * The first-run service for scripts/bootstrap.js (§11.1): a system capability for src/platform/bootstrap.js
+ * and NVR_APP_PUBLIC_URL. Call close() when done.
+ * @param {Record<string, string|undefined>} [env]
+ */
+export async function openBootstrap(env = process.env) {
+  const { database, caps } = await openPostgres(env);
+  const sessions = createSessions({ sys: caps['src/identity/sessions.js'] });
+  const bootstrap = createBootstrap({ sys: caps['src/platform/bootstrap.js'], publicUrl: String(env.NVR_APP_PUBLIC_URL ?? ''), sessions });
+  return { bootstrap, close: () => database.close() };
+}
+
 async function main() {
   // The sign-in mode first (spec §2.2): a deploy that would run open on the network stops here.
   const authMode = readAuthMode(process.env);
   authMode.warnings.forEach((w) => logger.warn(w));
-  if (authMode.mode === 'required') {
-    // createApp takes `identity` (src/identity/index.js); it is built here once the Postgres storage switch
-    // (T1.11) gives this process a database.
-    throw new Error('NVR_APP_AUTH=required needs the Postgres storage switch, which this build does not have yet.');
-  }
+  // The storage switch (§2.4): Postgres opens, checks itself and builds its services before anything else.
+  const pg = readStorageConfig(process.env).storage === 'postgres' ? await startPostgres(authMode) : null;
   // Proxy trust next, so a missing secret stops the start before anything runs (NVR_APP_TRUST_PROXY).
   const proxyTrust = readProxySettings(process.env);
   if (proxyTrust.trustProxy) logger.info('Proxy trust on: requests need the proxy secret; client addresses come from X-Forwarded-For.');
-  const repos = await createJsonRepositories({
+  const repos = pg ? pg.stack.repos : await createJsonRepositories({
     files: {
       recorders: CONFIG.storeFile, views: CONFIG.viewsFile, tours: CONFIG.toursFile, bookmarks: CONFIG.bookmarksFile,
       exportNotesDir: CONFIG.exportNotesDir, evidenceDir: CONFIG.evidenceDir, settingsBackupsDir: CONFIG.settingsBackupsDir,
@@ -60,7 +121,7 @@ async function main() {
   const isup = createIsupGateway({ url: CONFIG.isupGatewayUrl, token: CONFIG.isupGatewayToken, soundRelayUrl });
   if (isup.enabled) logger.info(`Hikvision recorders at other sites: ISUP gateway at ${CONFIG.isupGatewayUrl}`);
   // Each ISUP recorder's own key goes to the gateway at start, after every change, and every 30 s.
-  const keySync = createIsupKeySync({ isup, listRecorders: () => savedRecorders.list(), logger });
+  const keySync = createIsupKeySync({ isup, listRecorders: () => (pg ? savedRecorders.allForKeySync() : savedRecorders.list()), logger });
   const store = notifyOnChange(savedRecorders, () => keySync.now());
   keySync.start();
   const cpplus = createCpplusManager({ timeoutMs: CONFIG.isapiTimeoutMs });
@@ -107,11 +168,12 @@ async function main() {
     dir: CONFIG.clipsDir, ffmpegBin: CONFIG.ffmpegBin, maxBytes: CONFIG.clipsMaxBytes, logger,
   });
   // Evidence packs from saved recordings, and what each saved recording asked for (src/evidence).
-  await exportNotes.prune((id) => clips.file(id));
-  const evidence = await createEvidencePacks({
+  const atStartup = (fn) => (pg ? runInScope(pg.startupScope, fn) : fn());
+  await atStartup(() => exportNotes.prune((id) => clips.file(id)));
+  const evidence = await atStartup(() => createEvidencePacks({
     dir: CONFIG.evidenceDir, records: repos.evidence, clips, notes: exportNotes, ffmpegBin: CONFIG.ffmpegBin,
     fontFile: findFont(CONFIG.watermarkFont), appVersion: CONFIG.appVersion, logger,
-  });
+  }));
   // Timeline preview pictures, off unless NVR_APP_PREVIEWS=1 (see src/previews).
   const previews = await createPreviews({ settings: CONFIG.previews, store, service, media, ffmpegBin: CONFIG.ffmpegBin, logger });
   if (previews) {
@@ -123,7 +185,7 @@ async function main() {
     isupPort: isup.enabled ? CONFIG.isupPort : 0,
     allowedHosts: CONFIG.allowedHosts, basePath: CONFIG.basePath,
     clips, clipMaxSecs: CONFIG.clipMaxSecs, rpcConsole: CONFIG.rpcConsole, cpplusWrites: CONFIG.cpplusWrites, lab: CONFIG.lab, warmSecs: CONFIG.warmSecs, previews, settingsChanges, alerts,
-    bookmarks, evidence, exportNotes, tours, proxyTrust,
+    bookmarks, evidence, exportNotes, tours, proxyTrust, identity: pg?.stack.identity ?? null, legacyOrgId: pg?.legacyOrgId ?? null,
     // For "Show QR" on a page opened at localhost: addresses a phone on this network could open,
     // worked out per request (adapters come and go). Off unless NVR_APP_PHONE_LINKS=1.
     phoneLinks: () => phoneLinks({
@@ -143,8 +205,11 @@ async function main() {
     await autoConnect.start();
   }
 
+  pg?.stack.start();
+
   const shutdown = async () => {
     setTimeout(() => process.exit(0), HARD_EXIT_MS).unref();
+    pg?.stack.stop();
     keySync.stop();
     alerts?.stop();
     previews?.scheduler.stop();
@@ -157,14 +222,40 @@ async function main() {
     media.stop();
     autoConnect?.stop();
     service.sessions.stop();
-    server.close(() => process.exit(0));
+    server.close(() => { (pg ? pg.database.close() : Promise.resolve()).finally(() => process.exit(0)); });
     setTimeout(() => process.exit(0), 2000).unref();
   };
   process.on('SIGINT', shutdown);
   process.on('SIGTERM', shutdown);
 }
 
-main().catch((err) => {
-  logger.error(`Failed to start: ${err.stack ?? err}`);
-  process.exit(1);
-});
+/**
+ * Postgres mode: the database (openPostgres) and its services; the legacy principal's rows live in
+ * legacyOrgId, and the work done at startup (evidence records, saved-video notes) runs in that org's scope.
+ */
+async function startPostgres(authMode) {
+  const opened = await openPostgres(process.env);
+  const { legacyOrgId, platformOrgId } = opened.ids;
+  if (!legacyOrgId && authMode.mode !== 'required') {
+    logger.warn("Postgres mode with sign-in off, but the org for today's data is missing: run scripts/migrate-json-to-pg.js.");
+  }
+  const stack = createPostgresStack({
+    db: opened.database.db, caps: opened.caps, orgKeys: opened.orgKeys, env: process.env, dataDir: CONFIG.dataDir,
+    platformOrgId, authRequired: authMode.mode === 'required', totpForPasskey: authMode.totpForPasskey, logger,
+  });
+  const { entitlements } = legacySnapshot({ rpcConsole: CONFIG.rpcConsole, cpplusWrites: CONFIG.cpplusWrites, lab: CONFIG.lab, now: Date.now() });
+  const startupScope = {
+    scope: Object.freeze({ orgIds: legacyOrgId ? [legacyOrgId] : [], writeOrgId: legacyOrgId, userId: null, requestId: 'startup' }),
+    entitlements,
+  };
+  logger.info(`Storage: Postgres; sign-in ${authMode.mode === 'required' ? 'required' : 'off'}.`);
+  return { ...opened, stack, legacyOrgId, startupScope };
+}
+
+// Started only when run as the app (node src/server.js), not when scripts/bootstrap.js imports openBootstrap.
+if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
+  main().catch((err) => {
+    logger.error(`Failed to start: ${err.stack ?? err}`);
+    process.exit(1);
+  });
+}

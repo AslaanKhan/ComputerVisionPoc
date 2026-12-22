@@ -6,9 +6,10 @@
 // One-time: refused once any platform staff exists. The link (valid 30 minutes) is printed to this
 // terminal only. It is never logged and never emailed. Open it, set a password, then enrol TOTP.
 //
-// The work is done by src/platform/bootstrap.js. A script cannot name systemFor() (only the composition
-// root may, test/db-system-callers.test.js), so the capability comes from the composition root's
-// openBootstrap() once it exists; until then the script stops with a clear message.
+// The work is done by src/platform/bootstrap.js. A script cannot name the capability factory (only the
+// composition root may, test/db-system-callers.test.js), so the service comes from src/server.js's
+// openBootstrap(): Postgres (NVR_APP_STORAGE=postgres, its secret files), the startup checks, and a system
+// capability for src/platform/bootstrap.js with NVR_APP_PUBLIC_URL.
 
 import { parseArgs } from 'node:util';
 import { pathToFileURL } from 'node:url';
@@ -47,10 +48,20 @@ export async function runBootstrapCli({ argv, bootstrap, stdout, stderr }) {
 }
 
 async function main() {
-  // The composition root has no way yet to hand a script its capability (see the header).
-  process.stderr.write('bootstrap: not wired yet: the composition root must provide openBootstrap() '
-    + '(a system capability for src/platform/bootstrap.js and NVR_APP_PUBLIC_URL).\n');
-  process.exitCode = 3;
+  const { openBootstrap } = await import('../src/server.js');
+  let opened;
+  try {
+    opened = await openBootstrap(process.env);
+  } catch (err) {
+    process.stderr.write(`bootstrap: cannot open the database: ${err.message}\n`);
+    process.exitCode = 3;
+    return;
+  }
+  try {
+    process.exitCode = await runBootstrapCli({ argv: process.argv.slice(2), bootstrap: opened.bootstrap, stdout: process.stdout, stderr: process.stderr });
+  } finally {
+    await opened.close();
+  }
 }
 
 if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) await main();

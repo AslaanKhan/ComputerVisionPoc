@@ -21,21 +21,24 @@ import { createStepUp } from './step-up.js';
  *   orgKeys?: Pick<import('../crypto/org-keys.js').OrgKeys, 'encryptField'|'decryptField'>|null,
  *   hasher?: ReturnType<typeof createPasswordHasher>, passkeysOn?: () => boolean, totpForPasskey?: boolean,
  *   policy?: import('../web/context.js').PolicyDeps|null, audit?: import('./sign-in.js').AuditSink,
- *   notify?: (event: { kind: string, userId: string }) => Promise<void>|void, now?: () => number,
+ *   notify?: (event: { kind: string, userId: string }) => Promise<void>|void, outbox?: object|null, now?: () => number,
  *   extend?: (core: object) => { routes?: import('../web/http-utils.js').Route[], passkeyMfa?: Function, passkeyStepUp?: Function } }} options
- *   orgKeys: encrypts TOTP secrets (with systems.mfa, 2FA is on);
+ *   orgKeys: encrypts TOTP secrets (with systems.mfa, 2FA is on); outbox: emails account notices when no
+ *   notify is given;
  *   extend: adds the parts built on the core (2FA, step-up, passkeys, recovery) and their routes
  * @returns {import('../web/identity-routes.js').Identity & { throttle: ReturnType<typeof createThrottle>,
  *   hasher: ReturnType<typeof createPasswordHasher> }}
  */
 export function createIdentity({
   systems, cookieSettings, orgKeys = null, hasher = createPasswordHasher(), passkeysOn = () => false, totpForPasskey = true,
-  policy = null, audit = NO_AUDIT, notify = () => {}, now = Date.now, extend,
+  policy = null, audit = NO_AUDIT, notify: given = null, outbox = null, now = Date.now, extend,
 }) {
+  // Without a notify of its own, account events are emailed through the outbox (account.notice).
+  const notify = given ?? ((event) => account.notice(event));
   const sessions = createSessions({ sys: systems.sessions, now });
   const throttle = createThrottle({ db: systems.throttle, now });
   const signIn = createSignIn({ sys: systems.signIn, sessions, throttle, hasher, passkeysOn, audit, notify, now });
-  const account = createAccount({ sys: systems.account, sessions, hasher, notify });
+  const account = createAccount({ sys: systems.account, sessions, hasher, notify, outbox });
   const cookies = createCookieJar(cookieSettings);
   const mfa = systems.mfa && orgKeys ? createMfa({ sys: systems.mfa, orgKeys, sessions, throttle, audit, notify, now }) : null;
   const stepUp = systems.stepUp ? createStepUp({ sys: systems.stepUp, sessions, throttle, hasher, mfa, audit, notify }) : null;

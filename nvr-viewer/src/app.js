@@ -75,13 +75,14 @@ function stripBase(url, basePath) {
  *   needs the proxy's secret, and the client's address comes from X-Forwarded-For; off by default.
  *   `identity` (NVR_APP_AUTH=required; web/identity-routes.js): the sign-in, 2FA and account routes, and
  *   each request's principal from its session cookie. Without it every request is the legacy principal.
+ *   `legacyOrgId` (Postgres mode, sign-in off): the org the legacy principal's rows live in (its database scope).
  * @returns {import('node:http').Server}
  */
 export function createApp({
   store, service, media, views, autoConnectPort = 0, isupPort = 0, publicDir, allowedHosts = [], basePath = '', logger = defaultLogger,
   clips = null, clipMaxSecs, rpcConsole = false, cpplusWrites = false, lab = false, phoneLinks = () => [], liveStats = null, warmSecs = 0, previews = null,
   settingsChanges = null, alerts = null, bookmarks = null, evidence = null, exportNotes = null, tours = null,
-  allowLocalRecorders = allowLoopbackRecorders(), proxyTrust = { trustProxy: false, secret: '' }, identity = null,
+  allowLocalRecorders = allowLoopbackRecorders(), proxyTrust = { trustProxy: false, secret: '' }, identity = null, legacyOrgId = null,
 }) {
   const proxyGuard = createProxyGuard(proxyTrust);
   const live = createLiveTools({ store, service, media, logger, liveStats, warmSecs });
@@ -90,8 +91,10 @@ export function createApp({
   const ensureStream = createStreamEnsurer({ store, service, media, playback });
   const contexts = createRequestContexts({
     features: { rpcConsole, cpplusWrites, lab }, ipOf: (req) => clientIp(req, { trusted: proxyGuard.isTrusted(req) }),
+    legacyOrgId,
     auth: identity ? {
-      sessions: identity.sessions, cookies: identity.cookies, totpForPasskey: identity.totpForPasskey, policy: identity.policy ?? null,
+      sessions: identity.sessions, cookies: identity.cookies, totpForPasskey: identity.totpForPasskey, policy: identity.policy,
+      sources: identity.principalSources ?? [],
     } : null,
   });
   const route = createRouter(guardRoutes([...(identity ? identityRoutes(identity) : []), ...appRoutes({

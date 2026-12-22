@@ -1,0 +1,132 @@
+// The Postgres-mode services (T1.11, user-management spec §2.1, §15): the repositories, the policy cache,
+// identity (with lane B's recovery, passkeys and email outbox), the audit sink and the background jobs.
+// src/server.js opens the database and hands this file one system() capability per module, keyed by the
+// module's path (`caps['src/identity/sessions.js']`); only server.js may make them
+// (test/db-system-callers.test.js). JSON mode never loads this file.
+import { createPgRepositories, REPOSITORY_METHODS } from '../repos/index.js';
+import { scopedRepositories } from '../web/scoped-repos.js';
+import { createSnapshotCache } from '../policy/cache.js';
+import { loadSnapshot, fetchVersions } from '../policy/snapshot.js';
+import { createIdentity } from '../identity/index.js';
+import { createPasswordHasher } from '../identity/passwords.js';
+import { readCookieSettings } from '../identity/cookies.js';
+import { createOutbox, createOrgSealer } from '../identity/email/outbox.js';
+import { createMailer, readMailConfig } from '../identity/email/mailers.js';
+import { createOutboxWorker } from '../identity/email/worker.js';
+import { createRecovery } from '../identity/recovery.js';
+import { createPasskeys, readWebAuthnConfig } from '../identity/webauthn.js';
+import { authRecoveryRoutes } from '../web/auth-recovery-routes.js';
+import { authPasskeyRoutes } from '../web/auth-passkey-routes.js';
+import { createAudit } from '../audit/audit.js';
+import { createSupportSessions } from '../platform/support-sessions.js';
+import { expireApprovals } from '../platform/approvals.js';
+import { createJobs, JOB_EVERY_MS } from './jobs.js';
+
+/**
+ * @typedef {Readonly<Record<string, import('../db/tx.js').SystemDb>>} Caps  one capability per module path
+ * @typedef {{ db: import('../db/tx.js').Db, caps: Caps, orgKeys: import('../crypto/org-keys.js').OrgKeys,
+ *   env: Record<string, string|undefined>, dataDir: string, platformOrgId: string|null, authRequired: boolean,
+ *   totpForPasskey: boolean, logger: { info: Function, warn: Function, error: Function }, now?: () => number,
+ *   hasher?: ReturnType<typeof createPasswordHasher> }} StackInput
+ */
+
+/** An audit sink for the identity services: a failed audit write is logged, never fails a sign-in. */
+const forgiving = (audit, logger) => Object.freeze({
+  write: (entry) => audit.write(entry).catch((err) => logger.error(`audit write failed: ${err?.code ?? err?.message}`)),
+});
+
+/** The policy cache on the snapshot module's capability (§8.4). */
+export function createPolicyCache(caps, now = Date.now) {
+  const sys = caps['src/policy/snapshot.js'];
+  return createSnapshotCache({ load: (input) => loadSnapshot(sys, input), fetchVersions: (ids, user) => fetchVersions(sys, ids, user), clock: now });
+}
+
+/** The email outbox, sealed with the platform org's data key, and its worker. */
+function createMail({ caps, orgKeys, env, dataDir, platformOrgId, logger, now }) {
+  const sealer = createOrgSealer({ keys: orgKeys, orgId: platformOrgId });
+  const outbox = createOutbox({ sealer, now });
+  const config = readMailConfig(env, dataDir);
+  const mailer = createMailer({ ...config, log: logger });
+  const worker = createOutboxWorker({ db: caps['src/identity/email/worker.js'], sealer, mailer, from: config.from, now, log: logger });
+  return { outbox, worker };
+}
+
+/** Lane B's parts built on the identity core: recovery links, passkeys and their routes. */
+function extendIdentity({ caps, outbox, env, webauthn, audit, logger, now, built }) {
+  return (core) => {
+    const recovery = createRecovery({ sys: caps['src/identity/recovery.js'], outbox, throttle: core.throttle, sessions: core.sessions,
+      publicUrl: String(env.NVR_APP_PUBLIC_URL ?? ''), hasher: core.hasher, audit, now });
+    const passkeys = createPasskeys({ sys: caps['src/identity/webauthn.js'], config: webauthn, sessions: core.sessions, outbox, audit, log: logger, now });
+    const routes = [
+      ...authRecoveryRoutes({ recovery, throttle: core.throttle }),
+      ...authPasskeyRoutes({ passkeys, sessions: core.sessions, cookies: core.cookies, throttle: core.throttle, audit, now }),
+    ];
+    // A passkey step-up (spec §10.6): the assertion must verify for this very user.
+    const passkeyStepUp = webauthn.available
+      ? async ({ userId, webauthn: response }) => passkeys.authenticate({ response, userId }).then(() => true, () => false)
+      : null;
+    built.passkeys = passkeys;
+    return { routes, passkeyStepUp };
+  };
+}
+
+/** The identity services (NVR_APP_AUTH=required). */
+function buildIdentity(input, { outbox, audit, policy }) {
+  const { caps, orgKeys, env, hasher, totpForPasskey, logger, now } = input;
+  const webauthn = readWebAuthnConfig(env);
+  const systems = {
+    sessions: caps['src/identity/sessions.js'], signIn: caps['src/identity/sign-in.js'], account: caps['src/identity/account.js'],
+    throttle: caps['src/identity/throttle.js'], mfa: caps['src/identity/mfa.js'], stepUp: caps['src/identity/step-up.js'],
+  };
+  const built = {};
+  const identity = createIdentity({
+    systems, orgKeys, cookieSettings: readCookieSettings(env), hasher, passkeysOn: () => webauthn.available, totpForPasskey,
+    audit, outbox, now, extend: extendIdentity({ caps, outbox, env, webauthn, audit, logger, now, built }),
+    policy: {
+      ...policy,
+      staffOf: (userId) => identity.account.staffScope(userId),
+      supportOf: (id, at) => identity.account.supportOf(id, at),
+    },
+  });
+  return { identity, passkeys: built.passkeys };
+}
+
+/** The jobs of §11, §10: throttle and challenge clean-up, support sessions and approvals that ran out. */
+function buildJobs({ caps, identity, passkeys, audit, outbox, logger, now }) {
+  const platformDeps = (file) => ({ sys: caps[`src/platform/${file}`], audit, notify: outbox });
+  const support = createSupportSessions(platformDeps('support-sessions.js'));
+  const jobs = [
+    { name: 'support-expiry', everyMs: JOB_EVERY_MS.supportExpiry, run: () => support.expireDue(now()) },
+    { name: 'approval-expiry', everyMs: JOB_EVERY_MS.approvalExpiry, run: () => expireApprovals(platformDeps('approvals.js'), now()) },
+  ];
+  if (identity) {
+    jobs.push({ name: 'throttle-prune', everyMs: JOB_EVERY_MS.throttlePrune, run: () => identity.throttle.prune() });
+    jobs.push({ name: 'challenge-prune', everyMs: JOB_EVERY_MS.challengePrune, run: () => passkeys.pruneChallenges() });
+  }
+  return createJobs({ jobs, log: logger });
+}
+
+/**
+ * @param {StackInput} input
+ */
+export function createPostgresStack(input) {
+  const { db, caps, orgKeys, platformOrgId, authRequired, logger } = input;
+  const now = input.now ?? Date.now;
+  const hasher = input.hasher ?? createPasswordHasher();
+  const roots = createPgRepositories({ db, system: caps['src/repos/recorders.pg.js'], orgKeys, logger });
+  const repos = scopedRepositories(roots, { ...REPOSITORY_METHODS, cameras: ['seen', 'list'] }, { now });
+  const audit = createAudit({ db });
+  const identityAudit = forgiving(audit, logger);
+  const policy = { cache: createPolicyCache(caps, now) };
+  const mail = platformOrgId ? createMail({ ...input, now }) : null;
+  if (authRequired && !mail) throw new Error('NVR_APP_AUTH=required needs the platform org: run scripts/bootstrap.js with auth off first.');
+  const { identity = null, passkeys = null } = authRequired
+    ? buildIdentity({ ...input, hasher, now }, { outbox: mail.outbox, audit: identityAudit, policy })
+    : {};
+  const jobs = buildJobs({ caps, identity, passkeys, audit, outbox: mail?.outbox ?? undefined, logger, now });
+  return Object.freeze({
+    roots, repos, audit, policy, identity, jobs,
+    start() { mail?.worker.start(); jobs.start(); },
+    stop() { mail?.worker.stop(); jobs.stop(); },
+  });
+}

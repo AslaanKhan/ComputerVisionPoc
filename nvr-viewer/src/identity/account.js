@@ -9,6 +9,9 @@ import { checkPasswordPolicy } from './password-policy.js';
 import { frozenMap, frozenSet } from '../policy/frozen.js';
 import { readSupport } from '../platform/support-sessions.js';
 
+/** The email template of each account event the identity services report. */
+const NOTICE_TEMPLATES = Object.freeze({ sign_in_failures: 'account_locked', password_changed: 'password_changed' });
+
 /**
  * @typedef {Readonly<{ id: string, email: string, displayName: string, locale: string, timezone: string|null,
  *   mfa: Readonly<{ totp: boolean, passkeys: number }> }>} MeUser
@@ -43,10 +46,12 @@ const toUser = (u, f) => Object.freeze({
 /**
  * @param {{ sys: import('../db/tx.js').SystemDb, sessions: ReturnType<typeof import('./sessions.js').createSessions>,
  *   hasher: { verify: (phc: string, pw: string) => Promise<boolean>, hash: (pw: string) => Promise<string> },
- *   notify?: (event: { kind: 'password_changed', userId: string }) => Promise<void>|void }} deps
- *   sys: the capability of 'src/identity/account.js'
+ *   notify?: (event: { kind: 'password_changed', userId: string }) => Promise<void>|void,
+ *   outbox?: { compose: Function, enqueue: Function }|null }} deps
+ *   sys: the capability of 'src/identity/account.js'; outbox: the email outbox (src/identity/email/outbox.js),
+ *   for notice()
  */
-export function createAccount({ sys, sessions, hasher, notify = () => {} }) {
+export function createAccount({ sys, sessions, hasher, notify = () => {}, outbox = null }) {
   if (!sys || typeof sys.system !== 'function') throw new TypeError('the account service needs the system capability');
 
   const readUser = async (q, userId) => {
@@ -133,5 +138,21 @@ export function createAccount({ sys, sessions, hasher, notify = () => {} }) {
   const supportOf = (supportSessionId, at) => (supportSessionId
     ? sys.system('auth', (q) => readSupport(q, supportSessionId, at)) : Promise.resolve(null));
 
-  return Object.freeze({ me, updateProfile, changePassword, staffScope, supportOf });
+  /**
+   * Emails the user about an event on their account (the identity services' notify): 10 failed sign-ins or
+   * step-ups in a row, a password change. The mail is composed (encrypted) outside the transaction that
+   * writes it, as PGlite has one connection. Unknown kinds, and users without an email, send nothing.
+   * @param {{ kind: string, userId: string }} event
+   */
+  const notice = async ({ kind, userId }) => {
+    const template = NOTICE_TEMPLATES[kind];
+    if (!template || !outbox) return;
+    const email = await sys.system('auth', async (q) => (await q.query(
+      "select email::text as email from app.users where id = $1 and status = 'active'", [userId])).rows[0]?.email ?? null);
+    if (!email) return;
+    const mail = await outbox.compose({ to: email, template, params: {} });
+    await sys.system('auth', (q) => outbox.enqueue(q, mail));
+  };
+
+  return Object.freeze({ me, updateProfile, changePassword, staffScope, supportOf, notice });
 }
