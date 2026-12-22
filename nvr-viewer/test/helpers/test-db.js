@@ -109,7 +109,9 @@ export async function openBlankPglite() {
 
 /**
  * @typedef {{ pglite: PGlite, driver: import('../../src/db/tx.js').Driver, db: import('../../src/db/tx.js').Db,
+ *   admin: import('../../src/db/tx.js').Queryable,
  *   checkSchema: () => Promise<{ version: number|null }>, close: () => Promise<void> }} TestDb
+ *   admin: the superuser, outside any transaction or role switch: for seeding fixtures and catalog checks.
  */
 
 /**
@@ -125,6 +127,7 @@ export async function openTestDb({ migrationsDir = APP_MIGRATIONS } = {}) {
     pglite,
     driver,
     db,
+    admin: Object.freeze({ query: (sql, params) => driver.query(sql, params) }),
     checkSchema: () => checkSchema(db, migrationsDir),
     close: () => db.close(),
   };
