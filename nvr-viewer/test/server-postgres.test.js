@@ -52,7 +52,7 @@ async function serve(world, { authRequired }) {
   const { recorders, views, tours, bookmarks, exportNotes } = stack.repos;
   const server = createApp({
     store: recorders, views, tours, bookmarks, exportNotes, service: createNvrService({ timeoutMs: 2000 }), media,
-    publicDir: CONFIG.publicDir, logger: silent, identity: stack.identity, legacyOrgId: authRequired ? null : world.moreyeahs,
+    publicDir: CONFIG.publicDir, logger: silent, identity: stack.identity, legacyOrgId: authRequired ? null : world.moreyeahs, audit: stack.audit,
   });
   await new Promise((r) => server.listen(0, '127.0.0.1', r));
   const base = `http://127.0.0.1:${server.address().port}`;
@@ -130,6 +130,12 @@ describe('sign-in required: sign-in, /api/me and each org\'s own recorders', () 
     assert.equal((await app.call('GET', '/api/nvrs/acacacac/overview')).status, 404);
     const { rows } = await world.t.admin.query("select org_id from app.recorders where name = 'Shop'");
     assert.deepEqual(rows.map((r) => r.org_id), [world.moreyeahs]);
+    // The add is audited with who did it (§9.1); the list, a plain read, is not.
+    const audited = (await world.t.admin.query(
+      "select action, outcome, actor_kind, org_id from app.audit_events where action like 'recorders.%' order by id",
+    )).rows;
+    assert.deepEqual(audited.map((r) => [r.action, r.outcome, r.actor_kind, r.org_id]),
+      [['recorders.manage', 'success', 'user', world.moreyeahs]]);
   });
 });
 

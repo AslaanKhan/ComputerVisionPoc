@@ -9,7 +9,7 @@
 // GET /api/me also carries `capabilities` (§8.5); capability-routes.js has the document's own routes.
 import { z } from 'zod';
 import { fail, ok } from './http-utils.js';
-import { SIGNED_IN } from './access-constants.js';
+import { SIGNED_IN, SIGNED_IN_SELF } from './access-constants.js';
 import { setCookies } from '../identity/cookies.js';
 import { PasswordChangeError } from '../identity/account.js';
 import { WEAK_TEXT } from './auth-route-kit.js';
@@ -75,9 +75,9 @@ function sessionRoutes({ sessions, cookies }) {
     return ok(res, { revoked: true });
   };
   return [
-    { method: 'GET', pattern: /^\/api\/me\/sessions$/, access: SIGNED_IN, handler: list },
-    { method: 'DELETE', pattern: /^\/api\/me\/sessions\/(?<id>[^/]+)$/, access: SIGNED_IN, handler: remove },
-    { method: 'POST', pattern: /^\/api\/me\/sessions\/revoke-all$/, access: SIGNED_IN, handler: revokeAll },
+    { method: 'GET', pattern: /^\/api\/me\/sessions$/, access: SIGNED_IN_SELF, handler: list },
+    { method: 'DELETE', pattern: /^\/api\/me\/sessions\/(?<id>[^/]+)$/, access: SIGNED_IN_SELF, handler: remove },
+    { method: 'POST', pattern: /^\/api\/me\/sessions\/revoke-all$/, access: SIGNED_IN_SELF, handler: revokeAll },
   ];
 }
 
@@ -101,7 +101,7 @@ export function meRoutes(deps) {
   return userOnly([
     { method: 'GET', pattern: /^\/api\/me$/, access: SIGNED_IN, handler: getMe },
     { method: 'PATCH', pattern: /^\/api\/me$/, access: SIGNED_IN, handler: patchMe },
-    { method: 'POST', pattern: /^\/api\/me\/password$/, access: SIGNED_IN, handler: passwordHandler(deps) },
+    { method: 'POST', pattern: /^\/api\/me\/password$/, access: SIGNED_IN_SELF, handler: passwordHandler(deps) },
     ...sessionRoutes(deps),
   ]).concat(capabilityRoutes(deps));
 }

@@ -77,13 +77,14 @@ function stripBase(url, basePath) {
  *   `identity` (NVR_APP_AUTH=required; web/identity-routes.js): the sign-in, 2FA and account routes, and
  *   each request's principal from its session cookie. Without it every request is the legacy principal.
  *   `legacyOrgId` (Postgres mode, sign-in off): the org the legacy principal's rows live in (its database scope).
+ *   `audit` (Postgres mode): where access.js writes each audited request's row (§9.1); none in JSON mode.
  * @returns {import('node:http').Server}
  */
 export function createApp({
   store, service, media, views, autoConnectPort = 0, isupPort = 0, publicDir, allowedHosts = [], basePath = '', logger = defaultLogger,
   clips = null, clipMaxSecs, rpcConsole = false, cpplusWrites = false, lab = false, phoneLinks = () => [], liveStats = null, warmSecs = 0, previews = null,
   settingsChanges = null, alerts = null, bookmarks = null, evidence = null, exportNotes = null, tours = null,
-  allowLocalRecorders = allowLoopbackRecorders(), proxyTrust = { trustProxy: false, secret: '' }, identity = null, legacyOrgId = null,
+  allowLocalRecorders = allowLoopbackRecorders(), proxyTrust = { trustProxy: false, secret: '' }, identity = null, legacyOrgId = null, audit = null,
 }) {
   const proxyGuard = createProxyGuard(proxyTrust);
   const live = createLiveTools({ store, service, media, logger, liveStats, warmSecs });
@@ -102,7 +103,7 @@ export function createApp({
     store, service, media, views, autoConnectPort, isupPort, logger, playback, ensureStream, rpcConsole, lab, phoneLinks,
     settingsChanges, alerts, allowLocalRecorders, clips, clipMaxSecs, exportNotes, evidence, bookmarks, tours, previews,
     live, warmSecs,
-  })], { contexts }));
+  })], { contexts, audit, logger }));
   const serveStatic = createStaticHandler(publicDir);
   const proxy = createMediaProxy(media, { ensureStream, stats: live.stats, keeper: live.keeper });
   // index.html with its <base href> set so a sub-path deployment loads assets/API correctly.

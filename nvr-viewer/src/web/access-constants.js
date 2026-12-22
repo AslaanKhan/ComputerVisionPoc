@@ -8,12 +8,15 @@
  * @typedef {{ signedIn: true }} SignedInAccess
  * @typedef {{ legacyAny: true }} LegacyAnyAccess
  * @typedef {{ perm: string, resource: unknown, filter?: boolean, anyCamera?: boolean,
- *   also?: readonly string[] | ((arg: object) => readonly string[]), owner?: { orPerm: string },
+ *   also?: readonly string[] | ((arg: object) => readonly string[]), anyOf?: readonly string[],
+ *   owner?: { orPerm: string, isOwner?: (arg: object) => boolean|Promise<boolean> }, selfAudit?: boolean,
  *   feature?: string, whenOff?: { status: number, code: string, error: string } }} PermAccess
  *   resource: a resolver (src/web/resolvers.js) or a constant; filter: a list the handler filters
  *   item by item with ctx.can; anyCamera: allowed when any camera of the resource is; also: more
- *   permissions needed on the same resource; owner: the row's creator may, others need orPerm
- *   (filter, anyCamera and owner are enforced with real principals, milestone M3)
+ *   permissions needed on the same resource; anyOf: alternatives, the first that allows wins; owner: the
+ *   row's creator (owner.isOwner) may, others need orPerm; selfAudit: the service writes its own audit row.
+ *   Any kind may also say noImpersonation (refused to an impersonating support session) or noSupport
+ *   (refused to every support session), spec §11.3.
  * @typedef {PublicAccess|SignedInAccess|LegacyAnyAccess|PermAccess} RouteAccess
  */
 
@@ -25,6 +28,12 @@ export const SIGNED_IN = Object.freeze({ signedIn: true });
 
 /** @type {Readonly<LegacyAnyAccess>} The legacy principal only; replaced by real permissions in T0.17. */
 export const LEGACY_ANY = Object.freeze({ legacyAny: true });
+
+/** The user's own sign-in (password, email, 2FA, passkeys, sessions): never through impersonation (§11.3). */
+export const SIGNED_IN_SELF = Object.freeze({ ...SIGNED_IN, noImpersonation: true });
+
+/** As SIGNED_IN_SELF, for the 2FA routes that also take the limited session of 'mfa_setup'. */
+export const PUBLIC_SELF = Object.freeze({ ...PUBLIC, noImpersonation: true });
 
 /**
  * Whether a value can be a route's access declaration.

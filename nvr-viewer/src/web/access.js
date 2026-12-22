@@ -20,6 +20,7 @@ import { getFeature } from '../features/catalogue.js';
 import { POLICY_HEADER } from '../policy/capabilities.js';
 import { deny } from '../policy/decision.js';
 import { runInScope } from './request-scope.js';
+import { shouldAudit } from '../audit/audit.js';
 
 /** Plain words for each deny code; the code itself goes in the body for the page. */
 const DENY_TEXT = Object.freeze({
@@ -47,6 +48,9 @@ const SIGNED_IN_KINDS = Object.freeze(new Set(['user', 'guest', 'apiKey', 'legac
 /** Spec §9.9: UNAUTHENTICATED is the one code that sends the page to sign-in. */
 const NOT_SIGNED_IN = Object.freeze({ allow: false, code: 'UNAUTHENTICATED', status: 401 });
 const NOT_LEGACY = Object.freeze({ allow: false, code: 'PERMISSION_DENIED', status: 403 });
+const NO_SUPPORT = NOT_LEGACY;
+/** The longest User-Agent kept in an audit row. */
+const MAX_AGENT_CHARS = 300;
 const isSignedIn = (principal) => SIGNED_IN_KINDS.has(principal?.kind);
 
 const KINDS = Object.freeze(['public', 'signedIn', 'legacyAny', 'perm']);
@@ -68,24 +72,114 @@ function checkPermFields(access) {
   if (Array.isArray(access.also)) access.also.forEach(getPermission);
   else if (access.also !== undefined && typeof access.also !== 'function') throw new Error('access.also must be a list or a function');
   if (access.owner !== undefined) getPermission(access.owner.orPerm);
+  if (access.anyOf !== undefined) {
+    if (!Array.isArray(access.anyOf)) throw new Error('access.anyOf must be a list');
+    access.anyOf.forEach(getPermission);
+  }
 }
 
 /**
- * The extra permissions on the same resource: `also`, and, until the creator check exists (M3), the
- * `owner` alternative's permission for everyone (stricter than the spec, never looser).
+ * The extra permissions on the same resource: `also`, and the `owner` alternative's permission unless the
+ * asker made the row (owner.isOwner). A route without isOwner asks orPerm of everyone (stricter, never looser).
  */
-const extraPerms = (access, arg) => [
+const extraPerms = (access, arg, owns) => [
   ...(typeof access.also === 'function' ? access.also(arg) : access.also ?? []),
-  ...(access.owner ? [access.owner.orPerm] : []),
+  ...(access.owner && !owns ? [access.owner.orPerm] : []),
 ];
+
+/** Did the asker make this row (play session, bookmark)? Only a route's own owner.isOwner can say so. */
+const ownsIt = async (access, arg, context) => typeof access.owner?.isOwner === 'function'
+  && Boolean(await access.owner.isOwner({ ...arg, context }));
+
+/**
+ * anyCamera (§9.3): a permission refused on the recorder (or the org) is allowed when it holds on any camera
+ * under it (talk, the preview wall). Returns the first camera's allow, or null.
+ */
+function anyCameraAllow(perm, ref, context) {
+  const tree = context.snap?.tree;
+  if (!tree || !ref || (ref.type !== 'recorder' && ref.type !== 'org')) return null;
+  const recorder = ref.type === 'recorder'
+    ? tree.recorders.find((r) => r.publicId === ref.recorderId || r.id === ref.recorderId) : null;
+  if (ref.type === 'recorder' && !recorder) return null;
+  const cameras = tree.cameras.filter((c) => !recorder || c.recorderId === recorder.id);
+  return cameras.map((c) => context.can(perm, { type: 'camera', orgId: ref.orgId, cameraId: c.id }))
+    .find((d) => d.allow) ?? null;
+}
+
+/** The main permission's answer, else the first allow among `anyOf` and (anyCamera) the cameras below. */
+function firstAllow(access, ref, context) {
+  const asked = context.can(access.perm, ref);
+  if (asked.allow) return asked;
+  const alternative = (access.anyOf ?? []).map((perm) => context.can(perm, ref)).find((d) => d.allow);
+  if (alternative) return alternative;
+  if (access.anyCamera && asked.code === 'PERMISSION_DENIED') return anyCameraAllow(access.perm, ref, context) ?? asked;
+  return asked;
+}
 
 /** The first deny among the permission and its `also`, or the allow of the permission. */
 async function decide(access, arg, context) {
   const ref = context.principal.kind === 'legacy' ? null : await resolveResource(access.resource, { ...arg, context });
-  const decision = context.can(access.perm, ref);
+  const decision = firstAllow(access, ref, context);
   if (!decision.allow) return { decision, ref };
-  const denied = extraPerms(access, arg).map((perm) => context.can(perm, ref)).find((d) => !d.allow);
+  const owns = access.owner ? await ownsIt(access, arg, context) : false;
+  const denied = extraPerms(access, arg, owns).map((perm) => context.can(perm, ref)).find((d) => !d.allow);
   return { decision: denied ?? decision, ref };
+}
+
+/** The id an audit row names for a resource. */
+function resourceIdOf(ref) {
+  if (!ref) return null;
+  if (ref.cameraId) return String(ref.cameraId);
+  if (ref.cameraNo !== undefined) return `${ref.recorderId}#${ref.cameraNo}`;
+  const id = ref.recorderId ?? ref.siteId ?? ref.id ?? ref.orgId ?? null;
+  return id === null ? null : String(id);
+}
+
+/**
+ * Writes the request's audit row (§9.1) when the permission asks for one: every write and the audited reads, of
+ * real principals only (the legacy principal has nobody to name). A route whose service writes its own row in
+ * the change's transaction says `selfAudit: true`. A failed write is logged, never fails the request.
+ */
+async function auditRequest(deps, { access, arg, context, ref, outcome }) {
+  if (!deps.audit || access.selfAudit || context.principal.kind === 'legacy') return;
+  if (!shouldAudit({ perm: access.perm, principal: context.principal })) return;
+  try {
+    await deps.audit.write({
+      principal: context.principal, orgId: ref?.orgId ?? context.snap?.org.id ?? null, action: access.perm, outcome,
+      resourceType: ref?.type ?? null, resourceId: resourceIdOf(ref), ip: context.ip ?? null,
+      userAgent: String(arg.req?.headers?.['user-agent'] ?? '').slice(0, MAX_AGENT_CHARS), requestId: context.requestId,
+    });
+  } catch (err) {
+    deps.logger?.error?.(`audit write failed for ${access.perm}: ${err?.code ?? err?.message}`);
+  }
+}
+
+/** Runs a permission route: the decision, the handler in its scope, and the audit row either way. */
+async function runPerm(route, arg, context, deps) {
+  const { access } = route;
+  const { decision, ref } = await decide(access, arg, context);
+  if (!decision.allow) {
+    await auditRequest(deps, { access, arg, context, ref, outcome: 'denied' });
+    return sendDeny(arg.res, decision, null);
+  }
+  const scope = scopeFor(context, access.perm, ref);
+  try {
+    return await handleIn(route, arg, context, { decision, scope });
+  } finally {
+    const failed = !arg.res.headersSent || Number(arg.res.statusCode) >= 400;
+    await auditRequest(deps, { access, arg, context, ref, outcome: failed ? 'failure' : 'success' });
+  }
+}
+
+/**
+ * The flags of §11.3 that keep support sessions off a route: noImpersonation (an impersonating session may
+ * not change the user's own sign-in), noSupport (no support session at all).
+ */
+function supportDeny(access, principal) {
+  const support = principal?.support;
+  if (!support) return null;
+  if (access.noSupport || (access.noImpersonation && support.mode === 'impersonate')) return NO_SUPPORT;
+  return null;
 }
 
 /** Sends a deny decision, or the route's own answer for a feature gate that is off. */
@@ -145,10 +239,12 @@ const resolveResource = async (resource, arg) => (typeof resource === 'function'
 /**
  * The route with its handler behind its access declaration (a new route; the given one is untouched).
  * @param {import('./http-utils.js').Route} route
- * @param {{ contexts: ReturnType<typeof import('./context.js').createRequestContexts> }} deps
+ * @param {{ contexts: ReturnType<typeof import('./context.js').createRequestContexts>,
+ *   audit?: import('../audit/audit.js').Audit|null, logger?: { error: (m: string) => void } }} deps
  * @returns {import('./http-utils.js').Route}
  */
-export function withAccess(route, { contexts }) {
+export function withAccess(route, deps) {
+  const { contexts } = deps;
   const { access } = route;
   const kind = kindOf(access);
   const handler = async (arg) => {
@@ -158,7 +254,7 @@ export function withAccess(route, { contexts }) {
       arg.res.setHeader(POLICY_HEADER, context.policyVersion);
     }
     // Who is asking comes first: a feature's state is not told to someone who may not ask at all.
-    const denied = kindDeny(kind, context.principal);
+    const denied = kindDeny(kind, context.principal) ?? supportDeny(access, context.principal);
     if (denied) return sendDeny(arg.res, denied, null);
     // X-Nvr-Org named an org out of reach: nothing is told about it.
     if (kind !== 'public' && context.orgRefused) return sendDeny(arg.res, deny('NOT_FOUND'), null);
@@ -168,10 +264,7 @@ export function withAccess(route, { contexts }) {
       const scope = scopeFor(context, null, null);
       return handleIn(route, arg, context, { scope });
     }
-    const { decision, ref } = await decide(access, arg, context);
-    if (!decision.allow) return sendDeny(arg.res, decision, null);
-    const scope = scopeFor(context, access.perm, ref);
-    return handleIn(route, arg, context, { decision, scope });
+    return runPerm(route, arg, context, deps);
   };
   return Object.freeze({ ...route, handler });
 }

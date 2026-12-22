@@ -11,7 +11,7 @@
 // Without a domain: 409 PASSKEYS_UNAVAILABLE on options, verify and register.
 import { z } from 'zod';
 import { fail, ok } from './http-utils.js';
-import { PUBLIC, SIGNED_IN } from './access-constants.js';
+import { PUBLIC, SIGNED_IN_SELF } from './access-constants.js';
 import { noContent, parseBody, rateLimitedFor, requireOrigin, userAgentOf } from './auth-http.js';
 import { startSession, endPresentedSession } from './auth-routes.js';
 import { userOr401 } from './auth-route-kit.js';
@@ -131,10 +131,10 @@ function accountRoutes({ passkeys }) {
     noContent(res);
   };
   return [
-    { method: 'GET', pattern: /^\/api\/me\/passkeys$/, access: SIGNED_IN, handler: list },
-    { method: 'POST', pattern: /^\/api\/me\/passkeys\/options$/, access: SIGNED_IN, handler: registerOptions },
-    { method: 'POST', pattern: /^\/api\/me\/passkeys$/, access: SIGNED_IN, handler: register },
-    { method: 'PATCH', pattern: ID, access: SIGNED_IN, handler: rename },
-    { method: 'DELETE', pattern: ID, access: SIGNED_IN, handler: remove },
+    { method: 'GET', pattern: /^\/api\/me\/passkeys$/, access: SIGNED_IN_SELF, handler: list },
+    { method: 'POST', pattern: /^\/api\/me\/passkeys\/options$/, access: SIGNED_IN_SELF, handler: registerOptions },
+    { method: 'POST', pattern: /^\/api\/me\/passkeys$/, access: SIGNED_IN_SELF, handler: register },
+    { method: 'PATCH', pattern: ID, access: SIGNED_IN_SELF, handler: rename },
+    { method: 'DELETE', pattern: ID, access: SIGNED_IN_SELF, handler: remove },
   ];
 }

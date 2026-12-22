@@ -10,7 +10,7 @@
 // each checks its caller itself (callerOf): a signed-in user with a fresh sign-in, or that setup session.
 import { z } from 'zod';
 import { fail, ok } from './http-utils.js';
-import { PUBLIC } from './access-constants.js';
+import { PUBLIC, PUBLIC_SELF } from './access-constants.js';
 import { setCookies } from '../identity/cookies.js';
 import { MfaError } from '../identity/mfa.js';
 import { isFreshAuth } from '../policy/platform.js';
@@ -134,9 +134,9 @@ export function authMfaRoutes(deps) {
   const totp = totpHandlers(deps);
   return [
     { method: 'POST', pattern: /^\/api\/auth\/mfa$/, access: PUBLIC, handler: completeHandler(deps) },
-    { method: 'POST', pattern: /^\/api\/me\/mfa\/totp$/, access: PUBLIC, handler: totp.start },
-    { method: 'POST', pattern: /^\/api\/me\/mfa\/totp\/confirm$/, access: PUBLIC, handler: totp.confirm },
-    { method: 'DELETE', pattern: /^\/api\/me\/mfa\/totp$/, access: PUBLIC, handler: totp.remove },
-    { method: 'POST', pattern: /^\/api\/me\/recovery-codes$/, access: PUBLIC, handler: totp.regenerate },
+    { method: 'POST', pattern: /^\/api\/me\/mfa\/totp$/, access: PUBLIC_SELF, handler: totp.start },
+    { method: 'POST', pattern: /^\/api\/me\/mfa\/totp\/confirm$/, access: PUBLIC_SELF, handler: totp.confirm },
+    { method: 'DELETE', pattern: /^\/api\/me\/mfa\/totp$/, access: PUBLIC_SELF, handler: totp.remove },
+    { method: 'POST', pattern: /^\/api\/me\/recovery-codes$/, access: PUBLIC_SELF, handler: totp.regenerate },
   ];
 }

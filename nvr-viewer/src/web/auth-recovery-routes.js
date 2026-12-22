@@ -4,7 +4,7 @@
 // people and makes guessing pointless on top of 256-bit tokens.
 import { z } from 'zod';
 import { fail, ok } from './http-utils.js';
-import { PUBLIC, SIGNED_IN } from './access-constants.js';
+import { PUBLIC, SIGNED_IN_SELF } from './access-constants.js';
 import { busyAware, parseBody, rateLimitedFor, requireOrigin } from './auth-http.js';
 import { userOr401, WEAK_TEXT } from './auth-route-kit.js';
 import { RecoveryError } from '../identity/recovery.js';
@@ -81,7 +81,7 @@ export function authRecoveryRoutes({ recovery, throttle }) {
       },
     },
     {
-      method: 'POST', pattern: /^\/api\/me\/email$/, access: SIGNED_IN,
+      method: 'POST', pattern: /^\/api\/me\/email$/, access: SIGNED_IN_SELF,
       handler: async ({ req, res, context }) => {
         const userId = userOr401(context, res, { fresh: true });
         if (!userId) return;
