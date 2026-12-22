@@ -25,7 +25,9 @@ function readParams(raw) {
 export function rpcRoute({ findNvr, service, sendIsapiError, enabled }) {
   return {
     method: 'POST', pattern: /^\/api\/nvrs\/(?<id>[a-f0-9]{8})\/rpc$/,
-    access: LEGACY_ANY,
+    // The access layer refuses first when the legacy features have the console off (same answer);
+    // the handler still checks the flag itself.
+    access: { ...LEGACY_ANY, feature: 'tools.rpcConsole', whenOff: Object.freeze({ status: 404, code: 'NOT_FOUND', error: OFF }) },
     handler: async ({ req, res, params }) => {
       if (!enabled) return fail(res, 404, OFF, { code: 'NOT_FOUND' });
       const nvr = findNvr(res, params.id);

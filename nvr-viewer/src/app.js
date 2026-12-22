@@ -5,6 +5,8 @@ import { BodyError, createRouter, fail } from './web/http-utils.js';
 import { createStaticHandler } from './web/static.js';
 import { createStreamEnsurer } from './web/routes.js';
 import { appRoutes } from './web/app-routes.js';
+import { guardRoutes } from './web/access.js';
+import { createRequestContexts } from './web/context.js';
 import { checkRequest, isUpgradeAllowed } from './web/guard.js';
 import { createMediaProxy } from './web/media-proxy.js';
 import { logger as defaultLogger } from './logger.js';
@@ -52,6 +54,8 @@ function stripBase(url, basePath) {
  *   `views` enables /api/views; `autoConnectPort` and `isupPort` (0 = off) are reported by /api/status.
  *   `clips` saves live clips and recording exports as MP4 (without it those routes say it is not set up).
  *   `rpcConsole` (NVR_APP_RPC_CONSOLE) turns on the installer's command console; off by default.
+ *   `cpplusWrites` (NVR_APP_CPPLUS_WRITES) goes into the legacy principal's features (web/context.js).
+ *   Every route runs behind its access declaration (web/access.js) with the request context.
  *   `lab` (NVR_APP_LAB) lets the page show the AI lab, which is internal; off by default.
  *   `phoneLinks`: () => this app's network addresses for phones (web/phone-links.js), worked out per
  *   request and shown by /api/status to a local, direct page only.
@@ -69,7 +73,7 @@ function stripBase(url, basePath) {
  */
 export function createApp({
   store, service, media, views, autoConnectPort = 0, isupPort = 0, publicDir, allowedHosts = [], basePath = '', logger = defaultLogger,
-  clips = null, clipMaxSecs, rpcConsole = false, lab = false, phoneLinks = () => [], liveStats = null, warmSecs = 0, previews = null,
+  clips = null, clipMaxSecs, rpcConsole = false, cpplusWrites = false, lab = false, phoneLinks = () => [], liveStats = null, warmSecs = 0, previews = null,
   settingsChanges = null, alerts = null, bookmarks = null, evidence = null, exportNotes = null, tours = null,
   allowLocalRecorders = allowLoopbackRecorders(),
 }) {
@@ -77,11 +81,12 @@ export function createApp({
   // Recordings' play sessions: shared by the routes that open them and the player proxy.
   const playback = createPlaybackStreams({ media });
   const ensureStream = createStreamEnsurer({ store, service, media, playback });
-  const route = createRouter(appRoutes({
+  const contexts = createRequestContexts({ features: { rpcConsole, cpplusWrites, lab } });
+  const route = createRouter(guardRoutes(appRoutes({
     store, service, media, views, autoConnectPort, isupPort, logger, playback, ensureStream, rpcConsole, lab, phoneLinks,
     settingsChanges, alerts, allowLocalRecorders, clips, clipMaxSecs, exportNotes, evidence, bookmarks, tours, previews,
     live, warmSecs,
-  }));
+  }), { contexts }));
   const serveStatic = createStaticHandler(publicDir);
   const proxy = createMediaProxy(media, { ensureStream, stats: live.stats, keeper: live.keeper });
   // index.html with its <base href> set so a sub-path deployment loads assets/API correctly.
