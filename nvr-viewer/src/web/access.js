@@ -21,6 +21,7 @@ import { POLICY_HEADER } from '../policy/capabilities.js';
 import { deny } from '../policy/decision.js';
 import { runInScope } from './request-scope.js';
 import { shouldAudit } from '../audit/audit.js';
+import { ownerKeyOf } from './list-filter.js';
 
 /** Plain words for each deny code; the code itself goes in the body for the page. */
 const DENY_TEXT = Object.freeze({
@@ -206,6 +207,18 @@ async function contextOr429(contexts, { req, res }) {
   }
 }
 
+/**
+ * A long-lived answer's principal judged again (§9.4): a fresh context (the policy cache checks the snapshot
+ * versions), the same sign-in as before, and the route's own decision re-run. The fresh context with its new
+ * decision, or null once the sign-in changed or the route is no longer allowed.
+ */
+async function rejudge(access, arg, context, deps) {
+  const fresh = await Promise.resolve().then(() => deps.contexts.forRequest(arg.req));
+  if (ownerKeyOf(fresh) !== ownerKeyOf(context) || fresh.orgRefused || supportDeny(access, fresh.principal)) return null;
+  const { decision } = await decide(access, arg, fresh);
+  return decision.allow ? Object.freeze({ ...fresh, decision }) : null;
+}
+
 /** Runs a permission route: the decision, the handler in its scope, and the audit row either way. */
 async function runPerm(route, arg, context, deps) {
   const { access } = route;
@@ -218,7 +231,7 @@ async function runPerm(route, arg, context, deps) {
   const { notes, noteAudit } = auditNotes();
   try {
     // recheck: a long-lived answer (the alert stream) judges its principal again with fresh rights.
-    const recheck = () => deps.contexts.forRequest(arg.req);
+    const recheck = () => rejudge(access, arg, context, deps);
     return await handleIn(route, arg, context, { decision, scope, recheck, noteAudit });
   } finally {
     await auditRequest(deps, { access, arg, context, ref, outcome: outcomeOf(arg.res), notes });

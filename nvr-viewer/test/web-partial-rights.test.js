@@ -301,3 +301,40 @@ test('the alert stream judges its listener again every 30 s and ends once they a
   assert.equal(res.writableFinished, true, 'the stream ended');
   assert.equal(deliver, null, 'unsubscribed from the hub');
 });
+
+test('the alert stream ends within 30 s once alerts.view is taken away or the sign-in changes, and follows a narrowed grant', async (t) => {
+  t.mock.timers.enable({ apis: ['setInterval'] });
+  const held = { cameras: new Set([1, 2]), sessionId: 's-ann' };
+  const narrowing = (perm, ref) => (perm === 'alerts.view' && ref?.type === 'camera' && ref.recorderId === SHOP && held.cameras.has(ref.cameraNo)
+    ? { allow: true, obligations: {} } : DENIED);
+  const contexts = { forRequest: async () => userContexts(held.sessionId, narrowing).forRequest() };
+  const open = async () => {
+    let deliver = null;
+    const alerts = {
+      status: async () => ({ events: true, talk: false }), isIsup: () => true,
+      hub: { subscribe: (fn) => { deliver = fn; return () => { deliver = null; }; }, recent: () => [] },
+    };
+    const res = await call(guardRoutes(alertRoutes({ store, alerts }), { contexts }), 'GET', '/api/alerts/stream');
+    t.after(() => res.req.emit('close'));
+    assert.equal(res.statusCode, 200);
+    return { res, send: (a) => deliver?.(a), subscribed: () => deliver !== null };
+  };
+  const tick = async () => { t.mock.timers.tick(30_000); await new Promise((r) => setImmediate(r)); };
+
+  const a = await open();
+  held.cameras = new Set([1]);
+  await tick();
+  a.send({ id: 7, nvrId: SHOP, cameraNo: 2 });
+  a.send({ id: 8, nvrId: SHOP, cameraNo: 1 });
+  assert.deepEqual(a.res.written.filter((w) => w.startsWith('event: alert')).map((w) => /id: (\d+)/.exec(w)[1]), ['8'], 'camera 2 is no longer sent');
+  held.cameras = new Set();
+  await tick();
+  assert.equal(a.res.writableFinished, true, 'no alerts.view anywhere: the stream ended');
+  assert.equal(a.subscribed(), false);
+
+  held.cameras = new Set([1]);
+  const b = await open();
+  held.sessionId = 's-someone-else';
+  await tick();
+  assert.equal(b.res.writableFinished, true, 'another sign-in on the same connection: the stream ended');
+});

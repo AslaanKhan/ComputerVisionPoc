@@ -55,10 +55,11 @@ export function alertRoutes({ store, alerts }) {
     res.write('retry: 5000\n\n');
     const keepalive = setInterval(() => res.write(': keepalive\n\n'), KEEPALIVE_MS);
     const stop = () => { clearInterval(keepalive); clearInterval(recheck); unsubscribe(); };
-    // Signed out (or the session ended): the stream ends; otherwise each alert is judged with the fresh rights.
+    // Signed out, another sign-in, or alerts.view gone: the stream ends; otherwise each alert is judged with
+    // the fresh rights (a narrowed grant stops its cameras' alerts at the next check).
     const recheck = context.recheck ? setInterval(async () => {
       const fresh = await context.recheck().catch(() => null);
-      if (fresh && fresh.principal?.kind === context.principal?.kind) { judged = fresh; return; }
+      if (fresh) { judged = fresh; return; }
       stop();
       res.end();
     }, RECHECK_MS) : null;
