@@ -57,10 +57,13 @@ async function serve(world, { authRequired }) {
   await new Promise((r) => server.listen(0, '127.0.0.1', r));
   const base = `http://127.0.0.1:${server.address().port}`;
   const jar = new Map();
-  const call = async (method, url, body) => {
+  const call = async (method, url, body, { headers = {}, cookies = true } = {}) => {
     const res = await fetch(base + url, {
       method,
-      headers: { ...(body === undefined ? {} : { 'Content-Type': 'application/json' }), Origin: base, Cookie: [...jar].map(([k, v]) => `${k}=${v}`).join('; ') },
+      headers: {
+        ...(body === undefined ? {} : { 'Content-Type': 'application/json' }), Origin: base, ...headers,
+        ...(cookies ? { Cookie: [...jar].map(([k, v]) => `${k}=${v}`).join('; ') } : {}),
+      },
       body: body === undefined ? undefined : JSON.stringify(body),
     });
     for (const line of res.headers.getSetCookie()) {
@@ -136,6 +139,20 @@ describe('sign-in required: sign-in, /api/me and each org\'s own recorders', () 
     )).rows;
     assert.deepEqual(audited.map((r) => [r.action, r.outcome, r.actor_kind, r.org_id]),
       [['recorders.manage', 'success', 'user', world.moreyeahs]]);
+  });
+
+  test('the org routes are mounted: members, and an API key that reads recorders with a Bearer header', async () => {
+    const members = await app.call('GET', `/api/orgs/${world.moreyeahs}/members`);
+    assert.equal(members.status, 200, JSON.stringify(members.body));
+    assert.ok(JSON.stringify(members.body).includes('ann@example.com'));
+    const made = await app.call('POST', `/api/orgs/${world.moreyeahs}/api-keys`, { name: 'Reports', scopes: ['recorders.read'] });
+    assert.equal(made.status, 201, JSON.stringify(made.body));
+    const bearer = { headers: { Authorization: `Bearer ${made.body.data.key}` }, cookies: false };
+    const listed = await app.call('GET', '/api/nvrs', undefined, bearer);
+    assert.equal(listed.status, 200, JSON.stringify(listed.body));
+    assert.deepEqual(listed.body.data.map((n) => n.name), ['Shop']);
+    assert.equal((await app.call('GET', '/api/nvrs', undefined, { cookies: false })).status, 401);
+    assert.equal((await app.call('GET', '/api/platform/orgs')).status >= 403, true, 'a member is not platform staff');
   });
 });
 

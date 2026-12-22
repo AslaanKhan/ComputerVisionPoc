@@ -154,6 +154,21 @@ async function auditRequest(deps, { access, arg, context, ref, outcome }) {
   }
 }
 
+/**
+ * The request's context, or null once a 429 was sent: a principal source may refuse with RATE_LIMITED (an API
+ * key over its 600 requests a minute, identity/api-keys.js), with its Retry-After in seconds.
+ */
+async function contextOr429(contexts, { req, res }) {
+  try {
+    return await contexts.forRequest(req);
+  } catch (err) {
+    if (err?.code !== 'RATE_LIMITED') throw err;
+    if (typeof res.setHeader === 'function') res.setHeader('Retry-After', String(Math.max(1, Math.ceil(Number(err.retryAfter) || 1))));
+    fail(res, 429, 'Too many requests. Wait a little, then try again.', { code: 'RATE_LIMITED' });
+    return null;
+  }
+}
+
 /** Runs a permission route: the decision, the handler in its scope, and the audit row either way. */
 async function runPerm(route, arg, context, deps) {
   const { access } = route;
@@ -248,7 +263,8 @@ export function withAccess(route, deps) {
   const { access } = route;
   const kind = kindOf(access);
   const handler = async (arg) => {
-    const context = await contexts.forRequest(arg.req);
+    const context = await contextOr429(contexts, arg);
+    if (!context) return undefined;
     // X-Nvr-Policy (§8.5): the UI reloads its capability document when this changes.
     if (typeof context.policyVersion === 'string' && typeof arg.res.setHeader === 'function' && !arg.res.headersSent) {
       arg.res.setHeader(POLICY_HEADER, context.policyVersion);

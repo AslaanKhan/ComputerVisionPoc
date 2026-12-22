@@ -35,6 +35,7 @@ import { createSessions } from './identity/sessions.js';
 import { runInScope } from './web/request-scope.js';
 import { legacySnapshot } from './web/legacy-snapshot.js';
 import { createPostgresStack } from './compose/postgres-stack.js';
+import { ORG_SERVICE_MODULES } from './compose/org-services.js';
 import { warnIfMigrated } from './migrate-json/marker.js';
 
 /** Docker or Podman: the network addresses seen inside are the container's own. */
@@ -52,7 +53,7 @@ export const CAPABILITY_MODULES = Object.freeze([
   'src/identity/email/worker.js', 'src/crypto/org-keys.js', 'src/policy/snapshot.js', 'src/repos/recorders.pg.js',
   'src/platform/support-sessions.js', 'src/platform/approvals.js', 'src/platform/bootstrap.js',
   'src/repos/live-alerts.pg.js', 'scripts/migrate-json-to-pg.js', 'src/tenancy/share-links.js',
-  'src/platform/org-deletion.js',
+  'src/platform/org-deletion.js', ...ORG_SERVICE_MODULES,
 ]);
 
 /** The platform org, the org today's data lives in (NVR_APP_LEGACY_ORG, default moreyeahs), and one with a data key. */

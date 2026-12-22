@@ -48,7 +48,8 @@ const JUDGED_KINDS = Object.freeze(new Set(['user', 'apiKey', 'guest']));
  * @typedef {{ principal: AnyPrincipal, orgId: string|null, principalKey: string, snapshotUserId: string|null,
  *   session?: object|null }} Found  principalKey: the policy cache's key ('user:<id>', 'support:<id>', 'key:<id>',
  *   'link:<id>'); snapshotUserId: whose org rights the snapshot reads (null for API keys and guests)
- * @typedef {(req: import('node:http').IncomingMessage, now: number) => Promise<Found|null>} PrincipalSource
+ * @typedef {(req: import('node:http').IncomingMessage, now: number, ip: string) => Promise<Found|null>} PrincipalSource
+ *   ip: the client's address after proxy trust (an API key records where it was last used).
  * @typedef {{ cache: { getBuilt: (input: { principalKey: string, orgId: string, userId: string|null }) =>
  *     Promise<{ snapshot: import('../policy/can.js').PolicySnapshot, versions: import('../policy/snapshot-build.js').SnapshotVersions }> },
  *   staffOf: (userId: string) => Promise<import('../policy/platform.js').StaffScope|undefined>,
@@ -127,7 +128,7 @@ export function createRequestContexts({ features = {}, now = Date.now, newReques
 
   const findPrincipal = async (req, at) => {
     for (const source of auth.sources ?? []) {
-      const found = await source(req, at);
+      const found = await source(req, at, ipOf(req));
       if (found) return found;
     }
     const session = await auth.sessions.lookup(auth.cookies.sessionToken(req));

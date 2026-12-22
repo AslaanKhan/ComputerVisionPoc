@@ -168,3 +168,16 @@ test('the routes of the user\'s own sign-in are closed to impersonation (§11.3)
   }
   assert.notEqual(routes.find((r) => r.method === 'GET' && r.pattern.test('/api/me')).access.noImpersonation, true);
 });
+
+test('a principal source over its rate answers 429 with Retry-After, before any handler', async () => {
+  const contexts = { forRequest: async () => { throw Object.assign(new Error('slow down'), { code: 'RATE_LIMITED', retryAfter: 7 }); } };
+  const { route, seen } = spyRoute(SIGNED_IN);
+  const res = fakeRes();
+  const headers = {};
+  res.setHeader = (k, v) => { headers[k] = v; };
+  await withAccess(route, { contexts }).handler({ req, res, params: {}, url: new URL('http://localhost/x') });
+  assert.equal(res.statusCode, 429);
+  assert.equal(res.body.code, 'RATE_LIMITED');
+  assert.equal(headers['Retry-After'], '7');
+  assert.equal(seen.length, 0);
+});

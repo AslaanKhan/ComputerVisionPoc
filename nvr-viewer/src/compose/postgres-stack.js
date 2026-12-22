@@ -18,9 +18,8 @@ import { createPasskeys, readWebAuthnConfig } from '../identity/webauthn.js';
 import { authRecoveryRoutes } from '../web/auth-recovery-routes.js';
 import { authPasskeyRoutes } from '../web/auth-passkey-routes.js';
 import { createAudit } from '../audit/audit.js';
-import { createSupportSessions } from '../platform/support-sessions.js';
 import { expireApprovals } from '../platform/approvals.js';
-import { createOrgDeletion } from '../platform/org-deletion.js';
+import { createOrgServices, createPlatformCore } from './org-services.js';
 import { createShareLinks } from '../tenancy/share-links.js';
 import { createGuestCookies, guestSource, shareRoutes } from '../web/share-routes.js';
 import { createJobs, JOB_EVERY_MS } from './jobs.js';
@@ -69,6 +68,7 @@ function extendIdentity({ caps, outbox, env, webauthn, audit, logger, now, built
       ? async ({ userId, webauthn: response }) => passkeys.authenticate({ response, userId }).then(() => true, () => false)
       : null;
     built.passkeys = passkeys;
+    built.recovery = recovery;
     return { routes, passkeyStepUp };
   };
 }
@@ -91,7 +91,7 @@ function buildIdentity(input, { outbox, audit, policy, tenantAudit }) {
       supportOf: (id, at) => identity.account.supportOf(id, at),
     },
   });
-  return { identity: withGuestLinks(input, identity, tenantAudit), passkeys: built.passkeys };
+  return { identity: withGuestLinks(input, identity, tenantAudit), passkeys: built.passkeys, recovery: built.recovery, webauthn };
 }
 
 /** Guest share links (T6.6): their routes, and guest sessions as a principal source (context.js). */
@@ -106,15 +106,26 @@ function withGuestLinks({ db, caps, env }, identity, audit) {
   });
 }
 
+/** The org, platform and lane B org-side routes, and the API-key principal source, added to identity. */
+function withOrgServices(built, input) {
+  const { identity } = built;
+  const org = createOrgServices({
+    ...input, identity, recovery: built.recovery ?? null, passkeysAvailable: Boolean(built.webauthn?.available),
+    fleetStatus: input.fleetStatus ?? null,
+  });
+  return Object.freeze({
+    ...identity,
+    extraRoutes: [...identity.extraRoutes, ...org.routes],
+    principalSources: [...(identity.principalSources ?? []), ...org.sources],
+  });
+}
+
 /** The jobs of §11, §10: throttle and challenge clean-up, support sessions and approvals that ran out. */
-function buildJobs({ caps, orgKeys, identity, passkeys, audit, outbox, logger, now }) {
-  const platformDeps = (file) => ({ sys: caps[`src/platform/${file}`], audit, notify: outbox });
-  const support = createSupportSessions(platformDeps('support-sessions.js'));
-  const deletion = createOrgDeletion({ ...platformDeps('org-deletion.js'), forgetKeys: orgKeys.forgetKeys });
+function buildJobs({ core, identity, passkeys, logger, now }) {
   const jobs = [
-    { name: 'support-expiry', everyMs: JOB_EVERY_MS.supportExpiry, run: () => support.expireDue(now()) },
-    { name: 'approval-expiry', everyMs: JOB_EVERY_MS.approvalExpiry, run: () => expireApprovals(platformDeps('approvals.js'), now()) },
-    { name: 'org-purge', everyMs: JOB_EVERY_MS.orgPurge, run: () => deletion.purgeDue(now()) },
+    { name: 'support-expiry', everyMs: JOB_EVERY_MS.supportExpiry, run: () => core.sessions.expireDue(now()) },
+    { name: 'approval-expiry', everyMs: JOB_EVERY_MS.approvalExpiry, run: () => expireApprovals(core.deps('approvals.js'), now()) },
+    { name: 'org-purge', everyMs: JOB_EVERY_MS.orgPurge, run: () => core.deletion.purgeDue(now()) },
   ];
   if (identity) {
     jobs.push({ name: 'throttle-prune', everyMs: JOB_EVERY_MS.throttlePrune, run: () => identity.throttle.prune() });
@@ -139,10 +150,13 @@ export function createPostgresStack(input) {
   const policy = { cache: createPolicyCache(caps, now) };
   const mail = platformOrgId ? createMail({ ...input, now }) : null;
   if (authRequired && !mail) throw new Error('NVR_APP_AUTH=required needs the platform org: run scripts/bootstrap.js with auth off first.');
-  const { identity = null, passkeys = null } = authRequired
+  const publicUrl = String(input.env.NVR_APP_PUBLIC_URL ?? '');
+  const core = createPlatformCore({ caps, audit, outbox: mail?.outbox ?? undefined, orgKeys, publicUrl });
+  const built = authRequired
     ? buildIdentity({ ...input, hasher, now }, { outbox: mail.outbox, audit: identityAudit, policy, tenantAudit: audit })
     : {};
-  const jobs = buildJobs({ caps, orgKeys, identity, passkeys, audit, outbox: mail?.outbox ?? undefined, logger, now });
+  const identity = built.identity ? withOrgServices(built, { ...input, audit, outbox: mail.outbox, core, publicUrl, now }) : null;
+  const jobs = buildJobs({ core, identity, passkeys: built.passkeys ?? null, logger, now });
   return Object.freeze({
     roots, repos, audit, policy, identity, jobs,
     start() { mail?.worker.start(); jobs.start(); },
