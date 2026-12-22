@@ -12,6 +12,7 @@ import { checkLimit, limitOf } from '../tenancy/limits.js';
 import { parseInput, rethrowDb } from '../tenancy/errors.js';
 import { ORG_COLUMNS, checkPlatformDeps, scopeSql, platformAudit, readOrg, refuse, requirePlatform, toOrg } from './common.js';
 import { createOwnerInvitation } from './owner-invitation.js';
+import { listOrgMembers } from './org-members.js';
 
 const MAX_PAGE = 200;
 const DEFAULT_PAGE = 50;
@@ -149,6 +150,19 @@ export function createOrgsService(deps) {
         const org = await readOrg(q, orgId);
         requirePlatform(actor, 'platform.orgs.read', org);
         return Object.freeze({ ...org, usage: await usageOf(q, org, actor.ctx.now) });
+      });
+    },
+
+    /**
+     * The org's people, for "View as…" to pick from (staff left out). Listing needs platform.orgs.read on the
+     * org, which every role holding platform.impersonate also holds; the impersonation itself is checked when
+     * it starts. An org outside the staff member's scope is not found.
+     */
+    async members(actor, orgId, input = {}) {
+      return run(async (q) => {
+        const org = await readOrg(q, orgId);
+        requirePlatform(actor, 'platform.orgs.read', org);
+        return listOrgMembers(q, org.id, input);
       });
     },
 

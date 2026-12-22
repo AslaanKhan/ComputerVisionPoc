@@ -4,6 +4,8 @@
 //   GET    /api/platform/orgs?q&kind&plan&status&parentId&limit&cursor  -> {items, nextCursor}   orgs.read
 //   POST   /api/platform/orgs {name, slug, kind, plan, parentId?, ownerEmail} -> 201 {org, invitation}  orgs.manage
 //   GET    /api/platform/orgs/:id                       -> the org with usage                       orgs.read
+//   GET    /api/platform/orgs/:id/members ?q&limit       -> {items:[{userId, name, email, roleKey,     orgs.read
+//                                                          roleName, status}], truncated} (no staff; "View as…")
 //   PATCH  /api/platform/orgs/:id {plan?, status?, parentId?, reason?} -> the org                   orgs.manage
 //   DELETE /api/platform/orgs/:id {confirmSlug, reason, confirmProtected?} -> the org, pending     orgs.delete
 //   POST   /api/platform/orgs/:id/restore {reason}       -> the org                                  orgs.manage
@@ -66,6 +68,8 @@ export function platformRoutes({ orgs, deletion, features, staff }) {
     route('GET', '/api/platform/orgs', READ, (a, _b, _p, url) => orgs.list(a, queryOf(url, { numbers: ['limit'] }))),
     route('POST', '/api/platform/orgs', P('orgs.manage'), (a, b) => orgs.create(a, b), { status: 201, body: true }),
     route('GET', '/api/platform/orgs/:id', READ, (a, _b, p) => orgs.get(a, p.id)),
+    route('GET', '/api/platform/orgs/:id/members', READ,
+      (a, _b, p, url) => orgs.members(a, p.id, queryOf(url, { numbers: ['limit'] }))),
     route('PATCH', '/api/platform/orgs/:id', P('orgs.manage'), (a, b, p) => orgs.update(a, p.id, b), { body: true }),
     route('DELETE', '/api/platform/orgs/:id', P('orgs.delete'), (a, b, p) => deletion.schedule(a, p.id, b), { body: true }),
     route('POST', '/api/platform/orgs/:id/restore', P('orgs.manage'), (a, b, p) => deletion.restore(a, p.id, b), { body: true }),

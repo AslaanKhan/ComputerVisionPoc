@@ -87,6 +87,12 @@ test('platform routes: staff only; the query and body reach the service with the
   assert.equal((await sam.call('POST', `/api/platform/orgs/${acme}/restore`, { reason: 'came back' })).status, 200);
   assert.ok(last('deletion.restore'));
   assert.equal((await sam.call('POST', '/api/platform/orgs', [1, 2])).body.code, 'VALIDATION', 'an object body only');
+  // "View as…" lists the org's people from the staff side (contract audit item 1).
+  answers.set('orgs.members', { items: [{ userId: 'u-1', name: 'Ann' }], truncated: false });
+  const people = await sam.call('GET', `/api/platform/orgs/${acme}/members?q=an&limit=20`);
+  assert.deepEqual([people.status, people.body.data.items[0].name], [200, 'Ann']);
+  assert.deepEqual(last('orgs.members').args.slice(1), [acme, { q: 'an', limit: 20 }]);
+  assert.equal((await ann.call('GET', `/api/platform/orgs/${acme}/members`)).status, 403);
 });
 
 test('platform routes: step-up from can() (401), passkey-only switches, service errors in the envelope', async () => {
