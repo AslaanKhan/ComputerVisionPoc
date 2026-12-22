@@ -27,7 +27,56 @@ export function platformState() {
     ],
     overrides: { o3: [{ featureKey: 'recordings.export', enabled: true, reason: 'Trial for December', expiresAt: '2027-01-31T00:00:00.000Z' }] },
     killSwitches: [],
+    staff: [
+      { userId: 'u-ana@example.com', email: 'ana@example.com', displayName: 'Ana Khan', roleKey: 'super_admin', roleName: 'Super Admin', orgScope: 'all', orgs: [], grantedAt: '2026-11-01T00:00:00.000Z', note: null, hasPasskey: false, hasTotp: true },
+      { userId: 'u-sam', email: 'sam@platform.test', displayName: 'Sam Lee', roleKey: 'support', roleName: 'Support', orgScope: 'list', orgs: [{ orgId: 'o2', name: 'SecureCo', includeChildren: true }], grantedAt: '2026-11-03T00:00:00.000Z', note: null, hasPasskey: false, hasTotp: true },
+    ],
+    supportSessions: [
+      { id: 'ss-old', staffUserId: 'u-sam', staffName: 'Sam Lee', orgId: 'o3', orgName: 'Beta Stores', mode: 'impersonate', targetUserId: 'u3', targetName: 'Priya Shah', reason: 'Customer could not see camera 4', ticketRef: 'T-1182', writeAllowed: false, breakGlass: false, startedAt: '2026-12-21T09:00:00.000Z', expiresAt: '2026-12-21T09:30:00.000Z', endedAt: '2026-12-21T09:20:00.000Z', endedReason: 'ended' },
+      { id: 'ss-live', staffUserId: 'u-sam', staffName: 'Sam Lee', orgId: 'o1', orgName: 'Acme', mode: 'enter', targetUserId: null, reason: 'Checking recorder health after the update', ticketRef: null, writeAllowed: true, breakGlass: false, startedAt: '2026-12-22T09:50:00.000Z', expiresAt: '2099-12-22T10:50:00.000Z', endedAt: null, endedReason: null },
+    ],
+    approvalRequired: new Set(['o4']),
   };
+}
+
+function supportHandlers(state) {
+  const healthOf = () => {
+    const supers = state.staff.filter((s) => s.roleKey === 'super_admin');
+    const warnings = [...(supers.length < 2 ? [{ code: 'TOO_FEW_SUPER_ADMINS', have: supers.length, need: 2 }] : []), { code: 'PASSKEYS_UNAVAILABLE', withPasskey: 0 }];
+    return { superAdmins: supers.length, ok: supers.length >= 2, passkeysAvailable: false, warnings };
+  };
+  return [
+    ['GET', /^api\/platform\/staff$/, () => ok({ items: state.staff, health: healthOf() })],
+    ['POST', /^api\/platform\/staff$/, (m, body) => {
+      if (state.staff.some((s) => s.email === body.email)) return fail(409, 'ALREADY_STAFF', 'This person is already staff.');
+      if (body.email === 'nobody@example.com') return fail(404, 'NOT_FOUND', 'No active user has that email.');
+      const s = { userId: `u-${body.email}`, email: body.email, displayName: body.email.split('@')[0], roleKey: body.roleKey, roleName: body.roleKey, orgScope: body.orgScope, orgs: (body.orgs ?? []).map((o) => ({ ...o, name: o.orgId })), hasPasskey: false, hasTotp: false };
+      state.staff = [...state.staff, s];
+      return ok(s, 201);
+    }],
+    ['PATCH', /^api\/platform\/staff\/([^/]+)$/, (m, body) => {
+      const s = state.staff.find((x) => x.userId === decodeURIComponent(m[1]));
+      if (!s) return fail(404, 'NOT_FOUND', 'Not found.');
+      const next = { ...s, ...body };
+      state.staff = state.staff.map((x) => (x === s ? next : x));
+      return ok(next);
+    }],
+    ['DELETE', /^api\/platform\/staff\/([^/]+)$/, (m) => {
+      state.staff = state.staff.filter((x) => x.userId !== decodeURIComponent(m[1]));
+      return ok({});
+    }],
+    ['GET', /^api\/platform\/support-sessions$/, (m, b, init, query) => ok({
+      items: state.supportSessions.filter((s) => query.get('live') !== 'true' || !s.endedAt), nextCursor: null })],
+    ['POST', /^api\/platform\/support-sessions$/, (m, body) => {
+      if (!body.reason || body.reason.length < 10) return fail(400, 'VALIDATION', 'Give a reason.');
+      if (state.approvalRequired.has(body.orgId)) return { status: 202, body: { success: true, data: { pending: { approvalRequestId: 'ar1', expiresAt: '2026-12-23T10:00:00.000Z', existing: false } } } };
+      const o = state.platformOrgs.find((x) => x.id === body.orgId);
+      const session = { id: `ss${++state.nextId}`, staffUserId: 'u-ana@example.com', staffName: 'Ana Khan', orgId: body.orgId, orgName: o?.name, mode: body.mode, targetUserId: body.targetUserId ?? null, reason: body.reason, ticketRef: body.ticketRef ?? null, writeAllowed: false, breakGlass: false, startedAt: '2026-12-22T10:00:00.000Z', expiresAt: new Date(Date.parse('2026-12-22T10:00:00Z') + body.minutes * 60e3).toISOString(), endedAt: null, endedReason: null };
+      state.supportSessions = [session, ...state.supportSessions];
+      return ok({ session }, 201);
+    }],
+    ['GET', /^api\/platform\/orgs\/([^/]+)\/members$/, () => ok({ items: state.members.map((x) => ({ user: x.user, role: x.role })) })],
+  ];
 }
 
 const switchedOff = (state) => state.killSwitches.filter((s) => !s.enabled).map((s) => s.featureKey);
@@ -120,6 +169,7 @@ export function platformHandlers(state) {
   const find = (id) => state.platformOrgs.find((o) => o.id === id);
   const withOrg = (fn) => (m, ...rest) => (find(m[1]) ? fn(find(m[1]), m, ...rest) : fail(404, 'NOT_FOUND', 'Not found.'));
   return [
+    ...supportHandlers(state),
     ['GET', /^api\/features$/, () => ok({ items: FEATURE_KEYS.filter((k) => !FEATURES[k].platformOnly).map((k) => ({ ...FEATURES[k] })) })],
     ['GET', /^api\/platform\/orgs$/, (m, b, init, query) => listOrgs(state, query)],
     ['GET', /^api\/platform\/orgs\/([^/]+)$/, withOrg((o) => ok(orgDetail(state, o)))],

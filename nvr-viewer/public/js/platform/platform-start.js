@@ -13,11 +13,15 @@ import { createPlatformApi } from './platform-api.js';
 export const PLATFORM_PAGES = Object.freeze([
   { sub: '', label: 'Organisations', icon: 'buildings', perm: 'platform.orgs.read' },
   { sub: 'features', label: 'Plans and features', icon: 'toggle-right', perm: 'platform.orgs.read' },
+  { sub: 'support', label: 'Support sessions', icon: 'headset', perm: 'platform.orgs.read' },
+  { sub: 'staff', label: 'Staff', icon: 'identification-badge', perm: 'platform.staff.manage' },
 ]);
 
 const PAGES = Object.freeze({
   '': async () => (await import('./orgs-page.js')).createOrgsPage,
   features: async () => (await import('./features-page.js')).createFeaturesPage,
+  support: async () => (await import('./support-page.js')).createSupportPage,
+  staff: async () => (await import('./staff-page.js')).createStaffPage,
 });
 
 /** Is this person platform staff (any platform permission)? @param {object|null} doc the capability document */

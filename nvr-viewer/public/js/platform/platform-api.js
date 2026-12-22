@@ -27,6 +27,9 @@ export function createPlatformApi(request) {
     setPlanSwitch: (plan, key, body) => request('PUT', `api/platform/plans/${enc(plan)}/features/${enc(key)}`, body),
     setKillSwitch: (key, body) => request('PUT', `api/platform/switches/${enc(key)}`, body),
 
+    /** An org's members, to pick whom to "view as". */
+    orgMembers: async (orgId) => itemsOf(await request('GET', `api/platform/orgs/${enc(orgId)}/members`)),
+
     entitlements: async (orgId) => itemsOf(await request('GET', `api/platform/orgs/${enc(orgId)}/entitlements`)),
     setOverride: (orgId, key, body) => request('PUT', `api/platform/orgs/${enc(orgId)}/overrides/${enc(key)}`, body),
     clearOverride: (orgId, key) => request('DELETE', `api/platform/orgs/${enc(orgId)}/overrides/${enc(key)}`),

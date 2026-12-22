@@ -204,3 +204,5 @@ body[data-support] { height: calc(100% - var(--support-h)); margin-top: var(--su
 .org-off-group { display: grid; gap: 2px; }
 .org-off-group h3 { font-size: 12.5px; }
 .org-checkset > .check { padding: 3px 0; }
+.org-dialog .field { min-width: 0; }
+.org-dialog select, .org-dialog input:not([type=checkbox]):not([type=radio]) { width: 100%; min-width: 0; max-width: 100%; }

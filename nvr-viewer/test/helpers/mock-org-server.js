@@ -201,7 +201,11 @@ export function createMockOrgServer({ auth, orgPerms = ALL, platformPerms = [], 
       return ok({ items: page, nextCursor: start + 25 < items.length ? String(start + 25) : null });
     }],
     ['POST', /^api\/platform\/support-sessions\/([^/]+)\/elevate$/, () => { state.support = { ...state.support, writeAllowed: true }; state.policy += '+'; return ok({}); }],
-    ['POST', /^api\/platform\/support-sessions\/([^/]+)\/end$/, () => { state.support = null; return ok({}); }],
+    ['POST', /^api\/platform\/support-sessions\/([^/]+)\/end$/, (m) => {
+      state.support = null;
+      state.supportSessions = state.supportSessions.map((x) => (x.id === m[1] ? { ...x, endedAt: '2026-12-22T10:05:00.000Z', endedReason: x.staffUserId === 'u-ana@example.com' ? 'ended' : 'revoked_by_platform' } : x));
+      return ok({});
+    }],
     ...tenancyHandlers(state),
     ...platformHandlers(state),
   ];

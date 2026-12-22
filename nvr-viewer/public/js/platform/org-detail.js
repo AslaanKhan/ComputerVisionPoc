@@ -16,6 +16,7 @@ import { CATEGORY_NAMES, catalogueMap, limitText, sourceText, valueText } from '
 import { STATUS_WORDS } from './orgs-page.js';
 import { reasonField, readReason } from './feature-fields.js';
 import { editOverride as changeOverride } from './override-dialog.js';
+import { enterDialog, viewAsDialog } from './support-dialogs.js';
 
 const USAGE_NAMES = Object.freeze({ recorders: 'Recorders', cameras: 'Cameras', members: 'Members', views: 'Views',
   guestLinks: 'Guest links', apiKeys: 'API keys', customerOrgs: 'Customer orgs' });
@@ -73,12 +74,27 @@ export function createOrgDetail(root, { api, caps, orgId, parentName = null, onB
   }
 
   function actions() {
-    if (org.kind === 'platform' || !caps.can('platform.orgs.manage')) return null;
+    if (org.kind === 'platform') return null;
     const suspended = org.status === 'suspended';
-    return el('div', { className: 'plat-actions' }, [
-      el('button', { className: 'btn btn-sm', text: 'Change plan…', attrs: { type: 'button' }, on: { click: changePlan } }),
-      el('button', { className: `btn btn-sm ${suspended ? '' : 'btn-danger'}`.trim(), text: suspended ? 'Restore…' : 'Suspend…', attrs: { type: 'button' }, on: { click: () => setStatus(suspended ? 'active' : 'suspended') } }),
-    ]);
+    const button = (text, onClick, extra = '') => el('button', { className: `btn btn-sm ${extra}`.trim(), text, attrs: { type: 'button' }, on: { click: onClick } });
+    const live = org.status === 'active';
+    const list = [
+      live && caps.can('platform.orgs.enter') ? button('Enter…', () => enterDialog({ api, org })) : null,
+      live && caps.can('platform.impersonate') ? button('View as…', viewAs) : null,
+      caps.can('platform.orgs.manage') ? button('Change plan…', changePlan) : null,
+      caps.can('platform.orgs.manage') ? button(suspended ? 'Restore…' : 'Suspend…', () => setStatus(suspended ? 'active' : 'suspended'), suspended ? '' : 'btn-danger') : null,
+    ].filter(Boolean);
+    return list.length ? el('div', { className: 'plat-actions' }, list) : null;
+  }
+
+  async function viewAs() {
+    message.clear();
+    try {
+      const me = caps.current()?.user?.id;
+      await viewAsDialog({ api, org, members: (await api.orgMembers(org.id)).filter((m) => m.user?.id !== me) });
+    } catch (err) {
+      message.error(err.message);
+    }
   }
 
   function header() {

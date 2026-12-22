@@ -1,0 +1,154 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { createRequest } from '../public/js/api.js';
+import { createCaps } from '../public/js/caps.js';
+import { createPlatformApi } from '../public/js/platform/platform-api.js';
+import { enterDialog, minutesText, startOutcome, supportErrorMessage, viewAsDialog } from '../public/js/platform/support-dialogs.js';
+import { createStaffPage, healthWords, scopeText } from '../public/js/platform/staff-page.js';
+import { createSupportPage, modeText, statusText } from '../public/js/platform/support-page.js';
+import { createMockAuthServer } from './helpers/mock-auth-server.js';
+import { createMockOrgServer } from './helpers/mock-org-server.js';
+import { installAuthDom, settle } from './helpers/auth-dom.js';
+
+const STAFF = ['platform.orgs.read', 'platform.orgs.manage', 'platform.orgs.enter', 'platform.impersonate', 'platform.staff.manage'];
+
+async function setup(platformPerms = STAFF) {
+  const dom = installAuthDom({ hash: '#/platform' });
+  const auth = createMockAuthServer({ signedIn: 'ana@example.com', stepUpFresh: true });
+  const org = createMockOrgServer({ auth, platformPerms });
+  const request = createRequest({ fetchImpl: org.fetch });
+  const caps = createCaps({ load: () => request('GET', 'api/me/capabilities'), watch: () => () => undefined });
+  await caps.start();
+  return { dom, org, caps, api: createPlatformApi(request) };
+}
+
+const lastDialog = (dom) => dom.findAll('dialog').at(-1);
+const byName = (dialog, name) => dialog.querySelectorAll('input').find((i) => i.getAttribute('name') === name);
+
+test('support words', () => {
+  assert.equal(minutesText(30), '30 minutes');
+  assert.equal(minutesText(60), '1 hour');
+  assert.equal(minutesText(240), '4 hours');
+  assert.deepEqual(startOutcome({ session: {} }), { started: true });
+  assert.ok(startOutcome({ pending: { approvalRequestId: 'a' } }).pending);
+  assert.ok(startOutcome({ approvalRequestId: 'a' }).pending);
+  assert.match(supportErrorMessage({ code: 'TARGET_IS_STAFF' }), /can't be viewed as/);
+  assert.equal(scopeText({ orgScope: 'all' }), 'Every org');
+  assert.equal(scopeText({ orgScope: 'list', orgs: [{ name: 'SecureCo', includeChildren: true }] }), 'SecureCo and its customers');
+  assert.match(healthWords({ warnings: [{ code: 'TOO_FEW_SUPER_ADMINS', have: 1 }] })[0].text, /There is 1 Super Admin/);
+  assert.equal(modeText({ mode: 'impersonate', targetName: 'Priya' }), 'View as Priya');
+  assert.match(statusText({ endedAt: '2026-12-21T09:20:00Z', endedReason: 'expired', expiresAt: '2026-12-21T09:30:00Z' }), /^Time ran out/);
+});
+
+test('enter: needs a reason of a sentence, sends the time limit, then goes into the org', async () => {
+  const { dom, org, api } = await setup();
+  try {
+    let started = 0;
+    const done = enterDialog({ api, org: { id: 'o1', name: 'Acme' }, onStarted: () => { started += 1; } });
+    await settle();
+    const dialog = lastDialog(dom);
+    assert.equal(dialog.querySelector('select').value, '60');
+    byName(dialog, 'support-reason').value = 'short';
+    dialog.querySelector('form').dispatch('submit');
+    await settle(5);
+    assert.match(dom.texts(dialog), /at least 10 characters/);
+    byName(dialog, 'support-reason').value = 'Customer reports camera 3 offline';
+    byName(dialog, 'support-ticket').value = 'T-2001';
+    dialog.querySelector('select').value = '30';
+    dialog.querySelector('form').dispatch('submit');
+    assert.equal(await done, true);
+    assert.equal(started, 1);
+    assert.deepEqual(org.log.find((l) => l.method === 'POST').body, { orgId: 'o1', mode: 'enter', reason: 'Customer reports camera 3 offline', minutes: 30, ticketRef: 'T-2001' });
+  } finally {
+    dom.restore();
+  }
+});
+
+test('enter: an org that requires approval gets a request instead, and says so', async () => {
+  const { dom, api } = await setup();
+  try {
+    let started = 0;
+    const done = enterDialog({ api, org: { id: 'o4', name: 'Gamma Retail' }, onStarted: () => { started += 1; } });
+    await settle();
+    const dialog = lastDialog(dom);
+    byName(dialog, 'support-reason').value = 'Customer asked for help with exports';
+    dialog.querySelector('form').dispatch('submit');
+    await settle(10);
+    assert.match(dom.texts(lastDialog(dom)), /Gamma Retail requires its approval/);
+    lastDialog(dom).querySelector('form').dispatch('submit');
+    assert.equal(await done, false);
+    assert.equal(started, 0);
+  } finally {
+    dom.restore();
+  }
+});
+
+test('view as: picks a member, 30 minutes by default, at most two hours', async () => {
+  const { dom, org, api } = await setup();
+  try {
+    const members = await api.orgMembers('o1');
+    const done = viewAsDialog({ api, org: { id: 'o1', name: 'Acme' }, members, onStarted: () => undefined });
+    await settle();
+    const dialog = lastDialog(dom);
+    const [person, time] = dialog.querySelectorAll('select');
+    assert.equal(time.value, '30');
+    assert.deepEqual(time.options.map((o) => o.value), ['15', '30', '60', '120']);
+    person.value = 'u3';
+    byName(dialog, 'support-reason').value = 'Priya cannot see the lobby camera';
+    dialog.querySelector('form').dispatch('submit');
+    assert.equal(await done, true);
+    const body = org.log.find((l) => l.method === 'POST').body;
+    assert.equal(body.mode, 'impersonate');
+    assert.equal(body.targetUserId, 'u3');
+    assert.equal(body.minutes, 30);
+  } finally {
+    dom.restore();
+  }
+});
+
+test('staff page: health note, table, and adding someone for some orgs only', async () => {
+  const { dom, org, api, caps } = await setup();
+  try {
+    const page = createStaffPage(dom.body, { api, caps });
+    await page.enter();
+    await settle();
+    assert.match(dom.texts(), /There is 1 Super Admin/);
+    assert.match(dom.texts(), /Sam Lee.*Support.*SecureCo and its customers/s);
+    dom.findAll('button').find((b) => /Add staff/.test(dom.texts(b))).click();
+    await settle(10);
+    const dialog = lastDialog(dom);
+    dialog.querySelector('input').value = 'new@platform.test';
+    const [, scope] = dialog.querySelectorAll('select');
+    scope.value = 'list';
+    dialog.querySelector('form').dispatch('submit');
+    await settle(5);
+    assert.match(dom.texts(dialog), /Tick at least one org/);
+    dialog.querySelectorAll('input').find((i) => i.value === 'o1').checked = true;
+    dialog.querySelector('form').dispatch('submit');
+    await settle(10);
+    assert.deepEqual(org.log.find((l) => l.method === 'POST').body, { email: 'new@platform.test', roleKey: 'support', orgScope: 'list', orgs: [{ orgId: 'o1', includeChildren: true }] });
+  } finally {
+    dom.restore();
+  }
+});
+
+test('support sessions: live and past, End on a live one', async () => {
+  const { dom, org, api, caps } = await setup();
+  try {
+    const page = createSupportPage(dom.body, { api, caps });
+    await page.enter();
+    await settle();
+    const text = dom.texts();
+    assert.match(text, /Beta Stores.*View as Priya Shah.*Read-only/s);
+    assert.match(text, /Acme.*Enter.*Can change things.*Live until/s);
+    dom.findAll('button').find((b) => b.getAttribute('aria-label') === 'End the session in Acme').click();
+    await settle();
+    lastDialog(dom).querySelector('form').dispatch('submit');
+    await settle(10);
+    assert.ok(org.log.some((l) => l.path === 'api/platform/support-sessions/ss-live/end'));
+    assert.match(dom.texts(), /The session has ended/);
+    assert.equal(dom.findAll('button').some((b) => b.textContent === 'End'), false);
+  } finally {
+    dom.restore();
+  }
+});
