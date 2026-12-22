@@ -50,12 +50,14 @@ The build itself (M0–M7 in `user-management-tasks.md`) is finished. What follo
    - ~~The `NVR_APP_BLOCK_PRIVATE_TARGETS` setting, off by default.~~ **Done:** `aa41787` (turning it on for the VM is the user's decision). Part 3 suites: 609 tests, 608 pass, 1 skipped. **Part 3 complete.**
    - Found on the way, for later: (a) in Postgres mode a live clip has no `app.clips` row (only exports write notes), so a guest link to a live clip is refused as "does not exist"; and a live clip's maker is remembered only while the server runs. (b) `tenancy-leak-routes.test.js` "point 1" once failed with 429 on invitation accept when run alongside many files; it passes alone and in the part 3 run. Check in the full run (part 7).
 4. **Database hardening**
-   - Usage limits reserved up front (parallel exports can't overshoot).
-   - tx-guard quoted identifiers.
-   - Audit insert policy.
-   - Migrations refused out of order.
-   - `shared_with_me()` checks the subject org's status.
-   - SYSTEM_CALLERS listed per file.
+   - ~~Usage limits reserved up front (parallel exports can't overshoot).~~ **Done:** `5b1ca42` (exports, live clips and evidence packs hold their minutes and expected size, in memory per org, until they end; settled to the real amount or given back; spec §6.3).
+   - ~~tx-guard quoted identifiers.~~ **Done:** `ae06107` (`"set_config"(…)` and `U&"…"` refused before they run).
+   - ~~Audit insert policy.~~ **Done:** `3ea2de0` (migration 0033: nvr_app writes only its write org's rows; platform-visible ones only for a support session of that org; rows of no org through the audit module's capability; a write without a transaction only in the caller's scope; spec §3.12).
+   - ~~Migrations refused out of order.~~ **Done:** `0d3aa2e` (gaps are fine; spec §3.13).
+   - ~~`shared_with_me()` checks the subject org's status.~~ **Done** earlier: migration 0030 in `705bd14`, tested in `review-shares-active.test.js`.
+   - ~~SYSTEM_CALLERS listed per file.~~ **Done:** `88abc5a` (no folders; `alert-hub.js`, `break-glass.js` and `src/jobs/` dropped, as they never call system(); a test checks each listed file uses each of its reasons).
+   - Part 4 checks: full `npm test` 2912 tests, 2904 pass, 0 fail, 8 skipped; `npm run test:pg` 341 tests, 339 pass, 2 fail, neither from part 4 (below). **Part 4 complete.**
+   - Found on the way, for later: (c) `platform-contract.test.js` "4: plan limit back to Off" fails on real Postgres only: `limit_value` comes back as the string `'5'` there (bigint), the number 5 on PGlite; goes with the plan limit "Off" item in part 5. (d) `background-writes-pg.test.js` "once org B pins the certificate" timed out once in the full Postgres run and passes alone (mock CP Plus dial under load); check again in part 7. (e) The `retention` system reason has no module now (the retention job is not built); its tests borrow `platform-console`.
 5. **Screens vs server (remaining)**
    - Role editor (in progress).
    - Audit CSV day rounding; plan limit "Off".
