@@ -2,7 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { FakeElement, installFakeDom } from './helpers/fake-dom.js';
-import { _test, changeLine, settingsEditor, valueText } from '../public/js/settings-edit.js';
+import { _test, changed, changeLine, settingsEditor, valueText } from '../public/js/settings-edit.js';
 
 const settle = () => new Promise((r) => setTimeout(r, 10));
 const texts = (node) => [node.textContent, ...node.children.flatMap(texts)].filter(Boolean);
@@ -68,6 +68,7 @@ test('recent changes read plainly, undos named as such', () => {
   assert.match(changeLine({ at, label: 'Brightness', cameraNo: 1, from: 50, to: 52, status: 'undone', undoOf: null }), /Brightness \(camera 1\): 50 → 52 · undone$/);
   assert.match(changeLine({ at, label: 'Brightness', cameraNo: 1, from: 52, to: 50, status: 'undone', undoOf: 'x' }), /Undo of Brightness \(camera 1\): 52 → 50 · undone$/);
   assert.match(changeLine({ at, label: 'Disk sleep', cameraNo: null, from: true, to: false, status: 'revert-failed' }), /Disk sleep: On → Off · not kept, putting back failed$/);
+  assert.match(changeLine({ at, label: 'Brightness', cameraNo: 1, from: 50, to: 52, status: 'applied', superseded: true }), /· changed, then a restore wrote over it$/);
 });
 
 test('the camera editor adds no stray "null"; the recorder editor lists the recent changes', async () => {
@@ -93,6 +94,41 @@ test('the camera editor adds no stray "null"; the recorder editor lists the rece
     assert.ok(shown.some((t) => /Brightness \(camera 2\): 50 → 52 · changed/.test(t)));
   } finally {
     FakeElement.prototype.replaceChildren = original;
+    restore();
+  }
+});
+
+test('a change in a camera editor reloads the recorder\'s recent changes; a stale Undo is withdrawn', async () => {
+  const restore = installFakeDom();
+  try {
+    const field = { id: 'brightness', scope: 'camera', label: 'Brightness', kind: 'int', min: 0, max: 100 };
+    let listLoads = 0;
+    let state = { id: 'c1', status: 'applied', message: 'Changed.', undoable: true, from: 50, to: 52 };
+    const api = {
+      editable: async (id, cameraNo) => ({ reason: '', fields: [{ ...field, scope: cameraNo ? 'camera' : 'recorder' }], values: { brightness: 50 } }),
+      settingsBackups: async () => ({ backups: [] }),
+      settingChanges: async () => { listLoads += 1; return { changes: [] }; },
+      changeSetting: async () => state,
+      settingChange: async () => state,
+    };
+    settingsEditor({ id: 'feed0001' }, 0, api); // the recorder editor holds the list
+    const camera = settingsEditor({ id: 'feed0001' }, 1, api);
+    await settle();
+    const loadsBefore = listLoads;
+    const buttons = camera.descendants().filter((n) => n.tagName === 'BUTTON');
+    const apply = buttons.find((b) => b.textContent === 'Apply');
+    const undo = buttons.find((b) => b.textContent === 'Undo');
+    apply.click();
+    await settle();
+    assert.equal(listLoads, loadsBefore + 1, 'the list reloaded by itself');
+    assert.equal(undo.hidden, false);
+
+    state = { ...state, undoable: false, superseded: true, message: 'A restore of all settings wrote this setting since.' };
+    changed('feed0001'); // what a restore in the recorder editor does
+    await settle();
+    assert.equal(undo.hidden, true, 'the Undo is withdrawn');
+    assert.ok(texts(camera).includes('A restore of all settings wrote this setting since.'));
+  } finally {
     restore();
   }
 });

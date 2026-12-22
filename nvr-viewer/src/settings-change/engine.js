@@ -19,6 +19,7 @@ import { fieldOf, fieldsFor, NETWORK_WARNING, publicField, SUBNET_MASK, subnetWa
 import { newId } from './backup-store.js';
 import { checkSameDevice } from './device-identity.js';
 import { createWholeBackups } from './whole-backup.js';
+import { partKey } from './part-keys.js';
 
 const RECONNECT_WAIT_MS = 120_000;
 const POLL_MS = 5_000;
@@ -45,14 +46,18 @@ export const STATUS_TEXT = Object.freeze({
 });
 const STALE_TEXT = 'The app stopped while this change was running, so how it ended is not known. Check this setting on the recorder.';
 const KEPT_LATE = 'The recorder showed the new value only after a while; it has it now.';
+const SUPERSEDED_TEXT = 'A restore of all settings wrote this setting since, so this change is no longer undone on its own.';
 const LINK_KEPT_OLD = 'The link broke during the change; the recorder still has the previous value.';
 
 export const isLinkError = (err) => !REFUSALS.has(err?.code);
 const summary = (r) => Object.freeze({
   id: r.id, field: r.fieldId, label: r.label, cameraNo: r.cameraNo || null, from: r.fromValue, to: r.toValue,
-  network: r.network, status: r.status, message: r.message ?? STATUS_TEXT[r.status] ?? '', at: r.at,
-  undoable: r.status === 'applied' && !r.undoOf, undoOf: r.undoOf ?? null,
+  network: r.network, status: r.status, message: r.supersededBy ? SUPERSEDED_TEXT : (r.message ?? STATUS_TEXT[r.status] ?? ''), at: r.at,
+  undoable: r.status === 'applied' && !r.undoOf && !r.supersededBy, undoOf: r.undoOf ?? null,
+  superseded: Boolean(r.supersededBy),
 });
+/** Parts a restore sent a write for (whether or not it read back the same). */
+const WRITTEN = new Set(['restored', 'differs', 'failed', 'reconnecting']);
 
 /**
  * @param {{ connect: (nvr: object) => Promise<{ adapter: object, backupItems: (cameraNos: number[]) => object, serial: () => Promise<string> }>,
@@ -252,6 +257,21 @@ export function createSettingsChanges({
     });
   }
 
+  /**
+   * After a restore: applied changes whose part it wrote are marked superseded, so the page no
+   * longer offers an Undo that would put back a value from before the restore.
+   */
+  async function supersede(nvr, restoreId, results) {
+    const brand = brandOf(nvr);
+    const written = new Set(results.filter((r) => WRITTEN.has(r.status)).map((r) => r.part));
+    if (!brand || !written.size) return;
+    for (const r of await backups.changes(nvr.id)) {
+      if (r.status !== 'applied' || r.undoOf || r.supersededBy) continue;
+      const field = fieldOf(brand, r.fieldId);
+      if (field && written.has(partKey(brand, field, r.cameraNo || 0))) await save(nvr, { ...r, supersededBy: restoreId });
+    }
+  }
+
   const whole = createWholeBackups({
     connect, brandOf, backups, now, isLinkError, sleep, settleTries, settleMs,
   });
@@ -308,6 +328,7 @@ export function createSettingsChanges({
       if (!record) throw new IsapiError('NOT_FOUND', 'That change is not known.');
       if (record.undoOf) throw new IsapiError('CONFLICT', 'An undo is not undone again; change the setting instead.');
       if (record.status !== 'applied') throw new IsapiError('CONFLICT', 'Only a change that was applied can be undone.');
+      if (record.supersededBy) throw new IsapiError('CONFLICT', SUPERSEDED_TEXT);
       const field = fieldFor(nvr, record.fieldId);
       needConfirm(nvr, field, confirm);
       const { adapter, serial } = await connect(nvr);
@@ -342,6 +363,10 @@ export function createSettingsChanges({
     backup: (nvr, { cameraNos = [] } = {}) => exclusive(nvr, () => whole.take(nvr, cameraNos)),
     backupsOf: (nvr) => backups.snapshots(nvr.id),
     /** Writes back a whole-settings backup (whole-backup.js). */
-    restore: (nvr, id, { confirm } = {}) => exclusive(nvr, () => whole.restore(nvr, id, { confirm })),
+    restore: (nvr, id, { confirm } = {}) => exclusive(nvr, async () => {
+      const done = await whole.restore(nvr, id, { confirm });
+      await supersede(nvr, id, done.results);
+      return done;
+    }),
   });
 }

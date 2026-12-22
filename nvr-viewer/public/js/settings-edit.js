@@ -2,7 +2,8 @@
 // the server, with Undo; a backup of all settings and restore. Settings that change how the
 // recorder is reached ask first, and a recorder that drops off after such a change shows
 // "reconnecting" until the server says whether it came back. The recent changes (with their
-// undos) are listed under the backups. Server: src/settings-change.
+// undos) are listed under the backups and refresh after a change in any editor of the same
+// recorder, the camera editors included. Server: src/settings-change.
 import { el } from './dom.js';
 import { confirmDialog } from './ui-kit.js';
 
@@ -20,13 +21,40 @@ const STATUS_WORD = Object.freeze({
   writing: 'writing', 'not-back': 'recorder not back', 'not-applied': 'not applied', unknown: 'outcome unknown',
 });
 
+/**
+ * Parts on screen that show a recorder's changes (recent-changes lists, rows offering Undo), per
+ * recorder; each reloads when any editor of that recorder changes or restores something.
+ * @type {Map<string, Set<{ node: { isConnected: boolean }, load: () => unknown }>>}
+ */
+const watchers = new Map();
+
+function watch(nvrId, part) {
+  if (!watchers.has(nvrId)) watchers.set(nvrId, new Set());
+  watchers.get(nvrId).add(part);
+}
+
+/** Asks every part showing a recorder's changes to reload (parts no longer on the page are dropped). */
+export function changed(nvrId) {
+  const parts = watchers.get(nvrId);
+  if (!parts) return;
+  for (const part of [...parts]) {
+    if (part.node.isConnected) part.load();
+    else parts.delete(part);
+  }
+  if (!parts.size) watchers.delete(nvrId);
+}
+
 /** A value in the recent-changes list (no field description there). @param {unknown} v */
 const plain = (v) => (typeof v === 'boolean' ? (v ? 'On' : 'Off') : String(v ?? ''));
 
-/** One line of the recent-changes list. @param {{ at: number, label: string, cameraNo?: number|null, from: unknown, to: unknown, status: string, undoOf?: string|null }} c */
+/**
+ * One line of the recent-changes list.
+ * @param {{ at: number, label: string, cameraNo?: number|null, from: unknown, to: unknown, status: string, undoOf?: string|null, superseded?: boolean }} c
+ */
 export function changeLine(c) {
   const what = `${c.undoOf ? 'Undo of ' : ''}${c.label}${c.cameraNo ? ` (camera ${c.cameraNo})` : ''}`;
-  return `${new Date(c.at).toLocaleString()} · ${what}: ${plain(c.from)} → ${plain(c.to)} · ${STATUS_WORD[c.status] ?? c.status}`;
+  const word = c.superseded ? 'changed, then a restore wrote over it' : STATUS_WORD[c.status] ?? c.status;
+  return `${new Date(c.at).toLocaleString()} · ${what}: ${plain(c.from)} → ${plain(c.to)} · ${word}`;
 }
 
 /** How a value reads in the list. @param {object} field @param {unknown} value */
@@ -136,9 +164,20 @@ function fieldRow(field, value, { api, nvrId, cameraNo, onChanged }) {
     }
   });
   const warn = field.network ? el('span', { className: 'badge', text: 'Changes how the recorder is reached', attrs: { title: field.warning } }) : null;
-  return el('div', { className: 'settings-row' }, [
+  const row = el('div', { className: 'settings-row' }, [
     el('label', { className: 'field' }, [el('span', { text: field.label }), input.node]), warn, current, apply, undo, note,
   ]);
+  // A restore (or another change) may have made this row's Undo stale: ask the server again.
+  const recheck = async () => {
+    if (!last?.undoable) return;
+    const state = await api.settingChange(nvrId, last.id).catch(() => null);
+    if (!state || state.undoable) return;
+    last = state;
+    undo.hidden = true;
+    note.textContent = state.message;
+  };
+  watch(nvrId, { node: row, load: recheck });
+  return row;
 }
 
 /** The recent changes of the recorder and its cameras, newest first, with their undos. */
@@ -149,8 +188,10 @@ function changesPart(api, nvrId) {
     list.replaceChildren(...(changes.length ? changes.map((c) => el('li', { text: changeLine(c), attrs: { title: c.message || '' } })) : [el('li', { className: 'muted', text: 'No changes yet.' })]));
   };
   const refresh = el('button', { className: 'btn btn-quiet', text: 'Refresh', attrs: { type: 'button' }, on: { click: load } });
+  const part = { node: el('div', { className: 'settings-backup' }, [el('h3', { text: 'Recent changes' }), refresh, list]), load };
+  watch(nvrId, part);
   load();
-  return { node: el('div', { className: 'settings-backup' }, [el('h3', { text: 'Recent changes' }), refresh, list]), load };
+  return part;
 }
 
 /** Backups of all settings: take one, restore one. */
@@ -210,7 +251,7 @@ export function settingsEditor(nvr, cameraNo, api) {
       const { reason, fields, values } = await api.editable(nvr.id, cameraNo, true);
       if (reason || !fields.length) { box.replaceChildren(el('p', { className: 'muted', text: reason || 'Nothing here can be changed from this app.' })); return; }
       const recent = cameraNo ? null : changesPart(api, nvr.id);
-      const onChanged = () => recent?.load();
+      const onChanged = () => changed(nvr.id);
       const rows = fields.map((f) => fieldRow(f, values[f.id], { api, nvrId: nvr.id, cameraNo, onChanged }));
       const parts = [
         el('p', { className: 'muted', text: 'Each change is read back from the recorder; if it did not take, the previous setting is put back. Undo is offered after each change.' }),

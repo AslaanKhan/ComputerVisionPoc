@@ -75,11 +75,11 @@ export function hikvisionAdapter(client) {
 }
 
 /** Documents kept by a whole-settings backup. */
-const RECORDER_DOCS = Object.freeze([
+export const RECORDER_DOCS = Object.freeze([
   { key: 'deviceInfo', path: () => '/ISAPI/System/deviceInfo' },
   { key: 'network', path: () => '/ISAPI/System/Network/interfaces/1', network: true },
 ]);
-const CAMERA_DOCS = Object.freeze([
+export const CAMERA_DOCS = Object.freeze([
   { key: 'motionDetection', path: (n) => `/ISAPI/System/Video/inputs/channels/${n}/motionDetection` },
   { key: 'image', path: (n) => `/ISAPI/Image/channels/${n}` },
   { key: 'overlays', path: (n) => `/ISAPI/System/Video/inputs/channels/${n}/overlays` },
