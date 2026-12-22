@@ -6,6 +6,7 @@
 import { z } from 'zod';
 import { audited, authorize, checkDeps, notFound, orgIdOf, runInOrg, userIdOf } from './actor.js';
 import { assertCanGive, readRole } from './delegation.js';
+import { checkLimit } from './limits.js';
 import { TenancyError, parseInput } from './errors.js';
 import { uuid } from './validate.js';
 
@@ -64,9 +65,18 @@ async function assertOutranks(actor, q, orgId, current) {
   if (role) assertCanGive(actor, role.permissions);
 }
 
+/** A suspended member set back to active counts against limit.members (the org row is locked first). */
+async function countIfReactivated(actor, q, orgId, userId) {
+  const { rows } = await q.query('select status from app.memberships where org_id = $1 and user_id = $2',
+    [orgId, userId]);
+  if (rows[0]?.status !== 'suspended') return;
+  await checkLimit(q, { orgId, key: 'limit.members', entitlements: actor.snapshot.entitlements });
+}
+
 async function changeMember(deps, actor, userId, body) {
   const orgId = orgIdOf(actor);
   return runInOrg(deps, actor, { write: true }, async (q) => {
+    if (body.status === 'active') await countIfReactivated(actor, q, orgId, userId);
     const current = await lockMember(q, orgId, userId);
     await assertOutranks(actor, q, orgId, current);
     const role = body.roleId ? await readRole(q, orgId, body.roleId) : null;

@@ -19,7 +19,8 @@ const PASSWORD = randomBytes(18).toString('hex'); // throwaway; never printed
 const UP_TIMEOUT_S = 120;
 
 /** Files that open a migrated database through the harness and don't reach into PGlite itself. */
-const USES_TEST_DB = /import\s*\{[^}]*\b(openTestDb|withTestDb)\b[^}]*\}\s*from\s*'\.\/helpers\/test-db\.js'/;
+const USES_TEST_DB =
+  /import\s*\{[^}]*\b(openTestDb|withTestDb|openTenancyDb)\b[^}]*\}\s*from\s*'\.\/helpers\/(test-db|tenancy-fixture)\.js'/;
 const PGLITE_ONLY = /\bpglite\b|openBlankPglite|templatePath/; // PGlite internals (case-sensitive: "PGlite" in prose is fine)
 const ALWAYS = ['test/db-races.test.js'];
 
