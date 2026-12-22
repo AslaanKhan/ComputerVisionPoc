@@ -26,6 +26,7 @@ import { expireApprovals } from '../platform/approvals.js';
 import { createOrgServices, createPlatformCore } from './org-services.js';
 import { createShareLinks } from '../tenancy/share-links.js';
 import { createGuestCookies, guestSource, shareRoutes } from '../web/share-routes.js';
+import { guestRoutes } from '../web/guest-routes.js';
 import { createJobs, JOB_EVERY_MS } from './jobs.js';
 
 /**
@@ -110,7 +111,7 @@ function withGuestLinks({ db, caps, env }, identity, audit) {
   const guestCookies = createGuestCookies(readCookieSettings(env));
   return Object.freeze({
     ...identity,
-    extraRoutes: [...identity.extraRoutes, ...shareRoutes({ shareLinks, guestCookies, publicUrl })],
+    extraRoutes: [...identity.extraRoutes, ...shareRoutes({ shareLinks, guestCookies, publicUrl }), ...guestRoutes({ shareLinks })],
     principalSources: [guestSource({ shareLinks, guestCookies, sessionCookies: identity.cookies })],
   });
 }

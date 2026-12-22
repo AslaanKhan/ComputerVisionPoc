@@ -12,6 +12,7 @@ import { SIGNED_IN } from './access-constants.js';
 import { buildCapabilities } from '../policy/capabilities.js';
 import { LEGACY_PRINCIPAL } from './context.js';
 import { parseBody, userOnly } from './auth-http.js';
+import { sendGuestCapabilities } from './guest-routes.js';
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const ActiveOrg = z.object({ orgId: z.string().regex(UUID_RE) }).strict();
@@ -57,8 +58,11 @@ export function capabilityRoutes(deps) {
     const doc = await documentFor(deps, { ...context, session, snap: null, versions: null }, body.orgId);
     return ok(res, { capabilities: doc });
   };
-  return userOnly([
+  const [getRoute, putRoute] = userOnly([
     { method: 'GET', pattern: /^\/api\/me\/capabilities$/, access: SIGNED_IN, handler: get },
     { method: 'PUT', pattern: /^\/api\/me\/active-org$/, access: SIGNED_IN, handler: setActive },
   ]);
+  // A guest link's visitor gets the document of their link (guest-routes.js); API keys stay refused.
+  const getForGuestsToo = (arg) => (arg.context.principal.kind === 'guest' ? sendGuestCapabilities(arg) : getRoute.handler(arg));
+  return [{ ...getRoute, handler: getForGuestsToo }, putRoute];
 }
