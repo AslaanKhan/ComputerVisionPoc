@@ -2,7 +2,7 @@
 // live.view (+ live.hd for a main stream), a play session of this auth session with playback.view, talk.use on
 // the camera; limit.concurrentStreams per org; and a lease that closes the socket (4401 / 4403) when access ends.
 // The legacy principal is let through as today.
-import { test } from 'node:test';
+import { afterEach, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
 import { createMediaAccess, closeFrame, targetOf } from '../src/web/media-access.js';
@@ -32,8 +32,13 @@ const url = (path) => new URL(`http://localhost${path}`);
 const LIVE_SUB = url(`/media/api/ws?src=nvr_${SHOP}_102`);
 const LIVE_MAIN = url(`/media/api/ws?src=nvr_${SHOP}_101`);
 
+/** Every socket a test leased, closed after each test so a failed assertion cannot leave its 30 s recheck running. */
+const leased = [];
+afterEach(() => leased.splice(0).forEach((s) => s.emit('close')));
+
 function fakeSocket() {
   const s = new EventEmitter();
+  leased.push(s);
   Object.assign(s, { written: [], ended: false, write(b) { this.written.push(Buffer.from(b)); return true; },
     end() { this.ended = true; this.emit('close'); }, destroy() { this.ended = true; this.emit('close'); } });
   return s;
@@ -126,4 +131,17 @@ test('the legacy principal goes through as today, with no lease and no count', a
   const socket = fakeSocket();
   verdict.lease(socket);
   assert.equal(socket.ended, false);
+});
+
+test('talk counts toward limit.concurrentStreams like a video stream', async () => {
+  const access = createMediaAccess({ contexts: contextsOf({ perms: ['live.view', 'talk.use'], limit: 1 }).contexts, owners: createSessionOwners() });
+  const TALK = url(`/api/nvrs/${SHOP}/talk/1`);
+  const talk = await access.judge(req, TALK);
+  assert.equal(talk.ok, true);
+  const socket = fakeSocket();
+  talk.lease(socket);
+  assert.equal((await access.judge(req, LIVE_SUB)).status, '429 Too Many Requests', 'a live stream over the limit while talking');
+  assert.equal((await access.judge(req, TALK)).status, '429 Too Many Requests', 'a second talk over the limit');
+  socket.emit('close');
+  assert.equal((await access.judge(req, LIVE_SUB)).ok, true);
 });

@@ -3,9 +3,9 @@
 //   playback  /media/api/ws?src=nvr_<pid>_pb_<ch>_<start>_<tag> playback.view, and the play session is this auth
 //                                                              session's (or exports.manage)
 //   talk      /api/nvrs/<pid>/talk/<ch>                        talk.use on the camera
-// Before the upgrade: a signed-in principal (401), the rights (403), an X-Nvr-Org out of reach (404) and, for
-// media, limit.concurrentStreams per org (429). After it, a lease: the decision's `until` and the session's end
-// close the socket, and every 30 s the principal is judged again; a WebSocket close frame 4401 (signed out) or
+// Before the upgrade: a signed-in principal (401), the rights (403), an X-Nvr-Org out of reach (404) and
+// limit.concurrentStreams per org (429; a talk socket counts like a video one). After it, a lease: the
+// decision's `until` and the session's end close the socket, and every 30 s the principal is judged again; a WebSocket close frame 4401 (signed out) or
 // 4403 (access ended) tells the player why. The legacy principal (sign-in off) goes through as today.
 // Not built yet: closing on a WebRTC offer when live.lowLatency is off (spec §9.4 step 6).
 import { allows, ownerKeyOf, refOf } from './list-filter.js';
@@ -96,8 +96,7 @@ export function createMediaAccess({ contexts, owners, audit = null, logger = nul
   function leaseFor(req, context, target) {
     return (socket) => {
       const org = orgOf(context);
-      const counted = target.kind !== 'talk';
-      if (counted) open.set(org, (open.get(org) ?? 0) + 1);
+      open.set(org, (open.get(org) ?? 0) + 1);
       const startedAt = now();
       if (target.kind === 'talk') auditTalk(context, target, 'talk.start');
       const close = (code, reason) => {
@@ -112,10 +111,10 @@ export function createMediaAccess({ contexts, owners, audit = null, logger = nul
       }, RECHECK_MS);
       const ends = endsAt(context, target);
       const timer = ends === null ? null : setTimeout(() => close(4403, 'access ended'), Math.max(0, ends - now()));
-      socket.on('close', () => {
+      socket.once('close', () => {
         clearInterval(recheck);
         if (timer) clearTimeout(timer);
-        if (counted) open.set(org, Math.max(0, (open.get(org) ?? 1) - 1));
+        open.set(org, Math.max(0, (open.get(org) ?? 1) - 1));
         if (target.kind === 'talk') auditTalk(context, target, 'talk.end', { seconds: Math.round((now() - startedAt) / 1000) });
       });
     };
@@ -140,7 +139,7 @@ export function createMediaAccess({ contexts, owners, audit = null, logger = nul
       if (context.principal?.kind === 'legacy') return PASS;
       const no = refusal(context, target);
       if (no) return { ok: false, status: no.status };
-      if (target.kind !== 'talk' && overLimit(context)) return { ok: false, status: '429 Too Many Requests' };
+      if (overLimit(context)) return { ok: false, status: '429 Too Many Requests' };
       return { ok: true, lease: leaseFor(req, context, target) };
     },
 
