@@ -9,15 +9,10 @@
 // change once turned a final status into "unknown".
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { randomBytes } from 'node:crypto';
+import { writeJsonAtomic } from './json-file.js';
 import { badNvrId, ID_RE, MAX_CHANGES, MAX_SNAPSHOTS, NVR_RE } from './settings-rules.js';
 
-async function writeJson(file, value) {
-  await fs.mkdir(path.dirname(file), { recursive: true, mode: 0o700 });
-  const tmp = `${file}.${randomBytes(3).toString('hex')}.tmp`;
-  await fs.writeFile(tmp, JSON.stringify(value), { mode: 0o600 });
-  await fs.rename(tmp, file);
-}
+const writeJson = (file, value) => writeJsonAtomic(file, value, { pretty: false, dirMode: 0o700 });
 
 async function readJson(file, fallback) {
   try {

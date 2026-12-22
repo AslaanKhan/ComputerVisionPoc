@@ -3,8 +3,7 @@
 // chosen kinds, and the backup of the recorder's triggers taken before they were changed (the
 // whole GET /ISAPI/Event/triggers answer and each changed trigger's own document).
 import fs from 'node:fs/promises';
-import path from 'node:path';
-import { randomBytes } from 'node:crypto';
+import { writeJsonAtomic } from './json-file.js';
 
 const OFF = Object.freeze({ enabled: false, types: Object.freeze([]), changed: Object.freeze([]), backup: null });
 
@@ -22,15 +21,7 @@ export async function createLiveAlertsJson(file) {
   const persist = (update) => {
     const job = async () => {
       const next = update(all);
-      await fs.mkdir(path.dirname(file), { recursive: true, mode: 0o700 });
-      const tmp = `${file}.${randomBytes(3).toString('hex')}.tmp`;
-      try {
-        await fs.writeFile(tmp, JSON.stringify(next), { mode: 0o600 });
-        await fs.rename(tmp, file);
-      } catch (err) {
-        await fs.rm(tmp, { force: true }).catch(() => undefined);
-        throw err;
-      }
+      await writeJsonAtomic(file, next, { pretty: false, dirMode: 0o700 });
       all = next;
     };
     const run = writing.then(job, job);

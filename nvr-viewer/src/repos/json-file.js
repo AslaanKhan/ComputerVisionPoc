@@ -21,19 +21,23 @@ async function renameWithRetry(fsImpl, from, to, sleep) {
   }
 }
 
+/** Temp files writeJsonAtomic makes beside `<name>`: `<name>.<pid>.<hex>.tmp`. */
+export const TEMP_FILE_RE = /\.\d+\.[a-f0-9]{12}\.tmp$/;
+
 /**
- * Writes `data` as pretty JSON: a new temp file beside the target (created, never reused, mode 600),
- * then a rename, so a crash never leaves half a file. The temp file is removed when anything fails.
+ * Writes `data` as JSON: a new temp file beside the target (created, never reused, mode 600), then a
+ * rename, so a crash never leaves half a file. The temp file is removed when anything fails.
  * @param {string} filePath
  * @param {unknown} data
- * @param {{ fsImpl?: typeof fs, sleep?: (ms: number) => Promise<unknown> }} [opts]  for tests
+ * @param {{ pretty?: boolean, dirMode?: number, fsImpl?: typeof fs, sleep?: (ms: number) => Promise<unknown> }} [opts]
+ *   pretty: indented (the default) or compact; dirMode: the mode of folders it creates; fsImpl, sleep: for tests
  * @returns {Promise<void>}
  */
-export async function writeJsonAtomic(filePath, data, { fsImpl = fs, sleep = delay } = {}) {
-  await fsImpl.mkdir(path.dirname(filePath), { recursive: true });
+export async function writeJsonAtomic(filePath, data, { pretty = true, dirMode, fsImpl = fs, sleep = delay } = {}) {
+  await fsImpl.mkdir(path.dirname(filePath), { recursive: true, ...(dirMode === undefined ? {} : { mode: dirMode }) });
   const tmp = `${filePath}.${process.pid}.${randomBytes(6).toString('hex')}.tmp`;
   try {
-    await fsImpl.writeFile(tmp, JSON.stringify(data, null, 2), { mode: 0o600, flag: 'wx' });
+    await fsImpl.writeFile(tmp, pretty ? JSON.stringify(data, null, 2) : JSON.stringify(data), { mode: 0o600, flag: 'wx' });
     await renameWithRetry(fsImpl, tmp, filePath, sleep);
   } catch (err) {
     await fsImpl.rm(tmp, { force: true }).catch(() => undefined);

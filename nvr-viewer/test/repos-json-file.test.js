@@ -105,3 +105,23 @@ test('a temp file is always new: a stale one is never written through', async (t
   assert.notEqual(seen[0].p, seen[1].p, 'a fresh name each time');
   assert.ok(seen.every((s) => s.flag === 'wx' && s.mode === 0o600), 'created new, mode 600');
 });
+
+test('compact JSON on request, and folders made with the given mode', async (t) => {
+  const dir = await tempDir(t);
+  const file = path.join(dir, 'private', 'x.json');
+  await writeJsonAtomic(file, { a: [1] }, { pretty: false, dirMode: 0o700 });
+  assert.equal(await fs.readFile(file, 'utf8'), '{"a":[1]}');
+  if (process.platform !== 'win32') assert.equal((await fs.stat(path.dirname(file))).mode & 0o777, 0o700);
+});
+
+test('evidence records: loading removes temp files a crash left, old and new style', async (t) => {
+  const { createEvidenceRecordsJson } = await import('../src/repos/evidence.json.js');
+  const dir = await tempDir(t);
+  const id = 'ev_20261221T100000_ab12cd34';
+  await fs.writeFile(path.join(dir, `${id}.json.tmp`), '{');
+  await fs.writeFile(path.join(dir, `${id}.json.4242.0123456789ab.tmp`), '{');
+  const repo = createEvidenceRecordsJson({ dir });
+  await repo.save({ id, state: 'done' });
+  assert.deepEqual(await repo.loadAll(), [{ id, state: 'done' }]);
+  assert.deepEqual(await fs.readdir(dir), [`${id}.json`]);
+});

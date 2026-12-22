@@ -4,6 +4,7 @@
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { PACK_ID_RE } from '../evidence/pack-id.js';
+import { TEMP_FILE_RE, writeJsonAtomic } from './json-file.js';
 
 const RECORD_RE = /^(ev_.+)\.json$/;
 
@@ -32,18 +33,14 @@ export function createEvidenceRecordsJson({ dir, logger = { warn() {} } }) {
         logger.warn(`Evidence pack record ${name} could not be read: ${err.message}`);
       }
     }
-    const halfWritten = names.filter((n) => n.endsWith('.json.tmp'));
+    // Temp files a crash left: today's (writeJsonAtomic) and the older "<id>.json.tmp".
+    const halfWritten = names.filter((n) => n.endsWith('.json.tmp') || (n.startsWith('ev_') && TEMP_FILE_RE.test(n)));
     await Promise.all(halfWritten.map((n) => fs.rm(path.join(dir, n), { force: true }).catch(() => undefined)));
     return records;
   }
 
   /** Writes one record whole (temp file + rename). */
-  async function save(record) {
-    const file = recordPath(record.id);
-    const tmp = `${file}.tmp`;
-    await fs.writeFile(tmp, JSON.stringify(record), { mode: 0o600 });
-    await fs.rename(tmp, file);
-  }
+  const save = async (record) => writeJsonAtomic(recordPath(record.id), record, { pretty: false });
 
   const remove = (id) => fs.rm(recordPath(id), { force: true }).catch(() => undefined);
 
