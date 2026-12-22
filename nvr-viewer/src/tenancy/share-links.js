@@ -174,6 +174,9 @@ export function createShareLinks(deps) {
       values ($1, 'guest', $2, $3, '{link}', $4, 0, $4, $4, $5, $6, $7, $8)`,
     [hashOf(token), link.id, link.org_id, new Date(at), new Date(Math.min(at + GUEST_IDLE_MS, absolute)),
       new Date(absolute), cleanIp(ip), typeof userAgent === 'string' ? userAgent.slice(0, 300) : null]);
+    // In the same transaction: an opener has no request scope of the link's org to write it in (audit.js).
+    await audit?.write({ orgId: link.org_id, action: 'share_link.open', actorKind: 'guest', resourceType: 'share_link',
+      resourceId: link.id, ip: cleanIp(ip), details: { shareLinkId: link.id } }, q);
     return { token, expiresAt: absolute };
   });
 
@@ -196,8 +199,6 @@ export function createShareLinks(deps) {
       if (!(await hasher.verify(link.password_phc, password))) throw linkError('BAD_PASSWORD');
     }
     const made = await startGuest(link, { ip, userAgent }, at);
-    await audit?.write({ orgId: link.org_id, action: 'share_link.open', actorKind: 'guest', resourceType: 'share_link',
-      resourceId: link.id, ip: cleanIp(ip), details: { shareLinkId: link.id } });
     return Object.freeze({ status: 'done', ...made });
   }
 

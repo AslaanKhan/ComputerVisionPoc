@@ -970,6 +970,7 @@ alter table app.audit_events enable row level security;
 alter table app.audit_events force row level security;
 create policy audit_read   on app.audit_events for select using (org_id is not null and app.org_visible(org_id));
 create policy audit_insert on app.audit_events for insert with check (org_id is null or app.org_visible(org_id));
+-- replaced by 0033 (review L2), see below
 grant select, insert on app.audit_events to nvr_app;              --! no update or delete for nvr_app
 grant select, insert, delete on app.audit_events to nvr_system;   -- delete: the retention job only
 create function app.audit_immutable() returns trigger language plpgsql as $$
@@ -977,6 +978,15 @@ begin raise exception 'audit events cannot be changed'; end $$;
 create trigger audit_no_update before update on app.audit_events
   for each row execute function app.audit_immutable();
 ```
+
+**Who writes which row (migration 0033, review L2).** The tenant role writes only rows of its write org; a
+platform-visible row only for a support session of that org: the staff member acting in their live session (so
+the row of a change commits with it), or the org ending one (`support.session.end`, `revoked_by_org`). Rows of no
+org (sign-in events) and the platform console's rows are written by nvr_system: the audit module's own capability
+(`src/audit/audit.js`, reason `auth`), or the platform service's transaction. `audit.write(entry)` without a
+transaction writes an org row only for an org in the scope of the request being handled, never on the row's own
+word; code with no request scope (a guest link opened, an invitation accepted) writes the row in its own system
+transaction.
 
 Retention follows the plan limit `audit.retentionDays` (default 365; platform-visible rows are kept 2 years). A
 daily job deletes older rows. Partition by month once the table passes about 50 M rows; that is a later migration,

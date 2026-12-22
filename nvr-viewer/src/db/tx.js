@@ -46,6 +46,7 @@ export const SYSTEM_CALLERS = Object.freeze({
   'src/identity/oidc/oidc.js': Object.freeze(['auth']), // linked Google / Microsoft identities, their sign-in
   'src/identity/passkey-hooks.js': Object.freeze(['auth']), // a passkey as the second step: the pending sign-in
   'src/identity/share-email.js': Object.freeze(['auth']), // share by email: the account by address; the sharer's snapshot on accept
+  'src/audit/audit.js': Object.freeze(['auth']), // audit rows of no org (sign-in events): the platform log only
   'src/crypto/org-keys.js': Object.freeze(['crypto']),
   'src/policy/snapshot.js': Object.freeze(['policy-load']),
   'src/repos/recorders.pg.js': Object.freeze(['device-lookup', 'scheduler']),

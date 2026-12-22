@@ -167,12 +167,13 @@ async function auditRequest(deps, { access, arg, context, ref, outcome, notes = 
   if (!access.audit && !(access.perm && shouldAudit({ perm: access.perm, principal: context.principal }))) return;
   const action = access.audit ?? access.perm;
   try {
-    await deps.audit.write({
+    // In the request's scope (its active org and the resource's): audit.js writes an org row only there.
+    await runInScope({ scope: scopeFor(context, null, ref), entitlements: null }, () => deps.audit.write({
       principal: context.principal, orgId: ref?.orgId ?? context.snap?.org.id ?? null, action, outcome,
       resourceType: ref?.type ?? null, resourceId: resourceIdOf(ref), ip: context.ip ?? null,
       userAgent: String(arg.req?.headers?.['user-agent'] ?? '').slice(0, MAX_AGENT_CHARS), requestId: context.requestId,
       ...(Object.keys(notes).length ? { details: { ...notes } } : {}),
-    });
+    }));
   } catch (err) {
     deps.logger?.error?.(`audit write failed for ${action}: ${err?.code ?? err?.message}`);
   }

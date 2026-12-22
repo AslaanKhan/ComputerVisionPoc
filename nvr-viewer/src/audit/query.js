@@ -169,8 +169,9 @@ export function createAuditLog(deps) {
       authorize(actor, 'audit.read');
       const denied = checkFeature(actor.snapshot, 'audit.export');
       if (denied) throw fromDeny(denied);
-      await deps.audit?.write({ orgId: orgIdOf(actor), action: 'audit.export', principal: actor.principal,
-        ip: actor.ctx.ip, requestId: actor.ctx.requestId, details: { from: range.from, to: range.to } });
+      // In the actor's own org transaction (the insert policy holds it to that org).
+      await runInOrg(deps, actor, { write: true }, (q) => deps.audit?.write({ orgId: orgIdOf(actor), action: 'audit.export',
+        principal: actor.principal, ip: actor.ctx.ip, requestId: actor.ctx.requestId, details: { from: range.from, to: range.to } }, q));
       const day = (iso) => iso.slice(0, 10).replaceAll('-', '');
       const slug = await runInOrg(deps, actor, { write: false }, async (q) =>
         (await q.query('select slug from app.orgs where id = $1', [orgIdOf(actor)])).rows[0]?.slug ?? 'org');

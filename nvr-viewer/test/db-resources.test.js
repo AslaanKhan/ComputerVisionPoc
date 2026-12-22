@@ -94,17 +94,21 @@ test('audit events: nvr_app may add and read its org\'s, never change or delete 
   for (const sql of ["update app.audit_events set action = 'x.y'", 'delete from app.audit_events', 'truncate app.audit_events']) {
     assert.match((await failure(() => asA((q) => q.query(sql)))).message, /permission denied/, sql);
   }
-  const changed = await failure(() => t.db.system('retention', (q) => q.query("update app.audit_events set outcome = 'failure'")));
+  // nvr_system as the retention job will use it (not built yet, so no module holds 'retention': the reason is a label).
+  const changed = await failure(() => t.db.system('platform-console', (q) => q.query("update app.audit_events set outcome = 'failure'")));
   assert.match(changed.message, /audit events cannot be changed|permission denied/);
   const superuser = await failure(() => t.admin.query("update app.audit_events set outcome = 'failure'"));
   assert.match(superuser.message, /audit events cannot be changed/);
-  const removed = await t.db.system('retention', (q) => q.query("delete from app.audit_events where action = 'recorder.update'"));
+  const removed = await t.db.system('platform-console', (q) => q.query("delete from app.audit_events where action = 'recorder.update'"));
   assert.equal(removed.rowCount, 1);
 });
 
-test('audit events without an org are written by a request but read only by the platform', async () => {
-  await asA((q) => q.query(`insert into app.audit_events (org_id, platform_visible, actor_kind, action, outcome)
-    values (null, true, 'user', 'auth.sign_in', 'denied')`));
+// Review L2 (migration 0033): the tenant role no longer writes them; the audit module's capability does.
+test('audit events without an org are written by nvr_system only, and read only by the platform', async () => {
+  const insert = `insert into app.audit_events (org_id, platform_visible, actor_kind, action, outcome)
+    values (null, true, 'user', 'auth.sign_in', 'denied')`;
+  assert.match((await failure(() => asA((q) => q.query(insert)))).message, /row-level security/);
+  await t.db.system('auth', (q) => q.query(insert));
   const seen = await asA(async (q) => (await q.query('select count(*)::int n from app.audit_events where org_id is null')).rows[0].n);
   assert.equal(seen, 0);
   const platform = await t.db.system('platform-console', async (q) =>

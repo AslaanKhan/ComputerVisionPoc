@@ -13,6 +13,7 @@ import { allows, ownerKeyOf, refOf } from './list-filter.js';
 import { limitOf } from '../tenancy/limits.js';
 import { MEDIA_PUBLIC_PATH } from '../media/go2rtc.js';
 import { TALK_PATH_RE } from '../alerts/talk-proxy.js';
+import { runInScope } from './request-scope.js';
 
 const WS_PATH = `${MEDIA_PUBLIC_PATH}/api/ws`;
 const LIVE_SRC = /^nvr_(?<pid>[a-f0-9]{8})_(?<stream>\d{3,5})$/;
@@ -114,8 +115,13 @@ export function createMediaAccess({ contexts, owners, audit = null, logger = nul
 
   function auditTalk(context, target, action, details = {}) {
     if (!audit) return;
-    Promise.resolve(audit.write({ principal: context.principal, orgId: orgOf(context), action, outcome: 'success', resourceType: 'camera',
-      resourceId: `${target.recorderId}#${target.cameraNo}`, ip: context.ip ?? null, requestId: context.requestId, details }))
+    const org = orgOf(context);
+    // In the socket's own scope (its active org): audit.js writes an org row only for an org of the caller's scope.
+    const scope = Object.freeze({ orgIds: org ? [org] : [], writeOrgId: null, userId: context.principal?.userId ?? null,
+      requestId: context.requestId ?? null });
+    Promise.resolve().then(() => runInScope({ scope, entitlements: null }, () => audit.write({ principal: context.principal, orgId: org,
+      action, outcome: 'success', resourceType: 'camera', resourceId: `${target.recorderId}#${target.cameraNo}`, ip: context.ip ?? null,
+      requestId: context.requestId, details })))
       .catch((err) => logger?.error(`audit write failed for ${action}: ${err?.code ?? err?.message}`));
   }
 

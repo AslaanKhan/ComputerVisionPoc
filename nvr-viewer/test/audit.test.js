@@ -8,6 +8,7 @@ import { createAudit, shouldAudit } from '../src/audit/audit.js';
 import { createAuditLog, readPlatformAudit } from '../src/audit/query.js';
 import { redactDetails } from '../src/audit/redact.js';
 import { createMembersService } from '../src/tenancy/members.js';
+import { runInScope } from '../src/web/request-scope.js';
 
 let t; let w; let ent; let audit; let log;
 
@@ -15,7 +16,8 @@ before(async () => {
   t = await openTenancyDb();
   w = await makeOrg(t, 'audit-biz');
   ent = await makeOrg(t, 'audit-ent', { plan: 'enterprise' });
-  audit = createAudit({ db: t.db });
+  // Rows of no org go through the audit module's capability (review L2); the test db lends it.
+  audit = createAudit({ db: t.db, sys: { system: (reason, fn) => t.db.system(reason, fn) } });
   log = createAuditLog({ db: t.db, audit });
 });
 after(() => t.close());
@@ -49,7 +51,8 @@ test('the tenancy services write through it, in their own transaction, with the 
 test('staff entering an org: kind staff, the support session, and visible in both logs', async () => {
   const session = '0190a0a0-0000-7000-8000-000000000001';
   const staff = w.owner; // any user id works for the label
-  await t.db.tenant({ userId: staff, orgIds: [w.org] }, (q) => audit.write({ orgId: w.org, action: 'recorder.update',
+  // The row's shape; who may write it (a live support session) is in review-audit-insert.test.js.
+  await t.db.system('platform-console', (q) => audit.write({ orgId: w.org, action: 'recorder.update',
     principal: { kind: 'user', userId: staff, support: { id: session, orgId: w.org, mode: 'enter' } } }, q));
   const [row] = await rowsOf("action = 'recorder.update' and org_id = $1", [w.org]);
   assert.equal(row.actor_kind, 'staff');
@@ -59,9 +62,9 @@ test('staff entering an org: kind staff, the support session, and visible in bot
 });
 
 test('impersonation: the staff member is the actor, the target only in details', async () => {
-  await audit.write({ orgId: w.org, action: 'bookmark.create', principal: { kind: 'user', userId: w.owner,
-    support: { id: '0190a0a0-0000-7000-8000-000000000002', orgId: w.org, mode: 'impersonate',
-      targetUserId: w.viewer } } });
+  await t.db.system('platform-console', (q) => audit.write({ orgId: w.org, action: 'bookmark.create', principal: { kind: 'user',
+    userId: w.owner, support: { id: '0190a0a0-0000-7000-8000-000000000002', orgId: w.org, mode: 'impersonate',
+      targetUserId: w.viewer } } }, q));
   const [row] = await rowsOf("action = 'bookmark.create'", []);
   assert.equal(row.actor_kind, 'impersonation');
   assert.equal(row.actor_user_id, w.owner);
@@ -84,7 +87,9 @@ test('identity-shaped events (no org, no transaction): user actor, outcome mappe
 });
 
 test('API keys and guest links are their own kinds', async () => {
-  await audit.write({ orgId: w.org, action: 'clip.download', principal: { kind: 'guest', shareLink: { id: 'link-1' } } });
+  // Without a transaction, in the request's scope (the guest's org).
+  await runInScope({ scope: { orgIds: [w.org], writeOrgId: null, userId: null, requestId: 'test' }, entitlements: null },
+    () => audit.write({ orgId: w.org, action: 'clip.download', principal: { kind: 'guest', shareLink: { id: 'link-1' } } }));
   const [guest] = await rowsOf("action = 'clip.download'", []);
   assert.equal(guest.actor_kind, 'guest');
   assert.equal(guest.actor_label, 'Guest link');

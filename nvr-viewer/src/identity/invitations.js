@@ -247,8 +247,9 @@ export function createInvitations(deps) {
     const isShare = done.inv.kind === 'share';
     if (signedIn && principal.sessionId && !isShare) await sessions.setActiveOrg(principal.sessionId, done.userId, done.inv.org_id);
     const kind = isShare ? 'share_invitation' : 'invitation';
-    await audit.write({ orgId: done.inv.org_id, action: `${kind}.accept`, actorUserId: done.userId,
-      resourceType: kind, resourceId: done.inv.id, ip: ip ?? null, details: { newAccount: !signedIn } });
+    // In a system transaction: the person accepting has no request scope of the org yet (audit.js).
+    await sys.system('auth', (q) => audit.write({ orgId: done.inv.org_id, action: `${kind}.accept`, actorUserId: done.userId,
+      resourceType: kind, resourceId: done.inv.id, ip: ip ?? null, details: { newAccount: !signedIn } }, q));
     if (isShare) await shares.give(done.inv, done.userId);
     return Object.freeze({ orgId: isShare ? null : done.inv.org_id, next: done.needsTotp ? 'mfa_setup' : 'done', made: done.made ?? null });
   }

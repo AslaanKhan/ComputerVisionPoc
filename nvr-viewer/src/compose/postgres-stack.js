@@ -173,7 +173,7 @@ export function createPostgresStack(input) {
     camerasSystem: caps['src/repos/cameras.pg.js'], orgKeys, logger,
   });
   const repos = scopedRepositories(roots, { ...REPOSITORY_METHODS, cameras: ['seen', 'ensure', 'list'] }, { now });
-  const audit = createAudit({ db });
+  const audit = createAudit({ db, sys: caps['src/audit/audit.js'] });
   const identityAudit = forgiving(audit, logger);
   const policy = { cache: createPolicyCache(caps, now) };
   const mail = platformOrgId ? createMail({ ...input, now }) : null;
