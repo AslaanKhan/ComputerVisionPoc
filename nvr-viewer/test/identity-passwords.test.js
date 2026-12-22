@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   hashPassword, verifyPassword, needsRehash, encodePhc, decodePhc, argon2Raw, createPasswordHasher,
-  checkPasswordPolicy, isCommonPassword, HASH_PARAMS, PasswordHashBusyError,
+  checkPasswordPolicy, isCommonPassword, HASH_PARAMS, PasswordHashBusyError, hashConcurrency,
 } from '../src/identity/passwords.js';
 import { createSemaphore } from '../src/identity/semaphore.js';
 
@@ -84,6 +84,14 @@ test('at most 4 hashes run at once; the rest wait in line; a flood beyond the qu
   await assert.rejects(hasher.hash('one too many please'), PasswordHashBusyError);
   await Promise.all(jobs);
   assert.equal(peak, 4);
+});
+
+test('hashing takes at most half the libuv thread pool, so fs, dns and zlib keep the rest', () => {
+  assert.equal(hashConcurrency({}), 2, 'the default pool is 4');
+  assert.equal(hashConcurrency({ UV_THREADPOOL_SIZE: '12' }), 6, 'the Dockerfile sets 12');
+  assert.equal(hashConcurrency({ UV_THREADPOOL_SIZE: '3' }), 1);
+  assert.equal(hashConcurrency({ UV_THREADPOOL_SIZE: '1' }), 1, 'never less than one');
+  for (const bad of ['', 'abc', '0', '-4', '2.5']) assert.equal(hashConcurrency({ UV_THREADPOOL_SIZE: bad }), 2, bad);
 });
 
 test('semaphore: runs in order of arrival and frees its slot when a task fails', async () => {

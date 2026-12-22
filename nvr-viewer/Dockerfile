@@ -41,7 +41,10 @@ COPY scripts ./scripts
 # keep it on a private network behind the proxy (deploy/nvr-platform: Caddy).
 # Saved recorders persist in the mounted /data volume. XDG_CACHE_HOME: a writable place for any
 # library cache (e.g. fontconfig under ffmpeg) when the root filesystem is read-only.
+# UV_THREADPOOL_SIZE: password hashing takes at most half of libuv's pool (src/identity/passwords.js),
+# so a sign-in flood leaves the rest for file, DNS and zlib work.
 ENV NODE_ENV=production \
+    UV_THREADPOOL_SIZE=12 \
     NVR_APP_HOST=0.0.0.0 \
     NVR_APP_PORT=8787 \
     NVR_APP_AUTOCONNECT_PORT=7000 \

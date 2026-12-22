@@ -1,7 +1,8 @@
 // Password hashing (spec §10.2): argon2id from node:crypto (Node 24.7+), OWASP 2024 baseline
 // parameters, stored as PHC strings. Hashing runs in libuv's thread pool; a semaphore allows at most
-// 4 at once (about 80 MB peak) and a bounded queue behind them, so a sign-in flood cannot exhaust
-// memory or CPU. The interface hides the implementation: @node-rs/argon2 is the fallback if a
+// half the pool at once (2 by default, 6 with the image's UV_THREADPOOL_SIZE=12: about 120 MB peak)
+// and a bounded queue behind them, so a sign-in flood cannot exhaust memory or CPU, nor stall the
+// file, DNS and zlib work that shares the pool. The interface hides the implementation: @node-rs/argon2 is the fallback if a
 // platform ever lacks crypto.argon2.
 import { argon2, randomBytes, timingSafeEqual } from 'node:crypto';
 import { encodePhc, decodePhc } from './phc.js';
@@ -15,8 +16,19 @@ export {
 
 /** The parameters new hashes use. Raising them makes needsRehash() true for older hashes. */
 export const HASH_PARAMS = Object.freeze({ memory: 19456, passes: 2, parallelism: 1, tagLength: 32, saltLength: 16 });
-const MAX_CONCURRENT = 4;
+const DEFAULT_THREADPOOL_SIZE = 4; // libuv's own default
 const MAX_QUEUE = 256;
+
+/**
+ * How many hashes may run at once: half of libuv's thread pool (UV_THREADPOOL_SIZE, default 4),
+ * at least one.
+ * @param {Record<string, string|undefined>} [env] @returns {number}
+ */
+export function hashConcurrency(env = process.env) {
+  const raw = String(env.UV_THREADPOOL_SIZE ?? '');
+  const pool = /^[1-9]\d{0,3}$/.test(raw) ? Number(raw) : DEFAULT_THREADPOOL_SIZE;
+  return Math.max(1, Math.floor(pool / 2));
+}
 
 /** Thrown when too many hashes are already waiting; answer 503 "busy, try again". */
 export class PasswordHashBusyError extends Error {
@@ -33,7 +45,7 @@ const nodeArgon2 = (params) => new Promise((resolve, reject) => {
  *   params?: typeof HASH_PARAMS }} [options] argon2Impl: injectable for tests
  */
 export function createPasswordHasher({
-  argon2Impl = nodeArgon2, maxConcurrent = MAX_CONCURRENT, maxQueue = MAX_QUEUE, params = HASH_PARAMS,
+  argon2Impl = nodeArgon2, maxConcurrent = hashConcurrency(), maxQueue = MAX_QUEUE, params = HASH_PARAMS,
 } = {}) {
   const sem = createSemaphore({ max: maxConcurrent, maxQueue, onFull: () => new PasswordHashBusyError() });
   /** @param {object} p argon2 parameters (message, nonce, memory, passes, parallelism, tagLength, …) */
