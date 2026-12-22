@@ -1,7 +1,7 @@
 // Migration 0011 (for the Postgres repositories): recorders.updated_at moves only when the repository
 // sets it; recorder updates bump policy_version only when the site or org changes; revoking a
 // cross-org grant bumps the subject org too; clips.started_at and evidence_packs.detail exist. Also 0012:
-// clips.contained_secs holds tenths of a second.
+// clips.contained_secs holds tenths of a second; 0013: settings ids are unique per recorder.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { openTestDb } from './helpers/test-db.js';
@@ -189,4 +189,24 @@ test('0012: clips.contained_secs keeps tenths of a second (export notes hold e.g
   const { rows: [col] } = await t.admin.query(`select numeric_precision, numeric_scale from information_schema.columns
     where table_schema = 'app' and table_name = 'clips' and column_name = 'contained_secs'`);
   assert.deepEqual([col.numeric_precision, col.numeric_scale], [9, 1]);
+});
+
+test('0013: settings change and snapshot ids are unique per recorder, not globally', async () => {
+  const a = await recorderWorld('settings-keys-a');
+  const second = await seedRecorder(t.admin, a.org, a.site, { publicId: pid() });
+  const b = await recorderWorld('settings-keys-b');
+  const write = (org, recorder) => t.db.tenant({ orgIds: [org], writeOrgId: org }, async (q) => {
+    await q.query(`insert into app.settings_changes (id, org_id, recorder_id, part_key, state, record_ciphertext, created_at)
+      values ('chg-1', $1, $2, 'network', 'applied', '\\x00', now())`, [org, recorder]);
+    await q.query(`insert into app.settings_snapshots (id, org_id, recorder_id, document_ciphertext, created_at)
+      values ('snap-1', $1, $2, '\\x00', now())`, [org, recorder]);
+  });
+  await write(a.org, a.recorder);
+  await write(a.org, second);   // the same ids under a second recorder of the same org
+  await write(b.org, b.recorder); // and under a recorder of another org
+  const { rows } = await t.admin.query(`select (select count(*)::int from app.settings_changes where id = 'chg-1') c,
+    (select count(*)::int from app.settings_snapshots where id = 'snap-1') s`);
+  assert.deepEqual(rows[0], { c: 3, s: 3 });
+  // Still unique within one recorder.
+  await assert.rejects(write(a.org, a.recorder), (err) => err.code === '23505');
 });
