@@ -12,6 +12,8 @@ import { abilityIcons, abilitySummary, canSteer } from './abilities.js';
 import { applySound, attachPictureZoom, ptzPad, stopHeldMoveIfGone } from './tile-tools.js';
 import { clipButton } from './clip-recording.js';
 import { noticeDialog } from './ui-kit.js';
+import { createTileReplays } from './replay/tile-replays.js';
+import { poppedBlock } from './popout/popped-tile.js';
 
 const SNAPSHOT_REFRESH_MS = 2000;
 /** After this long without a first frame, the "Starting video…" cover says the camera is slow. */
@@ -110,10 +112,13 @@ function currentFrame(tile) {
  *   onDropCamera: (ref: { nvrId: string, cameraNo: number }, slot: number) => void,
  *   onMoveSlot: (from: number, to: number) => void, onInfo: (slot: number) => void,
  *   onTogglePause: (slot: number) => void, onToggleSound: (refKey: string) => void,
- *   onPtz: (ref: { nvrId: string, cameraNo: number }, vector: object|null) => void }} handlers
+ *   onPtz: (ref: { nvrId: string, cameraNo: number }, vector: object|null) => void,
+ *   onPopOut?: ((slot: number) => void)|null, onBringBack?: (ref: { nvrId: string, cameraNo: number }) => void }} handlers
+ *   onPopOut: "Pop out" on a tile (left out: no such button); onBringBack: a camera shown in its own window comes back
  */
 export function createGrid(container, {
   onSelect, onExpand, onDropCamera, onMoveSlot, onInfo, onTogglePause, onToggleSound = () => {}, onPtz = () => {},
+  onPopOut = null, onBringBack = () => {},
 }) {
   let timer = null;
   /** The camera whose sound is on ('' = all quiet), and the picture-zoom tools of each tile. */
@@ -123,6 +128,8 @@ export function createGrid(container, {
   const frozenFrames = new Map();
   /** Time to the first picture of each live start, reported for the technical tools. */
   const timing = createLiveTiming();
+  /** Each live tile keeps its last minute of video for "Replay" (replay/tile-replays.js). */
+  const replays = createTileReplays();
 
   /** Wires a tile as a drop target, and (when it holds a camera) as a drag source for reordering. */
   function wireDragAndDrop(tile, slot, hasCamera) {
@@ -234,6 +241,7 @@ export function createGrid(container, {
         // The tile keeps "Starting video…" until the first frame: a black tile saying "Live" looked broken.
         on: {
           load: (e) => {
+            replays.tap(tile, e.target); // the player after a pause, or one not seen yet (replays.watch)
             const handlers = liveHandlers(tile, e.target, loaded, { nvrId, streamId: stream.id, name: stream.stream });
             if (!watchLivePlayer(e.target, handlers)) { loaded(); return; }
             setTimeout(() => markSlow(tile), SLOW_START_MS);
@@ -241,6 +249,7 @@ export function createGrid(container, {
         },
       });
       if (!away) timing.started(frame);
+      if (!away) replays.watch(tile, frame); // keeps the replay's first bytes, sent before "load"
       return frame;
     }
     const base = api.snapshotUrl(nvrId, stream.id);
@@ -270,6 +279,10 @@ export function createGrid(container, {
     else if (canPause) pauseButton = tileButton('pause', 'Pause', 'Pause this camera: it stops sending video until you press Play', () => onTogglePause(slot));
     const hasPicture = !paused;
     const zoom = (factor) => () => zooms.get(container.children[slot])?.zoomBy(factor);
+    const replay = hasPicture && view.mode === 'live'
+      ? tileButton('clock-counter-clockwise', 'Replay', 'Replay the last 30 or 60 seconds', () => replays.menu(replay, replay.closest('.tile'),
+        { nvrId, cameraNo: camera.cameraNo, name: camera.name }, { showKept: view.showSpec }), 'tile-action tile-replay-btn')
+      : null;
     return el('div', { className: 'tile-bottom' }, [
       hasPicture && view.mode === 'live' && view.sound
         ? tileButton('speaker-slash', 'Sound', 'Turn the sound on', () => onToggleSound(view.refKey), 'tile-action tile-sound') : null,
@@ -278,6 +291,8 @@ export function createGrid(container, {
       hasPicture ? tileButton('magnifying-glass-minus', '', 'Zoom out of the picture', zoom(1 / 1.5), 'tile-action tile-zoom-out') : null,
       pauseButton,
       hasPicture && view.mode === 'live' && view.stream ? clipButton(nvrId, view.stream.id) : null,
+      replay,
+      onPopOut ? tileButton('app-window', '', 'Pop out into its own window (for another screen)', () => onPopOut(slot), 'tile-action tile-popout') : null,
       tileButton('camera', 'Save picture', 'Save a full-size picture', () => downloadSnapshot(nvrId, camera)),
       tileButton('arrow-square-out', 'Open', 'Open a full-size picture in a new tab', () => openSnapshot(nvrId, camera)),
       tileButton(isSingle ? 'corners-in' : 'corners-out', isSingle ? 'Back to grid' : 'Enlarge',
@@ -349,6 +364,11 @@ export function createGrid(container, {
       tile.append(stateBlock('video-camera-slash', 'Camera offline',
         'The recorder gets no picture from this camera. Check its power and cable.', 'offline'));
       tile.append(tileHeader(slot, view, true));
+      return tile;
+    }
+    if (view.status === 'popped') {
+      tile.classList.add('tile-popped');
+      tile.append(poppedBlock(camera.name, () => onBringBack(view.ref)), tileHeader(slot, { ...view, paused: true }, false)); // no "Live" badge
       return tile;
     }
     if (view.paused) return pausedTile(tile, slot, view);

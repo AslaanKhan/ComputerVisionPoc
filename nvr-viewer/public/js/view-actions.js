@@ -10,11 +10,12 @@ import { withView } from './wall-state.js';
 /**
  * @param {{ viewStore: ReturnType<typeof import('./views.js').createViewStore>, getState: () => object,
  *   setWall: (wall: object) => void, arranged: () => object, showMessage: (kind: string, text: string) => void,
- *   onShare: (view: { id: string, name: string }) => void }} deps
- *   arranged: the wall behind an enlarged camera (what a view saves)
+ *   onShare: (view: { id: string, name: string }) => void, extraItems?: () => object[] }} deps
+ *   arranged: the wall behind an enlarged camera (what a view saves); extraItems: more menu items
+ *   (tours, pop-out windows) shown after the views
  * @returns {{ menu: (anchor: HTMLElement) => void }}
  */
-export function createViewActions({ viewStore, getState, setWall, arranged, showMessage, onShare }) {
+export function createViewActions({ viewStore, getState, setWall, arranged, showMessage, onShare, extraItems = () => [] }) {
   async function saveViewAs() {
     const name = await promptDialog({
       title: 'Save as view', label: 'View name', confirmLabel: 'Save view', maxLength: 40,
@@ -57,11 +58,13 @@ export function createViewActions({ viewStore, getState, setWall, arranged, show
   return Object.freeze({
     menu(anchor) {
       const { wall, views } = getState();
-      toggleMenu(anchor, viewMenuItems({
+      const items = viewMenuItems({
         viewId: wall.viewId, dirty: wall.dirty, views,
         onPick: (id) => setWall(withView(getState().wall, id, getState().views.views)),
         onSaveAs: saveViewAs, onSaveChanges: saveViewChanges, onDelete: deleteView, onShare,
-      }), { label: 'Views' });
+      });
+      const extra = extraItems();
+      toggleMenu(anchor, extra.length ? [...items, 'separator', ...extra] : items, { label: 'Views' });
     },
   });
 }

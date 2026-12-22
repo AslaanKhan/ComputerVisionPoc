@@ -21,6 +21,8 @@ const ICONS = [
   'qr-code', 'device-mobile', 'upload-simple',
   // Live alerts and two-way talk
   'bell', 'microphone',
+  // Live wall: tours and pop-out windows
+  'slideshow', 'app-window',
 ];
 
 const assets = path.join(ROOT_DIR, 'node_modules', '@phosphor-icons', 'core', 'assets', 'regular');

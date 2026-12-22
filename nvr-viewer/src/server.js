@@ -2,6 +2,7 @@ import { CONFIG } from './config.js';
 import { createApp } from './app.js';
 import { createStore } from './store.js';
 import { createViewStore } from './views.js';
+import { createTourStore } from './tours.js';
 import { createNvrService } from './nvr-service.js';
 import { createMediaServer } from './media/go2rtc.js';
 import { createAutoConnectServer } from './cpplus/autoconnect.js';
@@ -36,6 +37,7 @@ const HARD_EXIT_MS = CLIPS_SHUTDOWN_MS + 7_000;
 async function main() {
   const savedRecorders = await createStore(CONFIG.storeFile);
   const views = await createViewStore(CONFIG.viewsFile);
+  const tours = await createTourStore(CONFIG.toursFile);
   // Sound from ISUP cameras goes through a relay inside this container (see sound-relay.js).
   const soundRelay = CONFIG.isupGatewayUrl && CONFIG.isupGatewayToken
     ? createSoundRelay({ gatewayUrl: CONFIG.isupGatewayUrl, token: CONFIG.isupGatewayToken, logger })
@@ -107,7 +109,7 @@ async function main() {
     isupPort: isup.enabled ? CONFIG.isupPort : 0,
     allowedHosts: CONFIG.allowedHosts, basePath: CONFIG.basePath,
     clips, clipMaxSecs: CONFIG.clipMaxSecs, rpcConsole: CONFIG.rpcConsole, warmSecs: CONFIG.warmSecs, previews, settingsChanges, alerts,
-    bookmarks, evidence, exportNotes,
+    bookmarks, evidence, exportNotes, tours,
     // For "Show QR" on a page opened at localhost: addresses a phone on this network could open,
     // worked out per request (adapters come and go). Off unless NVR_APP_PHONE_LINKS=1.
     phoneLinks: () => phoneLinks({

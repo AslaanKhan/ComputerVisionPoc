@@ -39,6 +39,8 @@ import { wireFullScreen } from './wall-mode.js';
 import { installShortcuts } from './shortcuts.js';
 import { createSections } from './app-sections.js';
 import { cameraWriteReason } from './write-gate.js';
+import { createTours } from './tours/tours.js';
+import { createPopouts } from './popout/popouts.js';
 
 const $ = (id) => document.getElementById(id);
 /** Recorder states in which it cannot give video, so its tiles show "not responding". */
@@ -69,7 +71,11 @@ let state = Object.freeze({
 function setState(patch) {
   const before = state;
   state = Object.freeze({ ...state, ...patch });
-  if (patch.wall && patch.wall !== before.wall) saveWallPrefs(wallPrefsOf(state.wall));
+  if (patch.wall && patch.wall !== before.wall) {
+    tours.check(); // a wall changed by hand ends a running tour, and is then remembered
+    // A running tour's screens are not remembered: a reload comes back to the wall as it was before the tour.
+    if (!tours.isRunning()) saveWallPrefs(wallPrefsOf(state.wall));
+  }
   if (patch.paused && patch.paused !== before.paused) savePaused(state.paused);
   if ('railOpen' in patch || 'collapsed' in patch) saveRailPrefs({ open: state.railOpen, collapsed: state.collapsed });
   render();
@@ -107,7 +113,38 @@ const grid = createGrid($('grid'), {
   onTogglePause: (slot) => togglePauseAt(slot),
   onToggleSound: (key) => setState({ soundKey: state.soundKey === key ? '' : key }),
   onPtz: (ref, vector) => movePtz(ref, vector),
+  onPopOut: (slot) => popOutTile(slot),
+  onBringBack: (ref) => popouts.bringBack(ref),
 });
+
+/** Pop-out windows: a camera or a view in its own window, for another screen. */
+const popouts = createPopouts({ onChange: () => render(), showMessage });
+/** Wall tours: saved views and recorders shown in turn, on a timer. */
+const tours = createTours({
+  host: $('wall'), getState: () => state, setWall: (wall) => setWall(wall), showMessage, onChange: () => render(),
+  context: () => ({
+    views: state.views.views, nvrs: state.nvrs, allRefs: allRefs(),
+    isPlayable: (ref) => cameraOf(ref)?.online !== false && !DOWN_STATES.has(healthOf(ref.nvrId).status),
+  }),
+  fullScreen: { isOn: () => state.wallMode, toggle: (on) => fullScreen.toggle(on) },
+  goLive: () => sections.go('live'),
+});
+
+/** Pops a tile's camera out into its own window; its tile here waits, without video, until it comes back. */
+function popOutTile(slot) {
+  const ref = shown().tiles[slot];
+  if (ref) popouts.open({ kind: 'camera', ...ref }, cameraOf(ref)?.name ?? `Camera ${ref.cameraNo}`);
+}
+
+/** What "Pop out this view" opens: the saved view (read afresh by the window) or this arrangement. */
+function popTarget() {
+  const { viewId, dirty } = state.wall;
+  if (viewId === ALL_VIEW_ID) return { target: { kind: 'view', viewId }, title: 'All cameras' };
+  const view = state.views.views.find((v) => v.id === viewId);
+  if (view && !dirty) return { target: { kind: 'view', viewId }, title: view.name };
+  const now = arranged();
+  return now.list.some(Boolean) ? { target: { kind: 'cameras', refs: now.list, shape: now.shape }, title: view?.name ?? 'My arrangement' } : null;
+}
 
 /** What a camera can do: sound (from its settings) and moving/zooming (asked once per recorder). */
 const abilitiesOf = (ref) => {
@@ -274,6 +311,7 @@ const arranged = () => shownWall({ ...state.wall, enlarged: null }, allRefs());
 const viewActions = createViewActions({
   viewStore, getState: () => state, setWall, arranged, showMessage,
   onShare: (view) => openPhoneLink({ target: { kind: 'view', viewId: view.id }, name: view.name }),
+  extraItems: () => [...tours.menuItems(), 'separator', ...popouts.menuItems(popTarget())],
 });
 
 /** Applies a layout; a drawn one is remembered for the Layout menu. */
@@ -308,6 +346,7 @@ function resolveTile(ref, anyLoading) {
   const base = { nvrName: nvr.name, token: state.tokens[nvr.id] ?? 0, camera: cameraOf(ref) };
   if (DOWN_STATES.has(healthOf(nvr.id).status)) return { ...base, status: 'down' };
   if (!state.cameras[nvr.id]) return { ...base, status: 'waiting' };
+  if (base.camera && popouts.isPoppedOut(ref)) return { ...base, status: 'popped' };
   return { ...base, status: base.camera ? 'ready' : 'missing' };
 }
 
@@ -362,6 +401,7 @@ function renderDrawer() {
 }
 
 function render() {
+  tours.check(); // a wall changed by hand ends a running tour
   const now = shown();
   const hasNvrs = state.nvrs.length > 0;
   const anyLoading = state.wall.viewId === ALL_VIEW_ID
@@ -378,7 +418,7 @@ function render() {
     onCheck: (id) => fleet.checkNow(id), onDismiss: () => showMessage(null, null),
   });
   renderToolbar({
-    label: viewLabel(state.wall.viewId, state.wall.dirty, state.views),
+    label: tours.isRunning() ? tours.label() : viewLabel(state.wall.viewId, state.wall.dirty, state.views),
     shape: arranged().shape, quality: now.quality,
     page: now.page, pages: now.pages, enlarged: Boolean(state.wall.enlarged),
     paused: pauseSummary(state.paused, playableRefs()),
@@ -503,6 +543,7 @@ startClock();
 sections.start();
 render();
 viewStore.load();
+tours.load().then(() => tours.startFromLink()); // a wall screen's link (?tour=…) starts its tour full screen
 refreshStatus().then(() => fleet.refresh());
 startAlertCenter({ api, tools: document.querySelector('.topbar-tools'), before: $('theme-btn') })
   .then((info) => { alertsInfo = info; })

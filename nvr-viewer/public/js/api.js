@@ -63,6 +63,10 @@ export const api = Object.freeze({
   listViews: () => call('GET', 'api/views'),
   /** Replaces the whole list of saved views. @param {object[]} views */
   saveViews: (views) => call('PUT', 'api/views', { views }),
+  /** Wall tours: saved views and recorders shown in turn. */
+  listTours: () => call('GET', 'api/tours'),
+  /** Replaces the whole list of tours. @param {object[]} tours */
+  saveTours: (tours) => call('PUT', 'api/tours', { tours }),
   /** Why a live tile got no video, when the server knows; { problem: string|null }. */
   liveProblem: (id, streamId) => call('GET', `api/nvrs/${encodeURIComponent(id)}/live-problem/${encodeURIComponent(streamId)}`),
   /** Live start times per stream (technical tools). */

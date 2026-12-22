@@ -1,0 +1,105 @@
+/* Live wall extras: tours, pop-out windows and instant replay on a tile. */
+
+/* ---------- Tour bar (over the bottom of the wall while a tour runs) ---------- */
+.tour-bar {
+  position: absolute; left: 50%; bottom: 10px; transform: translateX(-50%); z-index: 4;
+  display: flex; align-items: center; gap: 10px; max-width: calc(100% - 20px);
+  padding: 6px 8px 6px 12px; border-radius: var(--radius);
+  background: rgb(20 20 22 / .86); color: var(--video-ink); border: 1px solid rgb(241 240 237 / .18);
+  box-shadow: 0 6px 20px rgb(0 0 0 / .35); font-size: 12.5px;
+  transition: opacity .2s var(--ease);
+}
+.tour-bar[hidden] { display: none; }
+.tour-bar > .icon { color: #ffb48a; flex: none; }
+.tour-text { display: grid; gap: 1px; min-width: 0; }
+.tour-text > div { display: flex; gap: 8px; align-items: baseline; min-width: 0; }
+.tour-name { white-space: nowrap; }
+.tour-where, .tour-status { color: rgb(241 240 237 / .72); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tour-status:empty { display: none; }
+.tour-bar.waiting .tour-status { color: #ffb48a; }
+.tour-actions { display: flex; gap: 4px; flex: none; }
+.tour-btn {
+  display: inline-flex; align-items: center; gap: 5px; height: 28px; padding: 0 8px;
+  border: 1px solid rgb(241 240 237 / .22); border-radius: var(--radius);
+  background: rgb(44 44 48 / .6); color: var(--video-ink); font-size: 12px; font-weight: 550; cursor: pointer;
+}
+.tour-btn:hover { background: rgb(64 64 70 / .9); }
+.tour-btn[hidden] { display: none; }
+.tour-stop:hover { background: var(--accent); border-color: transparent; color: var(--accent-ink); }
+/* Full screen: the bar shows with the mouse, like the exit button, so the wall is only video. */
+body.wall-mode:not(.wall-awake) .tour-bar:not(:focus-within) { opacity: 0; pointer-events: none; }
+@container (max-width: 640px) {
+  .tour-where, .tour-btn span { display: none; }
+}
+
+/* ---------- Tours window ---------- */
+dialog.tour-editor { width: min(520px, calc(100vw - 32px)); }
+.tour-editor .dialog-body { max-height: calc(100dvh - 40px); overflow: auto; }
+.field-label { font-weight: 600; font-size: 12.5px; }
+.tour-steps { display: grid; gap: 4px; margin: 0; padding: 0; list-style: none; counter-reset: step; }
+.tour-steps li {
+  display: grid; grid-template-columns: auto minmax(0, 1fr) auto auto auto; align-items: center; gap: 6px;
+  padding: 4px 4px 4px 8px; border: 1px solid var(--line-2); border-radius: var(--radius); counter-increment: step;
+}
+.tour-steps li::before { content: counter(step); color: var(--text-3); font-variant-numeric: tabular-nums; min-width: 2ch; }
+.tour-steps li > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tour-steps li .icon-btn { width: 26px; height: 26px; }
+.tour-steps li.tour-steps-empty { display: block; color: var(--text-3); counter-increment: none; border-style: dashed; padding: 8px; }
+.tour-steps li.tour-steps-empty::before { content: none; }
+.tour-editor select#tour-add { justify-self: start; }
+.tour-link { display: grid; gap: 5px; }
+.tour-link label { font-weight: 600; font-size: 12.5px; }
+.tour-link small { color: var(--text-3); font-size: 12px; }
+.tour-link-row { display: flex; gap: 6px; }
+.tour-link-row input { flex: 1; min-width: 0; font-family: var(--font-mono); font-size: 12px; }
+.tour-editor .dialog-actions { flex-wrap: wrap; align-items: center; }
+.tour-editor .dialog-actions .spacer { flex: 1; }
+.tour-editor .btn-danger[hidden] { display: none; }
+
+/* ---------- A camera playing in a pop-out window ---------- */
+.tile-state.popped { gap: 8px; }
+.tile-state.popped .btn { background: rgb(20 20 22 / .72); color: var(--video-ink); border-color: rgb(241 240 237 / .3); }
+.tile-state.popped .btn:hover { background: var(--accent); border-color: transparent; color: var(--accent-ink); }
+
+/* ---------- The pop-out window itself ---------- */
+body.popout-page { display: block; height: 100dvh; margin: 0; overflow: hidden; background: var(--video-bg); }
+.popout-wall { position: relative; height: 100dvh; display: grid; place-items: center; container-type: size; padding: 4px; box-sizing: border-box; }
+.popout-wall .grid { position: relative; }
+.popout-wall .notice { position: absolute; top: 48px; left: 12px; right: 12px; z-index: 3; }
+.popout-head {
+  position: fixed; top: 0; left: 0; right: 0; z-index: 5; display: flex; align-items: center; gap: 10px;
+  padding: 8px 12px; color: var(--video-ink); background: linear-gradient(rgb(8 8 9 / .85), rgb(8 8 9 / 0));
+  opacity: 0; pointer-events: none; transition: opacity .2s var(--ease);
+}
+.popout-head .spacer { flex: 1; }
+body.popout-awake .popout-head, .popout-head:focus-within { opacity: 1; pointer-events: auto; }
+body.popout-page:not(.popout-awake) { cursor: none; }
+/* No camera list, details drawer or camera motor here: those stay in the main window. */
+.popout-page .tile-info, .popout-page .tile-move { display: none; }
+
+/* ---------- Instant replay over a tile ---------- */
+.tile-replay { position: absolute; inset: 0; z-index: 3; background: var(--video-bg); cursor: default; }
+.replay-stage, .replay-video, .tile-replay .rec-frame { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; }
+.replay-video { object-fit: contain; background: var(--video-bg); }
+.tile-replay .tile-state.replay-message { z-index: 1; pointer-events: none; }
+.tile-replay .tile-state[hidden] { display: none; }
+.replay-bar {
+  position: absolute; left: 0; right: 0; bottom: 0; z-index: 2; display: flex; align-items: center; gap: 8px;
+  padding: 8px 10px; background: linear-gradient(rgb(8 8 9 / 0), rgb(8 8 9 / .8));
+}
+.replay-badge { color: #9cd2ff; border-color: rgb(110 180 240 / .55); flex: none; }
+.replay-text { font-size: 12px; color: rgb(241 240 237 / .85); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.replay-track { flex: 1; min-width: 24px; height: 4px; border-radius: 2px; background: rgb(241 240 237 / .2); overflow: hidden; }
+.replay-fill { display: block; height: 100%; width: 0; background: #9cd2ff; transition: width .25s linear; }
+.replay-bar .tile-action[hidden] { display: none; }
+.replay-live { border-color: rgb(242 120 58 / .6); }
+.replay-live:hover { background: var(--accent); color: var(--accent-ink); }
+/* While a replay plays, the tile's own buttons and "Live" badge make way for the replay's. */
+.tile.replaying .tile-bottom, .tile.replaying .tile-badge.live { display: none; }
+.tile.replaying .tile-top { z-index: 4; } /* the camera's name stays readable over the replay */
+@container tile (max-width: 300px) {
+  .replay-text { display: none; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .tour-bar, .popout-head, .replay-fill { transition: none; }
+}

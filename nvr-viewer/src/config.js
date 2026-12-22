@@ -147,6 +147,8 @@ export const CONFIG = Object.freeze({
   storeFile: path.join(dataDir, 'nvrs.json'),
   /** Saved camera views (layouts of tiles), next to the recorder list. */
   viewsFile: path.join(dataDir, 'views.json'),
+  /** Wall tours (saved views and recorders shown in turn), next to the saved views. */
+  toursFile: path.join(dataDir, 'tours.json'),
   go2rtcConfigFile: path.join(dataDir, 'go2rtc.yaml'),
   publicDir: path.join(ROOT_DIR, 'public'),
   go2rtcBin: process.env.GO2RTC_BIN || path.join(ROOT_DIR, 'bin', IS_WINDOWS ? 'go2rtc.exe' : 'go2rtc'),
