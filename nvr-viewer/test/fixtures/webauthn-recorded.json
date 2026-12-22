@@ -1,0 +1,34 @@
+{
+  "note": "Recorded from test/helpers/virtual-authenticator.js (ES256, none attestation, UV) on 2026-12-22. Challenges: 32 bytes of 0x11 (registration) and 0x22 (sign-in).",
+  "rpId": "nvr.example.com",
+  "origin": "https://nvr.example.com",
+  "userId": "0190f0c0-0000-7000-8000-00000000c0de",
+  "registration": {
+    "id": "E5cPXdU6eOHA4EFpODqYwg",
+    "rawId": "E5cPXdU6eOHA4EFpODqYwg",
+    "type": "public-key",
+    "authenticatorAttachment": "platform",
+    "clientExtensionResults": {},
+    "response": {
+      "clientDataJSON": "eyJ0eXBlIjoid2ViYXV0aG4uY3JlYXRlIiwiY2hhbGxlbmdlIjoiRVJFUkVSRVJFUkVSRVJFUkVSRVJFUkVSRVJFUkVSRVJFUkVSRVJFUkVSRSIsIm9yaWdpbiI6Imh0dHBzOi8vbnZyLmV4YW1wbGUuY29tIiwiY3Jvc3NPcmlnaW4iOmZhbHNlfQ",
+      "attestationObject": "o2NmbXRkbm9uZWdhdHRTdG10oGhhdXRoRGF0YViU5uaMA1Maeu1Z0TDc4aapwDjHyGQaGcnPLGsRTW6BCHlFAAAAAAAAAAAAAAAAAAAAAAAAAAAAEBOXD13VOnjhwOBBaTg6mMKlAQIDJiABIVggtOPwzPJ7tw8tJgeKoc_Mp2yUZmEj1if5oP5HAsKfcfEiWCA1kq1OQsNidqph5K54QAzwjxZ22MvNLKZyarTcRJuNIw",
+      "transports": [
+        "internal",
+        "hybrid"
+      ]
+    }
+  },
+  "authentication": {
+    "id": "E5cPXdU6eOHA4EFpODqYwg",
+    "rawId": "E5cPXdU6eOHA4EFpODqYwg",
+    "type": "public-key",
+    "authenticatorAttachment": "platform",
+    "clientExtensionResults": {},
+    "response": {
+      "clientDataJSON": "eyJ0eXBlIjoid2ViYXV0aG4uZ2V0IiwiY2hhbGxlbmdlIjoiSWlJaUlpSWlJaUlpSWlJaUlpSWlJaUlpSWlJaUlpSWlJaUlpSWlJaUlpSSIsIm9yaWdpbiI6Imh0dHBzOi8vbnZyLmV4YW1wbGUuY29tIiwiY3Jvc3NPcmlnaW4iOmZhbHNlfQ",
+      "authenticatorData": "5uaMA1Maeu1Z0TDc4aapwDjHyGQaGcnPLGsRTW6BCHkFAAAAAQ",
+      "signature": "MEUCIG2sRPYbbBh7FGlfRjdkLWvda2yIVY8PiBlJoz3t0riuAiEA8OLLKTMX2iYrxCkGTNKNfNwzA8923eSfwCm_PBcF05s",
+      "userHandle": "AZDwwAAAcACAAAAAAADA3g"
+    }
+  }
+}

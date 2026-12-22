@@ -8,6 +8,7 @@ export function fakeRes() {
   return {
     statusCode: 0, headers, body: null, headersSent: false,
     setHeader(name, value) { headers[name.toLowerCase()] = value; },
+    getHeader(name) { return headers[name.toLowerCase()]; },
     writeHead(status, more = {}) {
       this.statusCode = status;
       this.headersSent = true;
