@@ -15,7 +15,8 @@ import { PUBLIC } from './access-constants.js';
 import { ORG } from './resolvers.js';
 import { noContent, parseBody, userAgentOf } from './auth-http.js';
 import { actorOf, orgRoute, sendTenancyError } from './tenancy-route-kit.js';
-import { readToken, setCookies } from '../identity/cookies.js';
+import { setCookies } from '../identity/cookies.js';
+import { namedCookie } from './extra-cookies.js';
 import { checkPublicUrl } from '../identity/email/links.js';
 import { TenancyError } from '../tenancy/errors.js';
 
@@ -31,19 +32,7 @@ const Password = z.object({ password: z.string().min(1).max(128) }).strict();
  * with nvr_guest for nvr_sid, the same attributes.
  * @param {import('../identity/cookies.js').CookieSettings} settings
  */
-export function createGuestCookies(settings) {
-  const name = settings.names.session.replace('nvr_sid', 'nvr_guest');
-  const cookie = (value, maxAge) => [`${name}=${value}`, 'Path=/', `Max-Age=${Math.max(0, Math.floor(maxAge))}`,
-    'HttpOnly', 'SameSite=Lax', ...(settings.secure ? ['Secure'] : [])].join('; ');
-  return Object.freeze({
-    name,
-    /** @param {string} token @param {number} maxAgeSeconds */
-    set: (token, maxAgeSeconds) => cookie(token, maxAgeSeconds),
-    clear: () => cookie('', 0),
-    /** @param {import('node:http').IncomingMessage} req */
-    token: (req) => readToken(req, name),
-  });
-}
+export const createGuestCookies = (settings) => namedCookie(settings, 'nvr_guest');
 
 /**
  * The guest principal source for context.js (spec §9.1): a guest cookie with a live guest session, and

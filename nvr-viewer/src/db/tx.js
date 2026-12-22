@@ -42,6 +42,7 @@ export const SYSTEM_CALLERS = Object.freeze({
   'src/identity/mfa-summary.js': Object.freeze(['auth']), // members page: 2FA yes/no and passkey counts, members only
   'src/identity/invitations.js': Object.freeze(['auth']), // show and accept by token; the invitation email
   'src/identity/api-keys.js': Object.freeze(['auth']), // finding the key behind a Bearer header (no org yet)
+  'src/identity/oidc/oidc.js': Object.freeze(['auth']), // linked Google / Microsoft identities, their sign-in
   'src/crypto/org-keys.js': Object.freeze(['crypto']),
   'src/policy/snapshot.js': Object.freeze(['policy-load']),
   'src/repos/recorders.pg.js': Object.freeze(['device-lookup', 'scheduler']),
