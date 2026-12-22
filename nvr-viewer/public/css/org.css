@@ -1,0 +1,36 @@
+/*
+  Organisations: what the capability document hides, the support banner, the org switcher and the
+  Members, Roles and Audit pages. Same world as the rest of the app. With sign-in off
+  (NVR_APP_AUTH=off) nothing here applies: no control carries data-denied and none of these
+  classes appear.
+*/
+
+/* A control this person may not use (caps.js). Not [hidden], so modules keep their own. */
+[data-denied] { display: none !important; }
+
+/* ---------- Support banner: fixed on top, not dismissible ---------- */
+:root {
+  --support-h: 36px;
+  --support:      light-dark(#3346b8, #93a2ff);
+  --support-ink:  light-dark(#f4f6ff, #10122a);
+}
+body[data-support] { height: calc(100% - var(--support-h)); margin-top: var(--support-h); }
+.support-banner {
+  position: fixed; top: 0; left: 0; right: 0; z-index: 90;
+  display: flex; align-items: center; gap: 10px; min-height: var(--support-h);
+  padding: 4px 12px; overflow: hidden;
+  background: var(--support); color: var(--support-ink); font-size: 12.5px;
+}
+.support-banner-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.support-banner-note { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; opacity: .9; }
+.support-banner-actions { display: flex; gap: 6px; margin-left: auto; flex: none; }
+.support-banner .btn {
+  height: 26px; border-color: color-mix(in srgb, var(--support-ink) 45%, transparent);
+  background: transparent; color: var(--support-ink);
+}
+.support-banner .btn:hover { background: color-mix(in srgb, var(--support-ink) 14%, transparent); }
+.support-banner :focus-visible { outline-color: var(--support-ink); }
+.support-banner-pulse { animation: support-pulse .9s var(--ease) 2; }
+@keyframes support-pulse { 50% { filter: brightness(1.25); } }
+@media (prefers-reduced-motion: reduce) { .support-banner-pulse { animation: none; } }
+@media (max-width: 640px) { .support-banner-note { display: none; } }

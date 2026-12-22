@@ -7,6 +7,8 @@
  * internal and never shown to customers, so anything unknown, missing or failed counts as off.
  */
 
+import { caps } from './caps.js';
+
 export const FEATURE = Object.freeze({ AI_LAB: 'ai.lab' });
 
 /**
@@ -30,9 +32,13 @@ export function loadFeatures(readStatus = defaultStatus) {
   return loaded;
 }
 
-/** @param {string} name  e.g. FEATURE.AI_LAB @returns {Promise<boolean>} */
+/**
+ * On when the server has it on and, for a signed-in person, the org's plan has it too (caps.js;
+ * with sign-in off there is no plan, so only the server's setting counts, as before).
+ * @param {string} name  e.g. FEATURE.AI_LAB @returns {Promise<boolean>}
+ */
 export async function featureOn(name) {
-  return (await loadFeatures())[name] === true;
+  return (await loadFeatures())[name] === true && caps.feature(name);
 }
 
 async function defaultStatus() {

@@ -39,6 +39,7 @@ import { wireFullScreen } from './wall-mode.js';
 import { installShortcuts } from './shortcuts.js';
 import { createSections } from './app-sections.js';
 import { cameraWriteReason } from './write-gate.js';
+import { caps } from './caps.js';
 import { createTours } from './tours/tours.js';
 import { createPopouts } from './popout/popouts.js';
 
@@ -51,7 +52,8 @@ const canConfigure = (nvr) => CONFIGURABLE_VENDORS.has(nvr?.vendor)
   || CONFIGURABLE_VENDORS.has(state.overview[nvr?.id]?.data?.vendor);
 const CONFIGURE_REASON = 'Only for CP Plus and Hikvision recorders';
 /** Why camera renames and camera edits are off for this recorder ('' when they are on). */
-const cameraEditReason = (nvr) => cameraWriteReason(CONFIGURABLE_VENDORS.has(nvr?.vendor) ? nvr.vendor : state.overview[nvr?.id]?.data?.vendor);
+const cameraEditReason = (nvr) => cameraWriteReason(CONFIGURABLE_VENDORS.has(nvr?.vendor) ? nvr.vendor : state.overview[nvr?.id]?.data?.vendor,
+  { canWrite: caps.can('settings.write', { nvrId: nvr?.id }) });
 
 const rail = loadRailPrefs();
 let state = Object.freeze({
@@ -275,8 +277,8 @@ let alertsInfo = null;
 function remoteSiteItems(nvr) {
   if (!alertsInfo?.recorders?.includes(nvr.id)) return [];
   return [
-    alertsInfo.events ? { label: 'Live alerts…', icon: 'bell', onSelect: () => openLiveAlerts(nvr, api, alertsInfo.kinds) } : null,
-    alertsInfo.talk ? { label: 'Talk…', icon: 'microphone', onSelect: () => openTalk(nvr, api) } : null,
+    alertsInfo.events ? { label: 'Live alerts…', icon: 'bell', perm: 'alerts.view', cap: 'alerts.live', nvrId: nvr.id, onSelect: () => openLiveAlerts(nvr, api, alertsInfo.kinds) } : null,
+    alertsInfo.talk ? { label: 'Talk…', icon: 'microphone', perm: 'talk.use', cap: 'live.talk', nvrId: nvr.id, onSelect: () => openTalk(nvr, api) } : null,
   ];
 }
 
@@ -293,15 +295,15 @@ function recorderMenu(nvr, anchor) {
       reason: refs.length ? undefined : 'Its cameras are not known yet', onSelect: () => { setWall(withOnly(state.wall, refs)); sections.go('live'); },
     },
     { label: 'Details', icon: 'info', onSelect: () => openRecorderDetails(nvr) },
-    isCamera ? null : { label: 'Health and settings', icon: 'pulse', onSelect: () => openRecorderHealth(nvr, api) },
+    isCamera ? null : { label: 'Health and settings', icon: 'pulse', perm: 'health.view', cap: 'health.recorder', nvrId: nvr.id, onSelect: () => openRecorderHealth(nvr, api) },
     ...remoteSiteItems(nvr),
-    isCamera ? null : { label: 'Cameras', icon: 'video-camera', disabled: !configurable, reason, onSelect: () => camerasDialog.open(nvr, namesOf(nvr.id), { editReason: cameraEditReason(nvr) }) },
-    isCamera && !configurable ? null : { label: 'Settings', icon: 'gear-six', disabled: !configurable, reason, onSelect: () => settingsDialog.open(nvr) },
-    { label: isCamera ? 'Edit camera…' : 'Edit recorder…', icon: 'plugs', onSelect: () => nvrDialog.open(nvr) },
+    isCamera ? null : { label: 'Cameras', icon: 'video-camera', perm: 'settings.read', nvrId: nvr.id, disabled: !configurable, reason, onSelect: () => camerasDialog.open(nvr, namesOf(nvr.id), { editReason: cameraEditReason(nvr) }) },
+    isCamera && !configurable ? null : { label: 'Settings', icon: 'gear-six', perm: 'settings.read', nvrId: nvr.id, disabled: !configurable, reason, onSelect: () => settingsDialog.open(nvr) },
+    { label: isCamera ? 'Edit camera…' : 'Edit recorder…', icon: 'plugs', perm: 'recorders.manage', nvrId: nvr.id, onSelect: () => nvrDialog.open(nvr) },
     { label: 'Reload', icon: 'arrows-clockwise', onSelect: () => fleet.reload(nvr.id) },
-    { label: 'Show QR to open on a phone', icon: 'qr-code', onSelect: () => shareRecorder(nvr) },
+    { label: 'Show QR to open on a phone', icon: 'qr-code', cap: 'live.shareQr', onSelect: () => shareRecorder(nvr) },
     'separator',
-    { label: 'Remove…', icon: 'trash', danger: true, onSelect: () => removeNvr(nvr) },
+    { label: 'Remove…', icon: 'trash', danger: true, perm: 'recorders.manage', nvrId: nvr.id, onSelect: () => removeNvr(nvr) },
   ].filter(Boolean), { label: `Options for ${nvr.name}` });
 }
 

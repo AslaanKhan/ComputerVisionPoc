@@ -23,6 +23,7 @@
   <link rel="stylesheet" href="css/qr.css">
   <link rel="stylesheet" href="css/live-extras.css">
   <link rel="stylesheet" href="css/auth.css">
+  <link rel="stylesheet" href="css/org.css">
   <link rel="modulepreload" href="js/app.js">
 </head>
 <body data-section="home">
@@ -31,8 +32,8 @@
     <span class="brand-mark" title="NVR Viewer"><i data-icon="video-camera" data-size="16"></i><span class="visually-hidden">NVR Viewer</span></span>
     <ul class="app-nav-list">
       <li><a class="app-nav-link" href="#/home" data-nav="home"><i data-icon="house" data-size="20"></i><span>Home</span></a></li>
-      <li><a class="app-nav-link" href="#/live" data-nav="live"><i data-icon="video-camera" data-size="20"></i><span>Live</span></a></li>
-      <li><a class="app-nav-link" href="#/recordings" data-nav="recordings"><i data-icon="film-strip" data-size="20"></i><span>Recordings</span></a></li>
+      <li data-perm="live.view" data-cap="live.view"><a class="app-nav-link" href="#/live" data-nav="live"><i data-icon="video-camera" data-size="20"></i><span>Live</span></a></li>
+      <li data-perm="playback.view" data-cap="recordings.playback"><a class="app-nav-link" href="#/recordings" data-nav="recordings"><i data-icon="film-strip" data-size="20"></i><span>Recordings</span></a></li>
     </ul>
     <ul class="app-nav-list app-nav-end">
       <li><a class="app-nav-link" href="#/settings" data-nav="settings"><i data-icon="gear-six" data-size="20"></i><span>Settings</span></a></li>

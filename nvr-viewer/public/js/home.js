@@ -18,8 +18,8 @@ const NEAR_FULL = 0.98;
  *   onView: (id: string) => void, onLab: (sub?: string) => void }} HomeHandlers
  */
 
-const button = (label, iconName, onClick, className = 'btn btn-sm') => el('button', {
-  className, attrs: { type: 'button' }, on: { click: onClick },
+const button = (label, iconName, onClick, className = 'btn btn-sm', attrs = {}) => el('button', {
+  className, attrs: { type: 'button', ...attrs }, on: { click: onClick },
 }, [icon(iconName, { size: 14 }), label]);
 
 function storageCell(row) {
@@ -59,7 +59,7 @@ function recorderTable(rows, h) {
   if (!rows.length) {
     return el('div', { className: 'home-empty' }, [
       el('p', { text: 'Add the recorder your cameras are connected to, and its cameras appear here and on Live.' }),
-      button('Add recorder', 'plus', h.onAdd, 'btn btn-primary btn-sm'),
+      button('Add recorder', 'plus', h.onAdd, 'btn btn-primary btn-sm', { 'data-perm': 'recorders.manage' }),
     ]);
   }
   const head = el('thead', {}, [el('tr', {}, ['Recorder', 'Status', 'Cameras', 'Storage', ''].map((t) => el('th', { text: t, attrs: { scope: 'col' } })))]);
@@ -149,7 +149,7 @@ export function createHome(root, handlers) {
       el('div', { className: 'home-grid' }, [
         el('div', { className: 'home-main' }, [
           block('Recorders', 'home-recorders-title', [recorderTable(rows, handlers)],
-            button('Add', 'plus', handlers.onAdd, 'btn btn-quiet btn-sm')),
+            button('Add', 'plus', handlers.onAdd, 'btn btn-quiet btn-sm', { 'data-perm': 'recorders.manage' })),
           block('Needs attention', 'home-problems-title', [problemsBlock(problems, handlers)]),
         ]),
         el('div', { className: 'home-side' }, [

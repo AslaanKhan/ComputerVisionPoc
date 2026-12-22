@@ -1,12 +1,23 @@
 import { el } from './dom.js';
 import { icon } from './icons.js';
 import { focusBack } from './dialog-helpers.js';
+import { caps } from './caps.js';
 
 /**
  * @typedef {{ label: string, icon?: string, figure?: Node, onSelect?: () => void, disabled?: boolean,
- *   reason?: string, danger?: boolean, checked?: boolean }} MenuItem
+ *   reason?: string, danger?: boolean, checked?: boolean, perm?: string, cap?: string, nvrId?: string,
+ *   cameraNo?: number }} MenuItem
  *   figure: a small picture shown in place of the icon (the Layout menu draws each layout).
+ *   perm / cap: the item shows only when the person holds that permission (on nvrId / cameraNo)
+ *   and the org has that feature (caps.js); with sign-in off everything shows.
  */
+
+/** Leaves out items the person may not use, and separators left at an end or doubled. */
+export function allowedItems(items, can = caps) {
+  const kept = items.filter((item) => !item || typeof item !== 'object' || ((!item.perm || can.can(item.perm, { nvrId: item.nvrId, cameraNo: item.cameraNo }))
+    && (!item.cap || can.feature(item.cap))));
+  return kept.filter((item, i) => item !== 'separator' || (i > 0 && i < kept.length - 1 && kept[i - 1] !== 'separator'));
+}
 
 const MENU_GAP = 4;
 const VIEWPORT_MARGIN = 8;
@@ -88,7 +99,7 @@ export function openMenu(anchor, items, { label } = {}) {
     // The list may have been redrawn while the menu was open: find the same button again.
     focusBack(anchor);
   }
-  menu.append(...items.map((item) => {
+  menu.append(...allowedItems(items).map((item) => {
     if (item === 'separator') return el('div', { className: 'menu-sep', attrs: { role: 'separator' } });
     if (item.heading) return el('div', { className: 'menu-heading', text: item.heading });
     return menuButton(item, close);

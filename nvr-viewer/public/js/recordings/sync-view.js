@@ -50,7 +50,7 @@ export function createSyncView({ api, getContext }) {
   speed.value = '1';
   const minutes = el('select', { className: 'rec-select', attrs: { 'aria-label': 'Minutes to save' } },
     SAVE_MINUTES.map((m) => el('option', { text: `${m} min`, attrs: { value: String(m) } })));
-  const save = el('button', { className: 'rec-btn', text: 'Save and play at any speed', attrs: { type: 'button' }, on: { click: () => saveTogether() } });
+  const save = el('button', { className: 'rec-btn', text: 'Save and play at any speed', attrs: { type: 'button', 'data-perm': 'exports.create', 'data-cap': 'recordings.export' }, on: { click: () => saveTogether() } });
   const back = el('button', { className: 'rec-btn', text: 'Back to the recorder', attrs: { type: 'button', hidden: '' }, on: { click: () => pick(position ?? firstSpan()) } });
   const timeline = createTimeline({ onPick: (secs) => pick(secs), label: 'Recordings of the chosen cameras' });
   const controls = el('div', { className: 'rec-controls' }, [jump(-300, '−5 min'), jump(-30, '−30 s'), toggle, jump(30, '+30 s'), jump(300, '+5 min'), speed, clock]);

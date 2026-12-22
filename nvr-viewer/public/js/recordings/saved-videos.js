@@ -103,7 +103,7 @@ export function createSavedVideos({ getContext, recorderName, evidence = null })
     on: { click: () => fillFromPlayhead() },
   });
   const saveButton = el('button', { className: 'rec-btn', text: 'Save as MP4', attrs: { type: 'button' }, on: { click: () => startExport() } });
-  const exportRow = el('div', { className: 'rec-export' }, [
+  const exportRow = el('div', { className: 'rec-export', attrs: { 'data-perm': 'exports.create', 'data-cap': 'recordings.export' } }, [
     el('span', { className: 'rec-export-label', text: 'Save part of this recording' }),
     el('label', { className: 'rec-field rec-field-inline' }, [el('span', { text: 'From' }), from]),
     el('label', { className: 'rec-field rec-field-inline' }, [el('span', { text: 'To' }), to]),
@@ -151,8 +151,8 @@ export function createSavedVideos({ getContext, recorderName, evidence = null })
     }
   }
 
-  const action = (text, title, onClick) => el('button', {
-    className: 'rec-btn rec-btn-small', text, attrs: { type: 'button', title, 'aria-label': `${title}: ${text}` }, on: { click: onClick },
+  const action = (text, title, onClick, need = {}) => el('button', {
+    className: 'rec-btn rec-btn-small', text, attrs: { type: 'button', title, 'aria-label': `${title}: ${text}`, ...need }, on: { click: onClick },
   });
 
   function row(clip) {
@@ -163,7 +163,7 @@ export function createSavedVideos({ getContext, recorderName, evidence = null })
       el('span', { className: 'rec-saved-state', text: stateText(clip) }),
       clip.state === 'done' ? action('Play', label, () => viewer.open(clipsApi.fileUrl(clip.id), label)) : null,
       clip.state === 'done' ? action('Download', label, () => downloadClip(clip.id)) : null,
-      clip.state === 'done' && clip.kind === 'rec' && evidence ? action('Evidence pack', label, () => evidence.openFor(clip, label)) : null,
+      clip.state === 'done' && clip.kind === 'rec' && evidence ? action('Evidence pack', label, () => evidence.openFor(clip, label), { 'data-perm': 'evidence.create', 'data-cap': 'recordings.evidence' }) : null,
       busy ? action('Stop', label, () => clipsApi.stop(clip.id).then(refresh, (err) => say(err.message, true))) : null,
       busy ? null : action('Delete', label, () => clipsApi.remove(clip.id).then(refresh, (err) => say(err.message, true))),
     ]);

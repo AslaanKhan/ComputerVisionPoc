@@ -42,12 +42,12 @@ export const OFFLINE_MESSAGE = 'This app\'s server isn\'t responding. Make sure 
  * One request: unwraps the { success, data, error } envelope. A 204 answer is null.
  * @param {(url: string, init: RequestInit) => Promise<Response>} fetchImpl
  */
-async function send(fetchImpl, method, url, body, keepalive) {
+async function send(fetchImpl, method, url, body, keepalive, headers = {}) {
   let res;
   try {
     res = await fetchImpl(url, {
       method,
-      headers: body ? { 'Content-Type': 'application/json' } : {},
+      headers: { ...(body ? { 'Content-Type': 'application/json' } : {}), ...headers },
       body: body ? JSON.stringify(body) : undefined,
       ...(keepalive ? { keepalive } : {}),
     });
@@ -67,13 +67,14 @@ async function send(fetchImpl, method, url, body, keepalive) {
  * Requests marked { handle: false } (the sign-in pages' own) get every error back as it is.
  * @param {{ fetchImpl?: (url: string, init: RequestInit) => Promise<Response>,
  *   onUnauthenticated?: () => void, onStepUp?: (err: object) => Promise<boolean> }} [deps]
- * @returns {(method: string, url: string, body?: unknown, opts?: { handle?: boolean, keepalive?: boolean }) => Promise<any>}
+ * @returns {(method: string, url: string, body?: unknown,
+ *   opts?: { handle?: boolean, keepalive?: boolean, headers?: Record<string, string> }) => Promise<any>}
  */
 export function createRequest({ fetchImpl = (url, init) => fetch(url, init), onUnauthenticated, onStepUp } = {}) {
   const handled = createAuthFetch({ fetchImpl, onUnauthenticated, onStepUp });
-  return async function request(method, url, body, { handle = true, keepalive = false } = {}) {
+  return async function request(method, url, body, { handle = true, keepalive = false, headers } = {}) {
     try {
-      return await send(handle ? handled : fetchImpl, method, url, body, keepalive);
+      return await send(handle ? handled : fetchImpl, method, url, body, keepalive, headers);
     } catch (err) {
       // Still asked after the dialog: the person cancelled it (or the server asked twice).
       if (handle && onStepUp && err.code === 'STEP_UP_REQUIRED') err.message = STEP_UP_CANCELLED;

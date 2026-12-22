@@ -89,7 +89,7 @@ export function tileToolbar(buttons, { label = 'Camera buttons' } = {}) {
   const bar = el('div', { className: 'tile-bottom', attrs: { role: 'toolbar', 'aria-label': label } }, [...actions, more]);
 
   function menuItems() {
-    return actions.filter((b) => b.hasAttribute(OVERFLOW) && !b.hidden).map((b) => ({
+    return actions.filter((b) => b.hasAttribute(OVERFLOW) && !b.hidden && !b.hasAttribute('data-denied')).map((b) => ({
       label: menuLabel(b),
       icon: b.dataset.icon,
       disabled: b.disabled,
@@ -109,7 +109,7 @@ export function tileToolbar(buttons, { label = 'Camera buttons' } = {}) {
     more.removeAttribute(OVERFLOW);
     bar.classList.remove('compact');
     // Hidden buttons (no motor, or left out by a page's CSS, like Move in a pop-out window) have no width.
-    const present = actions.filter((b) => !b.hidden && b.offsetWidth > 0);
+    const present = actions.filter((b) => !b.hidden && !b.hasAttribute('data-denied') && b.offsetWidth > 0);
     const gap = parseFloat(getComputedStyle(bar).columnGap) || DEFAULT_GAP;
     const moreWidth = more.offsetWidth;
     more.setAttribute(OVERFLOW, '');
@@ -136,7 +136,7 @@ export function tileToolbar(buttons, { label = 'Camera buttons' } = {}) {
   if (typeof ResizeObserver === 'function') new ResizeObserver(queue).observe(bar);
   // A button changing (a clip's running time, Move hidden for a camera without a motor) changes the row.
   if (typeof MutationObserver === 'function') {
-    new MutationObserver(queue).observe(bar, { subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ['hidden', 'data-urgent'] });
+    new MutationObserver(queue).observe(bar, { subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ['hidden', 'data-urgent', 'data-denied'] });
   }
   return bar;
 }

@@ -26,7 +26,7 @@ function adminSwitch() {
   });
   input.checked = isAdmin();
   onAdminChange((on) => { input.checked = on; });
-  return el('div', { className: 'settings-row' }, [
+  return el('div', { className: 'settings-row', attrs: { 'data-perm': 'recorders.manage settings.write platform.diagnostics' } }, [
     el('label', { className: 'diag-switch', attrs: { for: 'settings-admin-switch' } }, [
       input,
       el('span', { className: 'diag-switch-track', attrs: { 'aria-hidden': 'true' } }),
@@ -48,7 +48,7 @@ export function createSettingsPage(root, { onAdd, onMenu }) {
     el('section', { className: 'home-block', attrs: { 'aria-labelledby': 'settings-recorders-title' } }, [
       el('div', { className: 'home-block-head' }, [
         el('h2', { text: 'Recorders and cameras', attrs: { id: 'settings-recorders-title' } }),
-        el('button', { className: 'btn btn-primary btn-sm', attrs: { type: 'button' }, on: { click: onAdd } }, [icon('plus', { size: 14 }), 'Add recorder or camera']),
+        el('button', { className: 'btn btn-primary btn-sm', attrs: { type: 'button', 'data-perm': 'recorders.manage' }, on: { click: onAdd } }, [icon('plus', { size: 14 }), 'Add recorder or camera']),
       ]),
       list,
     ]),

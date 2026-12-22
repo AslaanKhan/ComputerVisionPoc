@@ -33,6 +33,8 @@ export function installAuthDom({ hash = '' } = {}) {
     return on;
   };
   proto.select = function select() {};
+  proto.prepend = function prepend(...nodes) { const before = this.children; this.children = []; this.append(...nodes); this.children.push(...before); };
+  proto.matches = function matchesSelector(selector) { return selector.split(',').some((p) => matches(this, p)); };
 
   const body = new FakeElement('body');
   const doc = globalThis.document;

@@ -9,12 +9,33 @@ import { authApi } from './auth-api.js';
 import { planStart } from './auth-routes.js';
 import { readSession, setSession } from './session.js';
 
+/**
+ * Reads what this person may use (caps.js) before the app draws, so nothing they can't use shows
+ * even for a moment. Sign-in off: nothing is read; everything shows, as before.
+ */
+async function startCaps(session) {
+  const { caps } = await import('../caps.js');
+  await caps.start(session.me?.capabilities);
+  caps.observe(document.body);
+  return caps;
+}
+
+/** The support banner, while platform staff are in this org (spec §13). */
+async function startBanner(caps) {
+  const [{ startSupportBanner }, { request, onSupportReadOnly }, { promptDialog }] = await Promise.all([
+    import('../org/support-banner.js'), import('../api.js'), import('../ui-kit.js'),
+  ]);
+  startSupportBanner({ caps, request, onSupportReadOnly, ask: promptDialog, onLeft: () => enterApp('#/home') });
+}
+
 /** Starts the app (and, for a signed-in person, the account entry and page). */
 async function startApp(session) {
+  const caps = session.mode === 'signed-in' ? await startCaps(session) : null;
   await import('../app.js');
-  if (session.mode !== 'signed-in') return;
+  if (!caps) return;
   const { startAccount } = await import('../account/account-start.js');
   startAccount({ authApi, session });
+  await startBanner(caps);
 }
 
 /** Comes back to the app after signing in: a fresh load, so every part starts signed in. */

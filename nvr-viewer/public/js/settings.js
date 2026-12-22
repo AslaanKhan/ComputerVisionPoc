@@ -1,5 +1,6 @@
 import { api } from './api.js';
 import { settingsControls, settingsPatch } from './write-gate.js';
+import { caps } from './caps.js';
 
 const $ = (id) => document.getElementById(id);
 
@@ -25,7 +26,7 @@ export function createSettingsDialog({ onSaved } = {}) {
 
   /** Turns off the parts this recorder cannot change from here yet, and says why next to them. */
   function applyAccess(access) {
-    controls = settingsControls(access);
+    controls = settingsControls(access, { canWrite: caps.can('settings.write', { nvrId: currentId }) });
     f.name.disabled = !controls.name;
     ntpInputs().forEach((e) => { e.disabled = !controls.ntp; });
     saveBtn.disabled = !controls.save;

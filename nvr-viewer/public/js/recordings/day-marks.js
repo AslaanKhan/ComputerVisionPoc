@@ -27,7 +27,7 @@ export function createDayMarks({ getContext, onSeek, onChanged = () => undefined
     MARK_FILTERS.map((f) => el('option', { text: f.label, attrs: { value: f.id } })));
   filter.value = 'all';
   const status = el('span', { className: 'rec-marks-status', attrs: { role: 'status' } });
-  const addButton = el('button', { className: 'rec-btn', text: 'Bookmark this moment', attrs: { type: 'button' }, on: { click: () => openForm() } });
+  const addButton = el('button', { className: 'rec-btn', text: 'Bookmark this moment', attrs: { type: 'button', 'data-perm': 'bookmarks.write', 'data-cap': 'recordings.bookmarks' }, on: { click: () => openForm() } });
   const form = createBookmarkForm({ submitLabel: 'Save bookmark', onSubmit: (v) => addBookmark(v) });
   const toolbar = el('div', { className: 'rec-marks-bar' }, [
     el('label', { className: 'rec-field rec-field-inline' }, [el('span', { text: 'Events on the bar' }), filter]), addButton, status,

@@ -70,6 +70,21 @@ export async function downloadSnapshot(nvrId, camera) {
 }
 
 /**
+ * The data-perm / data-cap marks of a control (caps.js hides what the person may not use).
+ * @param {{ perm?: string, cap?: string, nvrId?: string, cameraNo?: number }} [need]
+ * @returns {Record<string, string>}
+ */
+export function needAttrs(need) {
+  if (!need) return {};
+  return {
+    ...(need.perm ? { 'data-perm': need.perm } : {}),
+    ...(need.cap ? { 'data-cap': need.cap } : {}),
+    ...(need.perm && need.nvrId ? { 'data-nvr': need.nvrId } : {}),
+    ...(need.perm && need.nvrId && need.cameraNo != null ? { 'data-camera': String(need.cameraNo) } : {}),
+  };
+}
+
+/**
  * Fetches a picture; on failure, the server's plain-words reason (e.g. the recorder is busy).
  * @param {string} url @returns {Promise<{ blob?: Blob, error?: string }>}
  */
@@ -286,14 +301,16 @@ export function createGrid(container, {
    * A tile button. `name` is its short name in the "More" menu (the label when it has one); a lower
    * `priority` keeps it on a narrow tile longer (tile-toolbar.js).
    */
-  const tileButton = (iconName, label, title, handler, { className = 'tile-action', name = label, priority = TILE_PRIORITY.open } = {}) => el('button', {
-    className, attrs: { type: 'button', title, 'aria-label': title, 'data-icon': iconName, 'data-name': name, 'data-priority': String(priority) },
+  const tileButton = (iconName, label, title, handler, { className = 'tile-action', name = label, priority = TILE_PRIORITY.open, need } = {}) => el('button', {
+    className, attrs: { type: 'button', title, 'aria-label': title, 'data-icon': iconName, 'data-name': name, 'data-priority': String(priority), ...needAttrs(need) },
     on: { click: (e) => { e.stopPropagation(); handler(); }, dblclick: (e) => e.stopPropagation() },
   }, [icon(iconName, { size: 14 }), label ? el('span', { text: label }) : null]);
 
   function tileActions(slot, view) {
     const { camera, nvrId, isSingle, paused, canPause } = view;
     const P = TILE_PRIORITY;
+    /** What a tool needs on this camera (caps.js hides it otherwise). */
+    const need = (perm, cap) => ({ perm, cap, nvrId, cameraNo: camera.cameraNo });
     let pauseButton = null;
     if (paused) pauseButton = tileButton('play', 'Play', `Play ${camera.name} again`, () => onTogglePause(slot), { priority: P.pause });
     else if (canPause) pauseButton = tileButton('pause', 'Pause', 'Pause this camera: it stops sending video until you press Play', () => onTogglePause(slot), { priority: P.pause });
@@ -302,20 +319,23 @@ export function createGrid(container, {
     const zoom = (factor) => () => zooms.get(container.children[slot])?.zoomBy(factor);
     const replay = isLive
       ? tileButton('clock-counter-clockwise', 'Replay', 'Replay the last 30 or 60 seconds', () => replays.menu(visibleAnchor(replay), replay.closest('.tile'),
-        { nvrId, cameraNo: camera.cameraNo, name: camera.name }, { showKept: view.showSpec }), { className: 'tile-action tile-replay-btn', priority: P.replay })
+        { nvrId, cameraNo: camera.cameraNo, name: camera.name }, { showKept: view.showSpec }), { className: 'tile-action tile-replay-btn', priority: P.replay, need: need('playback.view', 'live.replay') })
       : null;
     const clip = isLive && view.stream ? clipButton(nvrId, view.stream.id) : null;
-    if (clip) clip.dataset.priority = String(P.record);
+    if (clip) {
+      clip.dataset.priority = String(P.record);
+      Object.entries(needAttrs(need('clips.record', 'live.clips'))).forEach(([k, v]) => clip.setAttribute(k, v));
+    }
     return tileToolbar([
       isLive && view.sound
-        ? tileButton('speaker-slash', 'Sound', 'Turn the sound on', () => onToggleSound(view.refKey), { className: 'tile-action tile-sound', priority: P.sound }) : null,
-      hasPicture ? tileButton('arrows-out-cardinal', 'Move', 'Turn or zoom the camera itself', () => togglePad(container.children[slot]), { className: 'tile-action tile-move', priority: P.move }) : null,
+        ? tileButton('speaker-slash', 'Sound', 'Turn the sound on', () => onToggleSound(view.refKey), { className: 'tile-action tile-sound', priority: P.sound, need: need('live.audio', 'live.audio') }) : null,
+      hasPicture ? tileButton('arrows-out-cardinal', 'Move', 'Turn or zoom the camera itself', () => togglePad(container.children[slot]), { className: 'tile-action tile-move', priority: P.move, need: need('ptz.control', 'live.ptz') }) : null,
       hasPicture ? tileButton('magnifying-glass-plus', '', 'Zoom into the picture (or scroll on it)', zoom(1.5), { className: 'tile-action tile-zoom-in', name: 'Zoom in', priority: P.zoomIn }) : null,
       hasPicture ? tileButton('magnifying-glass-minus', '', 'Zoom out of the picture', zoom(1 / 1.5), { className: 'tile-action tile-zoom-out', name: 'Zoom out', priority: P.zoomOut }) : null,
       pauseButton,
       clip,
       replay,
-      onPopOut ? tileButton('app-window', '', 'Pop out into its own window (for another screen)', () => onPopOut(slot), { className: 'tile-action tile-popout', name: 'Pop out', priority: P.popOut }) : null,
+      onPopOut ? tileButton('app-window', '', 'Pop out into its own window (for another screen)', () => onPopOut(slot), { className: 'tile-action tile-popout', name: 'Pop out', priority: P.popOut, need: need(undefined, 'live.popout') }) : null,
       tileButton('camera', 'Save picture', 'Save a full-size picture', () => downloadSnapshot(nvrId, camera), { priority: P.snapshot }),
       tileButton('arrow-square-out', 'Open', 'Open a full-size picture in a new tab', () => openSnapshot(nvrId, camera), { name: 'Open picture', priority: P.open }),
       tileButton(isSingle ? 'corners-in' : 'corners-out', isSingle ? 'Back to grid' : 'Enlarge',
