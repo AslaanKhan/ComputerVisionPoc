@@ -2,7 +2,8 @@
 // into the ResourceRef that can() judges (src/policy/tree.js), or null when there is none (can() then
 // answers NOT_FOUND, so a bad id never reveals anything). A resolver gets { params, url, req, context }.
 // The legacy principal is judged without one, so access.js resolves only for real principals.
-import { readJson } from './http-utils.js';
+import { readParsed } from './http-utils.js';
+import { cameraOfStream, parsedValue } from './body-camera.js';
 import { parseClipId } from '../clips/mp4-jobs.js';
 
 /** @typedef {import('../policy/tree.js').ResourceRef} ResourceRef */
@@ -13,14 +14,10 @@ import { parseClipId } from '../clips/mp4-jobs.js';
  */
 
 const RECORDER_RE = /^[a-f0-9]{8}$/;
-const STREAM_ID_RE = /^\d{3,5}$/;
-const STREAM_NAME_RE = /^nvr_(?<id>[a-f0-9]{8})_(?<streamId>\d{3,5})$/;
 const MAX_CAMERA_NO = 256;
 
 const orgOf = (context) => context.snap.org.id;
 const validCamera = (n) => Number.isInteger(n) && n >= 1 && n <= MAX_CAMERA_NO;
-/** The camera of a stream id: camera * 100 + stream type (101 = camera 1, main). */
-const cameraOfStream = (streamId) => (STREAM_ID_RE.test(String(streamId ?? '')) ? Math.floor(Number(streamId) / 100) : NaN);
 
 /** @returns {ResourceRef|null} */
 function cameraRef(context, recorderId, cameraNo) {
@@ -44,36 +41,29 @@ export const cameraParam = (rec, no) => ({ params, context }) => cameraRef(conte
 /** @param {string} rec @param {string} stream  path parameters: recorder id, stream id @returns {Resolver} */
 export const cameraFromStream = (rec, stream) => ({ params, context }) => cameraRef(context, params[rec], cameraOfStream(params[stream]));
 
-/** @param {string} rec @param {string} key  path parameter, query parameter @returns {Resolver} */
-export const cameraFromQuery = (rec, key) => ({ params, url, context }) => {
-  const raw = url.searchParams.get(key);
-  return raw === null ? null : cameraRef(context, params[rec], Number(raw));
-};
-
-/** Recorder and camera from a JSON body: nvrId + cameraNo, a stream name, or a streamId under the path's recorder. */
-function cameraOfBody(body, pathRecorder) {
-  const named = STREAM_NAME_RE.exec(String(body?.stream ?? ''))?.groups;
-  if (named) return { recorderId: named.id, cameraNo: cameraOfStream(named.streamId) };
-  const recorderId = pathRecorder ?? body?.nvrId;
-  if (body?.cameraNo !== undefined) return { recorderId, cameraNo: Number(body.cameraNo) };
-  return { recorderId, cameraNo: cameraOfStream(body?.streamId) };
-}
-
 /**
- * The camera a JSON body names. The body is read once and kept for the handler (http-utils readJson).
- * @param {{ recorder?: string }} [opts]  recorder: the path parameter of the recorder, when it is in the path
+ * The camera a query names, read with the route handler's own query parser (a query it refuses
+ * names nothing), under the path's recorder.
+ * @param {string} rec  path parameter of the recorder
+ * @param {(query: URLSearchParams) => { value?: { cameraNo: number }, error?: string }} parse
  * @returns {Resolver}
  */
-export const cameraFromBody = ({ recorder } = {}) => async ({ params, req, context }) => {
-  const found = cameraOfBody(await readJson(req), recorder ? params[recorder] : undefined);
-  return cameraRef(context, found.recorderId, found.cameraNo);
+export const cameraFromQuery = (rec, parse) => ({ params, url, context }) => {
+  const value = parsedValue(parse(url.searchParams));
+  return value ? cameraRef(context, params[rec], value.cameraNo) : null;
 };
 
-/** @returns {Resolver} The site a body names (`siteId`), or the org when it names none (its first site). */
-export const siteFromBody = () => async ({ req, context }) => {
-  const siteId = (await readJson(req))?.siteId;
-  return typeof siteId === 'string' && siteId ? { type: 'site', orgId: orgOf(context), siteId } : { type: 'org', orgId: orgOf(context) };
-};
+/**
+ * The camera a JSON body names, read with the route handler's own parser (body-camera.js), whose
+ * answer the handler shares (http-utils readParsed). A body the parser refuses names nothing.
+ * @param {import('./body-camera.js').BodyCamera} spec  an entry of BODY_CAMERA
+ * @returns {Resolver & { bodyCamera: import('./body-camera.js').BodyCamera }}
+ */
+export const cameraFromBody = (spec) => Object.assign(async ({ params, req, context }) => {
+  const value = parsedValue(await readParsed(req, spec.parse));
+  const place = value ? spec.locate(value, params) : null;
+  return place ? cameraRef(context, place.recorderId, place.cameraNo) : null;
+}, { bodyCamera: spec });
 
 /** @param {string} name path parameter of a saved video's id @returns {Resolver} Its recorder's camera. */
 export const clipParam = (name) => ({ params, context }) => {

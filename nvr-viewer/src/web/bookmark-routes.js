@@ -1,11 +1,12 @@
 // Bookmarks on recordings (src/bookmarks): list, add, change and delete. Stored on this server,
 // so they survive restarts and every browser sees the same ones.
-import { fail, ok, readJson } from './http-utils.js';
+import { fail, ok, readJson, readParsed } from './http-utils.js';
 import { BookmarkError } from '../bookmarks/store.js';
 import {
-  BOOKMARK_ID_RE, validateBookmarkPatch, validateBookmarkQuery, validateNewBookmark,
+  BOOKMARK_ID_RE, validateBookmarkPatch, validateBookmarkQuery,
 } from '../bookmarks/validate.js';
 import { ORG, bookmarkParam, cameraFromBody } from './resolvers.js';
+import { BODY_CAMERA } from './body-camera.js';
 
 const ID = '(?<bid>[a-f0-9]{12})';
 /** Who may change a bookmark: its author, or whoever manages every bookmark (spec §9.3). */
@@ -37,7 +38,7 @@ export function bookmarkRoutes({ store, bookmarks }) {
   }
 
   async function create({ req, res }) {
-    const input = validateNewBookmark(await readJson(req));
+    const input = await readParsed(req, BODY_CAMERA.bookmark.parse);
     if (!input.ok) return fail(res, 400, CHECK, { code: 'VALIDATION', details: input.errors });
     if (!store.get(input.value.nvrId)) return fail(res, 404, 'Recorder not found.', { code: 'NOT_FOUND' });
     return ok(res, await bookmarks.add(input.value), 201);
@@ -58,7 +59,7 @@ export function bookmarkRoutes({ store, bookmarks }) {
 
   return [
     { method: 'GET', pattern: /^\/api\/bookmarks$/, access: { perm: 'bookmarks.read', resource: ORG, filter: true }, handler: guarded(list) },
-    { method: 'POST', pattern: /^\/api\/bookmarks$/, access: { perm: 'bookmarks.write', resource: cameraFromBody() }, handler: guarded(create) },
+    { method: 'POST', pattern: /^\/api\/bookmarks$/, access: { perm: 'bookmarks.write', resource: cameraFromBody(BODY_CAMERA.bookmark) }, handler: guarded(create) },
     { method: 'PUT', pattern: new RegExp(`^/api/bookmarks/${ID}$`), access: { perm: 'bookmarks.write', resource: bookmarkParam('bid', () => bookmarks), owner: OWN_OR_MANAGE }, handler: guarded(update) },
     { method: 'DELETE', pattern: new RegExp(`^/api/bookmarks/${ID}$`), access: { perm: 'bookmarks.write', resource: bookmarkParam('bid', () => bookmarks), owner: OWN_OR_MANAGE }, handler: guarded(remove) },
   ];

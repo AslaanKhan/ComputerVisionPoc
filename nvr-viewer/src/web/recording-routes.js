@@ -1,13 +1,14 @@
 // Recordings kept on the recorders: what each camera recorded on a day, and play sessions
 // that stream a recording from a chosen moment through go2rtc (like live video).
-import { fail, ok, readJson } from './http-utils.js';
+import { fail, ok, readJson, readParsed } from './http-utils.js';
 import { formatClock } from '../recordings/clock.js';
 import { parsePlaybackName, playbackStreamName } from '../recordings/playback-streams.js';
 import {
-  validateCalendarQuery, validatePlaybackControl, validatePlaybackRequest, validateSearchQuery,
+  validateCalendarQuery, validatePlaybackControl, validateSearchQuery,
 } from '../recordings/validate.js';
 import { monthText } from '../recordings/calendar.js';
 import { cameraFromBody, cameraFromQuery, recorderParam } from './resolvers.js';
+import { BODY_CAMERA } from './body-camera.js';
 
 const ID = '(?<id>[a-f0-9]{8})';
 /** A play session belongs to the session that opened it; others need exports.manage (spec §9.3). */
@@ -74,7 +75,7 @@ export function recordingRoutes({ findNvr, service, media, playback, sendIsapiEr
   async function startPlayback({ req, res, params }) {
     const nvr = findNvr(res, params.id);
     if (!nvr) return undefined;
-    const request = validatePlaybackRequest(await readJson(req));
+    const request = await readParsed(req, BODY_CAMERA.playback.parse);
     if (request.error) return fail(res, 400, request.error, { code: 'VALIDATION' });
     if (!media.status().running) return fail(res, 503, 'The video player server is off, so recordings cannot play.', { code: 'MEDIA_DOWN' });
     try {
@@ -146,8 +147,8 @@ export function recordingRoutes({ findNvr, service, media, playback, sendIsapiEr
   return [
     { method: 'GET', pattern: new RegExp(`^/api/nvrs/${ID}/recordings/support$`), access: { perm: 'playback.view', resource: recorderParam('id') }, handler: support },
     { method: 'GET', pattern: new RegExp(`^/api/nvrs/${ID}/recordings$`), access: { perm: 'playback.view', resource: recorderParam('id'), filter: true }, handler: search },
-    { method: 'GET', pattern: new RegExp(`^/api/nvrs/${ID}/recordings/calendar$`), access: { perm: 'playback.view', resource: cameraFromQuery('id', 'camera') }, handler: calendar },
-    { method: 'POST', pattern: new RegExp(`^/api/nvrs/${ID}/playback$`), access: { perm: 'playback.view', resource: cameraFromBody({ recorder: 'id' }) }, handler: startPlayback },
+    { method: 'GET', pattern: new RegExp(`^/api/nvrs/${ID}/recordings/calendar$`), access: { perm: 'playback.view', resource: cameraFromQuery('id', validateCalendarQuery) }, handler: calendar },
+    { method: 'POST', pattern: new RegExp(`^/api/nvrs/${ID}/playback$`), access: { perm: 'playback.view', resource: cameraFromBody(BODY_CAMERA.playback) }, handler: startPlayback },
     { method: 'GET', pattern: new RegExp(`^/api/nvrs/${ID}/playback/(?<stream>[A-Za-z0-9_]{1,64})$`), access: { perm: 'playback.view', resource: recorderParam('id'), owner: SESSION_OR_MANAGE }, handler: playbackStatus },
     { method: 'DELETE', pattern: new RegExp(`^/api/nvrs/${ID}/playback/(?<stream>[A-Za-z0-9_]{1,64})$`), access: { perm: 'playback.view', resource: recorderParam('id'), owner: SESSION_OR_MANAGE }, handler: stopPlayback },
     { method: 'POST', pattern: new RegExp(`^/api/nvrs/${ID}/playback/(?<stream>[A-Za-z0-9_]{1,64})/control$`), access: { perm: 'playback.view', resource: recorderParam('id'), owner: SESSION_OR_MANAGE }, handler: controlPlayback },

@@ -1,6 +1,6 @@
-import { fail, ok, readJson } from './http-utils.js';
-import { validateLiveReport } from '../media/live-stats.js';
-import { createRtcPresence, validatePresence } from '../media/rtc-presence.js';
+import { fail, ok, readParsed } from './http-utils.js';
+import { createRtcPresence } from '../media/rtc-presence.js';
+import { BODY_CAMERA } from './body-camera.js';
 import { PLATFORM, cameraFromBody } from './resolvers.js';
 
 const NAME_PARTS_RE = /^nvr_(?<id>[a-f0-9]{8})_(?<cameraNo>\d{1,3})(?<type>\d{2})$/;
@@ -39,9 +39,9 @@ export function liveRoutes({ store, stats, keeper = null, warmSecs = 0, presence
     },
     {
       method: 'POST', pattern: /^\/api\/live-stats$/,
-      access: { perm: 'live.view', resource: cameraFromBody() },
+      access: { perm: 'live.view', resource: cameraFromBody(BODY_CAMERA.liveReport) },
       handler: async ({ req, res }) => {
-        const result = validateLiveReport(await readJson(req));
+        const result = await readParsed(req, BODY_CAMERA.liveReport.parse);
         if (result.error) return fail(res, 400, result.error, { code: 'VALIDATION' });
         const id = NAME_PARTS_RE.exec(result.value.stream)?.groups.id;
         if (!id || !store.get(id)) return fail(res, 404, 'Recorder not found.', { code: 'NOT_FOUND' });
@@ -51,9 +51,9 @@ export function liveRoutes({ store, stats, keeper = null, warmSecs = 0, presence
     },
     {
       method: 'POST', pattern: /^\/api\/live-presence$/,
-      access: { perm: 'live.lowLatency', resource: cameraFromBody() },
+      access: { perm: 'live.lowLatency', resource: cameraFromBody(BODY_CAMERA.presence) },
       handler: async ({ req, res }) => {
-        const result = validatePresence(await readJson(req));
+        const result = await readParsed(req, BODY_CAMERA.presence.parse);
         if (result.error) return fail(res, 400, result.error, { code: 'VALIDATION' });
         const { stream, viewer, watching } = result.value;
         const id = NAME_PARTS_RE.exec(stream)?.groups.id;

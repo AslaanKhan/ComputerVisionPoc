@@ -45,6 +45,22 @@ export function readJson(req) {
   return readBodies.get(req);
 }
 
+/** Parsed bodies per request and parser, so an access resolver and its handler share one answer. */
+const parsedBodies = new WeakMap();
+
+/**
+ * The request body read with `parse` (a route's own validator). Every read of the same request with
+ * the same parser gets the same answer object, so the access layer judges what the handler acts on.
+ * @template T @param {import('node:http').IncomingMessage} req @param {(body: unknown) => T} parse
+ * @returns {Promise<T>}
+ */
+export function readParsed(req, parse) {
+  if (!parsedBodies.has(req)) parsedBodies.set(req, new Map());
+  const byParser = parsedBodies.get(req);
+  if (!byParser.has(parse)) byParser.set(parse, readJson(req).then(parse));
+  return byParser.get(parse);
+}
+
 /** @param {import('node:http').IncomingMessage} req @returns {Promise<unknown>} */
 async function parseBody(req) {
   const chunks = [];

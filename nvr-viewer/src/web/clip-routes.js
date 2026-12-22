@@ -1,18 +1,18 @@
 // Saved video on this server: clips recorded from a live tile, and recordings exported from a
 // recorder to MP4 (Hikvision for now). Both are ffmpeg stream copies kept in the clips folder;
 // the browser lists them, downloads them, plays them (at any speed) and deletes them.
-import { fail, ok, readJson } from './http-utils.js';
+import { fail, ok, readParsed } from './http-utils.js';
 import { sendFile } from './send-file.js';
 import { streamName } from '../nvr-service.js';
 import { formatClock } from '../recordings/clock.js';
 import { ClipError, parseClipId } from '../clips/mp4-jobs.js';
 import {
   DEFAULT_CLIP_MAX_SECS, MAX_EXPORT_SECS, exportInput, exportWallLimitMs, isExportSource, liveInputArgs, liveWallLimitMs, localStamp,
-  validateExportRequest,
 } from '../clips/clip-sources.js';
 import { SAVE_LEAD_SECS } from '../cpplus/start-trim.js';
 import { playbackStreamName } from '../recordings/playback-streams.js';
 import { ORG, cameraFromBody, clipParam } from './resolvers.js';
+import { BODY_CAMERA } from './body-camera.js';
 
 const NVR = '(?<id>[a-f0-9]{8})';
 const CLIP = '(?<clip>(?:live|rec)_[a-f0-9]{8}_\\d{1,5}_\\d{8}T\\d{6}_[a-f0-9]{6})';
@@ -20,7 +20,6 @@ const CLIP = '(?<clip>(?:live|rec)_[a-f0-9]{8}_\\d{1,5}_\\d{8}T\\d{6}_[a-f0-9]{6
 const CREATOR_OR_MANAGE = Object.freeze({ orPerm: 'exports.manage' });
 /** A download (?download=1) also needs exports.download; playing it in the page needs exports.read only. */
 const downloadPerm = ({ url }) => (url.searchParams.get('download') === '1' ? ['exports.download'] : []);
-const STREAM_ID_RE = /^\d{3,5}$/;
 const NO_CLIPS = 'Saving video is not set up on this server.';
 const NOT_LIVE = "This camera's live video isn't available right now, so it cannot be recorded.";
 const NO_EXPORT = "Saving recordings from this recorder isn't available yet.";
@@ -101,8 +100,9 @@ export function clipRoutes({
   async function startLive({ req, res, params }) {
     const nvr = findNvr(res, params.id);
     if (!nvr) return undefined;
-    const streamId = String((await readJson(req))?.streamId ?? '');
-    if (!STREAM_ID_RE.test(streamId)) return fail(res, 400, 'Choose a camera stream.', { code: 'VALIDATION' });
+    const request = await readParsed(req, BODY_CAMERA.liveClip.parse);
+    if (request.error) return fail(res, 400, request.error, { code: 'VALIDATION' });
+    const { streamId } = request.value;
     // A second press on the same tile gets the clip already being recorded (or being started).
     const already = clips.running().find((j) => j.kind === 'live' && j.nvrId === nvr.id && j.source === Number(streamId));
     if (already) return ok(res, already);
@@ -142,7 +142,7 @@ export function clipRoutes({
   async function startExport({ req, res, params }) {
     const nvr = findNvr(res, params.id);
     if (!nvr) return undefined;
-    const request = validateExportRequest(await readJson(req));
+    const request = await readParsed(req, BODY_CAMERA.export.parse);
     if (request.error) return fail(res, 400, request.error, { code: 'VALIDATION' });
     const ffmpeg = await clips.available();
     if (!ffmpeg.available) return fail(res, 503, ffmpeg.reason, { code: 'UNAVAILABLE' });
@@ -219,8 +219,8 @@ export function clipRoutes({
 
   return [
     { method: 'GET', pattern: /^\/api\/clips$/, access: { perm: 'exports.read', resource: ORG, filter: true }, handler: list },
-    { method: 'POST', pattern: new RegExp(`^/api/nvrs/${NVR}/clips$`), access: { perm: 'clips.record', resource: cameraFromBody({ recorder: 'id' }) }, handler: withClips(startLive) },
-    { method: 'POST', pattern: new RegExp(`^/api/nvrs/${NVR}/exports$`), access: { perm: 'exports.create', resource: cameraFromBody({ recorder: 'id' }), also: ['playback.view'] }, handler: withClips(startExport) },
+    { method: 'POST', pattern: new RegExp(`^/api/nvrs/${NVR}/clips$`), access: { perm: 'clips.record', resource: cameraFromBody(BODY_CAMERA.liveClip) }, handler: withClips(startLive) },
+    { method: 'POST', pattern: new RegExp(`^/api/nvrs/${NVR}/exports$`), access: { perm: 'exports.create', resource: cameraFromBody(BODY_CAMERA.export), also: ['playback.view'] }, handler: withClips(startExport) },
     { method: 'GET', pattern: new RegExp(`^/api/clips/${CLIP}$`), access: { perm: 'exports.read', resource: clipParam('clip') }, handler: withClips(status) },
     { method: 'POST', pattern: new RegExp(`^/api/clips/${CLIP}/stop$`), access: { perm: 'exports.read', resource: clipParam('clip'), owner: CREATOR_OR_MANAGE }, handler: withClips(stop) },
     { method: 'GET', pattern: new RegExp(`^/api/clips/${CLIP}/file$`), access: { perm: 'exports.read', resource: clipParam('clip'), also: downloadPerm }, handler: withClips(file) },

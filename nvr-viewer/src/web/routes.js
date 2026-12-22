@@ -21,7 +21,7 @@ import { createPlaybackStreams, PLAYBACK_NAME_RE } from '../recordings/playback-
 import { isLocalDirectRequest } from './phone-links.js';
 import { createRecorderLifecycle, identityChanged } from '../recorder-lifecycle.js';
 import { SIGNED_IN } from './access-constants.js';
-import { ORG, PLATFORM, cameraFromStream, cameraParam, recorderParam, siteFromBody } from './resolvers.js';
+import { ORG, PLATFORM, cameraFromStream, cameraParam, recorderParam } from './resolvers.js';
 
 const LOG_LIMIT_MAX = 500;
 
@@ -340,7 +340,7 @@ export function buildRoutes({
     },
     {
       method: 'POST', pattern: /^\/api\/nvrs\/test$/,
-      access: { perm: 'recorders.manage', resource: siteFromBody() },
+      access: { perm: 'recorders.manage', resource: ORG }, // the site's, once the handler places the recorder on one (M3)
       handler: async ({ req, res }) => {
         const input = await readValidNvr(req, res, null, recorderOpts);
         if (!input) return;
@@ -353,7 +353,7 @@ export function buildRoutes({
     },
     {
       method: 'POST', pattern: /^\/api\/nvrs$/,
-      access: { perm: 'recorders.manage', resource: siteFromBody() },
+      access: { perm: 'recorders.manage', resource: ORG }, // the site's, once the handler places the recorder on one (M3)
       handler: async ({ req, res }) => {
         const input = await readValidNvr(req, res, null, recorderOpts);
         if (!input || registrationIdTaken(res, input, store.list())) return;
