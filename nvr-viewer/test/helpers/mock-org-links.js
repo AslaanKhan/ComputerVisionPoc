@@ -7,6 +7,18 @@
 import { fail, noContent, ok } from './mock-envelope.js';
 
 const HOUR = 3_600_000;
+/** A saved view's row id: GET /api/views names views by slug (`id`), a link row by this uuid. */
+const VIEW_UUIDS = Object.freeze({ entrances: '0193f3a0-7777-7000-8000-00000000e001' });
+
+/**
+ * The resource as share-links.js stores it: a view sent by its slug (or uuid) becomes its uuid, named by
+ * the view; a view not in the org is null (the server's VALIDATION).
+ */
+function storedResource(state, resource) {
+  if (resource.type !== 'view') return resource;
+  const view = state.views.find((v) => v.id === resource.id || VIEW_UUIDS[v.id] === resource.id);
+  return view ? { type: 'view', id: VIEW_UUIDS[view.id] ?? `uuid-${view.id}`, name: view.name } : null;
+}
 
 /** One live link (the Gate camera, a password, 2 of 5 opens) and one withdrawn view link. */
 export function linksState(now = Date.now()) {
@@ -16,11 +28,11 @@ export function linksState(now = Date.now()) {
       { id: 'l1', resource: { type: 'camera', id: 'cam-gate-1', name: 'Gate' }, permissions: ['live.view'], validFrom: null, validUntil: at(24),
         hasPassword: true, maxUses: 5, useCount: 2, ipAllow: null, playbackFrom: null, playbackTo: null, label: 'For the plumber',
         createdBy: 'u-ana@example.com', createdAt: at(-2), revokedAt: null, active: true },
-      { id: 'l0', resource: { type: 'view', id: 'v-1', name: 'Entrances' }, permissions: ['live.view', 'playback.view'], validFrom: null, validUntil: at(48),
+      { id: 'l0', resource: { type: 'view', id: VIEW_UUIDS.entrances, name: 'Entrances' }, permissions: ['live.view', 'playback.view'], validFrom: null, validUntil: at(48),
         hasPassword: false, maxUses: null, useCount: 1, ipAllow: null, playbackFrom: null, playbackTo: null, label: null,
         createdBy: 'u-ana@example.com', createdAt: at(-30), revokedAt: at(-20), active: false },
     ],
-    views: [{ id: 'v-1', name: 'Entrances', tiles: [{ nvrId: 'a1b2c3d4', cameraNo: 1 }, { nvrId: 'c3d4e5f6', cameraNo: 1 }] }],
+    views: [{ id: 'entrances', name: 'Entrances', tiles: [{ nvrId: 'a1b2c3d4', cameraNo: 1 }, { nvrId: 'c3d4e5f6', cameraNo: 1 }] }],
     guestLink: null,
   };
 }
@@ -34,9 +46,11 @@ export function linksHandlers(state) {
     ['POST', /^api\/orgs\/o\d\/share-links$/, (m, body) => {
       if (!body.resource?.id || !body.permissions?.length || !body.validUntil) return fail(400, 'VALIDATION', 'Check the link.');
       if (state.refuseLinks) return fail(409, 'LIMIT_REACHED', 'You have as many guest links as your plan allows.');
+      const resource = storedResource(state, body.resource);
+      if (!resource) return fail(400, 'VALIDATION', 'That camera, view, clip or evidence pack does not exist here.');
       const id = `l${++state.nextId}`;
       const { password, ...rest } = body;
-      state.links = [{ id, validFrom: null, maxUses: null, ipAllow: null, playbackFrom: null, playbackTo: null, label: null, ...rest,
+      state.links = [{ id, validFrom: null, maxUses: null, ipAllow: null, playbackFrom: null, playbackTo: null, label: null, ...rest, resource,
         hasPassword: Boolean(password), useCount: 0, createdBy: 'u-ana@example.com', createdAt: new Date().toISOString(), revokedAt: null, active: true }, ...state.links];
       return ok({ id, url: `http://nvr.test/s/guest_token_${id}_0123456789abcdefghijklmnopqrstu` }, 201);
     }],

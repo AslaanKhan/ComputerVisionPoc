@@ -25,7 +25,7 @@ import { hashPassword, verifyPassword } from '../identity/passwords.js';
 import { ipSubject } from '../identity/throttle.js';
 import { checkPublicUrl } from '../identity/email/links.js';
 import {
-  LINK_COLUMNS, cameraRefsOf, createLinkSchema, guestPrincipal, hashOf, isToken, newToken, requireRefs,
+  LINK_COLUMNS, cameraRefsOf, createLinkSchema, guestPrincipal, hashOf, isToken, newToken, requireRefs, storedResource,
   resourceColumn, toLinkView,
 } from './share-link-rows.js';
 
@@ -124,12 +124,13 @@ export function createShareLinks(deps) {
     const token = newToken();
     const orgId = orgIdOf(actor);
     const id = await runInOrg(deps, actor, { write: true }, async (q) => {
-      const refs = requireRefs(await cameraRefsOf(q, orgId, body.resource.type, body.resource.id));
+      const resource = await storedResource(q, orgId, body.resource);
+      const refs = requireRefs(await cameraRefsOf(q, orgId, resource.type, resource.id));
       for (const ref of refs) assertCanGive(actor, body.permissions, ref);
       await checkLimit(q, { orgId, key: 'limit.guestLinks', entitlements: actor.snapshot.entitlements });
-      const { rows: [row] } = await q.query(INSERT, insertParams(orgId, hashOf(token), body, from, phc, createdBy));
+      const { rows: [row] } = await q.query(INSERT, insertParams(orgId, hashOf(token), { ...body, resource }, from, phc, createdBy));
       await audited(deps, actor, q, { action: 'share_link.create', resourceType: 'share_link', resourceId: row.id,
-        details: { resource: body.resource, permissions: body.permissions, validUntil: body.validUntil, hasPassword: phc !== null } });
+        details: { resource, permissions: body.permissions, validUntil: body.validUntil, hasPassword: phc !== null } });
       return row.id;
     });
     return Object.freeze({ id, url: `${base}/s/${token}` });

@@ -219,6 +219,21 @@ test('list rows name their resource: the camera, view, clip or evidence pack', a
   assert.ok(view, 'the view link from the earlier test is named by the view');
 });
 
+test('a view link sent by its slug (as GET /api/views lists views) stores the view\'s id and is named by it', async () => {
+  const admin = await adminOf(acme);
+  const { rows: [rec] } = await t.admin.query('select public_id::text as pid from app.recorders where id = $1', [acme.recorder]);
+  const { rows: [view] } = await t.admin.query(`insert into app.views (org_id, slug, name, layout, tiles)
+    values ($1, 'front-desk', 'Front desk', 1, $2) returning id`, [acme.org, JSON.stringify([{ nvrId: rec.pid.trim(), cameraNo: 1 }])]);
+  const made = await links.create(admin, { resource: { type: 'view', id: 'front-desk' }, permissions: ['live.view'], validUntil: inDays(1) });
+  const { rows: [row] } = await t.admin.query('select view_id from app.share_links where id = $1', [made.id]);
+  assert.equal(row.view_id, view.id);
+  const listed = (await links.list(admin)).find((l) => l.id === made.id);
+  assert.deepEqual(listed.resource, { type: 'view', id: view.id, name: 'Front desk' });
+  const guest = await links.guestFor((await links.open({ token: tokenOf(made.url), ip: freshIp() })).token);
+  assert.equal(guest.principal.shareLink.resources.length, 1);
+  assert.equal((await refused(() => links.create(admin, { resource: { type: 'view', id: 'no-such-view' }, permissions: ['live.view'], validUntil: inDays(1) }))).code, 'VALIDATION');
+});
+
 test('describe: what a guest sees of their own link (kind, label, end, the download)', async () => {
   const admin = await adminOf(acme);
   const clip = await links.create(admin, { resource: { type: 'clip', id: 'clip-named' }, permissions: ['exports.download'],

@@ -114,6 +114,29 @@ test('new link: a camera, live and recordings, a day, a password; the address is
   }
 });
 
+test('new link to a saved view: sent by its slug, as GET /api/views names it; listed under the view\'s name', async () => {
+  const env = await setup();
+  try {
+    const page = createLinksPage(env.dom.body, { api: env.api, caps: env.caps, now: () => NOW });
+    await page.enter();
+    await settle();
+    env.dom.findAll('button').find((b) => env.dom.texts(b).includes('New link…')).click();
+    await settle(10);
+    const dialog = lastDialog(env.dom);
+    selectOf(dialog, 'What it opens').value = 'view:entrances';
+    dialog.querySelector('form').dispatch('submit');
+    await settle(10);
+    const post = env.org.log.find((l) => l.method === 'POST');
+    assert.deepEqual(post.body.resource, { type: 'view', id: 'entrances' });
+    lastDialog(env.dom).querySelector('form').dispatch('submit');
+    await settle(10);
+    assert.deepEqual(env.org.state.links[0].resource, { type: 'view', id: '0193f3a0-7777-7000-8000-00000000e001', name: 'Entrances' });
+    assert.match(env.dom.texts(), /Saved view Entrances · live/);
+  } finally {
+    env.dom.restore();
+  }
+});
+
 test('the plan\'s link count reached: New link… is off and says why', async () => {
   const env = await setup();
   try {

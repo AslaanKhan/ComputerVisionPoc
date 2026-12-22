@@ -58,6 +58,19 @@ function viewRefs(orgId, tiles) {
 }
 
 /**
+ * The resource as it is stored. A view is named by its slug in GET /api/views (its `id` there) and by its
+ * uuid in a link row: either is taken, and the view's uuid is returned. A view not in this org keeps the
+ * given id, which cameraRefsOf then does not find. Other kinds are unchanged.
+ * @param {{ type: string, id: string }} resource @returns {Promise<{ type: string, id: string }>}
+ */
+export async function storedResource(q, orgId, resource) {
+  if (resource.type !== 'view') return resource;
+  const { rows } = await q.query(`select id from app.views where org_id = $1 and (id::text = $2 or slug = $2)
+    order by (id::text = $2) desc limit 1`, [orgId, resource.id]);
+  return rows[0] ? { type: 'view', id: rows[0].id } : resource;
+}
+
+/**
  * The cameras a link's resource resolves to (a view: its tiles; a clip or evidence pack: the camera it
  * was taken from), or null when the resource is not there (deleted, another org's, or not visible).
  * @returns {Promise<import('../policy/tree.js').ResourceRef[]|null>}
