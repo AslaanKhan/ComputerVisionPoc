@@ -10,11 +10,7 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { randomBytes } from 'node:crypto';
-
-const MAX_CHANGES = 50;
-const MAX_SNAPSHOTS = 20;
-const ID_RE = /^[a-z0-9-]{6,40}$/;
-const NVR_RE = /^[a-f0-9]{8}$/;
+import { badNvrId, ID_RE, MAX_CHANGES, MAX_SNAPSHOTS, NVR_RE } from './settings-rules.js';
 
 async function writeJson(file, value) {
   await fs.mkdir(path.dirname(file), { recursive: true, mode: 0o700 });
@@ -87,7 +83,7 @@ async function updateChangeIn(file, id, next) {
  */
 export function createSettingsBackupsJson(dir) {
   const folder = (nvrId) => {
-    if (!NVR_RE.test(nvrId)) throw new Error('Bad recorder id');
+    if (!NVR_RE.test(nvrId)) badNvrId();
     return path.join(dir, nvrId);
   };
   const changesFile = (nvrId) => path.join(folder(nvrId), 'changes.json');
