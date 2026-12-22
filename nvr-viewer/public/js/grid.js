@@ -1,4 +1,5 @@
 import { api } from './api.js';
+import { authFetch } from './auth/auth-fetch.js';
 import { el } from './dom.js';
 import { icon } from './icons.js';
 import { onlineState, pad2, streamSummary } from './format.js';
@@ -74,7 +75,7 @@ export async function downloadSnapshot(nvrId, camera) {
  */
 async function fetchPicture(url) {
   try {
-    const res = await fetch(url);
+    const res = await authFetch(url);
     if (res.ok) return { blob: await res.blob() };
     const json = await res.json().catch(() => null);
     return { error: json?.error || `The picture could not be taken (code ${res.status}).` };
@@ -189,7 +190,7 @@ export function createGrid(container, {
     const block = stateBlock('warning', 'No picture', 'The recorder did not send a picture. Press Reload to try again.', 'failed');
     tile.append(block);
     try {
-      const res = await fetch(img.dataset.base, { cache: 'no-store' });
+      const res = await authFetch(img.dataset.base, { cache: 'no-store' });
       const reason = (await res.json().catch(() => null))?.error;
       if (reason) block.querySelector('span').textContent = reason;
     } catch { /* keep the generic text */ }

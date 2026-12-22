@@ -1,5 +1,6 @@
 // Server calls used only by the Add-recorder flow. URLs are relative (the app may live under a base path).
-import { api } from './api.js';
+import { api, envelopeError, OFFLINE_MESSAGE } from './api.js';
+import { authFetch } from './auth/auth-fetch.js';
 
 /** @param {unknown} info @returns {{ enabled: boolean, port: number|null }|null} */
 const readListener = (info) => {
@@ -38,19 +39,17 @@ export async function readAutoConnect() {
 export async function updateNvr(id, input) {
   let res;
   try {
-    res = await fetch(`api/nvrs/${encodeURIComponent(id)}`, {
+    res = await authFetch(`api/nvrs/${encodeURIComponent(id)}`, {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(input),
     });
   } catch {
-    throw Object.assign(new Error('This app\'s server isn\'t responding. Make sure it is running, then try again.'), { code: 'OFFLINE' });
+    throw Object.assign(new Error(OFFLINE_MESSAGE), { code: 'OFFLINE' });
   }
   const json = await res.json().catch(() => null);
   if (json?.success) return json.data;
   const missingRoute = (res.status === 404 && json?.error === 'Not found.') || res.status === 405;
-  throw Object.assign(new Error(json?.error || `Something went wrong (code ${res.status}). Try again.`), {
-    code: missingRoute ? 'UNSUPPORTED' : json?.code,
-    details: json?.details ?? [],
-  });
+  const err = envelopeError(res, json);
+  throw missingRoute ? Object.assign(err, { code: 'UNSUPPORTED' }) : err;
 }

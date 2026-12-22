@@ -1,6 +1,13 @@
-import { signInHash } from './auth/auth-routes.js';
+import {
+  askStepUp, createAuthFetch, goToSignIn,
+} from './auth/auth-fetch.js';
 
 const STEP_UP_CANCELLED = 'You need to confirm it\'s you to do this. Try again when you\'re ready.';
+/** Plain words for the policy's refusals (spec §9.9); other codes keep the server's own words. */
+const POLICY_WORDS = Object.freeze({
+  NOT_IN_PLAN: 'Not in your plan. Ask an owner of your organisation about upgrading.',
+  SUPPORT_READ_ONLY: 'You\'re in a read-only support session, so changes can\'t be made here.',
+});
 
 /** Seconds from a Retry-After header, or 0. @param {Response} res */
 const retryAfterOf = (res) => {
@@ -8,73 +15,74 @@ const retryAfterOf = (res) => {
   return Number.isFinite(seconds) && seconds > 0 ? Math.ceil(seconds) : 0;
 };
 
+const readOnlyWatchers = new Set();
+/** Calls fn() whenever the server refuses a change because the session is read-only support. */
+export function onSupportReadOnly(fn) {
+  readOnlyWatchers.add(fn);
+  return () => readOnlyWatchers.delete(fn);
+}
+
+/**
+ * The error for an answer that is not { success: true }, with the code, status and Retry-After.
+ * Shared by every caller that reads the envelope itself.
+ * @param {Response} res @param {any} json
+ */
+export function envelopeError(res, json) {
+  const code = json?.code;
+  if (code === 'SUPPORT_READ_ONLY') readOnlyWatchers.forEach((fn) => fn());
+  return Object.assign(new Error(POLICY_WORDS[code] || json?.error || `Something went wrong (code ${res.status}). Try again.`), {
+    code, details: json?.details ?? [], warning: json?.warning, parts: json?.parts,
+    status: res.status, retryAfter: retryAfterOf(res),
+  });
+}
+
+export const OFFLINE_MESSAGE = 'This app\'s server isn\'t responding. Make sure it is running, then try again.';
+
 /**
  * One request: unwraps the { success, data, error } envelope. A 204 answer is null.
  * @param {(url: string, init: RequestInit) => Promise<Response>} fetchImpl
  */
-async function send(fetchImpl, method, url, body) {
+async function send(fetchImpl, method, url, body, keepalive) {
   let res;
   try {
     res = await fetchImpl(url, {
       method,
       headers: body ? { 'Content-Type': 'application/json' } : {},
       body: body ? JSON.stringify(body) : undefined,
+      ...(keepalive ? { keepalive } : {}),
     });
   } catch {
-    throw Object.assign(new Error('This app\'s server isn\'t responding. Make sure it is running, then try again.'), { code: 'OFFLINE' });
+    throw Object.assign(new Error(OFFLINE_MESSAGE), { code: 'OFFLINE' });
   }
   if (res.status === 204) return null;
   const json = await res.json().catch(() => null);
-  if (!json?.success) {
-    throw Object.assign(new Error(json?.error || `Something went wrong (code ${res.status}). Try again.`), {
-      code: json?.code, details: json?.details ?? [], warning: json?.warning, parts: json?.parts,
-      status: res.status, retryAfter: retryAfterOf(res),
-    });
-  }
+  if (!json?.success) throw envelopeError(res, json);
   return json.data;
 }
 
 /**
- * Builds the request function. Two answers are handled for every caller (spec §9.9):
- * - 401 UNAUTHENTICATED (signed out, or the session ended): onUnauthenticated() goes to sign-in;
- * - 401 STEP_UP_REQUIRED (a sensitive change): onStepUp() asks the person again; if they confirm,
- *   the request is sent once more, and only once.
+ * Builds the request function, on auth-fetch.js: a 401 UNAUTHENTICATED goes to sign-in, a
+ * 401 STEP_UP_REQUIRED asks the person again and sends the request once more (spec §9.9).
  * With sign-in off (NVR_APP_AUTH=off) the server never sends either code, so nothing changes.
  * Requests marked { handle: false } (the sign-in pages' own) get every error back as it is.
  * @param {{ fetchImpl?: (url: string, init: RequestInit) => Promise<Response>,
- *   onUnauthenticated?: (err: Error) => void, onStepUp?: (err: Error) => Promise<boolean> }} [deps]
- * @returns {(method: string, url: string, body?: unknown, opts?: { handle?: boolean }) => Promise<any>}
+ *   onUnauthenticated?: () => void, onStepUp?: (err: object) => Promise<boolean> }} [deps]
+ * @returns {(method: string, url: string, body?: unknown, opts?: { handle?: boolean, keepalive?: boolean }) => Promise<any>}
  */
 export function createRequest({ fetchImpl = (url, init) => fetch(url, init), onUnauthenticated, onStepUp } = {}) {
-  return async function request(method, url, body, { handle = true } = {}) {
+  const handled = createAuthFetch({ fetchImpl, onUnauthenticated, onStepUp });
+  return async function request(method, url, body, { handle = true, keepalive = false } = {}) {
     try {
-      return await send(fetchImpl, method, url, body);
+      return await send(handle ? handled : fetchImpl, method, url, body, keepalive);
     } catch (err) {
-      if (!handle || err.status !== 401) throw err;
-      if (err.code === 'UNAUTHENTICATED' && onUnauthenticated) onUnauthenticated(err);
-      if (err.code !== 'STEP_UP_REQUIRED' || !onStepUp) throw err;
-      if (!(await onStepUp(err))) throw Object.assign(new Error(STEP_UP_CANCELLED), { code: err.code, status: err.status, details: [] });
-      return send(fetchImpl, method, url, body);
+      // Still asked after the dialog: the person cancelled it (or the server asked twice).
+      if (handle && onStepUp && err.code === 'STEP_UP_REQUIRED') err.message = STEP_UP_CANCELLED;
+      throw err;
     }
   };
 }
 
-let leaving = false;
-/** The session ended while the app was open: start again on the sign-in page, coming back here after. */
-function goToSignIn() {
-  if (leaving) return;
-  leaving = true;
-  history.replaceState(history.state, '', signInHash(location.hash));
-  location.reload();
-}
-
-/** Asks for the password (and code) again; the dialog is loaded only the first time it is needed. */
-async function askStepUp(err) {
-  const { askStepUp: ask } = await import('./auth/step-up-dialog.js');
-  return ask(err);
-}
-
-/** The app's request function: also used by the sign-in pages and the account page (auth/auth-api.js). */
+/** The app's request function: also used by recordings, the sign-in pages and the account page. */
 export const request = createRequest({ onUnauthenticated: goToSignIn, onStepUp: askStepUp });
 const call = request;
 

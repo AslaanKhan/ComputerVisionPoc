@@ -1,26 +1,16 @@
 // Calls the recordings routes (src/web/recording-routes.js). Paths are relative, so they
 // resolve under the page's <base href> like the rest of the app.
 
+import { request } from '../api.js';
+
 const base = (id) => `api/nvrs/${encodeURIComponent(id)}`;
 
-/** Calls the API and unwraps its { success, data, error } envelope (also used by ../clips-api.js). */
-export async function call(method, url, body, { keepalive = false } = {}) {
-  let res;
-  try {
-    res = await fetch(url, {
-      method,
-      headers: body ? { 'Content-Type': 'application/json' } : {},
-      body: body ? JSON.stringify(body) : undefined,
-      keepalive,
-    });
-  } catch {
-    throw Object.assign(new Error("This app's server isn't responding. Make sure it is running, then try again."), { code: 'OFFLINE' });
-  }
-  const json = await res.json().catch(() => null);
-  if (!json?.success) {
-    throw Object.assign(new Error(json?.error || `Something went wrong (code ${res.status}). Try again.`), { code: json?.code, status: res.status });
-  }
-  return json.data;
+/**
+ * Calls the API and unwraps its { success, data, error } envelope (also used by ../clips-api.js):
+ * the app's own request function, so sign-in and step-up are handled as everywhere else.
+ */
+export function call(method, url, body, { keepalive = false } = {}) {
+  return request(method, url, body, { keepalive });
 }
 
 /**

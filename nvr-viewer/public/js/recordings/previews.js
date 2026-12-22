@@ -2,6 +2,7 @@
 // bar works in recorder clock seconds; the server keeps pictures by real time. As elsewhere in
 // Recordings, the recorder's clock is taken to read like this computer's (see clock.js: today()).
 import { timeOfDay } from './clock.js';
+import { authFetch } from '../auth/auth-fetch.js';
 
 /** One request per this many seconds of the bar. */
 export const BUCKET_SECS = 60;
@@ -40,7 +41,7 @@ export function hoverCaption(secs, picture) {
  *   recentMs: how close to now a picture may still change (the server's maxGapMs)
  */
 export function createPreviewSource({
-  fetchFn = (url) => fetch(url), makeUrl = (blob) => URL.createObjectURL(blob),
+  fetchFn = (url) => authFetch(url), makeUrl = (blob) => URL.createObjectURL(blob),
   dropUrl = (url) => URL.revokeObjectURL(url), maxKept = MAX_KEPT,
   now = Date.now, recentMs = RECENT_MS, freshMs = FRESH_MS,
 } = {}) {
