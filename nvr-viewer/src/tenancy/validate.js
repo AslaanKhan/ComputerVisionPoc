@@ -2,6 +2,7 @@
 
 import { isIP } from 'node:net';
 import { z } from 'zod';
+import { networkOf } from '../policy/cidr.js';
 
 /** At most this many ranges in an org IP list or a grant's ipAllow. */
 export const MAX_IP_RANGES = 32;
@@ -10,7 +11,7 @@ export const uuid = z.uuid();
 
 /**
  * Is `s` an IPv4 or IPv6 address, or such an address with a prefix length in range (10.0.0.0/8)?
- * Host bits are not checked here (the database's cidr type refuses them where it stores ranges).
+ * Host bits are not checked here: cidrList refuses them (networkOf), with the network that was meant.
  * @param {string} s
  * @returns {boolean}
  */
@@ -24,7 +25,11 @@ export function isCidr(s) {
 }
 
 /** A non-empty list of addresses or ranges (an empty list would allow nowhere: say null for "anywhere"). */
-export const cidrList = z.array(z.string().trim().refine(isCidr, { message: 'Not an IP address or range.' }))
+export const cidrList = z.array(z.string().trim().refine(isCidr, { message: 'Not an IP address or range.' })
+  .superRefine((s, ctx) => {
+    const network = networkOf(s);
+    if (network) ctx.addIssue({ code: 'custom', message: `Use the network address, for example ${network}.` });
+  }))
   .min(1, { message: 'Give at least one address, or clear the list.' }).max(MAX_IP_RANGES);
 
 const ZONE_NAME = /^[A-Za-z][A-Za-z0-9_+-]*(\/[A-Za-z0-9_+-]+){0,2}$/;

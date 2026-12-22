@@ -4,7 +4,7 @@
  * in plain words, and the checks on what the form holds before it is sent.
  */
 import { scheduleText, MAX_WINDOWS } from './schedule-grid.js';
-import { MAX_NETWORKS, isNetwork } from './cidr.js';
+import { MAX_NETWORKS, isNetwork, networkOf } from './cidr.js';
 
 /**
  * A resource the dialog shares: {type: 'org'|'site'|'recorder'|'camera', id, name} plus, for a recorder,
@@ -79,6 +79,8 @@ export const badIp = (list) => list.find((ip) => !isNetwork(ip)) ?? null;
 export function ipListProblem(list) {
   const bad = badIp(list);
   if (bad) return `"${bad}" is not an address or network. Use forms like 203.0.113.7 or 203.0.113.0/24.`;
+  const hosty = list.find((ip) => networkOf(ip));
+  if (hosty) return `"${hosty}" is not a network address. Use the network address, for example ${networkOf(hosty)}.`;
   if (list.length > MAX_NETWORKS) return `Give at most ${MAX_NETWORKS} addresses or networks.`;
   return null;
 }

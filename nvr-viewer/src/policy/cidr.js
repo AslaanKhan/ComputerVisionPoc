@@ -96,3 +96,27 @@ export function ipInList(ip, list) {
     return addr.n >> shift === range.n >> shift;
   });
 }
+
+/** An address as text: dotted IPv4, or eight hex groups with the first run of zero groups as "::". */
+function ipText(v, n) {
+  if (v === 4) return [24n, 16n, 8n, 0n].map((s) => String((n >> s) & 0xffn)).join('.');
+  const groups = [112n, 96n, 80n, 64n, 48n, 32n, 16n, 0n].map((s) => ((n >> s) & 0xffffn).toString(16));
+  return groups.join(':').replace(/(^|:)0(:0)+(:|$)/, '::');
+}
+
+/**
+ * A range written with host bits set (192.168.1.5/24) as its network address ("192.168.1.0/24"); null for
+ * a range without them, a single address, or text that is no range. The database's cidr type refuses
+ * such a range, so the services say which network was meant (public/js/share/cidr.js does the same).
+ * @param {unknown} entry @returns {string|null}
+ */
+export function networkOf(entry) {
+  const range = parseCidr(entry);
+  if (!range) return null;
+  const shift = BigInt((range.v === 4 ? 32 : 128) - range.prefix);
+  const net = (range.n >> shift) << shift;
+  if (net === range.n) return null;
+  const slash = entry.indexOf('/');
+  const mapped = range.v === 4 && entry.slice(0, slash).includes(':');
+  return `${mapped ? '::ffff:' : ''}${ipText(range.v, net)}${entry.slice(slash)}`;
+}
