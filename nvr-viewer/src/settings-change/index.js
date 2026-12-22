@@ -3,7 +3,7 @@
 // only from the recorder's web page pressing Apply without changes, and the first real write
 // needs the owner's go-ahead.
 import { IsapiError } from '../isapi/client.js';
-import { createBackupStore } from './backup-store.js';
+import { createSettingsBackupsJson } from '../repos/index.js';
 import { createSettingsChanges } from './engine.js';
 import { cpplusAdapter, cpplusBackupItems } from './cpplus-adapter.js';
 import { hikvisionAdapter, hikvisionBackupItems } from './hikvision-adapter.js';
@@ -15,10 +15,11 @@ const ADAPTERS = Object.freeze({
 });
 
 /**
- * @param {{ service: { settingsBrand: Function, settingsClient: Function }, dir: string,
- *   cpplusWrites?: boolean, logger?: object, engine?: object }} deps  `engine`: extra engine options (tests)
+ * @param {{ service: { settingsBrand: Function, settingsClient: Function }, dir?: string,
+ *   backups?: ReturnType<typeof createSettingsBackupsJson>, cpplusWrites?: boolean, logger?: object, engine?: object }} deps
+ *   `backups`: the settings-backup repository (by default the JSON one on `dir`); `engine`: extra engine options (tests)
  */
-export function createSettingsChangeService({ service, dir, cpplusWrites = false, logger = null, engine = {} }) {
+export function createSettingsChangeService({ service, dir, backups: given = null, cpplusWrites = false, logger = null, engine = {} }) {
   const brandOf = (nvr) => {
     const brand = service.settingsBrand(nvr);
     return brand === 'cpplus' && !cpplusWrites ? null : brand;
@@ -31,7 +32,7 @@ export function createSettingsChangeService({ service, dir, cpplusWrites = false
       adapter: pair.adapter(client), backupItems: (cameraNos) => pair.backupItems(client, cameraNos), serial: () => pair.serial(client),
     };
   };
-  const backups = createBackupStore(dir);
+  const backups = given ?? createSettingsBackupsJson(dir);
   const changes = createSettingsChanges({ connect, brandOf, backups, logger, ...engine });
   return Object.freeze({
     ...changes,

@@ -19,8 +19,6 @@ import { phoneLinks } from './web/phone-links.js';
 import { createPreviews } from './previews/index.js';
 import { createSettingsChangeService } from './settings-change/index.js';
 import { createAlerts } from './alerts/index.js';
-import { createBookmarkStore } from './bookmarks/store.js';
-import { createExportNotes } from './clips/export-notes.js';
 import { createEvidencePacks } from './evidence/packs.js';
 import { findFont } from './evidence/watermark.js';
 
@@ -34,9 +32,13 @@ const HARD_EXIT_MS = CLIPS_SHUTDOWN_MS + 7_000;
 
 async function main() {
   const repos = await createJsonRepositories({
-    files: { recorders: CONFIG.storeFile, views: CONFIG.viewsFile, tours: CONFIG.toursFile }, logger,
+    files: {
+      recorders: CONFIG.storeFile, views: CONFIG.viewsFile, tours: CONFIG.toursFile, bookmarks: CONFIG.bookmarksFile,
+      exportNotesDir: CONFIG.exportNotesDir, evidenceDir: CONFIG.evidenceDir, settingsBackupsDir: CONFIG.settingsBackupsDir,
+    },
+    logger,
   });
-  const { recorders: savedRecorders, views, tours } = repos;
+  const { recorders: savedRecorders, views, tours, bookmarks, exportNotes } = repos;
   // Sound from ISUP cameras goes through a relay inside this container (see sound-relay.js).
   const soundRelay = CONFIG.isupGatewayUrl && CONFIG.isupGatewayToken
     ? createSoundRelay({ gatewayUrl: CONFIG.isupGatewayUrl, token: CONFIG.isupGatewayToken, logger })
@@ -65,7 +67,7 @@ async function main() {
   if (cpplusPlayback) logger.info('CP Plus recordings: playback and saving over the private protocol (NVR_APP_CPPLUS_PLAYBACK=1).');
   const service = createNvrService({ timeoutMs: CONFIG.isapiTimeoutMs, isup, cpplus, cpplusVideo, cpplusPlayback });
   // Settings changes with a backup, a read-back and undo; CP Plus only with NVR_APP_CPPLUS_WRITES=1.
-  const settingsChanges = createSettingsChangeService({ service, dir: CONFIG.settingsBackupsDir, cpplusWrites: CONFIG.cpplusWrites, logger });
+  const settingsChanges = createSettingsChangeService({ service, backups: repos.settingsBackups, cpplusWrites: CONFIG.cpplusWrites, logger });
   if (CONFIG.cpplusWrites) logger.info('CP Plus settings can be changed (NVR_APP_CPPLUS_WRITES=1).');
   // Live alerts and two-way talk for ISUP recorders: off unless NVR_APP_ISUP_EVENTS / NVR_APP_ISUP_GATEWAY_WS_URL.
   const alerts = isup.enabled && (CONFIG.isupEvents || CONFIG.isupGatewayWsUrl) ? await createAlerts({
@@ -92,13 +94,11 @@ async function main() {
     dir: CONFIG.clipsDir, ffmpegBin: CONFIG.ffmpegBin, maxBytes: CONFIG.clipsMaxBytes, logger,
   });
   // Evidence packs from saved recordings, and what each saved recording asked for (src/evidence).
-  const exportNotes = createExportNotes({ dir: CONFIG.exportNotesDir, logger });
   await exportNotes.prune((id) => clips.file(id));
   const evidence = await createEvidencePacks({
-    dir: CONFIG.evidenceDir, clips, notes: exportNotes, ffmpegBin: CONFIG.ffmpegBin,
+    dir: CONFIG.evidenceDir, records: repos.evidence, clips, notes: exportNotes, ffmpegBin: CONFIG.ffmpegBin,
     fontFile: findFont(CONFIG.watermarkFont), appVersion: CONFIG.appVersion, logger,
   });
-  const bookmarks = await createBookmarkStore(CONFIG.bookmarksFile, { logger });
   // Timeline preview pictures, off unless NVR_APP_PREVIEWS=1 (see src/previews).
   const previews = await createPreviews({ settings: CONFIG.previews, store, service, media, ffmpegBin: CONFIG.ffmpegBin, logger });
   if (previews) {

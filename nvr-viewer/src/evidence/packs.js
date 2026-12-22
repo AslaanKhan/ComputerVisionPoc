@@ -1,8 +1,8 @@
 // Evidence packs: a saved recording, its SHA-256, an export certificate and (when asked) a
 // watermarked copy, bundled as one zip to hand to the police or an insurer. Packs are built one
 // at a time, in the order asked, so a watermark (a re-encode) never takes more than one core.
-// Each pack is "<id>.zip" with its record "<id>.json" beside it; ids are checked against one
-// pattern before any path is built.
+// Each pack is "<id>.zip" with its record "<id>.json" beside it (the record kept by the evidence
+// repository, src/repos/evidence.json.js); ids are checked against one pattern before any path is built.
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { randomBytes } from 'node:crypto';
@@ -10,14 +10,15 @@ import { buildPack } from './build-pack.js';
 import { recorderFacts } from './certificate.js';
 import { ZipTooLargeError } from './zip.js';
 import { parseClock } from '../recordings/clock.js';
+import { PACK_ID_RE } from './pack-id.js';
+import { createEvidenceRecordsJson } from '../repos/evidence.json.js';
 
-export const PACK_ID_RE = /^ev_\d{8}T\d{6}_[a-f0-9]{8}$/;
+export { PACK_ID_RE };
 export const MAX_KEPT_PACKS = 50;
 /** Packs waiting behind the one being built. */
 export const MAX_WAITING = 5;
 const GB = 1024 ** 3;
 const MIN_FREE_BYTES = GB;
-const RECORD_RE = /^(ev_.+)\.json$/;
 const FINAL_STATES = new Set(['done', 'failed']);
 
 /** A refusal the web layer turns into a plain answer (see evidence-routes.js). */
@@ -57,11 +58,13 @@ function failureText(err) {
 /**
  * @param {{ dir: string, clips: { status: Function, file: Function, available: Function }, notes: { read: Function },
  *   ffmpegBin: string, fontFile: string|null, appVersion: string, logger?: { warn: Function, info?: Function },
- *   now?: () => number, statfsFn?: typeof fs.statfs, spawnFn?: Function, setPriority?: Function, maxKept?: number }} deps
+ *   now?: () => number, statfsFn?: typeof fs.statfs, spawnFn?: Function, setPriority?: Function, maxKept?: number,
+ *   records?: ReturnType<typeof createEvidenceRecordsJson> }} deps
+ *   `records`: where pack records are kept (the JSON evidence repository on `dir` by default)
  */
 export async function createEvidencePacks({
   dir, clips, notes, ffmpegBin, fontFile, appVersion, logger = { warn() {} }, now = Date.now, statfsFn = fs.statfs,
-  spawnFn, setPriority, maxKept = MAX_KEPT_PACKS,
+  spawnFn, setPriority, maxKept = MAX_KEPT_PACKS, records = createEvidenceRecordsJson({ dir, logger }),
 }) {
   /** id -> pack record (all of them: waiting, building, done, failed) */
   const packs = new Map();
@@ -69,36 +72,26 @@ export async function createEvidencePacks({
   let running = null;
   let idle = Promise.resolve();
 
-  const recordPath = (id) => path.join(dir, `${id}.json`);
   const zipPath = (id) => path.join(dir, `${id}.zip`);
   const workPath = (id) => path.join(dir, `${id}.work`);
 
-  async function save(pack) {
-    const tmp = `${recordPath(pack.id)}.tmp`;
-    await fs.writeFile(tmp, JSON.stringify(view(pack)), { mode: 0o600 });
-    await fs.rename(tmp, recordPath(pack.id));
-  }
+  const save = (pack) => records.save(view(pack));
 
   /** Reads the records left by earlier runs; a pack an earlier run did not finish is marked failed. */
   async function load() {
-    await fs.mkdir(dir, { recursive: true });
-    const names = await fs.readdir(dir);
-    for (const name of names) {
-      const id = RECORD_RE.exec(name)?.[1];
-      if (!id || !PACK_ID_RE.test(id)) continue;
+    for (const pack of await records.loadAll()) {
       try {
-        const record = JSON.parse(await fs.readFile(recordPath(id), 'utf8'));
-        const pack = { ...record, id };
         if (!FINAL_STATES.has(pack.state)) {
           Object.assign(pack, { state: 'failed', step: '', error: 'The server restarted before this pack was finished. Make it again.' });
           await save(pack);
         }
-        packs.set(id, pack);
+        packs.set(pack.id, pack);
       } catch (err) {
-        logger.warn(`Evidence pack record ${name} could not be read: ${err.message}`);
+        logger.warn(`Evidence pack record ${pack.id}.json could not be read: ${err.message}`);
       }
     }
-    const leftovers = names.filter((n) => n.endsWith('.work') || n.endsWith('.zip.part') || n.endsWith('.json.tmp'));
+    const names = await fs.readdir(dir).catch(() => []);
+    const leftovers = names.filter((n) => n.endsWith('.work') || n.endsWith('.zip.part'));
     await Promise.all(leftovers.map((n) => fs.rm(path.join(dir, n), { recursive: true, force: true }).catch(() => undefined)));
   }
 
@@ -205,7 +198,7 @@ export async function createEvidencePacks({
     const waiting = queue.indexOf(pack);
     if (waiting >= 0) queue.splice(waiting, 1);
     packs.delete(id);
-    await Promise.all([zipPath(id), recordPath(id)].map((p) => fs.rm(p, { force: true }).catch(() => undefined)));
+    await Promise.all([fs.rm(zipPath(id), { force: true }).catch(() => undefined), records.remove(id)]);
     return true;
   }
 

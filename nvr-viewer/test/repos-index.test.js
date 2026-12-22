@@ -3,7 +3,12 @@ import assert from 'node:assert/strict';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { createJsonRepositories, REPOSITORY_METHODS } from '../src/repos/index.js';
+import { createJsonRepositories, OPENED_ON_DEMAND, REPOSITORY_METHODS } from '../src/repos/index.js';
+import * as repos from '../src/repos/index.js';
+import { createBookmarkStore } from '../src/bookmarks/store.js';
+import { createExportNotes } from '../src/clips/export-notes.js';
+import { createBackupStore } from '../src/settings-change/backup-store.js';
+import { createAlertSettings } from '../src/alerts/alert-settings.js';
 import { createRecordersJson } from '../src/repos/recorders.json.js';
 import { createViewsJson } from '../src/repos/views.json.js';
 import { createToursJson } from '../src/repos/tours.json.js';
@@ -20,7 +25,11 @@ async function withDir(fn) {
 
 /** Every repository named in REPOSITORY_METHODS, built on files in `dir`. */
 const build = (dir) => createJsonRepositories({
-  files: { recorders: path.join(dir, 'nvrs.json'), views: path.join(dir, 'views.json'), tours: path.join(dir, 'tours.json') },
+  files: {
+    recorders: path.join(dir, 'nvrs.json'), views: path.join(dir, 'views.json'), tours: path.join(dir, 'tours.json'),
+    bookmarks: path.join(dir, 'bookmarks.json'), exportNotesDir: path.join(dir, 'evidence', 'export-notes'),
+    evidenceDir: path.join(dir, 'evidence'), settingsBackupsDir: path.join(dir, 'settings-backups'),
+  },
   logger: silent,
 });
 
@@ -28,6 +37,10 @@ test('the old store modules hand out the JSON repositories (one implementation)'
   assert.equal(createStore, createRecordersJson);
   assert.equal(createViewStore, createViewsJson);
   assert.equal(createTourStore, createToursJson);
+  assert.equal(createBookmarkStore, repos.createBookmarksJson);
+  assert.equal(createExportNotes, repos.createExportNotesJson);
+  assert.equal(createBackupStore, repos.createSettingsBackupsJson);
+  assert.equal(createAlertSettings, repos.createLiveAlertsJson);
 });
 
 test('createJsonRepositories builds every repository with its documented methods', async () => {
@@ -36,7 +49,7 @@ test('createJsonRepositories builds every repository with its documented methods
     const repos = await build(dir);
 
     // Assert
-    for (const [name, methods] of Object.entries(REPOSITORY_METHODS)) {
+    for (const [name, methods] of Object.entries(REPOSITORY_METHODS).filter(([n]) => !OPENED_ON_DEMAND.includes(n))) {
       assert.ok(repos[name], `missing repository ${name}`);
       for (const m of methods) assert.equal(typeof repos[name][m], 'function', `${name}.${m}`);
     }
@@ -54,5 +67,16 @@ test('a JSON repository built again reads what was saved', async () => {
 
     // Assert
     assert.equal(again.recorders.get(added.id)?.name, 'A');
+  });
+});
+
+test('repositories opened on demand still offer their documented methods', async () => {
+  await withDir(async (dir) => {
+    // Act
+    const liveAlerts = await repos.createLiveAlertsJson(path.join(dir, 'live-alerts.json'));
+
+    // Assert
+    assert.deepEqual([...OPENED_ON_DEMAND], ['liveAlerts']);
+    for (const m of REPOSITORY_METHODS.liveAlerts) assert.equal(typeof liveAlerts[m], 'function', m);
   });
 });

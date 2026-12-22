@@ -3,7 +3,7 @@
 // says events), talk with NVR_APP_ISUP_GATEWAY_WS_URL (and a gateway whose /health says talk).
 // Per recorder, alerts stay off until an admin turns them on (live-alerts.js).
 import { createAlertHub } from './alert-hub.js';
-import { createAlertSettings } from './alert-settings.js';
+import { createLiveAlertsJson } from '../repos/index.js';
 import { createEventFeed } from './event-feed.js';
 import { createLiveAlerts } from './live-alerts.js';
 import { createTalkProxy } from './talk-proxy.js';
@@ -14,7 +14,7 @@ import { createTalkProxy } from './talk-proxy.js';
  *   feedFactory?: typeof createEventFeed }} deps
  */
 export async function createAlerts({ store, isup, isIsup, settingsFile, eventsOn, wsUrl, token, logger = null, feedFactory = createEventFeed }) {
-  const settings = await createAlertSettings(settingsFile);
+  const settings = await createLiveAlertsJson(settingsFile);
   const hub = createAlertHub({ recorders: () => store.list(), enabled: () => settings.enabled(), isIsup });
   const access = eventsOn ? isup.eventsAccess?.() : null;
   const feed = access ? feedFactory({ url: access.url, token: access.token, onEvent: hub.push, logger }) : null;
