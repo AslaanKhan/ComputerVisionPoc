@@ -2531,6 +2531,17 @@ caller has `recorders.read`. A member's `lastActiveAt` is `null` until the sessi
 - The page stops at the earlier of `expiresAt` and `constraints.until`, and asks for the capability document every
   30 s; when it is no longer a guest's (or reaches fewer cameras) the video stops and "This link has ended" shows.
 
+**Saved views, tours and the remembered wall, per organisation**
+- `GET /api/views` → `{views}` and `PUT /api/views {views}` (the whole list), `GET /api/tours` / `PUT /api/tours
+  {tours}`, as before; the server answers and stores them for the active org. The UI reads them again after an
+  org switch (the page reloads). A view's `id` keeps the form `[a-z0-9-]{1,40}` (a uuid fits).
+- "Save as view…", "Save changes" and "Delete" show only with `views.manage` and the feature `live.views`;
+  otherwise "Save as view…" is off with "Your role can't change the saved views" / "Saved views are not in your
+  plan". "New tour…" needs `tours.manage` and `live.tours`. With sign-in off everything shows, as before.
+- What this browser remembers about the wall (`nvr-wall`, `nvr-rail`, `nvr-paused`, `nvr-popout-layout` in
+  localStorage) is kept per org: the key gets `@<org id>` once the capability document names the org. Sign-in
+  off: the keys are exactly as before. The wall remembered before sign-in was on is not carried into an org.
+
 **Invitations (public; the page `#/invite?token=…`)**
 
 | Route | Request | Answer | Codes |
