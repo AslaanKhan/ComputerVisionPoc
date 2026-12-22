@@ -86,6 +86,18 @@ async function idleMsFor(q, userId, defaultMs) {
 }
 
 /**
+ * The org a new session starts in: the user's first active customer org (today's data lives in one, spec
+ * §16.3), else their first org of any kind, else none. PUT /api/me/active-org changes it.
+ * @param {Queryable} q @param {string} userId @returns {Promise<string|null>}
+ */
+async function defaultOrg(q, userId) {
+  const { rows } = await q.query(`select o.id from app.memberships m join app.orgs o on o.id = m.org_id
+    where m.user_id = $1 and m.status = 'active' and o.status = 'active'
+    order by (o.kind = 'platform'), o.name, o.id limit 1`, [userId]);
+  return rows[0]?.id ?? null;
+}
+
+/**
  * @param {{ sys: import('../db/tx.js').SystemDb, now?: () => number, idleMs?: number, absoluteMs?: number,
  *   staffAbsoluteMs?: number }} deps  sys: the capability of 'src/identity/sessions.js'
  */
@@ -97,13 +109,14 @@ export function createSessions({ sys, now = Date.now, idleMs = IDLE_MS, absolute
   const readById = async (q, id) => toSession((await q.query(`select ${COLUMNS} from app.sessions s
     join app.users u on u.id = s.user_id where s.id = $1`, [id])).rows[0]);
 
-  async function createIn(q, { userId, amr, kind = 'user', ip, userAgent, activeOrgId = null }) {
+  async function createIn(q, { userId, amr, kind = 'user', ip, userAgent, activeOrgId }) {
     if (!KINDS.has(kind)) throw new TypeError('session kind must be user or setup');
     checkAmr(amr);
     const at = now();
     const user = (await q.query(`select security_version::text as sv, is_platform_staff from app.users
       where id = $1 and status = 'active'`, [userId])).rows[0];
     if (!user) throw new TypeError('no active user to make a session for');
+    if (activeOrgId === undefined) activeOrgId = await defaultOrg(q, userId);
     const idle = at + await idleMsFor(q, userId, idleMs);
     const absolute = at + (user.is_platform_staff ? Math.min(absoluteMs, staffAbsoluteMs) : absoluteMs);
     const token = newToken();
@@ -179,6 +192,21 @@ export function createSessions({ sys, now = Date.now, idleMs = IDLE_MS, absolute
   });
 
   /**
+   * Switches a live session's active org, only to an active org where the user is an active member.
+   * (Orgs reached only through grants, and support sessions, come with T3.14 / M5.)
+   * @param {string} sessionId @param {string} userId @param {string} orgId
+   * @returns {Promise<boolean>} false when the org is not one of theirs or the session is not live
+   */
+  const setActiveOrg = (sessionId, userId, orgId) => auth(async (q) => {
+    const { rowCount } = await q.query(`update app.sessions s set active_org_id = $3
+      where s.id = $1 and s.user_id = $2 and s.revoked_at is null and s.idle_expires_at > $4 and s.absolute_expires_at > $4
+        and exists (select 1 from app.memberships m join app.orgs o on o.id = m.org_id
+                    where m.user_id = $2 and m.org_id = $3 and m.status = 'active' and o.status = 'active')`,
+    [sessionId, userId, orgId, new Date(now())]);
+    return rowCount > 0;
+  });
+
+  /**
    * Revokes one session; with userId, only if it is that user's (the device list).
    * @param {string} sessionId @param {{ reason?: string, userId?: string }} [opts]
    * @returns {Promise<boolean>} whether a live session was revoked
@@ -230,5 +258,5 @@ export function createSessions({ sys, now = Date.now, idleMs = IDLE_MS, absolute
     })));
   });
 
-  return Object.freeze({ create, lookup, rotate, markStepUp, revoke, endOthers, listForUser });
+  return Object.freeze({ create, lookup, rotate, markStepUp, setActiveOrg, revoke, endOthers, listForUser });
 }

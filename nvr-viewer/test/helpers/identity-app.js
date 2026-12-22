@@ -1,0 +1,116 @@
+// (Identity lane A.) A small HTTP server with the identity routes on a PGlite test database, for the identity tests: the
+// real routes, access layer and request contexts (as app.js wires them), plus a few probe routes that
+// need a sensitive or passkey-only permission. Never a real recorder; loopback only.
+import http from 'node:http';
+import { once } from 'node:events';
+import { openTestDb } from './test-db.js';
+import { randomBytes, createSecretKey } from 'node:crypto';
+import { seedUser, seedCatalogue, seedOrg } from './db-seed.js';
+import { createOrgKeys } from '../../src/crypto/org-keys.js';
+import { createIdentity } from '../../src/identity/index.js';
+import { createPasswordHasher } from '../../src/identity/passwords.js';
+import { cookieSettings } from '../../src/identity/cookies.js';
+import { identityRoutes } from '../../src/web/identity-routes.js';
+import { guardRoutes } from '../../src/web/access.js';
+import { createRequestContexts } from '../../src/web/context.js';
+import { createRouter, fail, ok, BodyError } from '../../src/web/http-utils.js';
+import { checkRequest } from '../../src/web/guard.js';
+import { SIGNED_IN } from '../../src/web/access-constants.js';
+import { ORG, PLATFORM } from '../../src/web/resolvers.js';
+import { syncCatalogue } from '../../src/policy/sync.js';
+import { loadSnapshot, fetchVersions } from '../../src/policy/snapshot.js';
+import { createSnapshotCache } from '../../src/policy/cache.js';
+
+export const PASSWORD = 'correct horse battery staple 42';
+
+/** Probe routes: one signed-in, one sensitive, one passkey-only. */
+const PROBES = [
+  { method: 'GET', pattern: /^\/api\/probe\/signed-in$/, access: SIGNED_IN, handler: ({ res, context }) => ok(res, { kind: context.principal.kind }) },
+  { method: 'POST', pattern: /^\/api\/probe\/sensitive$/, access: { perm: 'org.settings', resource: ORG }, handler: ({ res }) => ok(res, { done: true }) },
+  { method: 'POST', pattern: /^\/api\/probe\/kill-switch$/, access: { perm: 'platform.killSwitch', resource: PLATFORM }, handler: ({ res }) => ok(res, { done: true }) },
+];
+
+/**
+ * @param {{ now?: () => number, totpForPasskey?: boolean, hasher?: object, logger?: object, extendIdentity?: (core: object) => object }} [opts]
+ */
+export async function openIdentityApp({ now = Date.now, totpForPasskey = true, hasher = createPasswordHasher(), extendIdentity, withPolicy = false } = {}) {
+  const t = await openTestDb();
+  let policy = null;
+  if (withPolicy) {
+    const sys = t.systemFor('src/policy/snapshot.js');
+    await t.systemFor('src/server.js').system('policy-load', (q) => syncCatalogue(q));
+    policy = { cache: createSnapshotCache({ load: (input) => loadSnapshot(sys, input), fetchVersions: (ids, user) => fetchVersions(sys, ids, user), clock: now }) };
+  } else {
+    await seedCatalogue(t.admin);
+  }
+  // The platform org and its data key: TOTP secrets are encrypted with it.
+  const platformOrg = await seedOrg(t.admin, { slug: 'platform', kind: 'platform', plan: 'internal' });
+  const orgKeys = createOrgKeys({ db: t.systemFor('src/crypto/org-keys.js'), masterKey: { kekId: 'file:v1', version: 1, key: createSecretKey(randomBytes(32)) } });
+  await t.db.system('bootstrap', (q) => orgKeys.createForOrg(q, platformOrg));
+  const systems = {
+    sessions: t.systemFor('src/identity/sessions.js'), signIn: t.systemFor('src/identity/sign-in.js'),
+    account: t.systemFor('src/identity/account.js'), throttle: t.systemFor('src/identity/throttle.js'),
+    mfa: t.systemFor('src/identity/mfa.js'), stepUp: t.systemFor('src/identity/step-up.js'),
+    crypto: t.systemFor('src/crypto/org-keys.js'),
+  };
+  const notified = [];
+  const audited = [];
+  const identity = createIdentity({
+    systems, orgKeys, cookieSettings: cookieSettings({ secure: false, hostPrefix: false }), hasher, totpForPasskey, now,
+    notify: (e) => { notified.push(e); }, audit: { write: (e) => { audited.push(e); } }, extend: extendIdentity,
+    policy: policy && { ...policy, staffOf: (userId) => staffOf(userId) },
+  });
+  const staffOf = (userId) => identity.account.staffScope(userId);
+  const contexts = createRequestContexts({ now, auth: { sessions: identity.sessions, cookies: identity.cookies, totpForPasskey, policy: identity.policy } });
+  const route = createRouter(guardRoutes([...identityRoutes(identity), ...PROBES], { contexts }));
+  const server = http.createServer(async (req, res) => {
+    const rejection = checkRequest(req, []);
+    if (rejection) return fail(res, rejection.status, rejection.message, { code: rejection.code });
+    try {
+      if (!(await route(req, res, new URL(req.url, 'http://localhost')))) fail(res, 404, 'Not found.', { code: 'NOT_FOUND' });
+    } catch (err) {
+      if (err instanceof BodyError) return fail(res, 400, err.message, { code: 'BAD_REQUEST' });
+      if (!res.headersSent) fail(res, 500, 'internal', { code: 'INTERNAL' });
+    }
+  });
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  const base = `http://127.0.0.1:${server.address().port}`;
+
+  /** A tiny cookie-keeping client. */
+  function client() {
+    const jar = new Map();
+    const cookieHeader = () => [...jar].map(([k, v]) => `${k}=${v}`).join('; ');
+    const keep = (res) => {
+      for (const line of res.headers.getSetCookie()) {
+        const [pair, ...attrs] = line.split('; ');
+        const [name, value] = pair.split('=');
+        if (attrs.includes('Max-Age=0') || value === '') jar.delete(name); else jar.set(name, value);
+      }
+    };
+    const call = async (method, path, body, headers = {}) => {
+      const res = await fetch(`${base}${path}`, {
+        method,
+        headers: { ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}), Origin: base, Cookie: cookieHeader(), ...headers },
+        body: body === undefined ? undefined : JSON.stringify(body),
+      });
+      keep(res);
+      const text = await res.text();
+      return { status: res.status, headers: res.headers, body: text ? JSON.parse(text) : null };
+    };
+    return { call, jar };
+  }
+
+  /** A user with a password; returns the id. */
+  async function addUser(email, { password = PASSWORD, status = 'active' } = {}) {
+    const id = await seedUser(t.admin, email);
+    await t.admin.query('update app.users set status = $2 where id = $1', [id, status]);
+    await t.admin.query('insert into app.password_credentials (user_id, phc) values ($1, $2)', [id, await hasher.hash(password)]);
+    return id;
+  }
+
+  return {
+    t, identity, base, client, addUser, notified, audited, platformOrg,
+    close: async () => { server.close(); await t.close(); },
+  };
+}

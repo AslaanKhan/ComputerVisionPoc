@@ -17,6 +17,7 @@ import { networkInterfaces } from 'node:os';
 import { existsSync } from 'node:fs';
 import { phoneLinks } from './web/phone-links.js';
 import { readProxySettings } from './web/guard.js';
+import { readAuthMode } from './web/auth-mode.js';
 import { createPreviews } from './previews/index.js';
 import { createSettingsChangeService } from './settings-change/index.js';
 import { createAlerts } from './alerts/index.js';
@@ -32,7 +33,15 @@ const CLIPS_SHUTDOWN_MS = STOP_GRACE_MS + 1_000;
 const HARD_EXIT_MS = CLIPS_SHUTDOWN_MS + 7_000;
 
 async function main() {
-  // Proxy trust first, so a missing secret stops the start before anything runs (NVR_APP_TRUST_PROXY).
+  // The sign-in mode first (spec §2.2): a deploy that would run open on the network stops here.
+  const authMode = readAuthMode(process.env);
+  authMode.warnings.forEach((w) => logger.warn(w));
+  if (authMode.mode === 'required') {
+    // createApp takes `identity` (src/identity/index.js); it is built here once the Postgres storage switch
+    // (T1.11) gives this process a database.
+    throw new Error('NVR_APP_AUTH=required needs the Postgres storage switch, which this build does not have yet.');
+  }
+  // Proxy trust next, so a missing secret stops the start before anything runs (NVR_APP_TRUST_PROXY).
   const proxyTrust = readProxySettings(process.env);
   if (proxyTrust.trustProxy) logger.info('Proxy trust on: requests need the proxy secret; client addresses come from X-Forwarded-For.');
   const repos = await createJsonRepositories({

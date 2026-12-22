@@ -7,6 +7,7 @@ import { createStreamEnsurer } from './web/routes.js';
 import { appRoutes } from './web/app-routes.js';
 import { guardRoutes } from './web/access.js';
 import { createRequestContexts } from './web/context.js';
+import { identityRoutes } from './web/identity-routes.js';
 import { checkRequest, createProxyGuard, isUpgradeAllowed } from './web/guard.js';
 import { clientIp } from './web/client-ip.js';
 import { createMediaProxy } from './web/media-proxy.js';
@@ -72,13 +73,15 @@ function stripBase(url, basePath) {
  *   by default only while the server listens on this computer alone (src/recorder-address.js).
  *   `proxyTrust` (web/guard.js readProxySettings): with trustProxy, every request but this computer's own
  *   needs the proxy's secret, and the client's address comes from X-Forwarded-For; off by default.
+ *   `identity` (NVR_APP_AUTH=required; web/identity-routes.js): the sign-in, 2FA and account routes, and
+ *   each request's principal from its session cookie. Without it every request is the legacy principal.
  * @returns {import('node:http').Server}
  */
 export function createApp({
   store, service, media, views, autoConnectPort = 0, isupPort = 0, publicDir, allowedHosts = [], basePath = '', logger = defaultLogger,
   clips = null, clipMaxSecs, rpcConsole = false, cpplusWrites = false, lab = false, phoneLinks = () => [], liveStats = null, warmSecs = 0, previews = null,
   settingsChanges = null, alerts = null, bookmarks = null, evidence = null, exportNotes = null, tours = null,
-  allowLocalRecorders = allowLoopbackRecorders(), proxyTrust = { trustProxy: false, secret: '' },
+  allowLocalRecorders = allowLoopbackRecorders(), proxyTrust = { trustProxy: false, secret: '' }, identity = null,
 }) {
   const proxyGuard = createProxyGuard(proxyTrust);
   const live = createLiveTools({ store, service, media, logger, liveStats, warmSecs });
@@ -87,12 +90,15 @@ export function createApp({
   const ensureStream = createStreamEnsurer({ store, service, media, playback });
   const contexts = createRequestContexts({
     features: { rpcConsole, cpplusWrites, lab }, ipOf: (req) => clientIp(req, { trusted: proxyGuard.isTrusted(req) }),
+    auth: identity ? {
+      sessions: identity.sessions, cookies: identity.cookies, totpForPasskey: identity.totpForPasskey, policy: identity.policy ?? null,
+    } : null,
   });
-  const route = createRouter(guardRoutes(appRoutes({
+  const route = createRouter(guardRoutes([...(identity ? identityRoutes(identity) : []), ...appRoutes({
     store, service, media, views, autoConnectPort, isupPort, logger, playback, ensureStream, rpcConsole, lab, phoneLinks,
     settingsChanges, alerts, allowLocalRecorders, clips, clipMaxSecs, exportNotes, evidence, bookmarks, tours, previews,
     live, warmSecs,
-  }), { contexts }));
+  })], { contexts }));
   const serveStatic = createStaticHandler(publicDir);
   const proxy = createMediaProxy(media, { ensureStream, stats: live.stats, keeper: live.keeper });
   // index.html with its <base href> set so a sub-path deployment loads assets/API correctly.

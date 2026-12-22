@@ -191,7 +191,7 @@ test('a SIGNED_IN route refuses a request with nobody signed in', async () => {
     // Assert
     assert.equal(seen.length, 0);
     assert.equal(res.statusCode, 401);
-    assert.equal(res.body.code, 'NOT_SIGNED_IN');
+    assert.equal(res.body.code, 'UNAUTHENTICATED');
   }
 });
 

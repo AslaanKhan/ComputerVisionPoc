@@ -15,6 +15,7 @@ import { fail } from './http-utils.js';
 import { checkFeature } from '../policy/can.js';
 import { getPermission } from '../policy/permissions.js';
 import { getFeature } from '../features/catalogue.js';
+import { POLICY_HEADER } from '../policy/capabilities.js';
 
 /** Plain words for each deny code; the code itself goes in the body for the page. */
 const DENY_TEXT = Object.freeze({
@@ -27,16 +28,20 @@ const DENY_TEXT = Object.freeze({
   OUTSIDE_VALIDITY: 'Your access is not active at this time.',
   IP_NOT_ALLOWED: 'Your access is not allowed from this network.',
   SUPPORT_READ_ONLY: 'Support access is read-only.',
-  STEP_UP_REQUIRED: 'Sign in again to continue.',
+  STEP_UP_REQUIRED: 'Confirm it\'s you to continue.',
   ORG_SUSPENDED: 'This organisation is suspended.',
   LIMIT_REACHED: 'Your plan limit has been reached.',
   PLAYBACK_TOO_OLD: 'Recordings that old are outside your access.',
-  NOT_SIGNED_IN: 'Sign in to continue.',
+  UNAUTHENTICATED: 'Sign in to continue.',
 });
 
-/** Principal kinds that count as signed in. The legacy one is made only while auth is off (context.js). */
+/**
+ * Principal kinds that count as signed in. The legacy one is made only while auth is off (context.js);
+ * 'anonymous' and 'setup' (a password sign-in that may only set up 2FA) never count.
+ */
 const SIGNED_IN_KINDS = Object.freeze(new Set(['user', 'guest', 'apiKey', 'legacy']));
-const NOT_SIGNED_IN = Object.freeze({ allow: false, code: 'NOT_SIGNED_IN', status: 401 });
+/** Spec §9.9: UNAUTHENTICATED is the one code that sends the page to sign-in. */
+const NOT_SIGNED_IN = Object.freeze({ allow: false, code: 'UNAUTHENTICATED', status: 401 });
 const NOT_LEGACY = Object.freeze({ allow: false, code: 'PERMISSION_DENIED', status: 403 });
 const isSignedIn = (principal) => SIGNED_IN_KINDS.has(principal?.kind);
 
@@ -82,13 +87,21 @@ async function decide(access, arg, context) {
 /** Sends a deny decision, or the route's own answer for a feature gate that is off. */
 function sendDeny(res, decision, whenOff) {
   if (whenOff) return fail(res, whenOff.status, whenOff.error, { code: whenOff.code });
-  const extra = decision.feature ? { code: decision.code, feature: decision.feature } : { code: decision.code };
+  // method: a step-up that must be made with a passkey (or TOTP while passkeys are unavailable).
+  const extra = {
+    code: decision.code,
+    ...(decision.feature ? { feature: decision.feature } : {}),
+    ...(decision.method ? { method: decision.method } : {}),
+  };
   return fail(res, decision.status, DENY_TEXT[decision.code] ?? DENY_TEXT.PERMISSION_DENIED, extra);
 }
 
-/** The refusal for a declaration with no permission of its own, or null when the principal may pass. */
+/**
+ * The refusal that comes before anything else, or null when the principal may go on: every route but a
+ * PUBLIC one needs someone signed in (401 UNAUTHENTICATED), and LEGACY_ANY needs the legacy principal.
+ */
 function kindDeny(kind, principal) {
-  if (kind === 'signedIn') return isSignedIn(principal) ? null : NOT_SIGNED_IN;
+  if (kind !== 'public' && !isSignedIn(principal)) return NOT_SIGNED_IN;
   if (kind === 'legacyAny') return principal?.kind === 'legacy' ? null : NOT_LEGACY;
   return null;
 }
@@ -105,7 +118,11 @@ export function withAccess(route, { contexts }) {
   const { access } = route;
   const kind = kindOf(access);
   const handler = async (arg) => {
-    const context = contexts.forRequest(arg.req);
+    const context = await contexts.forRequest(arg.req);
+    // X-Nvr-Policy (§8.5): the UI reloads its capability document when this changes.
+    if (typeof context.policyVersion === 'string' && typeof arg.res.setHeader === 'function' && !arg.res.headersSent) {
+      arg.res.setHeader(POLICY_HEADER, context.policyVersion);
+    }
     // Who is asking comes first: a feature's state is not told to someone who may not ask at all.
     const denied = kindDeny(kind, context.principal);
     if (denied) return sendDeny(arg.res, denied, null);
