@@ -118,6 +118,7 @@ before(async () => {
     const url = new URL(req.url, 'http://h');
     const perms = allowLowLatency ? ['live.view', 'live.lowLatency'] : ['live.view'];
     const verdict = await createMediaAccess({ contexts: contextsOf(perms), owners: createSessionOwners() }).judge(req, url);
+    if (!verdict.ok) { proxy.refuseUpgrade(socket, verdict.status); return; }
     verdict.lease(socket);
     proxy.handleUpgrade(req, socket, head, url);
   });
@@ -137,15 +138,20 @@ const play = () => new Promise((resolve, reject) => {
     headers: { Connection: 'Upgrade', Upgrade: 'websocket', 'Sec-WebSocket-Version': '13', 'Sec-WebSocket-Key': 'dGhlIHNhbXBsZSBub25jZQ==' },
   });
   req.on('upgrade', (res, socket) => { track(socket); resolve(socket); });
+  // A refused upgrade is an ordinary answer: fail rather than wait for an upgrade that never comes.
+  req.on('response', (res) => { res.resume(); reject(new Error(`the upgrade was answered ${res.statusCode}`)); });
   req.on('error', reject);
+  req.setTimeout(5000, () => req.destroy(new Error('no answer to the upgrade')));
   req.end();
 });
+/** The proxy tests fail rather than hang when something stalls under load. */
+const PROXY_TEST = Object.freeze({ timeout: 15_000 });
 const until = async (check) => {
   const end = Date.now() + 2000;
   while (!check()) { if (Date.now() > end) throw new Error('timed out'); await delay(5); }
 };
 
-test('through the proxy: without live.lowLatency an offer closes the socket with 4403 and never reaches go2rtc', async () => {
+test('through the proxy: without live.lowLatency an offer closes the socket with 4403 and never reaches go2rtc', PROXY_TEST, async () => {
   received.length = 0;
   allowLowLatency = false;
   const socket = await play();
@@ -161,7 +167,7 @@ test('through the proxy: without live.lowLatency an offer closes the socket with
   assert.equal(Buffer.concat(received).includes(OFFER.subarray(6, 40)), false, 'the offer did not reach go2rtc');
 });
 
-test('through the proxy: with live.lowLatency the offer goes through untouched', async () => {
+test('through the proxy: with live.lowLatency the offer goes through untouched', PROXY_TEST, async () => {
   received.length = 0;
   allowLowLatency = true;
   const socket = await play();

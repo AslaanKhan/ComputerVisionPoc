@@ -118,6 +118,7 @@ function browser() {
     req.on('upgrade', (res, socket) => { socket.destroy(); resolve(res.statusCode); });
     req.on('response', (res) => { res.resume(); resolve(res.statusCode); });
     req.on('error', reject);
+    req.setTimeout(5000, () => req.destroy(new Error('no answer to the upgrade')));
     req.end();
   });
   return call;
