@@ -16,11 +16,11 @@ beforeEach(async () => {
 });
 afterEach(() => dom.restore());
 
-function signedIn({ totp = true } = {}) {
-  const server = createMockAuthServer({ users: [{ ...ANA, totp }], signedIn: ANA.email });
+function signedIn({ totp = true, passkeys = false } = {}) {
+  const server = createMockAuthServer({ users: [{ ...ANA, totp }], signedIn: ANA.email, passkeys });
   const plain = mods.createAuthApi(mods.createRequest({ fetchImpl: server.fetch }));
-  const me = { user: { id: 'u', email: ANA.email, mfa: { totp, passkeys: 0 } } };
-  const deps = { authApi: plain, me, passkeys: false };
+  const me = { user: { id: 'u', email: ANA.email, mfa: { totp, passkeys: passkeys ? 1 : 0 } } };
+  const deps = { authApi: plain, me, passkeys };
   // The app's request function, with the dialog answering STEP_UP_REQUIRED.
   const request = mods.createRequest({ fetchImpl: server.fetch, onStepUp: (err) => mods.askStepUp(err, deps) });
   return { server, deps, api: mods.createAuthApi(request) };
@@ -104,4 +104,30 @@ test('an empty password is caught before asking the server', async () => {
   assert.equal(server.log.length, before);
   dialog().close('');
   await answer;
+});
+
+test('a passkey confirms it\'s you: options from the sign-in route, then {webauthn} to step-up', async () => {
+  const { deps, server } = signedIn({ passkeys: true });
+  const asked = [];
+  const answer = mods.askStepUp(null, { ...deps, getPasskey: async (options) => { asked.push(options); return { id: 'cred-1', type: 'public-key' }; } });
+  await settle();
+  [...dialog().querySelectorAll('button')].find((b) => b.textContent === 'Use a passkey').click();
+  await settle();
+  assert.equal(await answer, true);
+  assert.equal(asked[0].challenge, 'Y2hhbGxlbmdl');
+  assert.deepEqual(server.log.filter((l) => l.path === 'api/auth/step-up').map((l) => l.body), [{ webauthn: { id: 'cred-1', type: 'public-key' } }]);
+  assert.equal(server.state.stepUpFresh, true);
+});
+
+test('a passkey that does not verify: said plainly, the dialog stays', async () => {
+  const { deps } = signedIn({ passkeys: true });
+  const answer = mods.askStepUp(null, { ...deps, getPasskey: async () => ({ type: 'public-key' }) });
+  await settle();
+  [...dialog().querySelectorAll('button')].find((b) => b.textContent === 'Use a passkey').click();
+  await settle();
+  assert.equal(dialog().open, true);
+  assert.equal(dialog().querySelector('.auth-message').textContent, 'That passkey didn\'t work. Try it again, or type your password.',
+    'not "password or code": no password was typed');
+  dialog().close('');
+  assert.equal(await answer, false);
 });

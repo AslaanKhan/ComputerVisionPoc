@@ -132,6 +132,31 @@ test('changing the password: a wrong current one is said plainly; a right one en
   assert.equal(server.state.users[0].password, 'a better new password');
 });
 
+test('a new password the server refuses: its words under the new password field (details.issues at "next")', async () => {
+  const { root, server } = await page();
+  const form = root.querySelectorAll('form').find((f) => f.getAttribute('aria-label') === 'Change password');
+  fill(named(root, 'current-password'), ANA.password);
+  fill(named(root, 'new-password'), 'password password');
+  fill(named(root, 'confirm-password'), 'password password');
+  form.dispatch('submit');
+  await settle();
+  assert.equal(form.querySelector('.field-issue')?.textContent, 'That password is too common. Choose another.');
+  assert.equal(named(root, 'new-password').getAttribute('aria-invalid'), 'true');
+  assert.equal(server.state.users[0].password, ANA.password, 'not changed');
+});
+
+test('a wrong code when setting up two-step: said plainly, still on the page (401 INVALID_CODE is not a sign-out)', async () => {
+  const { root, server } = await page({ totp: false });
+  byText(root, 'Set up').click();
+  await settle();
+  fill(named(root, 'totp-code'), '000000');
+  root.querySelector('.totp-setup').querySelector('form').dispatch('submit');
+  await settle();
+  assert.match(dom.texts(root.querySelector('.totp-setup')), /code didn't work/);
+  assert.equal(server.state.signedIn, ANA.email);
+  assert.equal(server.state.users[0].totp, false);
+});
+
 test('two-step setup on the account page: QR drawn locally, code, recovery codes, then On', async () => {
   const { root, server } = await page({ totp: false });
   assert.match(root.querySelector('.account-off').textContent, /Off/);

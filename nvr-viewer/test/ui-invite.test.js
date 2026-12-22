@@ -68,6 +68,19 @@ test('no account yet: create one, then join; the token leaves the address bar', 
   assert.deepEqual(done, ['#/home']);
 });
 
+test('a password the server refuses: its words under the password field, and nothing joined', async () => {
+  const { server, done } = await open();
+  dom.find('[name="name"]').value = 'Sam Lee';
+  dom.find('[name="new-password"]').value = 'password password';
+  dom.find('[name="confirm-password"]').value = 'password password';
+  dom.find('form').dispatch('submit');
+  await settle(10);
+  assert.equal(dom.find('.field-issue')?.textContent, 'That password is too common. Choose another.');
+  assert.equal(dom.find('[name="new-password"]').getAttribute('aria-invalid'), 'true');
+  assert.deepEqual(server.state.joined, []);
+  assert.deepEqual(done, []);
+});
+
 test('the org requires 2FA: the TOTP step follows creating the account', async () => {
   const { done } = await open({ invite: { ...INVITE, requireMfa: true } });
   dom.find('[name="name"]').value = 'Sam Lee';

@@ -9,9 +9,14 @@ const TOTP_URI = 'otpauth://totp/NVR%20Viewer:ana%40example.com?secret=JBSWY3DPE
 
 const ok = (data, status = 200) => ({ status, body: { success: true, data } });
 const fail = (status, code, error, headers = {}) => ({ status, body: { success: false, data: null, error, code }, headers });
+/** 400 VALIDATION with details.issues, as src/web/auth-route-kit.js and parseBody answer (§12.9). */
+const invalid = (issues) => ({ status: 400, body: { success: false, data: null, error: issues[0].message, code: 'VALIDATION', details: { issues } }, headers: {} });
+/** The weak password the mock refuses, and the words the server gives for it (WEAK_TEXT.common). */
+const WEAK = 'password password';
+const weak = (path) => invalid([{ path, message: 'That password is too common. Choose another.' }]);
 
 /**
- * @param {{ users?: object[], passkeys?: boolean, signedIn?: string|null, stepUpFresh?: boolean, lockedFor?: number,
+ * @param {{ users?: object[], passkeys?: boolean, capabilities?: object|null, signedIn?: string|null, stepUpFresh?: boolean, lockedFor?: number,
  *   invites?: Record<string, { org: { id: string, name: string }, invitedBy: { name: string }, email: string,
  *   role: { id: string, name: string }, expiresAt: string, requireMfa?: boolean }> }} [opts]
  *   users: { email, password, displayName, totp?: boolean, requireMfaSetup?: boolean }
@@ -35,6 +40,7 @@ export function createMockAuthServer(opts = {}) {
     joined: [],
   };
   const log = [];
+  const NO_PASSKEYS = fail(409, 'PASSKEYS_UNAVAILABLE', 'Passkeys are not available on this server yet.');
   const user = (email) => state.users.find((u) => u.email === String(email ?? '').toLowerCase());
   const me = () => user(state.signedIn);
   const meDoc = (u) => ({
@@ -46,7 +52,8 @@ export function createMockAuthServer(opts = {}) {
   const finish = (email) => { state.signedIn = email; state.pending = null; return ok({ next: 'done' }); };
 
   const routes = {
-    'GET api/me': () => needSession() ?? ok(meDoc(me())),
+    // The real answer always carries `capabilities` (§8.5); null where the user reaches no org's document.
+    'GET api/me': () => needSession() ?? ok({ ...meDoc(me()), capabilities: opts.capabilities ?? null }),
     'GET api/auth/methods': () => ok({ passkeys: Boolean(opts.passkeys), oidc: [] }),
     'POST api/auth/sign-in': ({ email, password }) => {
       if (state.lockedFor) return fail(429, 'RATE_LIMITED', 'Too many tries.', { 'Retry-After': String(state.lockedFor) });
@@ -62,31 +69,32 @@ export function createMockAuthServer(opts = {}) {
     'POST api/auth/mfa': (body) => {
       if (state.pending?.kind !== 'mfa') return fail(401, 'MFA_EXPIRED', 'Sign in again.');
       if (body.code === GOOD_CODE || RECOVERY_CODES.includes(body.recoveryCode) || body.webauthn) return finish(state.pending.email);
+      if (body.recoveryCode !== undefined) return fail(401, 'INVALID_RECOVERY_CODE', 'That recovery code didn\'t work. Each code works once.');
       return fail(401, 'INVALID_CODE', 'That code didn\'t work.');
     },
-    'POST api/auth/passkey/options': () => (opts.passkeys ? ok({ challenge: 'Y2hhbGxlbmdl', rpId: 'nvr.example.com', allowCredentials: [], userVerification: 'required' }) : fail(404, 'NOT_FOUND', 'Not found.')),
-    'POST api/auth/passkey/verify': () => finish(state.users[0].email),
-    'POST api/auth/step-up': ({ password, code }) => {
+    // Without a domain the server answers 409 PASSKEYS_UNAVAILABLE (auth-passkey-routes.js).
+    'POST api/auth/passkey/options': () => (opts.passkeys ? ok({ challenge: 'Y2hhbGxlbmdl', rpId: 'nvr.example.com', allowCredentials: [], userVerification: 'required' }) : NO_PASSKEYS),
+    'POST api/auth/passkey/verify': () => (opts.passkeys ? finish(state.users[0].email) : NO_PASSKEYS),
+    // {password, code?} or {webauthn} (step-up-routes.js): a passkey that does not verify is INVALID_CREDENTIALS too.
+    'POST api/auth/step-up': ({ password, code, webauthn }) => {
       const u = me();
       if (!u) return fail(401, 'UNAUTHENTICATED', 'Sign in to continue.');
-      if (u.password !== password || (u.totp && code !== GOOD_CODE)) return fail(401, 'INVALID_CREDENTIALS', 'That didn\'t match.');
+      const passed = webauthn !== undefined ? Boolean(opts.passkeys && webauthn?.id) : u.password === password && (!u.totp || code === GOOD_CODE);
+      if (!passed) return fail(401, 'INVALID_CREDENTIALS', 'That didn\'t match. Check your password and code, then try again.');
       state.stepUpFresh = true;
       return ok({ authAt: '2026-12-22T10:05:00Z' });
     },
     'POST api/auth/forgot': () => ok({ sent: true }, 202),
     'POST api/auth/reset': ({ token, password }) => {
       if (token !== TOKENS.reset) return fail(400, 'TOKEN_INVALID', 'This link has expired or was already used.');
-      if (password === 'password password') {
-        const issues = [{ path: ['password'], message: 'Use a password that is harder to guess.' }];
-        return { status: 400, body: { success: false, data: null, error: issues[0].message, code: 'VALIDATION', details: { issues } }, headers: {} };
-      }
+      if (password === WEAK) return weak('password');
       state.users[0].password = password;
       return ok({});
     },
     'POST api/auth/verify-email': ({ token }) => (token === TOKENS.verify ? ok({ verified: true }) : fail(400, 'TOKEN_INVALID', 'This link has expired or was already used.')),
     'POST api/auth/sign-out': () => { state.signedIn = null; return { status: 204, body: null }; },
     [`POST api/setup/${TOKENS.setup}`]: ({ password, displayName }) => {
-      if (password === 'password password') return fail(400, 'WEAK_PASSWORD', 'Choose a stronger password.');
+      if (password === WEAK) return weak('password');
       state.users.push({ email: 'boss@example.com', password, displayName, totp: false });
       state.pending = { email: 'boss@example.com', kind: 'mfa_setup' };
       return ok({ next: 'mfa_setup' });
@@ -95,6 +103,7 @@ export function createMockAuthServer(opts = {}) {
     'POST api/me/password': ({ current, next }) => {
       const u = me(); if (!u) return needSession();
       if (u.password !== current) return fail(400, 'INVALID_CREDENTIALS', 'Your current password isn\'t right.');
+      if (next === WEAK) return weak('next');
       u.password = next; return ok({});
     },
     'POST api/me/email': () => needStepUp() ?? ok({ sent: true }, 202),
@@ -108,7 +117,7 @@ export function createMockAuthServer(opts = {}) {
     },
     'POST api/me/mfa/totp/confirm': ({ code }) => {
       if (!state.totpPending) return fail(409, 'NO_SETUP', 'Start again.');
-      if (code !== GOOD_CODE) return fail(400, 'INVALID_CODE', 'That code didn\'t work.');
+      if (code !== GOOD_CODE) return fail(401, 'INVALID_CODE', 'That code didn\'t work. Check your authenticator app and try again.');
       const email = state.pending?.email ?? state.signedIn;
       user(email).totp = true;
       if (state.pending?.kind === 'mfa_setup') finish(email);
@@ -117,9 +126,9 @@ export function createMockAuthServer(opts = {}) {
     'DELETE api/me/mfa/totp': () => { const no = needStepUp(); if (no) return no; me().totp = false; return ok({ removed: true }); },
     'POST api/me/recovery-codes': () => needStepUp() ?? ok({ recoveryCodes: ['gggg-hhhh-iiii'] }),
     'GET api/me/passkeys': () => needSession() ?? ok({ items: state.passkeyList }),
-    'POST api/me/passkeys/options': () => needStepUp() ?? ok({ challenge: 'AQID', rp: { name: 'NVR Viewer', id: 'nvr.example.com' }, user: { id: 'AQIDBA', name: state.signedIn, displayName: 'Ana' }, pubKeyCredParams: [] }),
+    'POST api/me/passkeys/options': () => needStepUp() ?? (opts.passkeys ? null : NO_PASSKEYS) ?? ok({ challenge: 'AQID', rp: { name: 'NVR Viewer', id: 'nvr.example.com' }, user: { id: 'AQIDBA', name: state.signedIn, displayName: 'Ana' }, pubKeyCredParams: [] }),
     'POST api/me/passkeys': ({ webauthn, name }) => {
-      const no = needStepUp(); if (no) return no;
+      const no = needStepUp() ?? (opts.passkeys ? null : NO_PASSKEYS); if (no) return no;
       if (!webauthn?.id) return fail(400, 'VALIDATION', 'No passkey.');
       const key = { id: `pk${state.passkeyList.length + 1}`, name, createdAt: '2026-12-22T10:00:00Z', lastUsedAt: null };
       state.passkeyList = [...state.passkeyList, key];
@@ -138,7 +147,10 @@ export function createMockAuthServer(opts = {}) {
       if (current.email !== inv.email.toLowerCase()) return fail(403, 'EMAIL_MISMATCH', 'This invitation is for another email address.');
     } else {
       if (user(inv.email)) return fail(409, 'ACCOUNT_EXISTS', 'There is already an account with this email.');
-      if (!body.displayName || String(body.password ?? '').length < 12) return fail(400, 'VALIDATION', 'Check your name and password.');
+      // invitations.js: the name first, then the password rules (details.issues at each field).
+      if (!String(body.displayName ?? '').trim()) return invalid([{ path: 'displayName', message: 'Type your name.' }]);
+      if (String(body.password ?? '').length < 12) return invalid([{ path: 'password', message: 'Use at least 12 characters.' }]);
+      if (body.password === WEAK) return weak('password');
       state.users.push({ email: inv.email.toLowerCase(), password: body.password, displayName: body.displayName, totp: false });
       state.signedIn = inv.email.toLowerCase();
       state.stepUpFresh = true; // just signed in, as the server's authAt

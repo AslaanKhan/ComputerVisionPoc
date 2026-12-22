@@ -239,7 +239,7 @@ test('error codes in plain words: SSO_REQUIRED, a wrong recovery code, a refused
   dom.findAll('button').find((b) => b.textContent === 'Use a recovery code instead').click();
   fill(input('recovery-code'), 'zzzz-zzzz-zzzz');
   await submit();
-  assert.match(dom.find('.auth-message').textContent, /That recovery code didn't work/, 'the server sends INVALID_CODE for it');
+  assert.match(dom.find('.auth-message').textContent, /That recovery code didn't work/, 'the server sends INVALID_RECOVERY_CODE for it');
 
   dom.restore();
   dom = installAuthDom();
@@ -248,7 +248,9 @@ test('error codes in plain words: SSO_REQUIRED, a wrong recovery code, a refused
   fill(input('new-password'), 'password password');
   fill(input('confirm-password'), 'password password');
   await submit();
-  assert.equal(dom.find('.auth-message').textContent, 'Choose a stronger password.', 'not "this link has expired"');
+  // The server's VALIDATION (details.issues at 'password'): its words, under the field, not "this link has expired".
+  assert.equal(dom.find('.auth-message').textContent, 'That password is too common. Choose another.', 'not "this link has expired"');
+  assert.equal(dom.find('.field-issue')?.textContent, 'That password is too common. Choose another.');
   assert.equal(mods.authErrorMessage({ code: 'TOKEN_INVALID', status: 400, message: 'x' }, 'link'), mods.LINK_PROBLEM);
   assert.equal(mods.authErrorMessage({ status: 404 }, 'link'), mods.LINK_PROBLEM);
   assert.match(mods.authErrorMessage({ code: 'MFA_REQUIRED', status: 409, message: 'x' }), /requires two-step sign-in/,
@@ -297,7 +299,7 @@ test('a refused new password is shown under the field, not as a dead link', asyn
   fill(input('confirm-password'), 'password password');
   await submit();
   const issue = dom.find('.field-issue');
-  assert.equal(issue?.textContent, 'Use a password that is harder to guess.');
+  assert.equal(issue?.textContent, 'That password is too common. Choose another.');
   assert.equal(input('new-password').getAttribute('aria-invalid'), 'true');
-  assert.equal(dom.find('.auth-message').textContent, 'Use a password that is harder to guess.');
+  assert.equal(dom.find('.auth-message').textContent, 'That password is too common. Choose another.');
 });

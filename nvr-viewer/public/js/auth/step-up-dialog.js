@@ -55,6 +55,9 @@ function stepUpForm({ titleId, fields, message, passkey, confirm, close }) {
   ]);
 }
 
+/** What a refused passkey is told (not "password or code": none was typed). */
+const PASSKEY_REFUSED = 'That passkey didn\'t work. Try it again, or type your password.';
+
 /** Sends a step-up; on a wrong answer, says so and starts the fields again. @returns {Promise<boolean>} */
 async function sendStepUp({ authApi, body, fields, message, confirm }) {
   setBusy(confirm, true, 'Checking…');
@@ -64,7 +67,9 @@ async function sendStepUp({ authApi, body, fields, message, confirm }) {
     return true;
   } catch (err) {
     const wrong = err?.code === 'INVALID_CREDENTIALS' || err?.code === 'INVALID_CODE';
-    message.error(wrong ? 'That password or code isn\'t right. Try again.' : authErrorMessage(err, 'code'));
+    // A passkey that did not verify is refused the same way (INVALID_CREDENTIALS): say what was tried.
+    const tried = 'webauthn' in body ? PASSKEY_REFUSED : 'That password or code isn\'t right. Try again.';
+    message.error(wrong ? tried : authErrorMessage(err, 'code'));
     fields.password.input.value = '';
     if (fields.code) fields.code.input.value = '';
     fields.password.input.focus();

@@ -15,6 +15,8 @@ export function passwordBlock({ me, authApi }) {
   username.value = me.user.email ?? '';
   const current = passwordField({ label: 'Current password', name: 'current-password', autocomplete: 'current-password' });
   const fresh = newPasswordFields({ email: me.user.email });
+  // POST /api/me/password names the new password `next`: a refusal's issue goes under this field.
+  fresh.password.setAttribute('data-field', 'next');
   const submit = submitButton('Change password', 'btn btn-primary btn-sm');
   const form = asyncForm({
     className: 'account-form',
