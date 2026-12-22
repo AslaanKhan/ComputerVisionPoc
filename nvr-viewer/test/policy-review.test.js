@@ -44,3 +44,28 @@ test('M1 + L1: only an active org lets its own people act; staff in scope still 
   const expired = staffUser('support', { support: support('enter', { expiresAt: NOW }) });
   assert.equal(can(expired, 'live.view', REF.cam11, ctx(), suspended).code, 'NOT_FOUND');
 });
+
+test('M2: support sessions need the permission in both the staff record and the built-in role', () => {
+  const owner = snapshot({ userId: 'u-view', role: 'admin' });
+  const record = (roleKey, perms) => ({ ...staff(roleKey), platformPerms: new Set(perms) });
+  const cases = [
+    ['a billing record claiming impersonation gets nothing', user('u-staff', {
+      staff: record('billing', ['platform.orgs.read', 'platform.impersonate', 'platform.impersonate.write']),
+      support: support('impersonate', { writeAllowed: true }) }), 'settings.write', REF.rec1, 'NOT_FOUND'],
+    ['support cannot write while impersonating (no platform.impersonate.write)', staffUser('support', {
+      support: support('impersonate', { writeAllowed: true }) }), 'settings.write', REF.rec1, 'SUPPORT_READ_ONLY'],
+    ['platform admin may write while impersonating', staffUser('platform_admin', {
+      support: support('impersonate', { writeAllowed: true }) }), 'settings.write', REF.rec1, 'ALLOW'],
+    ['the write permission revoked from the record: read-only at once', user('u-staff', {
+      staff: record('platform_admin', ['platform.orgs.read', 'platform.impersonate']),
+      support: support('impersonate', { writeAllowed: true }) }), 'settings.write', REF.rec1, 'SUPPORT_READ_ONLY'],
+    ['support cannot elevate an enter session', staffUser('support', {
+      support: support('enter', { writeAllowed: true }) }), 'ptz.control', REF.cam11, 'SUPPORT_READ_ONLY'],
+    ['platform admin may write in an enter session', staffUser('platform_admin', {
+      support: support('enter', { writeAllowed: true }) }), 'ptz.control', REF.cam11, 'ALLOW'],
+    ['enter elevation revoked from the record', user('u-staff', {
+      staff: record('platform_admin', ['platform.orgs.read', 'platform.orgs.enter']),
+      support: support('enter', { writeAllowed: true }) }), 'ptz.control', REF.cam11, 'SUPPORT_READ_ONLY'],
+  ];
+  for (const [name, p, perm, ref, want] of cases) assert.equal(outcome(can(p, perm, ref, ctx(), owner)), want, name);
+});

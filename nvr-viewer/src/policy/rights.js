@@ -10,7 +10,7 @@
 
 import { isOnPath } from './tree.js';
 import { getPlatformRole } from './roles.js';
-import { staffCoversOrg } from './platform.js';
+import { staffCoversOrg, staffHolds } from './platform.js';
 import { PERMISSIONS } from './permissions.js';
 import { frozenSet } from './frozen.js';
 
@@ -69,12 +69,11 @@ function supportOrUserSources(principal, path, ctx, snap) {
   if (!session) return [];
   if (session.mode === 'impersonate') {
     // The target's rights, computed the same way; the masks are applied by can().
-    const ok = staff.platformPerms?.has('platform.impersonate') && session.targetUserId;
+    const ok = staffHolds(staff, 'platform.impersonate') && session.targetUserId;
     return ok ? userSources(session.targetUserId, path, snap) : [];
   }
-  if (session.mode !== 'enter' || !staff.platformPerms?.has('platform.orgs.enter')) return [];
+  if (session.mode !== 'enter' || !staffHolds(staff, 'platform.orgs.enter')) return [];
   const role = getPlatformRole(staff.roleKey);
-  if (!role) return [];
   const own = principal.userId ? userSources(principal.userId, path, snap) : [];
   return [...own, { source: 'staff', perms: role.enterPerms, grant: null, until: session.expiresAt }];
 }

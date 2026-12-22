@@ -19,6 +19,18 @@ export const PASSKEY_PERMS = frozenSet(['platform.breakGlass', 'platform.killSwi
  */
 
 /**
+ * Do the staff record and its built-in platform role both hold the permission? Checked on every call,
+ * so taking a permission off the record (or the role) takes effect at once.
+ * @param {StaffScope | undefined} staff
+ * @param {string} perm
+ * @returns {boolean}
+ */
+export function staffHolds(staff, perm) {
+  if (!staff) return false;
+  return Boolean(getPlatformRole(staff.roleKey)?.platformPerms.has(perm) && staff.platformPerms?.has(perm));
+}
+
+/**
  * Was the principal's last sign-in recent enough for a sensitive action?
  * @param {{ authAt?: number }} principal
  * @param {number} now
@@ -54,9 +66,7 @@ export function platformCan(principal, perm, ctx) {
   if (P.scope !== 'platform') throw new Error(`${perm} is not a platform permission`);
   const staff = principal.kind === 'user' ? principal.staff : undefined;
   if (!staff || principal.support?.mode === 'impersonate') return deny('PERMISSION_DENIED');
-  // The staff record and its built-in platform role must both hold the permission.
-  const role = getPlatformRole(staff.roleKey);
-  if (!role?.platformPerms.has(perm) || !staff.platformPerms?.has(perm)) return deny('PERMISSION_DENIED');
+  if (!staffHolds(staff, perm)) return deny('PERMISSION_DENIED');
   if (P.isSensitive && !isFreshAuth(principal, ctx.now)) return deny('STEP_UP_REQUIRED');
   if (PASSKEY_PERMS.has(perm) && !principal.amr?.includes('webauthn')) {
     return deny('STEP_UP_REQUIRED', { method: 'passkey' });

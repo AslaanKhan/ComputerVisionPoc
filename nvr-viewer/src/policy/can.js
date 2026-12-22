@@ -11,7 +11,7 @@ import { allow, deny } from './decision.js';
 import { featureDenyCode } from '../features/entitlements.js';
 import { collectSources, supportSessionFor } from './rights.js';
 import { evaluateSource, toMs } from './constraints.js';
-import { isFreshAuth, platformCan, platformCanForOrg } from './platform.js';
+import { isFreshAuth, platformCan, platformCanForOrg, staffHolds } from './platform.js';
 import { getPlatformRole } from './roles.js';
 
 const DAY_MS = 86400e3;
@@ -124,11 +124,15 @@ function sleepingReason(sources, perm) {
   return SLEEP_REASON_ORDER.find((code) => codes.has(code)) ?? null;
 }
 
-// May this support session write? Only when elevated, and never for a role that enters read-only only.
+// May this support session write (§11.2, §11.3)? Only when elevated, and only while the staff record and
+// its role both still hold the elevation permission: platform.impersonate.write for an impersonation; for
+// an enter session that or platform.orgs.manage, and never for a role that enters read-only only.
 function supportWrites(principal) {
-  const support = principal.support;
+  const { support, staff } = principal;
   if (!support?.writeAllowed) return false;
-  return !(support.mode === 'enter' && getPlatformRole(principal.staff?.roleKey)?.enterReadOnly !== false);
+  if (support.mode === 'impersonate') return staffHolds(staff, 'platform.impersonate.write');
+  if (support.mode !== 'enter' || getPlatformRole(staff?.roleKey)?.enterReadOnly !== false) return false;
+  return staffHolds(staff, 'platform.impersonate.write') || staffHolds(staff, 'platform.orgs.manage');
 }
 
 // Steps 3 and 4: support masks, then step-up for sensitive permissions.
