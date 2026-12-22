@@ -4,7 +4,7 @@
 // own: the insert policy lets nvr_app write rows of no org, or of the org it names.
 //
 // shouldAudit() tells access.js (WEB) which requests write a row: every write permission (success,
-// failure or denial), and of the reads only downloads, evidence, impersonated sessions and guest links.
+// failure or denial), and of the reads only downloads, evidence, support sessions (any kind) and guest links.
 
 import { getPermission } from '../policy/permissions.js';
 import { toAuditRow } from './entry.js';
@@ -62,6 +62,7 @@ export function createAudit({ db } = /** @type {any} */ ({})) {
  * @returns {boolean}
  */
 export function shouldAudit({ perm, principal }) {
-  if (principal?.support?.mode === 'impersonate' || principal?.kind === 'guest') return true;
+  // Someone in a support session (staff entering or impersonating, an integrator's people) is always seen.
+  if (principal?.support || principal?.kind === 'guest') return true;
   return getPermission(perm).isWrite || AUDITED_READS.has(perm);
 }

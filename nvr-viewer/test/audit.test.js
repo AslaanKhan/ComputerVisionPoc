@@ -126,6 +126,14 @@ test('shouldAudit: writes always, reads only for downloads, evidence, impersonat
   assert.equal(shouldAudit({ perm: 'live.view', principal: { kind: 'guest' } }), true);
 });
 
+test('shouldAudit: every read in a support session is audited, entered or impersonated, staff or integrator', () => {
+  const user = { kind: 'user', userId: 'u' };
+  for (const support of [{ mode: 'enter' }, { mode: 'enter', via: 'integrator' }, { mode: 'impersonate' }]) {
+    assert.equal(shouldAudit({ perm: 'live.view', principal: { ...user, support } }), true, JSON.stringify(support));
+    assert.equal(shouldAudit({ perm: 'playback.view', principal: { ...user, support } }), true);
+  }
+});
+
 // ---- reading ----
 
 async function seedEvents(org, count, action = 'site.update') {
