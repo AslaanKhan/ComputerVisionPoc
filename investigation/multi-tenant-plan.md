@@ -124,6 +124,57 @@ government customers: the same code with a different config.
 | Closed | **API keys and webhooks** per org |
 | – | Later: AI on the customer's own GPU or ours (kept internal for now, by decision) |
 
+## 6a. Decisions added 2026-12-22 (user)
+
+**1. Everything is a switch (feature catalogue and entitlements).**
+- Every capability is a **feature key** in one catalogue, for example `live.view`, `live.lowLatency`,
+  `live.tours`, `live.popout`, `live.replay`, `recordings.playback`, `recordings.export`,
+  `recordings.evidence`, `recordings.bookmarks`, `settings.write`, `alerts.live`, `talk`, `ptz`,
+  `sharing.guestLinks`, `sharing.crossOrg`, `audit.log`, `api.keys`, `whiteLabel`, `ai.lab`.
+- Some features carry **limits**: recorders, cameras, concurrent viewers, storage GB, export minutes
+  per month, members.
+- **A plan is only a named preset of switches and limits.** Each organisation can then be adjusted
+  one switch at a time, so we sell **customised plans**, not fixed packages.
+- **Three layers decide** whether something works. All three must say yes:
+  1. **Platform kill switch:** we can turn a feature off everywhere, e.g. during an incident.
+  2. **Organisation entitlement:** the org's plan plus its overrides.
+  3. **Person's permission:** their role and grants in that org.
+- **A child org can never have a feature its parent doesn't have.** An integrator can only resell
+  what we enabled for them.
+- The UI reads one "what can I use here" answer and hides the rest. The server refuses anyway.
+
+**2. Roles are fully configurable.**
+- Built-in role templates: Owner, Admin, Operator, Viewer, Guard, Installer.
+- Every org can create its own roles from any permissions its entitlements allow.
+- Permissions map one-to-one to feature keys plus management actions.
+
+**3. Super admin and our own organisation.**
+- The **platform organisation** is ours. It holds platform roles:
+  - **Super Admin:** everything, including other platform admins and global kill switches;
+  - **Platform Admin**;
+  - **Support**;
+  - **Billing**;
+  - **Read-only auditor**.
+- **Platform staff are not limited to child orgs.** A super admin gives each staff member access to
+  *all* orgs or a chosen list, and with which platform role.
+- **"Enter an organisation":** staff with access can open any org and act there **as themselves**,
+  with a visible banner. Everything they do is logged in **both** the platform audit log and the
+  customer's audit log.
+- **"View as a user"** (impersonation) is for support: see exactly what a customer sees.
+  - It needs a reason and lasts a set time, e.g. 30 min.
+  - It is **read-only by default**; write actions need a separate, stronger confirmation.
+  - Sensitive actions (deleting an org, billing, changing owners, viewing recorder passwords)
+    always need the staff member to sign in again, and passwords are never shown.
+- **Customer control:** an org can switch on "support access needs our approval". This is itself
+  a feature switch, suited to enterprise customers. By default, access is allowed and visible in
+  the customer's audit log. This is the usual SaaS norm, and the terms of service will say so.
+- **Break-glass:** at least 2 super admins, each with a passkey. There is no shared password.
+
+**4. Small changes to the phases.**
+- Sessions start in PostgreSQL. Redis arrives in Phase 4, when it's needed for scale.
+- The feature catalogue, entitlements and the platform organisation become part of **Phase 2**.
+- The AI lab becomes the switch `ai.lab`: on only for the platform org, off for every customer.
+
 ## 7. Phases
 
 Each phase follows TDD, ends with a security review, and is deployed only with approval.
