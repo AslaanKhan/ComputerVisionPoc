@@ -2,7 +2,7 @@
 import { promises as fs } from 'node:fs';
 import { randomBytes } from 'node:crypto';
 import { createWriteQueue, writeJsonAtomic } from './json-file.js';
-import { keptPin, keptWaiting, withAttempt } from './recorder-rules.js';
+import { connectionOf, keptPin, keptWaiting, withAttempt } from './recorder-rules.js';
 
 /** @typedef {import('./recorder-rules.js').NvrRecord} NvrRecord */
 
@@ -95,13 +95,19 @@ function createSavedList(filePath, initial) {
  *   pinTls: (id: string, fingerprint: string) => Promise<NvrRecord|null>,
  *   noteWaitingCertificate: (id: string, seen: { fingerprint: string, ip: string, at: number }) => Promise<NvrRecord|null>,
  *   forgetCertificate: (id: string) => Promise<NvrRecord|null>,
- *   remove: (id: string) => Promise<boolean> }>}
+ *   remove: (id: string) => Promise<boolean>,
+ *   byDevice: (connection: string, deviceId: string) => NvrRecord|null,
+ *   allForKeySync: () => readonly NvrRecord[], allForScheduler: () => readonly NvrRecord[],
+ *   forScope: (scope?: unknown) => any }>}
+ *   byDevice, allForKeySync and allForScheduler are the Postgres repository's system methods; forScope
+ *   is its request-bound view. Here there is one org, so the scope is ignored.
  */
 export async function createRecordersJson(filePath) {
   const saved = createSavedList(filePath, await load(filePath));
   const { persist, changeOne } = saved;
+  const ofConnection = (connection) => saved.current().filter((n) => connectionOf(n) === connection);
 
-  return Object.freeze({
+  const repo = Object.freeze({
     list: () => saved.current(),
     get: (id) => saved.current().find((n) => n.id === id) ?? null,
     async add(value) {
@@ -134,5 +140,13 @@ export async function createRecordersJson(filePath) {
         ? Object.freeze(current.filter((n) => n.id !== id))
         : null));
     },
+    /** The recorder that claimed a device ID over that connection (Auto Connect or ISUP), or null. */
+    byDevice: (connection, deviceId) => ofConnection(connection).find((n) => n.registrationId === deviceId) ?? null,
+    /** The ISUP recorders, with their keys (the gateway's key list). */
+    allForKeySync: () => Object.freeze(ofConnection('isup')),
+    /** Every recorder (the previews scheduler and the warm keeper). */
+    allForScheduler: () => saved.current(),
+    forScope: () => repo,
   });
+  return repo;
 }

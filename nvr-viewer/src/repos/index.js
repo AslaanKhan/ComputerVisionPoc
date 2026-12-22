@@ -21,7 +21,10 @@ export {
  * check each one's behaviour.
  */
 export const REPOSITORY_METHODS = Object.freeze({
-  recorders: Object.freeze(['list', 'get', 'add', 'update', 'pinTls', 'noteWaitingCertificate', 'forgetCertificate', 'remove']),
+  recorders: Object.freeze([
+    'list', 'get', 'add', 'update', 'pinTls', 'noteWaitingCertificate', 'forgetCertificate', 'remove',
+    'byDevice', 'allForKeySync', 'allForScheduler', 'forScope',
+  ]),
   views: Object.freeze(['list', 'replace']),
   tours: Object.freeze(['list', 'replace']),
   bookmarks: Object.freeze(['list', 'get', 'count', 'add', 'update', 'remove']),

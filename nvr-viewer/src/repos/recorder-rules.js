@@ -1,5 +1,6 @@
 // What a saved recorder record looks like, and the rules every recorder repository follows
 // (JSON today, Postgres later): what leaves the server, what an edit keeps, the certificate list.
+import { isIsupRecorder } from '../validation.js';
 
 /** @typedef {import('../validation.js').NvrInput & { id: string, createdAt: string, updatedAt: string }} NvrRecord */
 /** @typedef {Omit<NvrRecord, 'password'|'isupKey'> & { hasIsupKey: boolean }} PublicNvr */
@@ -54,3 +55,14 @@ export function withAttempt(list, { fingerprint, ip, at }) {
     .slice(-MAX_WAITING_CERTIFICATES);
 }
 
+
+/**
+ * How a recorder is reached (spec §5.1): a Hikvision recorder at another site over ISUP; one with a
+ * Registration ID and no address over Auto Connect (it dials in); any other one directly.
+ * @param {{ vendor?: string, host?: string, registrationId?: string }} record
+ * @returns {'isup'|'autoconnect'|'direct'}
+ */
+export function connectionOf(record) {
+  if (isIsupRecorder(record)) return 'isup';
+  return !record.host && record.registrationId ? 'autoconnect' : 'direct';
+}
