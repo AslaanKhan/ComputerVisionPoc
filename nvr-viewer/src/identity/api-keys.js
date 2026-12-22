@@ -69,6 +69,8 @@ const toView = (r, now) => Object.freeze({
   siteIds: r.site_ids ? Object.freeze([...r.site_ids]) : null, createdBy: r.created_by, createdAt: iso(r.created_at),
   expiresAt: iso(r.expires_at), lastUsedAt: iso(r.last_used_at), lastUsedIp: r.last_used_ip ?? null,
   revokedAt: iso(r.revoked_at), active: r.revoked_at === null && (r.expires_at === null || new Date(r.expires_at).getTime() > now),
+  // Its maker's membership here is suspended: it gives nothing until they are active again (findLive).
+  paused: r.paused === true,
 });
 
 /** Scopes a key may not hold, or the actor does not hold (on the org, or on each of the key's sites). */
@@ -108,8 +110,9 @@ export function createApiKeys(deps) {
     authorize(actor, 'apiKeys.manage');
     const at = now();
     return runInOrg(deps, actor, { write: false }, async (q) => {
-      const { rows } = await q.query(`select ${COLUMNS} from app.api_keys k where k.org_id = $1
-        order by k.created_at desc, k.id limit 500`, [orgIdOf(actor)]);
+      const { rows } = await q.query(`select ${COLUMNS}, exists (select 1 from app.memberships m where m.org_id = k.org_id
+          and m.user_id = k.created_by and m.status <> 'active') as paused
+        from app.api_keys k where k.org_id = $1 order by k.created_at desc, k.id limit 500`, [orgIdOf(actor)]);
       return Object.freeze(rows.map((r) => toView(r, at)));
     });
   }

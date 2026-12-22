@@ -55,8 +55,11 @@ test('a suspended member\'s keys give nothing while suspended, and work again on
   await members.patch(await actor(acme.owner), cy, { status: 'suspended' });
   assert.equal(await keys.principalFor(cyKey.key), null);
   assert.equal(await revokedAt(cyKey.id), null, 'not revoked: suspension can be undone');
+  const listed = async () => (await keys.list(await actor(acme.owner))).find((k) => k.id === cyKey.id);
+  assert.deepEqual([(await listed()).active, (await listed()).paused], [true, true], 'the list says why it gives nothing');
   await members.patch(await actor(acme.owner), cy, { status: 'active' });
   assert.ok(await keys.principalFor(cyKey.key));
+  assert.equal((await listed()).paused, false);
 });
 
 test('a key made by someone with no membership here (staff, an integrator) keeps working', async () => {

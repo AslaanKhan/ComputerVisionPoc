@@ -19,6 +19,19 @@ test('the browser offers a key exactly the permissions the server lets a key hol
   assert.deepEqual(keyScopes([{ key: 'live.view' }, { key: 'playback.view' }], (k) => k === 'live.view').map((p) => p.key), ['live.view'], 'only what the maker holds');
 });
 
+// A key whose maker's membership is suspended gives nothing until they are reactivated (part 2): shown as Paused.
+test('a paused key is marked Paused and says why, with Revoke still offered', async () => {
+  const { dom, org } = await mount();
+  try {
+    org.state.apiKeys[0].paused = true;
+    await createApiKeysPage(dom.body, { api: createOrgApi(createRequest({ fetchImpl: org.fetch })), caps: { current: () => ({ org: { id: 'o1' }, limits: {} }), can: () => true, feature: () => true } }).enter();
+    await settle(10);
+    assert.match(dom.texts(), /Door sensor.*Paused.*the person who made it is suspended.*Revoke/s);
+  } finally {
+    dom.restore();
+  }
+});
+
 test('a key line in plain words', () => {
   assert.match(keyLine({ prefix: 'abcd2345', scopes: ['live.view'], siteIds: null, active: true, expiresAt: null, lastUsedAt: null }),
     /^nvrk_abcd2345_… · 1 permission · Whole organisation · No end date · Never used$/);

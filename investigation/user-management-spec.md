@@ -2360,7 +2360,7 @@ A new section `#/platform`, visible only with any `platform.*` permission:
 | `POST /api/orgs/:org/share-email` | `{email, resource, roleId, …}`: a cross-org grant to the account with that email, or an invitation to sign up first | `grants.crossOrg` |
 | `GET/POST /api/orgs/:org/share-links`, `DELETE …/:id` | `{resource: {type, id}, permissions[], validUntil, password?, maxUses?, ipAllow?, playbackFrom?, playbackTo?, label?}` → `{id, url}` (the URL is shown once) | `shareLinks.manage` + `limit.guestLinks`, `limit.guestLinkDays`; the permissions ⊆ the caller's own on the resource |
 | `GET /s/:token`, `POST /s/:token` | `{password}` | public, rate-limited |
-| `GET/POST /api/orgs/:org/api-keys`, `DELETE …/:id` | `{name, scopes[], siteIds?, expiresAt?}` → `{id, key}` (shown once) | `apiKeys.manage`, scopes ⊆ the caller's own |
+| `GET/POST /api/orgs/:org/api-keys`, `DELETE …/:id` | `{name, scopes[], siteIds?, expiresAt?}` → `{id, key}` (shown once); the list's keys carry `active` and `paused` (its maker's membership is suspended, so it gives nothing until they are active again) | `apiKeys.manage`, scopes ⊆ the caller's own |
 | `GET /api/orgs/:org/approval-requests`, `POST …/:id/approve`, `…/deny` | `{note?}` | `support.approve` |
 | `GET /api/orgs/:org/support-sessions`, `POST …/:id/end` | | `support.approve` or `audit.read` (read) |
 | `GET /api/orgs/:org/audit?from&to&actor&action&resource&cursor` | → `{items: [{at, actor: {kind, label}, action, outcome, resource, ip, details}], nextCursor}` | `audit.read` |

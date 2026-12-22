@@ -123,7 +123,12 @@ export function createApiKeysPage(root, { api, caps }) {
 
   const row = (k) => el('li', { className: 'settings-item' }, [
     icon('key', { size: 20 }),
-    el('div', { className: 'settings-item-text' }, [el('strong', { text: k.name }), el('span', { className: 'muted', text: keyLine(k) })]),
+    el('div', { className: 'settings-item-text' }, [
+      el('strong', { text: k.name }),
+      el('span', { className: 'muted', text: keyLine(k) }),
+      // Its maker's membership is suspended: the key gives nothing until they are active again (it can still be revoked).
+      k.active && k.paused ? el('span', { className: 'org-chip', text: 'Paused: the person who made it is suspended' }) : null,
+    ].filter(Boolean)),
     k.active ? el('button', { className: 'btn btn-quiet btn-sm', text: 'Revoke', attrs: { type: 'button', 'aria-label': `Revoke ${k.name}` }, on: { click: () => revoke(k) } })
       : el('span', { className: 'org-chip', text: k.revokedAt ? 'Revoked' : 'Ended' }),
   ]);

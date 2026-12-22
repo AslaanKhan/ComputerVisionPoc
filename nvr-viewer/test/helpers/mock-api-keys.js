@@ -13,9 +13,9 @@ export function apiKeysState() {
   return {
     apiKeys: [
       { id: 'k1', name: 'Door sensor', prefix: 'abcd2345', scopes: ['live.view'], siteIds: null, createdBy: 'u-ana@example.com',
-        createdAt: '2026-12-01T00:00:00.000Z', expiresAt: null, lastUsedAt: '2026-12-21T08:00:00.000Z', lastUsedIp: '203.0.113.9', revokedAt: null, active: true },
+        createdAt: '2026-12-01T00:00:00.000Z', expiresAt: null, lastUsedAt: '2026-12-21T08:00:00.000Z', lastUsedIp: '203.0.113.9', revokedAt: null, active: true, paused: false },
       { id: 'k2', name: 'Old script', prefix: 'zzzz7777', scopes: ['events.view'], siteIds: null, createdBy: 'u2',
-        createdAt: '2026-10-01T00:00:00.000Z', expiresAt: null, lastUsedAt: null, lastUsedIp: null, revokedAt: '2026-11-01T00:00:00.000Z', active: false },
+        createdAt: '2026-10-01T00:00:00.000Z', expiresAt: null, lastUsedAt: null, lastUsedIp: null, revokedAt: '2026-11-01T00:00:00.000Z', active: false, paused: false },
     ],
   };
 }
@@ -35,7 +35,7 @@ function create(state, body, permissions) {
   const prefix = `new${String(state.nextId).padStart(5, '2')}`.slice(0, 8);
   state.apiKeys = [{ id, name: body.name.trim(), prefix, scopes: [...new Set(body.scopes)], siteIds: body.siteIds?.length ? body.siteIds : null,
     createdBy: 'u-ana@example.com', createdAt: '2026-12-22T10:00:00.000Z', expiresAt: body.expiresAt ?? null, lastUsedAt: null, lastUsedIp: null,
-    revokedAt: null, active: true }, ...state.apiKeys];
+    revokedAt: null, active: true, paused: false }, ...state.apiKeys];
   return ok({ id, key: `nvrk_${prefix}_${'S'.repeat(43)}` }, 201);
 }
 
