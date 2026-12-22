@@ -1,0 +1,94 @@
+/**
+ * One role in the roles editor (spec §13): its name, description and a switch per permission,
+ * grouped by area. A permission the plan lacks shows "Not in your plan"; one the editor doesn't
+ * hold shows "You don't have this yourself"; both are disabled. Built-in roles open read-only.
+ */
+import { el } from '../dom.js';
+import { icon } from '../icons.js';
+import { uniqueId } from '../dialog-helpers.js';
+import { field, messageLine, setBusy } from '../auth/form-kit.js';
+import { groupPermissions, switchState } from './permission-groups.js';
+
+const NAME_MAX = 60;
+
+function permissionSwitch(perm, checked, state) {
+  const id = uniqueId('org-perm');
+  const reasonId = `${id}-why`;
+  const input = el('input', {
+    className: 'diag-switch-input',
+    attrs: { type: 'checkbox', role: 'switch', id, value: perm.key, 'aria-describedby': state.reason ? reasonId : undefined },
+  });
+  input.value = perm.key;
+  input.checked = checked;
+  input.disabled = state.disabled;
+  return el('div', { className: `org-perm${state.disabled ? ' is-off' : ''}` }, [
+    el('label', { className: 'diag-switch', attrs: { for: id } }, [
+      input,
+      el('span', { className: 'diag-switch-track', attrs: { 'aria-hidden': 'true' } }),
+      el('span', { className: 'diag-switch-label', text: perm.description || perm.key }),
+    ]),
+    el('span', { className: 'org-perm-meta' }, [
+      el('code', { className: 'org-perm-key', text: perm.key }),
+      state.reason ? el('span', { className: 'org-perm-why', text: state.reason, attrs: { id: reasonId } }) : null,
+    ]),
+  ]);
+}
+
+/**
+ * @param {{ role: { name?: string, description?: string, permissions?: string[], builtin?: boolean }|null,
+ *   catalogue: object[], mine: Set<string>|null, readOnly: boolean, heading: string,
+ *   onSave: (input: { name: string, description: string, permissions: string[] }) => Promise<void>,
+ *   onBack: () => void, onCopy?: () => void }} opts
+ * @returns {HTMLElement}
+ */
+export function createRoleEditor({ role, catalogue, mine, readOnly, heading, onSave, onBack, onCopy }) {
+  const held = new Set(role?.permissions ?? []);
+  const message = messageLine();
+  const name = field({ label: 'Name', name: 'role-name', autocomplete: 'off', attrs: { maxlength: String(NAME_MAX), required: '' } });
+  const about = field({ label: 'Description (optional)', name: 'role-about', autocomplete: 'off', attrs: { maxlength: '200' } });
+  name.input.value = role?.name ?? '';
+  about.input.value = role?.description ?? '';
+  [name.input, about.input].forEach((i) => { i.disabled = readOnly; });
+
+  const groups = groupPermissions(catalogue).map((g) => el('fieldset', { className: 'org-perm-group' }, [
+    el('legend', { text: g.name }),
+    ...g.items.map((p) => permissionSwitch(p, held.has(p.key), switchState(p, { readOnly, mine }))),
+  ]));
+  const save = el('button', { className: 'btn btn-primary', text: 'Save role', attrs: { type: 'submit' } });
+  const note = readOnly
+    ? el('p', { className: 'muted', text: role?.builtin ? 'Built-in roles can\'t be changed. Copy one to make your own.' : 'You can see this role but not change it.' })
+    : null;
+
+  const form = el('form', { className: 'org-role-form', attrs: { novalidate: '', 'aria-label': heading } }, [
+    el('div', { className: 'home-block-head' }, [
+      el('h2', { text: heading }),
+      el('button', { className: 'btn btn-quiet btn-sm', attrs: { type: 'button' }, on: { click: onBack } }, [icon('caret-left', { size: 14 }), el('span', { text: 'All roles' })]),
+    ]),
+    note,
+    el('div', { className: 'org-role-fields' }, [name.node, about.node]),
+    ...groups,
+    message.node,
+    el('div', { className: 'dialog-actions org-role-actions' }, [
+      readOnly ? null : save,
+      onCopy ? el('button', { className: 'btn', text: 'Copy to a new role', attrs: { type: 'button', 'data-perm': 'roles.manage', 'data-cap': 'roles.custom' }, on: { click: onCopy } }) : null,
+    ]),
+  ]);
+
+  form.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    if (readOnly || save.disabled) return;
+    const value = name.input.value.trim();
+    if (!value) { message.error('Give the role a name.'); name.input.focus(); return; }
+    const permissions = [...form.querySelectorAll('.diag-switch-input')].filter((i) => i.checked).map((i) => i.value);
+    setBusy(save, true, 'Saving…');
+    message.clear();
+    try {
+      await onSave({ name: value, description: about.input.value.trim(), permissions });
+    } catch (err) {
+      message.error(err.message);
+    } finally {
+      setBusy(save, false);
+    }
+  });
+  return el('section', { className: 'home-block org-role' }, [form]);
+}

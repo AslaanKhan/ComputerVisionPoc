@@ -123,3 +123,19 @@ body[data-support] { height: calc(100% - var(--support-h)); margin-top: var(--su
 .org-link-input { flex: 1; min-width: 0; font-size: 12px; }
 .org-link-status { min-height: 1.2em; color: var(--text-3); font-size: 12px; }
 .org-dialog { width: min(520px, calc(100vw - 32px)); }
+
+/* ---------- Roles ---------- */
+.org-role-row { grid-template-columns: 24px minmax(0, 1fr) auto auto; }
+.org-role-form { display: grid; gap: 14px; }
+.org-role-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; }
+.org-perm-group { display: grid; gap: 2px; margin: 0; padding: 10px 12px 12px; border: 1px solid var(--line); border-radius: var(--radius); min-width: 0; }
+.org-perm-group legend { padding: 0 4px; font-size: 12.5px; font-weight: 650; color: var(--text-2); }
+.org-perm { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 2px 12px; padding: 5px 0; min-width: 0; }
+.org-perm .diag-switch { font-weight: 550; min-width: 0; }
+.org-perm .diag-switch-label { overflow-wrap: anywhere; }
+.org-perm.is-off .diag-switch { cursor: default; color: var(--text-3); }
+.org-perm.is-off .diag-switch-track { opacity: .55; }
+.org-perm-meta { display: inline-flex; align-items: baseline; gap: 8px; margin-left: 44px; min-width: 0; }
+.org-perm-key { font-family: var(--font-mono); font-size: 11px; color: var(--text-3); }
+.org-perm-why { font-size: 11.5px; color: var(--warn); font-weight: 600; white-space: nowrap; }
+.org-role-actions { justify-content: flex-start; }
