@@ -2493,6 +2493,37 @@ new group with members is two requests (POST, then PUT members); the UI does not
 second one failed. The invite form offers groups only to someone holding `groups.manage` with `members.groups` on,
 and sends `groupIds` only when some are ticked.
 
+**Feature catalogue for the org (Settings › Usage)**
+
+| Route | Request | Answer |
+|---|---|---|
+| `GET /api/features` | – | `[{key, kind: 'switch'\|'limit', category, name, description, requires: string[], requiredBy: string[], unit: string\|null}]`; platform-only features left out for any org but the platform org; signed in, no permission needed |
+
+The usage page reads everything else from the capability document (`features`, `featureWhyOff`, `limits`). Reason
+words: `NOT_IN_PLAN` "Not in your plan", `FEATURE_DISABLED_PLATFORM` "Switched off for now by the service",
+`PARENT_CEILING` "Not included by your integrator".
+
+**Platform console** (`#/platform`; the rail entry appears when `platformPerms` is not empty)
+
+| Route | Request | Answer | Codes |
+|---|---|---|---|
+| `GET /api/platform/orgs?q&kind&status&plan&parentId&cursor` | all optional | `{items: [{id, slug, name, kind, planKey, status, parentOrgId, parentName, createdAt, usage: {recorders, cameras, members, customerOrgs}}], nextCursor}` (as `src/platform/orgs.js` `list`) | |
+| `GET /api/platform/orgs/:id` | – | the org (as above, without `parentName`) with `usage: {<name>: {used, limit: number\|null}}` | `NOT_FOUND` |
+| `PATCH /api/platform/orgs/:id` | `{plan?, status?: 'active'\|'suspended', reason}` (the UI always sends `reason`, 3–300) | the org | `VALIDATION`; step-up |
+| `GET /api/platform/features` | – | `{features: [catalogue entries as /api/features, plus platformOnly], plans: [{key, name, description, isBuiltin, values: {<key>: {enabled, limit}}}], killSwitches: [{featureKey, enabled, reason, changedAt}]}` | |
+| `PUT /api/platform/plans/:plan/features/:key` | a switch: `{on, confirm: true}`; a limit: `{limit: number\|null}` | `{planKey, featureKey, on, changes: [{key, on, reason, cause}]}` or `{planKey, featureKey, limit}` | `409 CONFIRMATION_REQUIRED {changes}`, `409 FEATURE_BLOCKED`/`REQUIRED_FEATURE_BLOCKED {blocker, blockedBy}`; step-up |
+| `PUT /api/platform/switches/:key` | `{enabled, reason (3–500)}` | `{featureKey, enabled}` | passkey step-up (TOTP stand-in, §11.5) |
+| `GET /api/platform/orgs/:id/entitlements` | – | `[{key, plan: {enabled, limit}, override: {enabled, limit, reason, expiresAt}\|null, effective: {enabled, limit, source, requires?}}]` | |
+| `PUT /api/platform/orgs/:id/overrides/:key` | a switch: `{on, confirm: true, reason, expiresAt?}`; a limit: `{limit, reason, expiresAt?}`; `expiresAt` is the end of the chosen day, UTC | `{orgId, writes: [{key, on, limit?}]}` | as the plan route, `ABOVE_PARENT` |
+| `DELETE /api/platform/orgs/:id/overrides/:key` | – | `{orgId, featureKey}` | `NOT_FOUND` |
+
+The UI works out "Turning this on also turns on …" / "Turning this off also turns off …" itself from `requires` and
+`requiredBy` (transitively, the same lists as `toggleEffects`) and shows them before saving, so it sends
+`confirm: true` with every switch change; `CONFIRMATION_REQUIRED` is still shown if it comes. A switch that can't
+come on is explained from the entitlements table (`source` `killswitch`, `platformOnly` or `parent` on the feature
+or on something it requires) and is not sent. The console has no address per org (`#/platform` keeps the open org
+in the page), because the shell keeps only `#/<section>/<page>` in the address.
+
 **Support session (the banner)**
 
 | Route | Request | Answer |
