@@ -8,6 +8,7 @@
 //   POST   /api/me/passkeys {webauthn, name?}  -> 201 the new item                                (step-up)
 //   PATCH  /api/me/passkeys/:id {name}         -> the item                                        (step-up)
 //   DELETE /api/me/passkeys/:id                -> 204; the user's other sessions end              (step-up)
+//                                                 409 MFA_REQUIRED for the last second factor of someone required to use one
 // Without a domain: 409 PASSKEYS_UNAVAILABLE on options, verify and register.
 import { z } from 'zod';
 import { plainName } from '../identity/names.js';
@@ -31,7 +32,7 @@ const Register = z.object({ webauthn: WebAuthnJSON, name: z.string().max(NAME_MA
 const Rename = z.object({ name: plainName(NAME_MAX) }).strict();
 const ID = /^\/api\/me\/passkeys\/(?<id>[^/]+)$/;
 
-const STATUS = Object.freeze({ PASSKEYS_UNAVAILABLE: 409, PASSKEY_FAILED: 401, PASSKEY_EXISTS: 409, PASSKEY_LIMIT: 409 });
+const STATUS = Object.freeze({ PASSKEYS_UNAVAILABLE: 409, PASSKEY_FAILED: 401, PASSKEY_EXISTS: 409, PASSKEY_LIMIT: 409, MFA_REQUIRED: 409 });
 
 /** Answers a PasskeyError; rethrows anything else. */
 function sendError(res, err) {
@@ -124,13 +125,13 @@ function accountRoutes({ passkeys }) {
     if (!item) return fail(res, 404, 'That passkey was not found.', { code: 'NOT_FOUND' });
     ok(res, item);
   };
-  const remove = async ({ res, params, context }) => {
+  const remove = answering(async ({ res, params, context }) => {
     const userId = userOr401(context, res, { fresh: true });
     if (!userId) return;
     const removed = await passkeys.remove({ userId, id: params.id, sessionId: context.principal.sessionId ?? null });
     if (!removed) return fail(res, 404, 'That passkey was not found.', { code: 'NOT_FOUND' });
     noContent(res);
-  };
+  });
   return [
     { method: 'GET', pattern: /^\/api\/me\/passkeys$/, access: SIGNED_IN_SELF, handler: list },
     { method: 'POST', pattern: /^\/api\/me\/passkeys\/options$/, access: SIGNED_IN_SELF, handler: registerOptions },

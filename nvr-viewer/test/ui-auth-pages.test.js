@@ -235,6 +235,8 @@ test('error codes in plain words: SSO_REQUIRED, a wrong recovery code, a refused
   assert.equal(dom.find('.auth-message').textContent, 'Choose a stronger password.', 'not "this link has expired"');
   assert.equal(mods.authErrorMessage({ code: 'TOKEN_INVALID', status: 400, message: 'x' }, 'link'), mods.LINK_PROBLEM);
   assert.equal(mods.authErrorMessage({ status: 404 }, 'link'), mods.LINK_PROBLEM);
+  assert.match(mods.authErrorMessage({ code: 'MFA_REQUIRED', status: 409, message: 'x' }), /requires two-step sign-in/,
+    'the last second factor of someone required to use one: plain words, not a generic failure');
   assert.equal(mods.envelopeError({ status: 403, headers: new Headers() }, { error: 'x', code: 'ESCALATION' }).message, 'You can\'t give more access than you have.');
 });
 

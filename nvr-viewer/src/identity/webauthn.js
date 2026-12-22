@@ -21,7 +21,7 @@ import { randomBytes } from 'node:crypto';
 import {
   generateRegistrationOptions, verifyRegistrationResponse, generateAuthenticationOptions, verifyAuthenticationResponse,
 } from '@simplewebauthn/server';
-import { NO_AUDIT } from './sign-in.js';
+import { NO_AUDIT, secondFactors } from './sign-in.js';
 import { mapRow, challengeOf, toBytes } from './webauthn-rows.js';
 
 export const SUPPORTED_ALGORITHM_IDS = Object.freeze([-8, -7, -257]);
@@ -34,10 +34,12 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /** A refusal: PASSKEYS_UNAVAILABLE, PASSKEY_FAILED, PASSKEY_EXISTS, PASSKEY_LIMIT. Never carries the response. */
 export class PasskeyError extends Error {
-  /** @param {'PASSKEYS_UNAVAILABLE'|'PASSKEY_FAILED'|'PASSKEY_EXISTS'|'PASSKEY_LIMIT'} code @param {string} message */
+  /** @param {'PASSKEYS_UNAVAILABLE'|'PASSKEY_FAILED'|'PASSKEY_EXISTS'|'PASSKEY_LIMIT'|'MFA_REQUIRED'} code @param {string} message */
   constructor(code, message) { super(message); this.name = 'PasskeyError'; this.code = code; }
 }
 const failed = () => new PasskeyError('PASSKEY_FAILED', 'Your passkey didn\'t work here.');
+const lastFactor = () => new PasskeyError('MFA_REQUIRED',
+  'An organisation you belong to, or your staff role, requires two-step sign-in. Add another passkey or an authenticator app first.');
 const unavailable = () => new PasskeyError('PASSKEYS_UNAVAILABLE', 'Passkeys are not available on this server yet.');
 
 /**
@@ -185,7 +187,9 @@ export function createPasskeys({ sys, config, sessions, outbox, audit = NO_AUDIT
   };
 
   /**
-   * Removes a passkey; the user's other sessions end (a 2FA change), and they get an email.
+   * Removes a passkey; the user's other sessions end (a 2FA change), and they get an email. Refused (MFA_REQUIRED,
+   * nothing removed) when it was the last second factor of someone an org or a staff role requires it of, as
+   * removing TOTP is (mfa.js removeTotp).
    * @param {{ userId: string, id: string, sessionId?: string|null }} input @returns {Promise<boolean>}
    */
   const remove = async ({ userId, id, sessionId = null }) => {
@@ -195,6 +199,8 @@ export function createPasskeys({ sys, config, sessions, outbox, audit = NO_AUDIT
     const removed = await auth(async (q) => {
       const { rowCount } = await q.query('delete from app.webauthn_credentials where id = $1 and user_id = $2', [id, userId]);
       if (rowCount === 0) return false;
+      const left = await secondFactors(q, userId);
+      if (left.required && !left.totp && left.passkeys === 0) throw lastFactor();
       if (sessions) await sessions.endOthers(userId, { keepSessionId: sessionId, reason: 'passkey_removed' }, q);
       if (notice) await outbox.enqueue(q, notice);
       return true;

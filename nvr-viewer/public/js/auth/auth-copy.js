@@ -29,6 +29,8 @@ const BY_CODE = Object.freeze({
   OFFLINE: 'This app\'s server isn\'t responding. Check your connection, then try again.',
   PASSKEY_FAILED: 'Your passkey didn\'t work here. Try again, or sign in with your password.',
   SSO_REQUIRED,
+  // Removing the authenticator app or a passkey that is the last way left to do two-step sign-in.
+  MFA_REQUIRED: 'An organisation you belong to, or your staff role, requires two-step sign-in. Keep at least one way to do it: add another passkey or an authenticator app first.',
 });
 
 /** "2 minutes", "1 minute", "30 seconds". @param {number} seconds */
