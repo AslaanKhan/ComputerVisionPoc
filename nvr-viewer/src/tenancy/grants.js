@@ -26,6 +26,18 @@ const GRANT_SQL = `select g.*, g.ip_allow::text[] as ip_list, u.display_name as 
     left join app.recorders rec on rec.id = g.recorder_id left join app.cameras c on c.id = g.camera_id
   where g.org_id = $1`;
 
+/**
+ * A patch without the features: a null for a restriction the org can no longer set is dropped, so the
+ * restriction is kept. Without the feature a restriction can only be kept, never removed; otherwise an
+ * edit of the note (the UI sends the restrictions it cannot show as null) would widen access.
+ */
+function keptRestrictions(actor, body) {
+  const dropped = Object.entries(FIELD_FEATURES)
+    .filter(([field, feature]) => body[field] === null && checkFeature(actor.snapshot, feature))
+    .map(([field]) => field);
+  return Object.fromEntries(Object.entries(body).filter(([k]) => !dropped.includes(k)));
+}
+
 /** Each field given a value needs its feature. */
 function checkFieldFeatures(actor, body) {
   for (const [field, feature] of Object.entries(FIELD_FEATURES)) {
@@ -94,7 +106,8 @@ async function lockGrant(actor, q, grantId) {
   return { row: rows[0], ref: grantResourceRef(orgId, rows[0]) };
 }
 
-async function patchGrant(deps, actor, grantId, body) {
+async function patchGrant(deps, actor, grantId, input) {
+  const body = keptRestrictions(actor, input);
   return runInOrg(deps, actor, { write: true }, async (q) => {
     const { row, ref } = await lockGrant(actor, q, grantId);
     if (row.revoked_at) throw notFound();
@@ -104,6 +117,7 @@ async function patchGrant(deps, actor, grantId, body) {
     const until = body.validUntil !== undefined ? body.validUntil : row.valid_until?.toISOString();
     if (!validWindow(from, until)) throw invalidWindow();
     const keys = Object.keys(GRANT_COLUMNS).filter((k) => body[k] !== undefined);
+    if (keys.length === 0) return readGrant(q, orgIdOf(actor), grantId);
     const sets = keys.map((k, i) => `${GRANT_COLUMNS[k]} = $${i + 3}::${GRANT_CASTS[GRANT_COLUMNS[k]]}`);
     await q.query(`update app.grants set ${sets.join(', ')} where org_id = $1 and id = $2`,
       [orgIdOf(actor), grantId, ...keys.map((k) => toParam(k, body[k]))]);

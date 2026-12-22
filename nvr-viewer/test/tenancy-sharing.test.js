@@ -3,7 +3,7 @@
 // sites.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { openTenancyDb, makeOrg, actorFor, roleId, addMember } from './helpers/tenancy-fixture.js';
+import { openTenancyDb, makeOrg, actorFor, roleId, addMember, NOW } from './helpers/tenancy-fixture.js';
 import { seedSite, seedUser, policyVersion } from './helpers/db-seed.js';
 import { createSitesService } from '../src/tenancy/sites.js';
 import { createGroupsService } from '../src/tenancy/groups.js';
@@ -232,6 +232,41 @@ test('grants: an Admin cannot change or revoke-and-replace a grant above their o
     resource: { type: 'org', id: w.org }, roleId: await roleId(t.admin, 'owner') });
   const err = await refused(async () => grants.patch(await as(w.org, w.admin), big.id, { note: 'mine now' }));
   assert.equal(err.code, 'ESCALATION');
+});
+
+test('grants after a plan downgrade: clearing a restriction needs its feature, so editing a note keeps it', async () => {
+  const org = await makeOrg(t, 'share-down', { plan: 'enterprise' });
+  const schedule = { tz: 'Asia/Kolkata', windows: [{ days: [1, 2, 3, 4, 5], from: '09:00', to: '18:00' }] };
+  const g = await grants.create(await as(org.org, org.admin), { subject: { type: 'user', id: org.viewer },
+    resource: { type: 'site', id: org.site }, roleId: await roleId(t.admin, 'viewer'), schedule, ipAllow: ['10.0.0.0/8'] });
+  await t.admin.query("update app.orgs set plan_key = 'pro' where id = $1", [org.org]);
+  const down = await as(org.org, org.admin);
+  // What the UI sends once the plan lacks the features: the restrictions as null, with the note.
+  const kept = await grants.patch(down, g.id, { note: 'renamed', schedule: null, ipAllow: null });
+  assert.equal(kept.note, 'renamed');
+  assert.deepEqual(kept.schedule, schedule, 'the schedule stays');
+  assert.deepEqual(kept.ipAllow, ['10.0.0.0/8'], 'the IP list stays');
+  const { rows } = await t.admin.query('select schedule, ip_allow::text[] as ip from app.grants where id = $1', [g.id]);
+  assert.ok(rows[0].schedule && rows[0].ip.length === 1);
+  // A new restriction still needs its feature.
+  assert.equal((await refused(() => grants.patch(down, g.id, { ipAllow: ['192.168.0.0/16'] }))).code, 'NOT_IN_PLAN');
+  // With the features back, null clears.
+  await t.admin.query("update app.orgs set plan_key = 'enterprise' where id = $1", [org.org]);
+  const cleared = await grants.patch(await as(org.org, org.admin), g.id, { schedule: null, ipAllow: null });
+  assert.equal(cleared.schedule, null);
+  assert.equal(cleared.ipAllow, null);
+});
+
+test('grants: an expired grant can be edited, e.g. to extend it', async () => {
+  const admin = await as(w.org, w.admin);
+  const { rows } = await t.admin.query(`insert into app.grants (org_id, subject_type, subject_user_id, resource_type, site_id,
+    role_id, valid_from, valid_until, created_by) values ($1, 'user', $2, 'site', $3, $4, $5, $6, $7) returning id`,
+  [w.org, w.operator, w.site, await roleId(t.admin, 'viewer'), new Date(NOW - 20 * 86400e3), new Date(NOW - 86400e3), w.admin]);
+  const until = new Date(NOW + 7 * 86400e3).toISOString();
+  const extended = await grants.patch(admin, rows[0].id, { validUntil: until });
+  assert.equal(Date.parse(extended.validUntil), Date.parse(until));
+  const listed = await grants.list(admin, { subject: { type: 'user', id: w.operator } });
+  assert.ok(listed.some((x) => x.id === rows[0].id));
 });
 
 test('shared with me: live grants of other orgs to me or my org, by org and recorder; never my own org', async () => {
