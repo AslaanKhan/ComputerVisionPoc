@@ -15,12 +15,12 @@ export const identityChanged = (old, next) => IDENTITY_KEYS.some((k) => String(o
 
 /**
  * @param {{ settingsChanges?: { forget: (id: string) => Promise<unknown> }|null,
- *   alerts?: { hasChanges: (id: string) => boolean, forget: (id: string) => Promise<unknown> }|null }} deps
+ *   alerts?: { hasChanges: (id: string) => boolean|Promise<boolean>, forget: (id: string) => Promise<unknown> }|null }} deps
  */
 export function createRecorderLifecycle({ settingsChanges = null, alerts = null } = {}) {
   return Object.freeze({
-    /** Why the recorder's identity may not change or the entry be removed now ('' when it may). */
-    blockReason: (nvrId) => (alerts?.hasChanges?.(nvrId) ? ALERTS_CHANGED_TEXT : ''),
+    /** Why the recorder's identity may not change or the entry be removed now ('' when it may). @returns {Promise<string>} */
+    blockReason: async (nvrId) => ((await alerts?.hasChanges?.(nvrId)) ? ALERTS_CHANGED_TEXT : ''),
     /** Deletes the recorder's settings backups and Live alerts state. */
     async forget(nvrId) {
       await settingsChanges?.forget(nvrId);

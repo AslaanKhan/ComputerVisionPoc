@@ -18,7 +18,7 @@ const refuse = (socket, status) => {
 };
 
 /**
- * @param {{ wsUrl: string, token: string, findRecorder: (id: string) => object|null,
+ * @param {{ wsUrl: string, token: string, findRecorder: (id: string) => object|null|Promise<object|null>,
  *   canTalk: (nvr: object) => boolean, logger?: object }} deps
  */
 export function createTalkProxy({ wsUrl, token, findRecorder, canTalk, logger = null, handshakeMs = HANDSHAKE_TIMEOUT_MS }) {
@@ -35,19 +35,28 @@ export function createTalkProxy({ wsUrl, token, findRecorder, canTalk, logger = 
   const port = Number(target.port) || (secure ? 443 : 80);
 
   /**
-   * Handles the upgrade when the path is a talk path; returns false otherwise.
+   * Handles the upgrade when the path is a talk path; returns false otherwise. The recorder is looked
+   * up first (a repository may answer with a promise); a lookup that fails is refused, never left open.
    * @param {import('node:http').IncomingMessage} req @param {import('node:net').Socket} socket
    * @param {Buffer} head @param {URL} url
    */
   function handleUpgrade(req, socket, head, url) {
     const match = TALK_PATH_RE.exec(url.pathname);
     if (!match) return false;
-    const nvr = findRecorder(match[1]);
+    Promise.resolve(findRecorder(match[1])).then((nvr) => link(req, socket, head, match, nvr)).catch((err) => {
+      logger?.warn?.(`Talk: the recorder could not be read (${err.message}).`);
+      if (!socket.destroyed) refuse(socket, '500 Internal Server Error');
+    });
+    return true;
+  }
+
+  /** Links an accepted talk upgrade to the gateway, or refuses it. */
+  function link(req, socket, head, match, nvr) {
     const channel = Number(match[2]);
     const key = String(req.headers['sec-websocket-key'] ?? '');
-    if (!nvr || !canTalk(nvr)) { refuse(socket, '404 Not Found'); return true; }
-    if (!KEY_RE.test(key) || req.headers['sec-websocket-version'] !== '13' || channel < 1) { refuse(socket, '400 Bad Request'); return true; }
-    if ((open.get(nvr.id) ?? 0) >= MAX_TALKS_PER_RECORDER || total() >= MAX_TALKS) { refuse(socket, '429 Too Many Requests'); return true; }
+    if (!nvr || !canTalk(nvr)) { refuse(socket, '404 Not Found'); return; }
+    if (!KEY_RE.test(key) || req.headers['sec-websocket-version'] !== '13' || channel < 1) { refuse(socket, '400 Bad Request'); return; }
+    if ((open.get(nvr.id) ?? 0) >= MAX_TALKS_PER_RECORDER || total() >= MAX_TALKS) { refuse(socket, '429 Too Many Requests'); return; }
     take(nvr.id);
     let released = false;
     const done = () => { if (!released) { released = true; release(nvr.id); } };
@@ -79,7 +88,6 @@ export function createTalkProxy({ wsUrl, token, findRecorder, canTalk, logger = 
     upstream.on('close', () => { done(); if (linked) socket.destroy(); });
     socket.on('error', () => upstream.destroy());
     socket.on('close', () => upstream.destroy());
-    return true;
   }
 
   return Object.freeze({ handleUpgrade, openCount: total });

@@ -114,14 +114,14 @@ test('Live alerts: a trigger the recorder does not keep is put back and not coun
   await assert.rejects(live.enable({ id: 'c0ffee01' }, fake.client, ['intrusion']), /no event triggers/);
 });
 
-test('alerts reach pages only for recorders that opted in, and only the chosen kinds', () => {
+test('alerts reach pages only for recorders that opted in, and only the chosen kinds', async () => {
   const recorders = [{ id: 'aaaaaaaa', name: 'Shop', registrationId: 'J1' }, { id: 'bbbbbbbb', name: 'Depot', registrationId: 'J2' }];
   const hub = createAlertHub({ recorders: () => recorders, enabled: () => new Map([['aaaaaaaa', new Set(['motion'])]]), isIsup: () => true });
   const got = [];
   const unsubscribe = hub.subscribe((a) => got.push(a));
-  assert.equal(hub.push({ seq: 1, deviceId: 'J2', type: 'motion', state: 'start', channel: 3 }), null, 'not opted in');
-  assert.equal(hub.push({ seq: 2, deviceId: 'J1', type: 'videoLoss', state: 'start', channel: 3 }), null, 'kind not chosen');
-  const alert = hub.push({ seq: 3, deviceId: 'J1', type: 'motion', state: 'start', channel: 3, deviceTime: '2026-12-21T10:15:00+05:30', receivedAt: 5 });
+  assert.equal(await hub.push({ seq: 1, deviceId: 'J2', type: 'motion', state: 'start', channel: 3 }), null, 'not opted in');
+  assert.equal(await hub.push({ seq: 2, deviceId: 'J1', type: 'videoLoss', state: 'start', channel: 3 }), null, 'kind not chosen');
+  const alert = await hub.push({ seq: 3, deviceId: 'J1', type: 'motion', state: 'start', channel: 3, deviceTime: '2026-12-21T10:15:00+05:30', receivedAt: 5 });
   assert.deepEqual(alert, { id: '3-aaaaaaaa', nvrId: 'aaaaaaaa', recorder: 'Shop', cameraNo: 3, kind: 'motion', label: 'Motion', state: 'start', time: '2026-12-21T10:15:00+05:30', receivedAt: 5 });
   assert.deepEqual(got, [alert]);
   unsubscribe();

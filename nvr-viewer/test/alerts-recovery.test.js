@@ -35,11 +35,11 @@ test('a PUT that landed but whose answer was lost is still put back when alerts 
   assert.deepEqual(on.results.map((r) => [r.trigger, r.status]), [['VMD-1', 'failed']], 'the run stops at a broken link');
   assert.ok(hasCenter(fake.docs.get('VMD-1')), 'the recorder did take it');
   assert.deepEqual(settings.get(NVR.id).changed, ['VMD-1'], 'marked changed before the PUT');
-  assert.equal(live.hasChanges(NVR.id), true);
+  assert.equal(await live.hasChanges(NVR.id), true);
   const off = await live.disable(NVR, fake.client);
   assert.deepEqual(off.results.map((r) => [r.trigger, r.status]), [['VMD-1', 'restored']]);
   assert.equal(fake.docs.get('VMD-1'), original);
-  assert.equal(live.hasChanges(NVR.id), false);
+  assert.equal(await live.hasChanges(NVR.id), false);
 });
 
 test('turning off minds changes made on the recorder since, and compares the whole document', async () => {

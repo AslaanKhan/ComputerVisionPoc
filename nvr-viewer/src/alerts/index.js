@@ -15,7 +15,7 @@ import { createTalkProxy } from './talk-proxy.js';
  */
 export async function createAlerts({ store, isup, isIsup, settingsFile, eventsOn, wsUrl, token, logger = null, feedFactory = createEventFeed }) {
   const settings = await createLiveAlertsJson(settingsFile);
-  const hub = createAlertHub({ recorders: () => store.list(), enabled: () => settings.enabled(), isIsup });
+  const hub = createAlertHub({ recorders: () => store.list(), enabled: () => settings.enabled(), isIsup, logger });
   const access = eventsOn ? isup.eventsAccess?.() : null;
   const feed = access ? feedFactory({ url: access.url, token: access.token, onEvent: hub.push, logger }) : null;
   const liveAlerts = createLiveAlerts({ settings });

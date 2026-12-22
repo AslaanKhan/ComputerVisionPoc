@@ -74,7 +74,7 @@ export function createLiveAlerts({ settings, now = Date.now, serialOf = hikvisio
 
   /** Puts every kept trigger back; returns one result per trigger. What is not done stays kept. */
   async function restoreAll(nvrId, client) {
-    const current = settings.get(nvrId);
+    const current = await settings.get(nvrId);
     const kept = current.backup?.triggers ?? {};
     const ids = [...new Set([...current.changed, ...Object.keys(kept)])].filter((id) => kept[id]);
     if (ids.length) checkSameDevice(current.backup?.serial, await serialOf(client));
@@ -103,7 +103,7 @@ export function createLiveAlerts({ settings, now = Date.now, serialOf = hikvisio
     const path = triggerPath(id);
     const original = await get(client, path);
     if (hasCenter(original)) return { trigger: id, status: 'already' };
-    const state = settings.get(nvrId);
+    const state = await settings.get(nvrId);
     const pending = {
       ...state, changed: [...state.changed, id],
       backup: { ...state.backup, triggers: { ...state.backup.triggers, [id]: original } },
@@ -117,7 +117,7 @@ export function createLiveAlerts({ settings, now = Date.now, serialOf = hikvisio
 
   /** After a trigger did not take the change: put it back now and forget it when that worked; '' when done. */
   async function putBackOne(nvrId, client, id) {
-    const state = settings.get(nvrId);
+    const state = await settings.get(nvrId);
     const original = state.backup?.triggers?.[id];
     if (!original) return '';
     const back = await restoreOne(client, id, original);
@@ -152,8 +152,8 @@ export function createLiveAlerts({ settings, now = Date.now, serialOf = hikvisio
      * @param {object} nvr @param {object} client  ISAPI client (through the gateway) @param {string[]} types
      */
     enable: (nvr, client, types) => exclusive(nvr.id, async () => {
-      const undone = settings.get(nvr.id).changed.length ? await restoreAll(nvr.id, client) : [];
-      if (settings.get(nvr.id).changed.length) throw new IsapiError('CONFLICT', 'The earlier change could not be put back, so nothing new was changed.');
+      const undone = (await settings.get(nvr.id)).changed.length ? await restoreAll(nvr.id, client) : [];
+      if ((await settings.get(nvr.id)).changed.length) throw new IsapiError('CONFLICT', 'The earlier change could not be put back, so nothing new was changed.');
       const list = await get(client, TRIGGERS_PATH);
       const chosen = parseTriggerList(list).filter((t) => types.includes(t.kind));
       if (!chosen.length) throw new IsapiError('NOT_FOUND', 'This recorder lists no event triggers of the chosen kinds.');
@@ -166,20 +166,20 @@ export function createLiveAlerts({ settings, now = Date.now, serialOf = hikvisio
         if (stop) break;
       }
       const on = results.some((r) => r.status === 'added' || r.status === 'already');
-      await settings.set(nvr.id, { ...settings.get(nvr.id), enabled: on });
+      await settings.set(nvr.id, { ...(await settings.get(nvr.id)), enabled: on });
       return Object.freeze({ enabled: on, types, results, restoredFirst: undone });
     }),
 
     /** Switches alerts off and puts the recorder's triggers back as they were. */
     disable: (nvr, client) => exclusive(nvr.id, async () => {
       const results = await restoreAll(nvr.id, client);
-      const left = settings.get(nvr.id).changed;
+      const left = (await settings.get(nvr.id)).changed;
       return Object.freeze({ enabled: false, results, notRestored: left });
     }),
 
     /** Whether triggers of this recorder are still changed (an edit of its identity must wait). */
-    hasChanges: (nvrId) => {
-      const s = settings.get(nvrId);
+    hasChanges: async (nvrId) => {
+      const s = await settings.get(nvrId);
       return s.changed.length > 0 || Object.keys(s.backup?.triggers ?? {}).length > 0;
     },
   });
