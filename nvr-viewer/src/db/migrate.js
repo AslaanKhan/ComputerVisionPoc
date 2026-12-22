@@ -7,9 +7,14 @@
 import { createHash } from 'node:crypto';
 import { readdir, readFile } from 'node:fs/promises';
 import path from 'node:path';
+import { setTimeout as sleep } from 'node:timers/promises';
+import { findTransactionControl } from './sql-scan.js';
 
 /** pg_advisory_lock key: only one runner at a time, whatever the number of app copies. */
 export const MIGRATION_LOCK_ID = 4242;
+/** How long a runner waits for another one to finish before giving up (never for ever). */
+const LOCK_TIMEOUT_MS = 60_000;
+const LOCK_RETRY_MS = 250;
 
 const FILE_NAME = /^(\d{4})_[a-z0-9_-]+\.sql$/;
 const ROLE_NAME = /^[a-z_][a-z0-9_]{0,62}$/;
@@ -40,6 +45,8 @@ export async function listMigrations(dir) {
     const version = Number(m[1]);
     if (out.at(-1)?.version === version) throw new MigrationError(`duplicate migration number ${version}`);
     const sql = await readFile(path.join(dir, name), 'utf8');
+    const control = findTransactionControl(sql);
+    if (control) throw new MigrationError(`${name} must not contain ${control}: the runner owns the transaction of each file`);
     out.push({ version, name, sha256: checksum(sql), sql });
   }
   return out;
@@ -89,6 +96,19 @@ function verifyApplied(appliedRows, files) {
   }
 }
 
+/** Takes the runner's session lock, retrying until the deadline; a stuck runner never blocks for ever. */
+async function takeLock(s, timeoutMs, retryMs) {
+  const deadline = Date.now() + timeoutMs;
+  for (;;) {
+    const { rows } = await s.query('select pg_try_advisory_lock($1) as locked', [MIGRATION_LOCK_ID]);
+    if (rows[0]?.locked === true) return;
+    if (Date.now() >= deadline) {
+      throw new MigrationError(`another migration is running (lock ${MIGRATION_LOCK_ID} still held after ${timeoutMs} ms)`);
+    }
+    await sleep(retryMs);
+  }
+}
+
 async function applyOne(s, role, file) {
   try {
     await inTransaction(s, role, async () => {
@@ -103,18 +123,20 @@ async function applyOne(s, role, file) {
 
 /**
  * Applies the pending migrations of `dir`.
- * @param {{ driver: import('./tx.js').Driver, dir: string, role?: string, readers?: string[],
- *   log?: { info?: (message: string) => void } }} options
+ * @param {{ driver: Pick<import('./tx.js').Driver, 'session'>, dir: string, role?: string, readers?: string[],
+ *   lockTimeoutMs?: number, lockRetryMs?: number, log?: { info?: (message: string) => void } }} options
  *   role: switch to this role in each transaction (the PGlite tests; in production the login role is
  *   nvr_owner already). readers: roles granted read access to app.schema_migrations for checkSchema().
  * @returns {Promise<{ applied: string[], current: number|null }>}
  */
-export async function migrate({ driver, dir, role, readers = [], log }) {
+export async function migrate({
+  driver, dir, role, readers = [], lockTimeoutMs = LOCK_TIMEOUT_MS, lockRetryMs = LOCK_RETRY_MS, log,
+}) {
   if (role !== undefined) quoteRole(role);
   const readerIds = readers.map(quoteRole);
   const files = await listMigrations(dir);
   return driver.session(async (s) => {
-    await s.query('select pg_advisory_lock($1)', [MIGRATION_LOCK_ID]);
+    await takeLock(s, lockTimeoutMs, lockRetryMs);
     try {
       await bootstrap(s, role, readerIds);
       const rows = (await s.query('select version, name, sha256 from app.schema_migrations order by version')).rows;
@@ -136,7 +158,7 @@ export async function migrate({ driver, dir, role, readers = [], log }) {
 }
 
 /**
- * The startup check: the database's newest applied migration must be the newest file this build ships.
+ * The startup check: the database must hold exactly the migrations this build ships, each unchanged.
  * @param {import('./tx.js').Queryable} db anything with query(), e.g. the app's db or a driver
  * @param {string} dir
  * @returns {Promise<{ version: number|null }>}
@@ -144,14 +166,19 @@ export async function migrate({ driver, dir, role, readers = [], log }) {
 export async function checkSchema(db, dir) {
   const files = await listMigrations(dir);
   const expected = files.length ? files.at(-1).version : null;
-  let actual;
+  let rows;
   try {
-    actual = (await db.query('select max(version) as v from app.schema_migrations')).rows[0].v;
+    rows = (await db.query('select version, name, sha256 from app.schema_migrations order by version')).rows;
   } catch (err) {
     throw new MigrationError(`cannot read app.schema_migrations (${err.message}); run npm run migrate`, { cause: err });
   }
+  const actual = rows.length ? rows.at(-1).version : null;
   if (actual !== expected) {
     throw new MigrationError(`database schema is at ${actual ?? 'nothing'} but this build expects ${expected ?? 'nothing'}; run npm run migrate`);
   }
+  verifyApplied(rows, files);
+  const applied = new Set(rows.map((r) => r.version));
+  const missing = files.find((f) => !applied.has(f.version));
+  if (missing) throw new MigrationError(`${missing.name} is not applied; run npm run migrate`);
   return { version: actual };
 }

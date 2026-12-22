@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { SYSTEM_CALLERS, SYSTEM_REASONS } from '../src/db/tx.js';
+import { SYSTEM_CALLERS, SYSTEM_REASONS, allowedReasons } from '../src/db/tx.js';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -23,34 +23,38 @@ function sourceFiles(...dirs) {
   return out;
 }
 
-/** The reasons a file may use, or null when it may not call db.system() at all. */
-function allowedReasons(file) {
-  for (const [key, reasons] of Object.entries(SYSTEM_CALLERS)) {
-    if (key.endsWith('/') ? file.startsWith(key) : file === key) return reasons;
-  }
-  return null;
-}
+/** JavaScript without its comments (good enough for a source guard: a '//' inside a string may cut it short). */
+const stripComments = (text) => text.replace(/\/\*[\s\S]*?\*\//g, ' ').replace(/(^|[^:\\'"`])\/\/.*$/gm, '$1');
 
-// `.system(` and also `system (` after a destructuring such as `const { system } = db`.
-const CALL = /\.system\s*\(|\bsystem\s*\(\s*['"`]/g;
-const REASON_AFTER = /^\s*\(\s*(['"])([a-z-]+)\1\s*,/;
+// Any way of reaching a `system` member: .system, ?.system, ['system'], and destructuring { system } = …
+const ACCESS = /(?:\?\.|\.)\s*system\b|\[\s*['"`]system['"`]\s*\]|\{[^{}]*\bsystem\b[^{}]*\}\s*=(?!=)/g;
+// The one accepted form: a direct call with a literal reason, e.g. keys.system('crypto', fn)
+const DIRECT_CALL = /^\.\s*system\s*\(\s*(['"])([a-z-]+)\1\s*,/;
+const TYPEOF_CHECK = /typeof\s+[\w$.]+$/;
+/** The capability factories: only the composition root and src/db may name them. */
+const FACTORY = /\b(systemFor|createDatabase)\b/;
+const COMPOSITION_ROOT = 'src/server.js';
+
+/** @returns {string[]} the problems in one file's text */
+function check(file, rawText) {
+  if (file.startsWith('src/db/')) return [];
+  const text = stripComments(rawText);
+  const problems = [];
+  if (file !== COMPOSITION_ROOT && FACTORY.test(text)) problems.push('names systemFor/createDatabase outside the composition root');
+  const allowed = allowedReasons(file);
+  for (const match of text.matchAll(ACCESS)) {
+    if (TYPEOF_CHECK.test(text.slice(Math.max(0, match.index - 80), match.index))) continue;
+    const reason = DIRECT_CALL.exec(text.slice(match.index))?.[2];
+    if (!allowed) problems.push('uses system() but is not in SYSTEM_CALLERS');
+    else if (!reason) problems.push('uses system() other than as a direct call with a literal reason');
+    else if (!allowed.includes(reason)) problems.push(`uses reason "${reason}", allowed: ${allowed.join(', ')}`);
+  }
+  return problems;
+}
 
 /** @returns {{ file: string, problem: string }[]} */
 function violations(files) {
-  const found = [];
-  for (const file of files) {
-    if (file.startsWith('src/db/')) continue;
-    const text = readFileSync(path.join(root, file), 'utf8');
-    for (const match of text.matchAll(CALL)) {
-      const allowed = allowedReasons(file);
-      const rest = text.slice(match.index + match[0].lastIndexOf('system') + 'system'.length);
-      const reason = REASON_AFTER.exec(rest)?.[2];
-      if (!allowed) found.push({ file, problem: 'calls db.system() but is not in SYSTEM_CALLERS' });
-      else if (!reason) found.push({ file, problem: 'calls db.system() without a literal reason' });
-      else if (!allowed.includes(reason)) found.push({ file, problem: `uses reason "${reason}", allowed: ${allowed.join(', ')}` });
-    }
-  }
-  return found;
+  return files.flatMap((file) => check(file, readFileSync(path.join(root, file), 'utf8')).map((problem) => ({ file, problem })));
 }
 
 test('every SYSTEM_CALLERS reason is a known SYSTEM_REASON', () => {
@@ -59,25 +63,25 @@ test('every SYSTEM_CALLERS reason is a known SYSTEM_REASON', () => {
   }
 });
 
-test('only the allowed modules call db.system(), with their own reasons', () => {
+test('only the allowed modules use system(), each by a direct call with its own reasons', () => {
   assert.deepEqual(violations(sourceFiles('src', 'scripts')), []);
 });
 
-test('the grep itself catches a stray caller, a wrong reason and a computed reason', () => {
-  const check = (file, text) => {
-    const allowed = allowedReasons(file);
-    const out = [];
-    for (const match of text.matchAll(CALL)) {
-      const reason = REASON_AFTER.exec(text.slice(match.index + match[0].lastIndexOf('system') + 6))?.[2];
-      out.push(!allowed ? 'not allowed' : !reason ? 'no literal' : allowed.includes(reason) ? 'ok' : 'wrong reason');
-    }
-    return out;
-  };
-  assert.deepEqual(check('src/web/views-routes.js', "await db.system('auth', fn)"), ['not allowed']);
-  assert.deepEqual(check('src/identity/sessions.js', "await db.system('auth', fn)"), ['ok']);
-  assert.deepEqual(check('src/identity/sessions.js', "await db.system('crypto', fn)"), ['wrong reason']);
-  assert.deepEqual(check('src/identity/sessions.js', 'await db.system(reason, fn)'), ['no literal']);
-  assert.deepEqual(check('src/platform/console-routes.js', "const { system } = db; system('platform-console', f)"), ['ok']);
+test('the grep itself catches every way of reaching system()', () => {
+  const short = (file, text) => check(file, text).map((p) => p.split(' ').slice(0, 3).join(' '));
+  assert.deepEqual(short('src/web/views-routes.js', "await db.system('auth', fn)"), ['uses system() but']);
+  assert.deepEqual(short('src/identity/sessions.js', "await db.system('auth', fn)"), []);
+  assert.deepEqual(short('src/identity/sessions.js', "await db.system('crypto', fn)"), ['uses reason "crypto",']);
+  assert.deepEqual(short('src/identity/sessions.js', 'await db.system(reason, fn)'), ['uses system() other']);
+  for (const sneaky of ["db['system']('auth', f)", "db.system.call(db, 'auth', f)", "db.system?.('auth', f)",
+    'const s = db.system;', 'const { system: s } = db;', 'const {system} = db;']) {
+    assert.ok(check('src/web/x.js', sneaky).length > 0, sneaky);
+    assert.ok(check('src/identity/sessions.js', sneaky).length > 0, `${sneaky} (an allowed file still needs a direct call)`);
+  }
+  assert.deepEqual(check('src/crypto/org-keys.js', "if (typeof db.system !== 'function') throw x;"), []);
+  assert.deepEqual(check('src/web/x.js', "// we never call db.system('auth', f) here\n/* nor db.system */"), []);
+  assert.ok(check('src/web/x.js', "const s = systemFor('src/crypto/org-keys.js');").length > 0);
+  assert.deepEqual(check('src/server.js', "const keys = systemFor('src/crypto/org-keys.js');"), []);
 });
 
 test('only src/db imports pg or PGlite', () => {

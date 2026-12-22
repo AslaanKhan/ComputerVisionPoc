@@ -4,13 +4,13 @@ import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { openBlankPglite } from './helpers/test-db.js';
 import { createPgliteDriver } from '../src/db/pglite-adapter.js';
-import { createDb, SYSTEM_REASONS } from '../src/db/tx.js';
+import { createDatabase, SYSTEM_REASONS, SYSTEM_CALLERS, allowedReasons } from '../src/db/tx.js';
 
 const ORG_A = '0190f0c0-0000-7000-8000-00000000000a';
 const ORG_B = '0190f0c0-0000-7000-8000-00000000000b';
 const USER = '0190f0c0-0000-7000-8000-0000000000aa';
 
-let pglite; let db;
+let pglite; let db; let systemFor;
 
 before(async () => {
   pglite = await openBlankPglite();
@@ -34,7 +34,7 @@ before(async () => {
     reset role;
   `);
   await pglite.query('insert into app.things (org_id, name) values ($1, $2), ($3, $4)', [ORG_A, 'a1', ORG_B, 'b1']);
-  db = createDb({ app: createPgliteDriver(pglite) });
+  ({ db, systemFor } = createDatabase({ app: createPgliteDriver(pglite) }));
 });
 
 after(async () => { await pglite.close(); });
@@ -98,23 +98,61 @@ test('tenant() refuses a malformed context before touching the database', async 
 });
 
 test('two statements in one query cannot be smuggled in (no RESET ROLE)', async () => {
-  await assert.rejects(db.tenant({ orgIds: [ORG_A] }, (q) => q.query('reset role; select 1')),
+  await assert.rejects(createPgliteDriver(pglite).transaction((q) => q.query('reset role; select 1')),
     /cannot insert multiple commands/);
+  await assert.rejects(db.tenant({ orgIds: [ORG_A] }, (q) => q.query('select 1; reset role')),
+    /not allowed|cannot insert multiple commands/);
 });
 
-test('system() needs a known reason and runs as nvr_system, which bypasses RLS', async () => {
-  await assert.rejects(db.system('because', names), /unknown system reason/);
-  const seen = await db.system('auth', async (q) => ({
+test('db has no system(); only a capability from systemFor(caller) has it, limited to that caller\'s reasons', async () => {
+  assert.deepEqual(Object.keys(db).sort(), ['query', 'tenant']);
+  assert.ok(Object.isFrozen(db));
+  assert.throws(() => systemFor('src/web/routes.js'), /not in SYSTEM_CALLERS/);
+  assert.throws(() => systemFor('src/platform/../web/routes.js'), /not in SYSTEM_CALLERS/);
+  const keys = systemFor('src/crypto/org-keys.js');
+  assert.deepEqual(Object.keys(keys), ['system']);
+  await assert.rejects(keys.system('auth', names), /"auth" is not allowed for src\/crypto\/org-keys\.js/);
+  await assert.rejects(keys.system('because', names), /not allowed/);
+  const seen = await keys.system('crypto', async (q) => ({
     u: (await q.query('select current_user u')).rows[0].u, names: await names(q),
   }));
   assert.deepEqual(seen, { u: 'nvr_system', names: ['a1', 'b1'] });
+  assert.deepEqual(allowedReasons('src/platform/orgs.js'), SYSTEM_CALLERS['src/platform/']);
+  assert.equal(allowedReasons('src/web/routes.js'), null);
 });
 
 test('system() reports its reason to the debug logger only', async () => {
   const lines = [];
-  const logged = createDb({ app: createPgliteDriver(pglite), log: { debug: (m) => lines.push(m) } });
-  await logged.system('throttle', (q) => q.query('select 1'));
+  const logged = createDatabase({ app: createPgliteDriver(pglite), log: { debug: (m) => lines.push(m) } });
+  await logged.systemFor('src/identity/throttle.js').system('throttle', (q) => q.query('select 1'));
   assert.deepEqual(lines, ['db.system: throttle']);
+});
+
+test('a callback cannot leave its transaction or change its role or context', async () => {
+  const ctx = { orgIds: [ORG_A], writeOrgId: ORG_A };
+  const tries = ['reset role', 'RESET ALL', "set role postgres", 'commit', '/* hi */ rollback', 'begin',
+    "select set_config('app.org_ids', $1, false)", "select pg_catalog.set_config('role', 'postgres', true)",
+    "do $$ begin execute 'reset role'; end $$", 'savepoint s', 'discard all'];
+  for (const sql of tries) {
+    await assert.rejects(db.tenant(ctx, (q) => q.query(sql, sql.includes('$1') ? [ORG_B] : [])),
+      (err) => err.code === 'TX_GUARD', sql);
+  }
+  const quoted = await db.tenant(ctx, async (q) => (await q.query("select 'reset role; commit' s")).rows[0].s);
+  assert.equal(quoted, 'reset role; commit');
+});
+
+test('a context changed by a way the lexical guard misses is caught before commit, and rolled back', async () => {
+  // A function the callback may call, standing in for any route the statement filter cannot see.
+  await pglite.exec(`create or replace function app.widen() returns text language sql
+    as $$ select set_config('app.org_ids', '${ORG_A},${ORG_B}', false) $$;
+    grant execute on function app.widen() to nvr_app;`);
+  await assert.rejects(db.tenant({ orgIds: [ORG_A], writeOrgId: ORG_A }, async (q) => {
+    await q.query('insert into app.things (org_id, name) values ($1, $2)', [ORG_A, 'widened']);
+    await q.query('select app.widen()');
+  }), (err) => err.code === 'TX_GUARD');
+  assert.deepEqual(await db.tenant({ orgIds: [ORG_A] }, names), ['a1'], 'the insert was rolled back');
+  const after = (await pglite.query("select coalesce(current_setting('app.org_ids', true), '') ids")).rows[0].ids;
+  assert.equal(after, '', 'the session setting was rolled back too');
 });
 
 test('query() runs as the tenant role with an empty context', async () => {
@@ -123,7 +161,7 @@ test('query() runs as the tenant role with an empty context', async () => {
   assert.equal(typeof r.rowCount, 'number');
 });
 
-test('createDb refuses unsafe role names and a missing driver', () => {
-  assert.throws(() => createDb({}), TypeError);
-  assert.throws(() => createDb({ app: createPgliteDriver(pglite), roles: { tenant: 'x; drop', system: 'nvr_system' } }), TypeError);
+test('createDatabase refuses unsafe role names and a missing driver', () => {
+  assert.throws(() => createDatabase({}), TypeError);
+  assert.throws(() => createDatabase({ app: createPgliteDriver(pglite), roles: { tenant: 'x; drop', system: 'nvr_system' } }), TypeError);
 });

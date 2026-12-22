@@ -16,7 +16,7 @@ import { fileURLToPath } from 'node:url';
 import { PGlite } from '@electric-sql/pglite';
 import { citext } from '@electric-sql/pglite/contrib/citext';
 import { createPgliteDriver } from '../../src/db/pglite-adapter.js';
-import { createDb } from '../../src/db/tx.js';
+import { createDatabase, SYSTEM_CALLERS } from '../../src/db/tx.js';
 import { migrate, listMigrations, checkSchema } from '../../src/db/migrate.js';
 
 /** Bump when the template's setup (roles, grants, options) changes, to invalidate cached templates. */
@@ -108,9 +108,28 @@ export async function openBlankPglite() {
 }
 
 /**
- * @typedef {{ pglite: PGlite, driver: import('../../src/db/tx.js').Driver, db: import('../../src/db/tx.js').Db,
+ * Tests may use every reason: db.system(reason, fn) borrows the capability of a module that has it.
+ * @param {(caller: string) => import('../../src/db/tx.js').SystemDb} systemFor
+ */
+function testSystem(systemFor) {
+  const byReason = new Map();
+  for (const [caller, reasons] of Object.entries(SYSTEM_CALLERS)) {
+    const capability = systemFor(caller.endsWith('/') ? `${caller}test.js` : caller);
+    for (const reason of reasons) if (!byReason.has(reason)) byReason.set(reason, capability);
+  }
+  return (reason, fn) => (byReason.has(reason)
+    ? byReason.get(reason).system(reason, fn)
+    : Promise.reject(new TypeError(`unknown system reason "${reason}"`)));
+}
+
+/**
+ * @typedef {{ pglite: PGlite, driver: import('../../src/db/tx.js').Driver,
+ *   db: import('../../src/db/tx.js').Db & import('../../src/db/tx.js').SystemDb,
+ *   systemFor: (caller: string) => import('../../src/db/tx.js').SystemDb,
  *   admin: import('../../src/db/tx.js').Queryable,
  *   checkSchema: () => Promise<{ version: number|null }>, close: () => Promise<void> }} TestDb
+ *   db: the app's db plus a test-only system() with every reason (production code never gets one).
+ *   systemFor: the real capability factory, for tests that build a module as the composition root does.
  *   admin: the superuser, outside any transaction or role switch: for seeding fixtures and catalog checks.
  */
 
@@ -122,14 +141,16 @@ export async function openBlankPglite() {
 export async function openTestDb({ migrationsDir = APP_MIGRATIONS } = {}) {
   const pglite = await PGlite.create({ loadDataDir: new Blob([await loadTemplate(migrationsDir)]), extensions: EXTENSIONS });
   const driver = createPgliteDriver(pglite, { closeWithDb: true });
-  const db = createDb({ app: driver });
+  const database = createDatabase({ app: driver });
+  const db = Object.freeze({ ...database.db, system: testSystem(database.systemFor) });
   return {
     pglite,
     driver,
     db,
+    systemFor: database.systemFor,
     admin: Object.freeze({ query: (sql, params) => driver.query(sql, params) }),
-    checkSchema: () => checkSchema(db, migrationsDir),
-    close: () => db.close(),
+    checkSchema: () => checkSchema(database.db, migrationsDir),
+    close: () => database.close(),
   };
 }
 

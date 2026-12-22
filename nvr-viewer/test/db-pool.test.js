@@ -103,3 +103,29 @@ test('readUrlFile reads a postgres URL and never echoes the file content in its 
     await rm(dir, { recursive: true, force: true });
   }
 });
+
+test('a connection is waited for at most 5 s by default; an exhausted pool fails instead of hanging', async () => {
+  const { FakePool } = fakePoolClass();
+  createPgDriver({ connectionString: 'postgres://x', Pool: FakePool });
+  assert.equal(FakePool.instance.config.connectionTimeoutMillis, 5_000);
+
+  // The real pg.Pool, with a stand-in client that never touches the network.
+  const { default: pg } = await import('pg');
+  const { EventEmitter } = await import('node:events');
+  class FakeClient extends EventEmitter {
+    connect(cb) { setImmediate(() => cb?.(null)); return cb ? undefined : Promise.resolve(); }
+    query(config) { return Promise.resolve({ rows: [{ text: config.text ?? config }], rowCount: 0 }); }
+    end(cb) { setImmediate(() => cb?.()); return cb ? undefined : Promise.resolve(); }
+  }
+  class OfflinePool extends pg.Pool { constructor(config) { super({ ...config, Client: FakeClient }); } }
+  const driver = createPgDriver({ connectionString: 'postgres://x', max: 1, connectionTimeoutMillis: 100, Pool: OfflinePool });
+  let release;
+  const holding = driver.transaction(() => new Promise((resolve) => { release = resolve; }));
+  await new Promise((resolve) => setImmediate(resolve));
+  const started = Date.now();
+  await assert.rejects(driver.transaction(async () => 'never'), /timeout/i);
+  assert.ok(Date.now() - started < 2_000, 'it failed promptly');
+  release();
+  await holding;
+  await driver.close();
+});

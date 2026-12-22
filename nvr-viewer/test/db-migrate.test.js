@@ -119,3 +119,42 @@ test('npm run migrate fails clearly when the URL file is not configured', () => 
   assert.equal(run.status, 2);
   assert.match(run.stderr, /NVR_APP_DB_MIGRATE_URL_FILE is not set/);
 });
+
+test('checkSchema compares the whole set: a missing lower migration or a changed checksum is refused', async () => {
+  await migrate({ driver, dir });
+  await pglite.query('delete from app.schema_migrations where version = 1');
+  await assert.rejects(checkSchema(driver, dir), /0001_widgets\.sql is not applied/);
+  await pglite.query("insert into app.schema_migrations (version, name, sha256) values (1, '0001_widgets.sql', $1)", ['0'.repeat(64)]);
+  await assert.rejects(checkSchema(driver, dir), /0001_widgets\.sql has changed since it was applied/);
+});
+
+test('a migration file may not control the transaction itself; PL/pgSQL begin/end and comments are fine', async () => {
+  const body = `create function app.f() returns int language plpgsql as $f$ begin return 1; end $f$;
+-- commit; in a comment
+select 'commit;' as s, $$ rollback; $$ as t; /* end; */`;
+  await writeFile(path.join(dir, '0003_ok.sql'), body);
+  await listMigrations(dir);
+  for (const bad of ['begin;\ncreate table app.x (id int);\ncommit;', 'create table app.x (id int);\nCOMMIT;',
+    'select 1; rollback', 'END;', 'start transaction; select 1;', 'savepoint s1;']) {
+    await writeFile(path.join(dir, '0003_ok.sql'), bad);
+    await assert.rejects(listMigrations(dir), /0003_ok\.sql must not contain [A-Z ]+: the runner owns the transaction/, bad);
+  }
+});
+
+test('the advisory lock is tried until a deadline, then refused with a clear error', async () => {
+  const tries = [];
+  const busy = {
+    session: (fn) => fn({
+      query: async (sql) => {
+        tries.push(sql);
+        if (/pg_try_advisory_lock/.test(sql)) return { rows: [{ locked: false }], rowCount: 1 };
+        throw new Error(`unexpected ${sql}`);
+      },
+      exec: async () => { throw new Error('must not run'); },
+    }),
+  };
+  await assert.rejects(migrate({ driver: busy, dir, lockTimeoutMs: 120, lockRetryMs: 20 }),
+    /another migration is running \(lock 4242 still held after 120 ms\)/);
+  assert.ok(tries.length >= 3, 'it retried');
+  assert.ok(tries.every((sql) => !/pg_advisory_lock\(/.test(sql)), 'never the blocking form');
+});

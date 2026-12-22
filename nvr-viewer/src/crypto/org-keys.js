@@ -124,7 +124,7 @@ function createCurrentVersions(ttlMs, now) {
 
 /**
  * @param {{
- *   db: Pick<import('../db/tx.js').Db, 'system'>,
+ *   db: import('../db/tx.js').SystemDb, // systemFor('src/crypto/org-keys.js'), from the composition root
  *   masterKey: MasterKey,
  *   store?: OrgKeyStore,
  *   cache?: import('./dek-cache.js').DekCache,

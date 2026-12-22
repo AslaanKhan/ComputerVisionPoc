@@ -1,12 +1,22 @@
-// The database interface the rest of the app sees (spec §2.1, §4.2): query, tenant and system.
-// Only src/db talks to pg or PGlite; everything else receives a `q` with one method, query().
+// The database interface the rest of the app sees (spec §2.1, §4.2).
+//
+// createDatabase() is called once, by the composition root (src/server.js). It returns:
+//   - db: { query, tenant }, the object handed around the app. It has NO system(): holding db never
+//     lets code bypass row-level security;
+//   - systemFor(caller): a capability { system(reason, fn) } for one module of SYSTEM_CALLERS, limited at
+//     run time to that module's reasons. Only the composition root calls it, and passes the result to
+//     that module alone;
+//   - close().
+// Only src/db talks to pg or PGlite; callbacks receive a `q` with one method, query().
 //
 // Every transaction starts by switching role with set_config('role', …, true), the function form of
 // SET LOCAL ROLE. In production that is a no-op (the login role already is that role); in the PGlite
 // tests, which use one superuser connection, it gives the same row-level security as production.
-// Role, timeout and context go in ONE parameterised statement, so the round trip stays single and
-// nothing is spliced into SQL text.
+// Role, timeout, context and a guard nonce go in ONE parameterised statement, so nothing is spliced into
+// SQL text. tx-guard.js keeps the callback inside that transaction and context.
+import { randomUUID } from 'node:crypto';
 import { tenantSettings, EMPTY_CONTEXT } from './tenant-context.js';
+import { refuse, verify, READ_STATE } from './tx-guard.js';
 
 /** Why privileged (RLS-bypassing) work is being done. Frozen; see SYSTEM_CALLERS. */
 export const SYSTEM_REASONS = Object.freeze([
@@ -15,9 +25,9 @@ export const SYSTEM_REASONS = Object.freeze([
 ]);
 
 /**
- * The only modules that may call db.system(), each with the reasons it may give (paths relative to
- * the app root; a trailing '/' allows a whole folder). test/db-system-callers.test.js greps the source
- * and fails on any other caller or reason. Add a line here only after a review.
+ * The only modules that may use system(), each with the reasons it may give (paths relative to the app
+ * root; a trailing '/' allows a whole folder). systemFor(caller) enforces this at run time, and
+ * test/db-system-callers.test.js greps the source as well. Add a line here only after a review.
  */
 export const SYSTEM_CALLERS = Object.freeze({
   'src/identity/sessions.js': Object.freeze(['auth']),
@@ -29,6 +39,7 @@ export const SYSTEM_CALLERS = Object.freeze({
   'src/alerts/alert-hub.js': Object.freeze(['device-lookup']),
   'src/tenancy/share-links.js': Object.freeze(['share-link']),
   'src/identity/email/outbox.js': Object.freeze(['outbox']),
+  'src/server.js': Object.freeze(['policy-load']), // the startup catalogue sync (src/features/sync.js, src/policy/sync.js)
   'src/platform/': Object.freeze(['platform-console', 'bootstrap']),
   'src/jobs/': Object.freeze(['outbox', 'retention', 'scheduler']),
   'scripts/migrate-json-to-pg.js': Object.freeze(['migrate-json']),
@@ -40,7 +51,8 @@ const DEFAULT_TIMEOUTS = Object.freeze({ tenant: '5s', system: '30s' });
 
 const SET_CONTEXT = `select set_config('role', $1, true), set_config('statement_timeout', $2, true),
   set_config('app.user_id', $3, true), set_config('app.org_ids', $4, true),
-  set_config('app.org_id', $5, true), set_config('app.request_id', $6, true)`;
+  set_config('app.org_id', $5, true), set_config('app.request_id', $6, true),
+  set_config('app.tx_guard', $7, true)`;
 
 /**
  * @typedef {{ rows: Record<string, any>[], rowCount: number }} QueryResult
@@ -53,9 +65,9 @@ const SET_CONTEXT = `select set_config('role', $1, true), set_config('statement_
  * @typedef {{
  *   query: (sql: string, params?: unknown[]) => Promise<QueryResult>,
  *   tenant: <T>(ctx: import('./tenant-context.js').TenantContext, fn: (q: Queryable) => Promise<T>) => Promise<T>,
- *   system: <T>(reason: string, fn: (q: Queryable) => Promise<T>) => Promise<T>,
- *   close: () => Promise<void>,
  * }} Db
+ * @typedef {{ system: <T>(reason: string, fn: (q: Queryable) => Promise<T>) => Promise<T> }} SystemDb
+ * @typedef {{ db: Db, systemFor: (caller: string) => SystemDb, close: () => Promise<void> }} Database
  */
 
 /** @param {{ tenant: string, system: string }} roles */
@@ -65,36 +77,65 @@ function checkRoles(roles) {
   }
 }
 
-/** Only query() reaches the callback: no exec, no access to the driver or the role switch. */
-const narrow = (q) => Object.freeze({ query: (sql, params) => q.query(sql, params) });
+/**
+ * The reasons SYSTEM_CALLERS gives a module, or null when it may not use system() at all.
+ * @param {string} caller an app-root-relative path such as 'src/crypto/org-keys.js'
+ * @returns {readonly string[]|null}
+ */
+export function allowedReasons(caller) {
+  if (typeof caller !== 'string') return null;
+  for (const [key, reasons] of Object.entries(SYSTEM_CALLERS)) {
+    if (key.endsWith('/') ? caller.startsWith(key) && !caller.slice(key.length).includes('..') : caller === key) return reasons;
+  }
+  return null;
+}
+
+/** Only query() reaches the callback, and every statement passes the guard first. */
+const narrow = (q) => Object.freeze({ query: (sql, params) => { refuse(sql); return q.query(sql, params); } });
+
+/** Runs fn in a transaction of `driver` with the given role and settings, then checks nothing moved. */
+function guarded(driver, settings, fn) {
+  const nonce = randomUUID();
+  const { role, timeout, userId, orgIds, writeOrgId, requestId } = settings;
+  return driver.transaction(async (q) => {
+    await q.query(SET_CONTEXT, [role, timeout, userId, orgIds, writeOrgId, requestId, nonce]);
+    const out = await fn(narrow(q));
+    verify((await q.query(READ_STATE)).rows[0], { role, timeout, userId, orgIds, writeOrgId, nonce });
+    return out;
+  });
+}
 
 /**
  * @param {{ app: Driver, system?: Driver, roles?: { tenant: string, system: string },
  *   timeouts?: { tenant: string, system: string }, log?: { debug?: (message: string) => void } }} options
  *   app: the pool of role nvr_app; system: the pool of role nvr_system (the same driver under PGlite).
- * @returns {Db}
+ * @returns {Database}
  */
-export function createDb({ app, system = app, roles = DEFAULT_ROLES, timeouts = DEFAULT_TIMEOUTS, log } = /** @type {any} */ ({})) {
+export function createDatabase({ app, system = app, roles = DEFAULT_ROLES, timeouts = DEFAULT_TIMEOUTS, log } = /** @type {any} */ ({})) {
   if (!app || typeof app.transaction !== 'function' || !system || typeof system.transaction !== 'function') {
-    throw new TypeError('createDb needs an app driver (and optionally a system driver)');
+    throw new TypeError('createDatabase needs an app driver (and optionally a system driver)');
   }
   checkRoles(roles);
 
   const tenant = (ctx, fn) => {
     let s;
     try { s = tenantSettings(ctx); } catch (err) { return Promise.reject(err); }
-    return app.transaction(async (q) => {
-      await q.query(SET_CONTEXT, [roles.tenant, timeouts.tenant, s.userId, s.orgIds, s.writeOrgId, s.requestId]);
-      return fn(narrow(q));
-    });
+    return guarded(app, { role: roles.tenant, timeout: timeouts.tenant, ...s }, fn);
   };
 
-  const systemTx = (reason, fn) => {
-    if (!SYSTEM_REASONS.includes(reason)) return Promise.reject(new TypeError('unknown system reason'));
+  const runSystem = (reason, fn) => {
     log?.debug?.(`db.system: ${reason}`);
-    return system.transaction(async (q) => {
-      await q.query(SET_CONTEXT, [roles.system, timeouts.system, '', '', '', '']);
-      return fn(narrow(q));
+    const none = { userId: '', orgIds: '', writeOrgId: '', requestId: '' };
+    return guarded(system, { role: roles.system, timeout: timeouts.system, ...none }, fn);
+  };
+
+  const systemFor = (caller) => {
+    const reasons = allowedReasons(caller);
+    if (!reasons) throw new TypeError(`${caller} is not in SYSTEM_CALLERS`);
+    return Object.freeze({
+      system: (reason, fn) => (SYSTEM_REASONS.includes(reason) && reasons.includes(reason)
+        ? runSystem(reason, fn)
+        : Promise.reject(new TypeError(`system reason "${reason}" is not allowed for ${caller}`))),
     });
   };
 
@@ -103,10 +144,6 @@ export function createDb({ app, system = app, roles = DEFAULT_ROLES, timeouts = 
     if (system !== app) await system.close();
   };
 
-  return Object.freeze({
-    query: (sql, params) => tenant(EMPTY_CONTEXT, (q) => q.query(sql, params)),
-    tenant,
-    system: systemTx,
-    close,
-  });
+  const db = Object.freeze({ query: (sql, params) => tenant(EMPTY_CONTEXT, (q) => q.query(sql, params)), tenant });
+  return Object.freeze({ db, systemFor, close });
 }

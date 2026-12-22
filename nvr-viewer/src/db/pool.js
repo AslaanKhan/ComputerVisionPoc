@@ -7,6 +7,8 @@ const POOL_DEFAULT = 10;
 const POOL_MIN = 2;
 const POOL_MAX = 50;
 const IDLE_TIMEOUT_MS = 30_000;
+/** How long a caller waits for a free connection: an exhausted pool fails a request, never hangs it. */
+const CONNECT_TIMEOUT_MS = 5_000;
 const APPLICATION_NAME = 'nvr-viewer';
 
 /**
@@ -42,13 +44,15 @@ const extended = (text, values = []) => ({ text, values, queryMode: 'extended' }
 const result = (r) => ({ rows: r.rows, rowCount: r.rowCount ?? r.rows.length });
 
 /**
- * @param {{ connectionString: string, max?: number, Pool?: typeof pg.Pool,
+ * @param {{ connectionString: string, max?: number, connectionTimeoutMillis?: number, Pool?: typeof pg.Pool,
  *   log?: { error?: (message: string) => void } }} options Pool: injectable for tests
  * @returns {import('./tx.js').Driver}
  */
-export function createPgDriver({ connectionString, max = POOL_DEFAULT, Pool = pg.Pool, log }) {
+export function createPgDriver({
+  connectionString, max = POOL_DEFAULT, connectionTimeoutMillis = CONNECT_TIMEOUT_MS, Pool = pg.Pool, log,
+}) {
   const pool = new Pool({
-    connectionString, max, idleTimeoutMillis: IDLE_TIMEOUT_MS, application_name: APPLICATION_NAME,
+    connectionString, max, idleTimeoutMillis: IDLE_TIMEOUT_MS, connectionTimeoutMillis, application_name: APPLICATION_NAME,
   });
   // An idle client that dies (server restart) emits 'error' on the pool; unhandled, it would crash the app.
   pool.on('error', (err) => log?.error?.(`database pool: idle connection lost (${err.code ?? err.message})`));
