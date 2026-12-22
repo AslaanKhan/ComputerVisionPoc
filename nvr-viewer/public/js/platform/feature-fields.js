@@ -21,13 +21,55 @@ export function readReason(reason) {
   return text;
 }
 
+const LIMIT_LABELS = Object.freeze({ gb: 'Limit (GB)', days: 'Limit (days)', minutes: 'Limit (minutes)' });
+
+function numberField(feature, current) {
+  const number = field({ label: LIMIT_LABELS[feature.unit] ?? 'Limit', name: 'limit', type: 'number', autocomplete: 'off', attrs: { min: '0', step: '1', inputmode: 'numeric' } });
+  number.input.value = current === null || current === undefined ? '' : String(current);
+  return number;
+}
+
+function readNumber(number, otherwise) {
+  const n = Number(String(number.input.value ?? '').trim());
+  if (!Number.isInteger(n) || n < 0 || n > LIMIT_MAX) throw new Error(`Type a whole number, 0 or more, or ${otherwise}.`);
+  return n;
+}
+
+/**
+ * A plan's limit (review item 15): a whole number, No limit, or Off (none allowed, the switch itself off).
+ * `value()` gives the number or null (unlimited), or throws; `isOff()` says Off was chosen.
+ * @param {{ name: string, unit?: string|null }} feature
+ * @param {{ enabled?: boolean, limit?: number|null }} current  the plan's value: enabled false is Off
+ */
+export function limitChoice(feature, current) {
+  const off = current?.enabled === false;
+  const now = off ? 'off' : current?.limit === null || current?.limit === undefined ? 'none' : 'number';
+  const number = numberField(feature, off ? null : current?.limit ?? null);
+  const group = uniqueId('plat-limit');
+  const radio = (value, label) => {
+    const id = uniqueId('plat-limit-choice');
+    const input = el('input', { attrs: { type: 'radio', name: group, id, value } });
+    input.value = value;
+    input.checked = value === now;
+    input.addEventListener('change', () => { number.input.disabled = !choices[0].input.checked; });
+    return { input, node: el('label', { className: 'check', attrs: { for: id } }, [input, el('span', { text: label })]) };
+  };
+  const choices = [radio('number', 'A number'), radio('none', 'No limit'), radio('off', 'Off (none allowed)')];
+  number.input.disabled = now !== 'number';
+  const chosen = () => choices.find((c) => c.input.checked)?.input.value ?? 'number';
+  return {
+    nodes: [el('fieldset', { className: 'org-checkset' }, [el('legend', { text: 'The limit' }), ...choices.map((c) => c.node)]), number.node],
+    isOff: () => chosen() === 'off',
+    value: () => (chosen() === 'none' ? null : readNumber(number, 'choose No limit or Off')),
+  };
+}
+
 /**
  * A limit: a whole number, or "No limit". `value()` gives the number or null (unlimited), or throws.
  * @param {{ name: string, unit?: string|null }} feature @param {number|null} current
  */
 export function limitFields(feature, current) {
-  const number = field({ label: feature.unit === 'gb' ? 'Limit (GB)' : feature.unit === 'days' ? 'Limit (days)' : feature.unit === 'minutes' ? 'Limit (minutes)' : 'Limit', name: 'limit', type: 'number', autocomplete: 'off', attrs: { min: '0', step: '1', inputmode: 'numeric' } });
-  number.input.value = current === null || current === undefined ? '' : String(current);
+  const number = numberField(feature, current);
   const id = uniqueId('plat-unlimited');
   const unlimited = el('input', { attrs: { type: 'checkbox', id } });
   unlimited.checked = current === null;
@@ -35,12 +77,7 @@ export function limitFields(feature, current) {
   unlimited.addEventListener('change', () => { number.input.disabled = unlimited.checked; });
   return {
     nodes: [number.node, el('label', { className: 'check', attrs: { for: id } }, [unlimited, el('span', { text: 'No limit' })])],
-    value: () => {
-      if (unlimited.checked) return null;
-      const n = Number(String(number.input.value ?? '').trim());
-      if (!Number.isInteger(n) || n < 0 || n > LIMIT_MAX) throw new Error('Type a whole number, 0 or more, or tick No limit.');
-      return n;
-    },
+    value: () => (unlimited.checked ? null : readNumber(number, 'tick No limit')),
   };
 }
 

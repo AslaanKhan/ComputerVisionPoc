@@ -106,6 +106,46 @@ test('matrix: platform-only features can be on only in the Internal plan', async
   }
 });
 
+// Review item 15: a plan limit can be set back to Off (none allowed), not only to a number or no limit.
+test('matrix: a plan limit can be set to Off, and back to a number', async () => {
+  const { dom, org } = await mountMatrix();
+  const limitButton = () => dom.findAll('button').find((b) => /^Recorders in Pro: /.test(b.getAttribute('aria-label') ?? ''));
+  const choose = (label) => dom.findAll('label').find((l) => dom.texts(l).startsWith(label) && l.querySelector('[type="radio"]'))
+    ?.querySelector('[type="radio"]');
+  // As a browser does: one radio of a group checked at a time.
+  const pick = (label) => {
+    const input = choose(label);
+    dom.findAll('[type="radio"]').filter((r) => r.getAttribute('name') === input.getAttribute('name')).forEach((r) => { r.checked = false; });
+    input.checked = true;
+    input.dispatch('change');
+  };
+  try {
+    limitButton().click();
+    await settle();
+    pick('Off');
+    lastDialog(dom).querySelector('form').dispatch('submit');
+    await settle(10);
+    let puts = org.log.filter((l) => l.method === 'PUT');
+    assert.equal(puts.at(-1).path, 'api/platform/plans/pro/features/limit.recorders');
+    assert.deepEqual(puts.at(-1).body, { on: false });
+    assert.deepEqual(org.state.plans.pro.values.get('limit.recorders'), { enabled: false, limit: null });
+    assert.match(limitButton().textContent, /^Off$/);
+
+    limitButton().click();
+    await settle();
+    assert.equal(choose('Off').checked, true, 'the dialog opens on what is saved');
+    pick('A number');
+    lastDialog(dom).querySelector('[name="limit"]').value = '7';
+    lastDialog(dom).querySelector('form').dispatch('submit');
+    await settle(10);
+    puts = org.log.filter((l) => l.method === 'PUT');
+    assert.deepEqual(puts.at(-1).body, { limit: 7 });
+    assert.deepEqual(org.state.plans.pro.values.get('limit.recorders'), { enabled: true, limit: 7 });
+  } finally {
+    dom.restore();
+  }
+});
+
 test('kill switch: asks for a reason, names what goes off with it', async () => {
   const { dom, org } = await mountMatrix();
   try {

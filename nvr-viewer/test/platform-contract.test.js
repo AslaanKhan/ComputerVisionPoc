@@ -80,7 +80,8 @@ test('2: both support-session lists name the staff member and the person viewed 
 test('4: a plan limit can be set back to Off, and a number turns it on again', async () => {
   const features = createFeaturesService({ sys: sys('features.js'), audit });
   const superA = await actor('super');
-  const read = async () => (await t.admin.query(`select enabled, limit_value from app.plan_features
+  // limit_value is a bigint: real Postgres gives it as text, PGlite as a number; read it as an int on both.
+  const read = async () => (await t.admin.query(`select enabled, limit_value::int as limit_value from app.plan_features
     where plan_key = 'pro' and feature_key = 'limit.recorders'`)).rows[0];
   await features.setPlanLimit(superA, { planKey: 'pro', featureKey: 'limit.recorders', limit: 5 });
   assert.deepEqual(await read(), { enabled: true, limit_value: 5 });

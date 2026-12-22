@@ -5,7 +5,7 @@ import { FEATURES, FEATURE_KEYS } from '../../src/features/catalogue.js';
 import { PLANS, PLAN_KEYS } from '../../src/features/plans.js';
 import { computeEntitlements } from '../../src/features/entitlements.js';
 import { ceilingFor, planToggle } from '../../src/features/dependencies.js';
-import { fail, ok } from './mock-envelope.js';
+import { fail, invalid, ok } from './mock-envelope.js';
 
 const NOW = Date.parse('2026-12-22T10:00:00Z');
 
@@ -216,8 +216,14 @@ function setPlanSwitch(state, planKey, key, body) {
   const plan = state.plans[planKey];
   if (!plan) return fail(404, 'NOT_FOUND', 'Not found.');
   if (FEATURES[key].kind === 'limit') {
-    plan.values.set(key, { enabled: true, limit: body.limit ?? null });
-    return ok({ planKey, featureKey: key, limit: body.limit ?? null });
+    // As src/platform/features.js: {limit} sets a number (null: no limit); {on:false} is Off; {on:true} is refused.
+    if (Object.hasOwn(body, 'limit')) {
+      plan.values.set(key, { enabled: true, limit: body.limit ?? null });
+      return ok({ planKey, featureKey: key, limit: body.limit ?? null });
+    }
+    if (body.on !== false) return invalid([{ path: 'on', message: 'Turn a limit on by setting its number.' }]);
+    plan.values.set(key, { enabled: false, limit: null });
+    return ok({ planKey, featureKey: key, on: false, changes: [] });
   }
   const ceiling = ceilingFor({ orgKind: planKey === 'internal' ? 'platform' : 'business' });
   const result = planToggle({ current: plan.values, key, on: body.on, ceiling });

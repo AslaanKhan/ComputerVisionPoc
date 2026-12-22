@@ -12,7 +12,7 @@ import { formDialog } from '../org/org-dialog.js';
 import {
   CATEGORY_NAMES, alsoChanges, catalogueMap, effectSentence, featureErrorMessage, limitText, listWords, nameOf, needsSentence, reachable,
 } from './feature-effects.js';
-import { limitFields, reasonField, readReason } from './feature-fields.js';
+import { limitChoice, reasonField, readReason } from './feature-fields.js';
 import { saveWithConfirm } from './confirm-changes.js';
 
 const INTERNAL = 'internal';
@@ -160,16 +160,18 @@ export function createFeaturesPage(root, { api, caps }) {
   }
 
   async function editPlanLimit(feature, plan) {
-    const value = planValue(plan, feature.key);
-    const fields = limitFields(feature, value.enabled === false ? 0 : value.limit);
+    const fields = limitChoice(feature, planValue(plan, feature.key));
     const answer = await formDialog({
       title: `${feature.name} in the ${plan.name} plan`,
-      intro: `Every organisation on the ${plan.name} plan gets this at once, unless it has its own override. Lowering a limit never deletes anything.`,
+      intro: `Every organisation on the ${plan.name} plan gets this at once, unless it has its own override. Lowering a limit or turning it off never deletes anything.`,
       fields: fields.nodes, submitLabel: 'Save', busyText: 'Saving…',
-      submit: () => api.setPlanSwitch(plan.key, feature.key, { limit: fields.value() })
+      // Off is the switch itself off ({on:false}); a number or No limit turns it on with that value.
+      submit: () => api.setPlanSwitch(plan.key, feature.key, fields.isOff() ? { on: false } : { limit: fields.value() })
         .catch((err) => { throw new Error(featureErrorMessage(byKey, feature.key, err), { cause: err }); }),
     });
-    if (answer) await refresh(`${feature.name} in the ${plan.name} plan is now ${limitText(fields.value(), feature.unit)}.`);
+    if (!answer) return;
+    const now = fields.isOff() ? 'Off' : limitText(fields.value(), feature.unit);
+    await refresh(`${feature.name} in the ${plan.name} plan is now ${now}.`);
   }
 
   async function setKill(feature, isOff) {
