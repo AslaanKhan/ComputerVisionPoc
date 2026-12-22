@@ -7,6 +7,7 @@ const STEP_UP_CANCELLED = 'You need to confirm it\'s you to do this. Try again w
 const POLICY_WORDS = Object.freeze({
   NOT_IN_PLAN: 'Not in your plan. Ask an owner of your organisation about upgrading.',
   SUPPORT_READ_ONLY: 'You\'re in a read-only support session, so changes can\'t be made here.',
+  ESCALATION: 'You can\'t give more access than you have.',
 });
 
 /** Seconds from a Retry-After header, or 0. @param {Response} res */

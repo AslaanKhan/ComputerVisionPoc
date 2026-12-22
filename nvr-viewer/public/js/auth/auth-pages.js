@@ -6,10 +6,21 @@ import { mountAuthView } from './auth-view.js';
 import { parseAuthRoute, signInHash } from './auth-routes.js';
 import { createSignInFlow } from './sign-in-flow.js';
 import { passkeysOffered } from './webauthn-client.js';
-import { showPassword } from './sign-in-page.js';
+import { showPassword, showSecondFactor } from './sign-in-page.js';
+import { ssoMessage } from './auth-copy.js';
 import { showForgot, showReset, showVerifyEmail } from './recovery-pages.js';
 import { showMfaSetup, showSetup } from './setup-page.js';
 import { showInvite } from './invite-page.js';
+
+/** The Google / Microsoft sign-ins the server offers; none when it can't say. */
+async function ssoProviders(authApi) {
+  try {
+    const answer = await authApi.oidc?.();
+    return Array.isArray(answer?.providers) ? answer.providers.map(String) : [];
+  } catch {
+    return [];
+  }
+}
 
 const COOKIE_TROUBLE = 'You signed in, but this browser didn\'t keep the sign-in. Allow cookies for this site, and open it with https://, then try again.';
 
@@ -23,6 +34,7 @@ const COOKIE_TROUBLE = 'You signed in, but this browser didn\'t keep the sign-in
 export async function startAuthPages({ authApi, session, onSignedIn, onStartApp, doc = document, passkeys }) {
   const view = mountAuthView(doc);
   const offered = passkeys ?? await passkeysOffered(authApi);
+  const providers = await ssoProviders(authApi);
   const go = (hash) => { location.hash = hash; };
   const signedIn = session.mode === 'signed-in';
   let returnHash = '#/home';
@@ -40,7 +52,7 @@ export async function startAuthPages({ authApi, session, onSignedIn, onStartApp,
   const pageDeps = { view, authApi, go };
   const setupDeps = { ...pageDeps, onDone: () => done() };
   const signInDeps = {
-    view, go, passkeys: offered, flow: createSignInFlow({ authApi }),
+    view, go, passkeys: offered, providers, flow: createSignInFlow({ authApi }),
     onDone: () => done(), onMfaSetup: () => showMfaSetup(setupDeps),
   };
 
@@ -57,7 +69,15 @@ export async function startAuthPages({ authApi, session, onSignedIn, onStartApp,
     else if (route.page === 'verify-email') {
       showVerifyEmail({ ...pageDeps, signedIn, onContinue: () => { stop(); view.remove(); onStartApp(); } }, route.token);
     } else if (signedIn) { stop(); view.remove(); onStartApp(); }
-    else showPassword(signInDeps);
+    else signInStep(route.sso);
+  }
+
+  /** The sign-in page, or where the Google / Microsoft sign-in left off (`#/signin?sso=…`). */
+  function signInStep(sso) {
+    if (sso) history.replaceState(history.state, '', '#/sign-in'); // said once, not again on reload
+    if (sso === 'mfa') showSecondFactor(signInDeps, {}, 'code');
+    else if (sso === 'mfa_setup') showMfaSetup(setupDeps);
+    else showPassword(signInDeps, { error: ssoMessage(sso) });
   }
   // replaceState (dropping a token) fires no hashchange, so this only follows the person's moves.
   const onHash = () => render();

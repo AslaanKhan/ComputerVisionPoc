@@ -82,6 +82,7 @@ export function createMockAuthServer(opts = {}) {
     'POST api/auth/verify-email': ({ token }) => (token === TOKENS.verify ? ok({ verified: true }) : fail(400, 'TOKEN_INVALID', 'This link has expired or was already used.')),
     'POST api/auth/sign-out': () => { state.signedIn = null; return { status: 204, body: null }; },
     [`POST api/setup/${TOKENS.setup}`]: ({ password, displayName }) => {
+      if (password === 'password password') return fail(400, 'WEAK_PASSWORD', 'Choose a stronger password.');
       state.users.push({ email: 'boss@example.com', password, displayName, totp: false });
       state.pending = { email: 'boss@example.com', kind: 'mfa_setup' };
       return ok({ next: 'mfa_setup' });

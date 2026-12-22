@@ -205,3 +205,54 @@ test('an app address while signed out goes to sign-in, keeping it as the return 
   pages.render();
   assert.equal(dom.location.hash, `#/sign-in?return=${encodeURIComponent('#/recordings')}`);
 });
+
+test('error codes in plain words: SSO_REQUIRED, a wrong recovery code, a refused password on a link page', async () => {
+  const ssoOnly = (api) => ({ ...api, signIn: async () => { throw Object.assign(new Error('x'), { code: 'SSO_REQUIRED', status: 403 }); } });
+  await open('#/sign-in', { wrap: ssoOnly });
+  fill(input('email'), ANA.email);
+  fill(input('password'), ANA.password);
+  await submit();
+  assert.match(dom.find('.auth-message').textContent, /signs you in with Google or Microsoft/);
+
+  dom.restore();
+  dom = installAuthDom();
+  await open('#/sign-in', { users: [{ ...ANA, totp: true }] });
+  fill(input('email'), ANA.email);
+  fill(input('password'), ANA.password);
+  await submit();
+  dom.findAll('button').find((b) => b.textContent === 'Use a recovery code instead').click();
+  fill(input('recovery-code'), 'zzzz-zzzz-zzzz');
+  await submit();
+  assert.match(dom.find('.auth-message').textContent, /That recovery code didn't work/, 'the server sends INVALID_CODE for it');
+
+  dom.restore();
+  dom = installAuthDom();
+  await open(`#/setup?token=${TOKENS.setup}`);
+  fill(input('name'), 'Boss');
+  fill(input('new-password'), 'password password');
+  fill(input('confirm-password'), 'password password');
+  await submit();
+  assert.equal(dom.find('.auth-message').textContent, 'Choose a stronger password.', 'not "this link has expired"');
+  assert.equal(mods.authErrorMessage({ code: 'TOKEN_INVALID', status: 400, message: 'x' }, 'link'), mods.LINK_PROBLEM);
+  assert.equal(mods.authErrorMessage({ status: 404 }, 'link'), mods.LINK_PROBLEM);
+  assert.equal(mods.envelopeError({ status: 403, headers: new Headers() }, { error: 'x', code: 'ESCALATION' }).message, 'You can\'t give more access than you have.');
+});
+
+test('Google and Microsoft sign-in: buttons only for the providers the server lists; the callback lands here', async () => {
+  const withSso = (api) => ({ ...api, oidc: async () => ({ providers: ['google', 'microsoft', 'other'] }) });
+  const { pages } = await open('#/sign-in', { wrap: withSso });
+  const links = dom.findAll('a').filter((a) => /^Sign in with /.test(a.textContent));
+  assert.deepEqual(links.map((a) => [a.textContent, a.getAttribute('href')]),
+    [['Sign in with Google', 'api/auth/oidc/google/start?intent=sign-in'], ['Sign in with Microsoft', 'api/auth/oidc/microsoft/start?intent=sign-in']]);
+  await go(pages, '#/signin?sso=not_linked');
+  assert.equal(title(), 'Sign in');
+  assert.match(dom.find('.auth-message').textContent, /No account here uses that sign-in yet/);
+  assert.equal(dom.location.hash, '#/sign-in', 'said once');
+  await go(pages, '#/signin?sso=mfa');
+  assert.ok(input('code'), 'the second step, as after a password');
+
+  dom.restore();
+  dom = installAuthDom();
+  await open('#/sign-in');
+  assert.equal(dom.findAll('a').some((a) => /^Sign in with /.test(a.textContent)), false, 'none set up: none shown');
+});

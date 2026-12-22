@@ -18,6 +18,8 @@ export function createAuthApi(request) {
     me: () => request('GET', 'api/me', undefined, PUBLIC),
     /** { passkeys: boolean }: whether passkeys work on this server (they need a domain). */
     methods: () => request('GET', 'api/auth/methods', undefined, PUBLIC),
+    /** { providers: ['google', …] }: the Google / Microsoft sign-ins set up here (empty when off). */
+    oidc: () => request('GET', 'api/auth/oidc', undefined, PUBLIC),
 
     signIn: (email, password) => request('POST', 'api/auth/sign-in', { email, password }, PUBLIC),
     /** body: { code } | { recoveryCode } | { webauthn } */

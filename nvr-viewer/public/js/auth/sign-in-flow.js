@@ -31,15 +31,15 @@ function nextFrom(answer) {
 export function createSignInFlow({ authApi, getPasskey = browserGetPasskey }) {
   let methods = [...DEFAULT_METHODS];
 
-  /** @param {() => Promise<any>} ask @returns {Promise<Outcome>} */
-  async function secondFactor(ask) {
+  /** @param {() => Promise<any>} ask @param {'code'|'recovery'} [kind] @returns {Promise<Outcome>} */
+  async function secondFactor(ask, kind = 'code') {
     try {
       return nextFrom(await ask());
     } catch (err) {
       if (DEAD_CHALLENGE.has(err?.code)) return { step: 'password', error: CHALLENGE_EXPIRED };
       if (cancelled(err)) return { step: 'mfa', methods };
       if (browserRefused(err)) return { step: 'mfa', methods, error: authErrorMessage({ code: 'PASSKEY_FAILED' }) };
-      return { step: 'mfa', methods, error: authErrorMessage(err, 'code') };
+      return { step: 'mfa', methods, error: authErrorMessage(err, kind) };
     }
   }
 
@@ -66,7 +66,7 @@ export function createSignInFlow({ authApi, getPasskey = browserGetPasskey }) {
     recovery(code) {
       const clean = String(code ?? '').trim();
       if (!clean) return Promise.resolve({ step: 'mfa', methods, error: 'Type one of your recovery codes.' });
-      return secondFactor(() => authApi.mfa({ recoveryCode: clean }));
+      return secondFactor(() => authApi.mfa({ recoveryCode: clean }), 'recovery');
     },
     /** A passkey as the second factor. */
     passkeyAsSecondFactor() {

@@ -8,9 +8,10 @@ import { asyncForm, field, linkButton, messageLine, passwordField, submitButton 
 /**
  * @typedef {{ view: ReturnType<typeof import('./auth-view.js').mountAuthView>,
  *   flow: ReturnType<typeof import('./sign-in-flow.js').createSignInFlow>,
- *   passkeys: boolean, go: (hash: string) => void,
+ *   passkeys: boolean, providers?: string[], go: (hash: string) => void,
  *   onDone: () => void, onMfaSetup: () => void }} SignInDeps
  *   passkeys: the server and this browser can both use passkeys
+ *   providers: the Google / Microsoft sign-ins set up on this server (GET /api/auth/oidc)
  *   onDone: signed in; onMfaSetup: the org requires 2FA and this person has none yet
  */
 
@@ -44,6 +45,21 @@ function passkeyButton(deps, message) {
   return button;
 }
 
+/** How each OIDC provider is named on its button. */
+export const PROVIDER_NAMES = Object.freeze({ google: 'Google', microsoft: 'Microsoft' });
+
+/**
+ * "Sign in with Google" / "Microsoft": plain links to the server, which sends the browser on to the
+ * provider and back. Only the providers the server lists, and only those this page knows.
+ * @param {string[]} [providers]
+ */
+export function ssoButtons(providers = []) {
+  return providers.filter((p) => PROVIDER_NAMES[p]).map((p) => el('a', {
+    className: 'btn auth-wide', text: `Sign in with ${PROVIDER_NAMES[p]}`,
+    attrs: { href: `api/auth/oidc/${encodeURIComponent(p)}/start?intent=sign-in` },
+  }));
+}
+
 /**
  * The first step.
  * @param {SignInDeps} deps @param {{ error?: string, email?: string }} [opts]
@@ -72,13 +88,15 @@ export function showPassword(deps, { error = '', email = '' } = {}) {
     },
   });
   const passkey = passkeyButton(deps, message);
+  const sso = ssoButtons(deps.providers);
   if (error) message.error(error);
   deps.view.show({
     title: 'Sign in',
     body: [
       form,
-      deps.passkeys ? el('div', { className: 'auth-or', attrs: { 'aria-hidden': 'true' } }, [el('span', { text: 'or' })]) : null,
+      deps.passkeys || sso.length ? el('div', { className: 'auth-or', attrs: { 'aria-hidden': 'true' } }, [el('span', { text: 'or' })]) : null,
       passkey,
+      ...sso,
       el('p', { className: 'auth-aside' }, [linkButton('Forgot your password?', () => deps.go('#/forgot'))]),
     ],
     focus: email ? passwordBox.input : emailField.input,

@@ -18,6 +18,8 @@ const PAGES_WHEN_SIGNED_IN = Object.freeze(['reset', 'verify-email', 'setup', 'i
 /** The one auth page sign-in may come back to: an invitation opened before signing in. */
 const RETURN_PAGES = Object.freeze(['invite']);
 const HOME_HASH = '#/home';
+/** What the OIDC callback can say on the sign-in page. */
+const SSO_RESULTS = Object.freeze(['mfa', 'mfa_setup', 'not_linked', 'failed', 'rate_limited']);
 const MAX_RETURN = 512;
 /** Tokens are base64url (the server makes 32 random bytes); a pasted one may lose a few characters. */
 const TOKEN_PATTERN = /^[A-Za-z0-9_-]{16,256}$/;
@@ -50,13 +52,16 @@ export function safeReturnHash(raw) {
  * @returns {AuthRoute|null} null for the app's own sections
  */
 export function parseAuthRoute(hash) {
-  const { path, params } = splitHash(hash);
+  const { path: typed, params } = splitHash(hash);
+  const path = typed === 'signin' ? 'sign-in' : typed; // the server's OIDC callback sends #/signin?sso=…
   if (!AUTH_PAGES.includes(path)) return null;
   const token = params.get('token') ?? '';
+  const sso = params.get('sso') ?? '';
   return Object.freeze({
     page: /** @type {AuthPage} */ (path),
     token: TOKEN_PATTERN.test(token) ? token : '',
     returnHash: safeReturnHash(params.get('return')),
+    ...(SSO_RESULTS.includes(sso) ? { sso } : {}),
   });
 }
 
