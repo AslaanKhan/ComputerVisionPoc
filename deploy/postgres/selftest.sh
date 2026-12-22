@@ -2,8 +2,8 @@
 # deploy/postgres/selftest.sh: the PC test of the proposed database deploy (T1.14). NEVER run it on the VM.
 #
 # Stages /opt/nvr-platform's layout in a temp folder (compose.yaml + compose.postgres.yaml +
-# compose.proxy-secret.yaml, deploy/postgres/*, random throwaway secrets), checks the merged compose
-# file, starts the real postgres service (init.sql, pg_hba.conf), runs the migrations through the
+# compose.postgres-app.yaml + compose.proxy-secret.yaml, deploy/postgres/*, random throwaway secrets),
+# checks the merged compose files (the app untouched until the switch overlay), starts the real postgres service (init.sql, pg_hba.conf), runs the migrations through the
 # nvr-migrate service, loads fixture rows, makes a dump with the postgres-backup service, restores
 # it with restore-drill.sh and compares the counts. Then it removes every container, network and
 # volume it made, on success or failure.
@@ -55,9 +55,15 @@ done
 
 STAGE="$(mktemp -d)"
 STAGE_HOST="$(hostpath "$STAGE")"
+# Steps 1-3 and 5 on the VM: compose.yaml + compose.postgres.yaml only (the app is not touched).
 compose() {
   docker compose -p "$PROJECT" --project-directory "$STAGE_HOST" \
-    -f "$STAGE_HOST/compose.yaml" -f "$STAGE_HOST/compose.postgres.yaml" \
+    -f "$STAGE_HOST/compose.yaml" -f "$STAGE_HOST/compose.postgres.yaml" -f "$STAGE_HOST/compose.selftest.yaml" "$@"
+}
+# After the switch (step 4) and step P: every overlay. Used only to check the merge.
+compose_all() {
+  docker compose -p "$PROJECT" --project-directory "$STAGE_HOST" \
+    -f "$STAGE_HOST/compose.yaml" -f "$STAGE_HOST/compose.postgres.yaml" -f "$STAGE_HOST/compose.postgres-app.yaml" \
     -f "$STAGE_HOST/compose.proxy-secret.yaml" -f "$STAGE_HOST/compose.selftest.yaml" "$@"
 }
 cleanup() {
@@ -79,7 +85,7 @@ trap 'exit 130' INT TERM
 
 # --- stage /opt/nvr-platform -------------------------------------------------------------------
 mkdir -p "$STAGE/postgres" "$STAGE/secrets"
-cp "$REPO/deploy/nvr-platform/compose.yaml" "$REPO/deploy/nvr-platform/compose.postgres.yaml" \
+cp "$REPO/deploy/nvr-platform/compose.yaml" "$REPO/deploy/nvr-platform/compose.postgres.yaml" "$REPO/deploy/nvr-platform/compose.postgres-app.yaml" \
    "$REPO/deploy/nvr-platform/compose.proxy-secret.yaml" "$REPO/deploy/nvr-platform/Caddyfile" "$STAGE/"
 cp "$REPO/deploy/postgres/init.sql" "$REPO/deploy/postgres/pg_hba.conf" "$REPO/deploy/postgres/backup.sh" "$STAGE/postgres/"
 hex() { head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n'; }
@@ -101,19 +107,24 @@ services:
 YAML
 export PUBLIC_ADDRESS=127.0.0.1
 
-say "1/8 the merged compose file is valid (compose.yaml + both overlays)"
+say "1/8 the merged compose files are valid: Postgres alone leaves the app untouched; the switch wires it"
 compose config -q
-merged="$(compose config)"
-for want in 'NVR_APP_STORAGE: json' 'NVR_APP_TRUST_PROXY: "1"' 'target: /run/secrets/proxy_secret' 'NVR_APP_DB_URL_FILE: /run/secrets/db_app_url'; do
-  grep -q "$want" <<< "$merged" || fail "the merged config lacks: $want"
-done
-compose config --format json | node -e '
-  const c = JSON.parse(require("fs").readFileSync(0, "utf8")).services["nvr-viewer"];
-  const deps = Object.keys(c.depends_on ?? {}).sort().join(",");
-  if (deps !== "isup-gateway,postgres") { console.error("nvr-viewer depends_on after the merge: " + deps); process.exit(1); }
-  const s = (c.secrets ?? []).map((x) => x.source).sort().join(",");
-  if (s !== "db_app_url,db_system_url,nvr_master_key,proxy_secret") { console.error("nvr-viewer secrets: " + s); process.exit(1); }
-' || fail "the overlays do not merge into nvr-viewer as intended"
+compose_all config -q
+viewer() { # $1: compose or compose_all; prints "depends_on | secrets | NVR_APP_STORAGE" of nvr-viewer
+  "$1" config --format json | node -e '
+    const c = JSON.parse(require("fs").readFileSync(0, "utf8")).services["nvr-viewer"];
+    const deps = Object.keys(c.depends_on ?? {}).sort().join(",");
+    const secrets = (c.secrets ?? []).map((x) => x.source).sort().join(",");
+    console.log(`${deps} | ${secrets} | ${c.environment?.NVR_APP_STORAGE ?? "-"}`);'
+}
+before="$(viewer compose)"
+[ "$before" = "isup-gateway |  | -" ] || fail "with compose.postgres.yaml alone nvr-viewer must be unchanged, got: $before"
+after="$(viewer compose_all)"
+[ "$after" = "isup-gateway,postgres | db_app_url,db_system_url,nvr_master_key,proxy_secret | postgres" ] \
+  || fail "after the switch and step P nvr-viewer should be wired, got: $after"
+grep -q 'NVR_APP_TRUST_PROXY: "1"' <<< "$(compose_all config)" || fail "the proxy overlay did not merge"
+say "   before the switch: $before"
+say "   after the switch:  $after"
 
 say "2/8 postgres starts from an empty volume (init.sql, pg_hba.conf)"
 compose up -d --wait --wait-timeout 120 postgres

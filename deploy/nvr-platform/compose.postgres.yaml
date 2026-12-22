@@ -2,14 +2,17 @@
 # compose.yaml, which stays as it is. On the VM it is turned on by one line in /opt/nvr-platform/.env:
 #   COMPOSE_FILE=compose.yaml:compose.postgres.yaml
 # so the usual "sudo docker compose up -d" picks it up; deleting that line turns it off again.
+# It does NOT touch nvr-viewer: the app keeps running in JSON mode and does not depend on this
+# database. The app's wiring (secrets, NVR_APP_STORAGE=postgres, the dependency) is a separate
+# overlay, compose.postgres-app.yaml, added only at the switch (step 4).
 # Steps, secrets and rollback: investigation/vm-footprint.md, section 15.
 #
 # Files it needs next to compose.yaml (/opt/nvr-platform):
 #   postgres/init.sql, postgres/pg_hba.conf, postgres/backup.sh   from deploy/postgres/ (root 644)
 #   secrets/  (root 700), each file holds one value and no other text:
 #     pg_superuser, pg_owner, pg_app, pg_system, pg_backup   owner 70:70  mode 0400  (Postgres, uid 70)
-#     db_app_url, db_system_url, db_migrate_url, nvr_master_key
-#                                                            owner 10001:10001 mode 0400 (the app, uid 10001)
+#     db_migrate_url                                         owner 10001:10001 mode 0400 (nvr-migrate, uid 10001)
+#   (db_app_url, db_system_url, nvr_master_key: see compose.postgres-app.yaml)
 #   Compose secrets on a single host are bind mounts: the container sees the host file's owner and
 #   mode, so these owners matter (no container here keeps DAC_OVERRIDE to read past them).
 #
@@ -144,19 +147,6 @@ services:
     mem_limit: 512m
     pids_limit: 128
 
-  # Added to the app as it is in compose.yaml. JSON stays the default: NVR_APP_STORAGE=postgres in
-  # .env switches it (step 4). The owner's URL is not given to the app.
-  nvr-viewer:
-    environment:
-      NVR_APP_STORAGE: ${NVR_APP_STORAGE:-json}
-      NVR_APP_DB_URL_FILE: /run/secrets/db_app_url
-      NVR_APP_DB_SYSTEM_URL_FILE: /run/secrets/db_system_url
-      NVR_APP_MASTER_KEY_FILE: /run/secrets/nvr_master_key
-    secrets: [db_app_url, db_system_url, nvr_master_key]
-    depends_on:
-      postgres:
-        condition: service_healthy
-
 secrets:
   pg_superuser:
     file: ./secrets/pg_superuser
@@ -168,14 +158,8 @@ secrets:
     file: ./secrets/pg_system
   pg_backup:
     file: ./secrets/pg_backup
-  db_app_url:
-    file: ./secrets/db_app_url
-  db_system_url:
-    file: ./secrets/db_system_url
   db_migrate_url:
     file: ./secrets/db_migrate_url
-  nvr_master_key:
-    file: ./secrets/nvr_master_key
 
 volumes:
   nvr-postgres-data:

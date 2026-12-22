@@ -1,0 +1,31 @@
+# PROPOSED, not applied (T1.14). THE SWITCH (spec §15.2 step 4): the app moves from JSON files to
+# Postgres. Added to COMPOSE_FILE in /opt/nvr-platform/.env only at that step, after compose.postgres.yaml
+# has run Postgres and proven a backup and a restore (steps 1–3 and 5):
+#   COMPOSE_FILE=compose.yaml:compose.postgres.yaml:compose.postgres-app.yaml
+# Until then nvr-viewer has no database settings and no dependency on Postgres, so a broken
+# database cannot stop the working site. Undo the switch: take this file out of COMPOSE_FILE and
+# "sudo docker compose up -d nvr-viewer" (JSON mode again; spec §15.4).
+#
+# secrets/db_app_url, db_system_url, nvr_master_key: owner 10001:10001, mode 0400 (the app, uid 10001;
+# the app refuses a master key file with any group or other bit).
+name: nvr-platform
+
+services:
+  nvr-viewer:
+    environment:
+      NVR_APP_STORAGE: postgres
+      NVR_APP_DB_URL_FILE: /run/secrets/db_app_url
+      NVR_APP_DB_SYSTEM_URL_FILE: /run/secrets/db_system_url
+      NVR_APP_MASTER_KEY_FILE: /run/secrets/nvr_master_key
+    secrets: [db_app_url, db_system_url, nvr_master_key]   # not the owner's URL: only nvr-migrate has it
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+secrets:
+  db_app_url:
+    file: ./secrets/db_app_url
+  db_system_url:
+    file: ./secrets/db_system_url
+  nvr_master_key:
+    file: ./secrets/nvr_master_key
