@@ -22,7 +22,7 @@ test('the legacy snapshot takes the switchable features from today\'s server fla
   assert.equal(featureOn(off, 'tools.diagnostics'), true, 'diagnostics stay on, as today');
 });
 
-test('the legacy principal may use every permission but the AI lab (its flag) and customer-only features', () => {
+test('the legacy principal may use every permission but the AI lab (its flag) and support approvals', () => {
   // Arrange
   const snap = legacySnapshot({ now: NOW });
   const ctx = { now: NOW, ip: '127.0.0.1', requestId: 'r1' };
@@ -31,8 +31,9 @@ test('the legacy principal may use every permission but the AI lab (its flag) an
   const refused = PERMISSION_KEYS.filter((perm) => !can(LEGACY_PRINCIPAL, perm, null, ctx, snap).allow);
 
   // Assert
-  // The internal plan has no approval workflow or customer orgs; no route of today uses them.
-  assert.deepEqual(refused, ['support.approve', 'customers.manage', 'lab.use']);
+  // The internal plan manages customer orgs (customers.manage) but has no support approval
+  // workflow for the platform org; no route of today uses support.approve.
+  assert.deepEqual(refused, ['support.approve', 'lab.use']);
   assert.equal(can(LEGACY_PRINCIPAL, 'lab.use', null, ctx, legacySnapshot({ now: NOW, lab: true })).allow, true);
 });
 
