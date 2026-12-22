@@ -2615,20 +2615,59 @@ words: `NOT_IN_PLAN` "Not in your plan", `FEATURE_DISABLED_PLATFORM` "Switched o
 | `GET /api/platform/orgs/:id` | – | the org (as above, without `parentName`) with `usage: {<name>: {used, limit: number\|null}}` | `NOT_FOUND` |
 | `PATCH /api/platform/orgs/:id` | `{plan?, status?: 'active'\|'suspended', reason}` (the UI always sends `reason`, 3–300) | the org | `VALIDATION`; step-up |
 | `GET /api/platform/features` | – | `{features: [catalogue entries as /api/features, plus platformOnly], plans: [{key, name, description, isBuiltin, values: {<key>: {enabled, limit}}}], killSwitches: [{featureKey, enabled, reason, changedAt}]}` | |
-| `PUT /api/platform/plans/:plan/features/:key` | a switch: `{on, confirm: true}`; a limit: `{limit: number\|null}` | `{planKey, featureKey, on, changes: [{key, on, reason, cause}]}` or `{planKey, featureKey, limit}` | `409 CONFIRMATION_REQUIRED {changes}`, `409 FEATURE_BLOCKED`/`REQUIRED_FEATURE_BLOCKED {blocker, blockedBy}`; step-up |
+| `PUT /api/platform/plans/:plan/features/:key` | a switch: `{on, confirm?}`; a limit: `{limit: number\|null}` | `{planKey, featureKey, on, changes: [{key, on, reason, cause}]}` or `{planKey, featureKey, limit}` | `409 CONFIRMATION_REQUIRED {changes}`, `409 FEATURE_BLOCKED`/`REQUIRED_FEATURE_BLOCKED {blocker, blockedBy}`; step-up |
 | `PUT /api/platform/switches/:key` | `{enabled, reason (3–500)}` | `{featureKey, enabled}` | passkey step-up (TOTP stand-in, §11.5) |
 | `GET /api/platform/orgs/:id/entitlements` | – | `[{key, plan: {enabled, limit}, override: {enabled, limit, reason, expiresAt}\|null, effective: {enabled, limit, source, requires?}}]` | |
-| `PUT /api/platform/orgs/:id/overrides/:key` | a switch: `{on, confirm: true, reason, expiresAt?}`; a limit: `{limit, reason, expiresAt?}`; `expiresAt` is the end of the chosen day, UTC | `{orgId, writes: [{key, on, limit?}]}` | as the plan route, `ABOVE_PARENT` |
+| `PUT /api/platform/orgs/:id/overrides/:key` | a switch: `{on, confirm?, reason, expiresAt?}`; a limit: `{limit, reason, expiresAt?}`; `expiresAt` is the end of the chosen day, UTC | `{orgId, writes: [{key, on, limit?}]}` | as the plan route, `ABOVE_PARENT` |
 | `DELETE /api/platform/orgs/:id/overrides/:key` | – | `{orgId, featureKey}` | `NOT_FOUND` |
 
 The UI works out "Turning this on also turns on …" / "Turning this off also turns off …" itself from `requires` and
-`requiredBy` (transitively, the same lists as `toggleEffects`) and shows them before saving, so it sends
-`confirm: true` with every switch change; `CONFIRMATION_REQUIRED` is still shown if it comes. A switch that can't
+`requiredBy` (transitively, the same lists as `toggleEffects`) and shows them before saving. The first `PUT` goes
+without `confirm`. On `409 CONFIRMATION_REQUIRED {changes}` the UI sends it again with `confirm: true` at once when
+every change was already shown; otherwise it lists the extra ones ("More switches change with this one", one line
+per switch with its reason) and sends `confirm: true` only after "Save all" (`platform/confirm-changes.js`). A switch that can't
 come on is explained from the entitlements table (`source` `killswitch`, `platformOnly` or `parent` on the feature
 or on something it requires) and is not sent. Each org has its own address, `#/platform/orgs/<id>` (`[A-Za-z0-9_-]`,
 up to 64): the shell keeps it as it is (`router.js` `isItemHash`), the Organisations tab shows that org, and Back
 goes to `#/platform`. Opened from its address, the "Customer of …" name comes from `GET /api/platform/orgs/
 <parentOrgId>`, because the single-org answer has no `parentName`.
+
+**Contract audit, UI side (2026-12-22)**
+- Break glass: the org page's "Break glass…" (`platform.breakGlass`) shows a red warning, then sends
+  `POST /api/platform/support-sessions {orgId, mode: 'enter', reason, ticketRef?, minutes, breakGlass: true}`. The
+  banner is red when the capability document has `support.breakGlass: true`; the org's own people see a notice from
+  `breakGlass: {at, staffName, endedAt}` on their capability document.
+- Approvals: a `202 {approvalRequestId}` is kept in the tab (`sessionStorage`) per org, mode and person; the next
+  start sends that `approvalRequestId`. `APPROVAL_INVALID` forgets it and sends once more without it.
+- Delete and restore: "Delete…" sends `DELETE /api/platform/orgs/:id {confirmSlug, reason, confirmProtected?}`
+  (the slug is typed; a protected org also needs a tick) and shows `pending_deletion` with `deletionDueAt`;
+  "Restore…" sends `POST /api/platform/orgs/:id/restore {reason}`.
+- The switcher opens an integrator's customer with `POST /api/orgs/<integrator>/children/<customer>/enter
+  {reason (10–500), minutes}` (15, 30, 60 default, 120, 240), never with `PUT /api/me/active-org`; a `201` reloads
+  at `#/home`. That call and the switcher's `GET /api/orgs/<integrator>/children` send `X-Nvr-Org: <integrator>`,
+  since the integrator need not be the active org.
+- Staff scope: the picker lists every org (`GET /api/platform/orgs?limit=200`, following `nextCursor`, at most 50
+  pages) in two lists, "Orgs" and "Also cover the customers of", and sends `orgs: [{orgId, includeChildren}]`.
+  Entries for orgs it can't list are kept as they are.
+- `VALIDATION`: every form shows each `details.issues` message under its field (`small.field-issue`,
+  `aria-invalid`, `aria-describedby`), matching the last segment of `path` to the field's `name` or `data-field`.
+  The add-recorder forms also still read the older `details: ["field: message"]`.
+- Plain words for `ESCALATION` and `SSO_REQUIRED`; `INVALID_CODE` on the recovery step talks about the recovery
+  code; link pages show the server's text except for `TOKEN_INVALID`, `TOKEN_EXPIRED` and `NOT_FOUND`.
+  `#/signin` is read as `#/sign-in`; `?sso=mfa|mfa_setup|not_linked|failed|rate_limited` shows a message; the sign-in
+  buttons come from `GET /api/auth/oidc` → `{providers: ['google', …]}` and link to
+  `api/auth/oidc/<provider>/start?intent=sign-in`.
+- Limits checked before sending: IP allow-list entries as `src/policy/cidr.js` (at most 32), a link password up to
+  128 characters, a role description up to 300.
+- Grant edits send `validUntil` exactly as received when it wasn't touched, check "in the past" only when it was,
+  and leave out `schedule` / `ipAllow` when `sharing.schedules` / `sharing.ipAllowlist` are off (the existing
+  condition is shown ticked and locked: "Kept as it is").
+- No org: `/api/me` with `capabilities: null` (`activeOrgId: null`) gets a document with no rights (`noOrg: true`),
+  a Home that lists what is shared with them, no switcher, and no Live or Recordings.
+- Invitations: `GET /api/invitations/:token` with `kind: 'share'` reads "<sharer> shared access with you in <org>,
+  as <role>. You won't join <org>"; its accept answers `orgId: null`.
+- Views and tours: a save with no version known yet reads the list first, so `If-Match` is always sent where the
+  server keeps versions; if that read fails, nothing is sent.
 
 **Needs server** (the UI calls or reads these; they are not built, or not as the UI expects, as of 2026-12-22. A
 later step checks every UI call against the real routes.)
@@ -2645,6 +2684,13 @@ later step checks every UI call against the real routes.)
 7. `resource.name` on share-link items (the camera's, view's, video's or pack's name).
 8. `GET /api/me/capabilities` for a guest principal (today `userOnly()` answers 403, so every guest link shows
    "This link has ended").
+9. `support.breakGlass` on the capability document in a break-glass session, and `breakGlass: {at, staffName,
+   endedAt}` for the org's own people after one.
+10. The OIDC callback redirects to `#/sign-in?sso=<reason>` (the UI also takes `#/signin`).
+11. A way for someone in no org to open what was shared with them: `PUT /api/me/active-org` to a grant's org, or a
+   shared-only capability document. The switcher's "Shared with me" entries call active-org, which is members-only.
+12. `expiresAt` on the `202` approval answer (the UI shows it when present).
+13. `GET /api/auth/methods` doesn't list OIDC; the UI reads `GET /api/auth/oidc` instead.
 
 **Support session (the banner)**
 
