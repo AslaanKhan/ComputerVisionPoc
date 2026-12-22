@@ -4,16 +4,19 @@
  *
  * Links the server sends (or an admin copies by hand) look like:
  *   <public url>/#/reset?token=…   <public url>/#/setup?token=…   <public url>/#/verify-email?token=…
+ *   <public url>/#/invite?token=… (an invitation to join an organisation)
  * The token is in the fragment, so it never reaches a server log or a Referer header.
  *
- * @typedef {'sign-in'|'forgot'|'reset'|'setup'|'verify-email'} AuthPage
+ * @typedef {'sign-in'|'forgot'|'reset'|'setup'|'verify-email'|'invite'} AuthPage
  * @typedef {{ page: AuthPage, token: string, returnHash: string }} AuthRoute
  * @typedef {{ mode: 'off' } | { mode: 'signed-out' } | { mode: 'signed-in', me: object }} Session
  */
 
-export const AUTH_PAGES = Object.freeze(['sign-in', 'forgot', 'reset', 'setup', 'verify-email']);
+export const AUTH_PAGES = Object.freeze(['sign-in', 'forgot', 'reset', 'setup', 'verify-email', 'invite']);
 /** Pages a signed-in person may still open: the link is about something else than signing in. */
-const PAGES_WHEN_SIGNED_IN = Object.freeze(['reset', 'verify-email', 'setup']);
+const PAGES_WHEN_SIGNED_IN = Object.freeze(['reset', 'verify-email', 'setup', 'invite']);
+/** The one auth page sign-in may come back to: an invitation opened before signing in. */
+const RETURN_PAGES = Object.freeze(['invite']);
 const HOME_HASH = '#/home';
 const MAX_RETURN = 512;
 /** Tokens are base64url (the server makes 32 random bytes); a pasted one may lose a few characters. */
@@ -37,7 +40,8 @@ export function safeReturnHash(raw) {
   if (!hash.startsWith('#/') || hash.startsWith('#//') || hash.length > MAX_RETURN) return HOME_HASH;
   if (/[\s\\]/.test(hash)) return HOME_HASH;
   const { path } = splitHash(hash);
-  if (AUTH_PAGES.includes(path.split('/')[0])) return HOME_HASH;
+  const page = path.split('/')[0];
+  if (AUTH_PAGES.includes(page) && !RETURN_PAGES.includes(page)) return HOME_HASH;
   return hash;
 }
 
@@ -79,7 +83,7 @@ export function tokenFromPaste(text) {
  * - sign-in off: the app, exactly as before sign-in existed;
  * - signed out: the auth page asked for, else sign-in coming back here afterwards;
  * - signed in: the app (at the return address of a sign-in link), unless the link is a reset,
- *   setup or email check, which still opens.
+ *   setup, email check or invitation, which still opens.
  * @param {Session} session @param {string} hash
  * @returns {{ kind: 'app', hash?: string } | { kind: 'auth', route: AuthRoute }}
  */

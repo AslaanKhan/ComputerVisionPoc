@@ -11,7 +11,9 @@ const ok = (data, status = 200) => ({ status, body: { success: true, data } });
 const fail = (status, code, error, headers = {}) => ({ status, body: { success: false, data: null, error, code }, headers });
 
 /**
- * @param {{ users?: object[], passkeys?: boolean, signedIn?: string|null, stepUpFresh?: boolean, lockedFor?: number }} [opts]
+ * @param {{ users?: object[], passkeys?: boolean, signedIn?: string|null, stepUpFresh?: boolean, lockedFor?: number,
+ *   invites?: Record<string, { org: { id: string, name: string }, invitedBy: { name: string }, email: string,
+ *   role: { id: string, name: string }, expiresAt: string, requireMfa?: boolean }> }} [opts]
  *   users: { email, password, displayName, totp?: boolean, requireMfaSetup?: boolean }
  */
 export function createMockAuthServer(opts = {}) {
@@ -28,6 +30,9 @@ export function createMockAuthServer(opts = {}) {
       { id: 's2', current: false, userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) Safari/604.1', ip: '198.51.100.7', lastSeenAt: '2026-12-21T18:30:00Z', createdAt: '2026-12-01T08:00:00Z' },
     ],
     passkeyList: [],
+    // Invitations by token (§12.9): accepted ones are gone.
+    invites: { ...(opts.invites ?? {}) },
+    joined: [],
   };
   const log = [];
   const user = (email) => state.users.find((u) => u.email === String(email ?? '').toLowerCase());
@@ -116,6 +121,28 @@ export function createMockAuthServer(opts = {}) {
       return ok(key, 201);
     },
   };
+  const inviteRoute = (method, path, body) => {
+    const m = /^api\/invitations\/([^/]+)(\/accept)?$/.exec(path);
+    if (!m) return null;
+    const inv = state.invites[decodeURIComponent(m[1])];
+    if (!inv) return fail(404, 'TOKEN_INVALID', 'This invitation has expired or was already used.');
+    if (method === 'GET' && !m[2]) return ok({ ...inv, accountExists: Boolean(user(inv.email)) });
+    if (method !== 'POST' || !m[2]) return null;
+    const current = me();
+    if (current) {
+      if (current.email !== inv.email.toLowerCase()) return fail(403, 'EMAIL_MISMATCH', 'This invitation is for another email address.');
+    } else {
+      if (user(inv.email)) return fail(409, 'ACCOUNT_EXISTS', 'There is already an account with this email.');
+      if (!body.displayName || String(body.password ?? '').length < 12) return fail(400, 'VALIDATION', 'Check your name and password.');
+      state.users.push({ email: inv.email.toLowerCase(), password: body.password, displayName: body.displayName, totp: false });
+      state.signedIn = inv.email.toLowerCase();
+      state.stepUpFresh = true; // just signed in, as the server's authAt
+    }
+    delete state.invites[decodeURIComponent(m[1])];
+    state.joined.push(inv.org.id);
+    const needsMfa = inv.requireMfa && !me().totp;
+    return ok({ orgId: inv.org.id, next: needsMfa ? 'mfa_setup' : 'done' });
+  };
   const passkeyRoute = (method, path, body) => {
     const id = /^api\/me\/passkeys\/([^/]+)$/.exec(path)?.[1];
     if (!id || !['PATCH', 'DELETE'].includes(method)) return null;
@@ -138,7 +165,7 @@ export function createMockAuthServer(opts = {}) {
       answer = { status: 204, body: null };
     } else {
       const route = routes[`${method} ${path}`];
-      answer = passkeyRoute(method, path, body) ?? (route ? route(body) : fail(404, 'NOT_FOUND', 'Not found.'));
+      answer = inviteRoute(method, path, body) ?? passkeyRoute(method, path, body) ?? (route ? route(body) : fail(404, 'NOT_FOUND', 'Not found.'));
     }
     return new Response(answer.body === null ? null : JSON.stringify(answer.body), {
       status: answer.status, headers: { 'Content-Type': 'application/json', ...(answer.headers ?? {}) },

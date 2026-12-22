@@ -14,7 +14,7 @@ import {
  *   authApi: ReturnType<typeof import('./auth-api.js').createAuthApi>, go: (hash: string) => void }} PageDeps
  */
 
-const backToSignIn = (deps) => el('p', { className: 'auth-aside' }, [linkButton('Back to sign in', () => deps.go('#/sign-in'))]);
+export const backToSignIn = (deps) => el('p', { className: 'auth-aside' }, [linkButton('Back to sign in', () => deps.go('#/sign-in'))]);
 
 /** @param {PageDeps} deps */
 export function showForgot(deps) {
@@ -46,7 +46,7 @@ export function showForgot(deps) {
 }
 
 /** A token pasted by hand when the link arrived broken. @param {PageDeps} deps */
-function askForLink(deps, page) {
+export function askForLink(deps, page) {
   const message = messageLine();
   const link = field({ label: 'Link from your email or your admin', name: 'link', autocomplete: 'off', attrs: { required: '' } });
   const submit = submitButton('Continue');

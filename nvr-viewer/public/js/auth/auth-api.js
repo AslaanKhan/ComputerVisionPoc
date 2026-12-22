@@ -31,6 +31,10 @@ export function createAuthApi(request) {
     verifyEmail: (token) => request('POST', 'api/auth/verify-email', { token }, PUBLIC),
     setup: (token, body) => request('POST', `api/setup/${enc(token)}`, body, PUBLIC),
     signOut: () => request('POST', 'api/auth/sign-out', {}, PUBLIC),
+    /** An invitation's details (§12.9). @param {string} token */
+    invitation: (token) => request('GET', `api/invitations/${enc(token)}`, undefined, PUBLIC),
+    /** Joins: {} when signed in with the invited email, else { displayName, password } for a new account. */
+    acceptInvitation: (token, body) => request('POST', `api/invitations/${enc(token)}/accept`, body, PUBLIC),
 
     // The account page (signed in).
     updateMe: (patch) => request('PATCH', 'api/me', patch),

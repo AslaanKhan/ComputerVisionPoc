@@ -1,6 +1,6 @@
 /**
  * Shows the sign-in pages before the app starts, and moves between them as the address changes
- * (#/sign-in, #/forgot, #/reset?token=…, #/setup?token=…, #/verify-email?token=…).
+ * (#/sign-in, #/forgot, #/reset?token=…, #/setup?token=…, #/verify-email?token=…, #/invite?token=…).
  */
 import { mountAuthView } from './auth-view.js';
 import { parseAuthRoute, signInHash } from './auth-routes.js';
@@ -9,6 +9,7 @@ import { passkeysOffered } from './webauthn-client.js';
 import { showPassword } from './sign-in-page.js';
 import { showForgot, showReset, showVerifyEmail } from './recovery-pages.js';
 import { showMfaSetup, showSetup } from './setup-page.js';
+import { showInvite } from './invite-page.js';
 
 const COOKIE_TROUBLE = 'You signed in, but this browser didn\'t keep the sign-in. Allow cookies for this site, and open it with https://, then try again.';
 
@@ -52,6 +53,7 @@ export async function startAuthPages({ authApi, session, onSignedIn, onStartApp,
     if (route.page === 'forgot') showForgot(pageDeps);
     else if (route.page === 'reset') showReset(pageDeps, route.token);
     else if (route.page === 'setup') showSetup(setupDeps, route.token);
+    else if (route.page === 'invite') showInvite({ ...setupDeps, signedIn, me: session.me ?? null }, route.token);
     else if (route.page === 'verify-email') {
       showVerifyEmail({ ...pageDeps, signedIn, onContinue: () => { stop(); view.remove(); onStartApp(); } }, route.token);
     } else if (signedIn) { stop(); view.remove(); onStartApp(); }

@@ -7,7 +7,7 @@ import {
 const TOKEN = 'Abc_def-0123456789xyzXYZ';
 
 test('the auth pages have their own addresses', () => {
-  assert.deepEqual([...AUTH_PAGES], ['sign-in', 'forgot', 'reset', 'setup', 'verify-email']);
+  assert.deepEqual([...AUTH_PAGES], ['sign-in', 'forgot', 'reset', 'setup', 'verify-email', 'invite']);
   assert.deepEqual(parseAuthRoute('#/sign-in'), { page: 'sign-in', token: '', returnHash: '#/home' });
   assert.deepEqual(parseAuthRoute('#/forgot'), { page: 'forgot', token: '', returnHash: '#/home' });
   assert.deepEqual(parseAuthRoute(`#/reset?token=${TOKEN}`), { page: 'reset', token: TOKEN, returnHash: '#/home' });
