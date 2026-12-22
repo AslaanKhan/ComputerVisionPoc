@@ -7,7 +7,8 @@ import { createStreamEnsurer } from './web/routes.js';
 import { appRoutes } from './web/app-routes.js';
 import { guardRoutes } from './web/access.js';
 import { createRequestContexts } from './web/context.js';
-import { checkRequest, isUpgradeAllowed } from './web/guard.js';
+import { checkRequest, createProxyGuard, isUpgradeAllowed } from './web/guard.js';
+import { clientIp } from './web/client-ip.js';
 import { createMediaProxy } from './web/media-proxy.js';
 import { logger as defaultLogger } from './logger.js';
 import { createPlaybackStreams } from './recordings/playback-streams.js';
@@ -69,19 +70,24 @@ function stripBase(url, basePath) {
  *   `tours` (src/tours.js) keeps the wall tours; without it /api/tours says it is not set up.
  *   `allowLocalRecorders`: whether recorders may be at this computer's own address (loopback);
  *   by default only while the server listens on this computer alone (src/recorder-address.js).
+ *   `proxyTrust` (web/guard.js readProxySettings): with trustProxy, every request but this computer's own
+ *   needs the proxy's secret, and the client's address comes from X-Forwarded-For; off by default.
  * @returns {import('node:http').Server}
  */
 export function createApp({
   store, service, media, views, autoConnectPort = 0, isupPort = 0, publicDir, allowedHosts = [], basePath = '', logger = defaultLogger,
   clips = null, clipMaxSecs, rpcConsole = false, cpplusWrites = false, lab = false, phoneLinks = () => [], liveStats = null, warmSecs = 0, previews = null,
   settingsChanges = null, alerts = null, bookmarks = null, evidence = null, exportNotes = null, tours = null,
-  allowLocalRecorders = allowLoopbackRecorders(),
+  allowLocalRecorders = allowLoopbackRecorders(), proxyTrust = { trustProxy: false, secret: '' },
 }) {
+  const proxyGuard = createProxyGuard(proxyTrust);
   const live = createLiveTools({ store, service, media, logger, liveStats, warmSecs });
   // Recordings' play sessions: shared by the routes that open them and the player proxy.
   const playback = createPlaybackStreams({ media });
   const ensureStream = createStreamEnsurer({ store, service, media, playback });
-  const contexts = createRequestContexts({ features: { rpcConsole, cpplusWrites, lab } });
+  const contexts = createRequestContexts({
+    features: { rpcConsole, cpplusWrites, lab }, ipOf: (req) => clientIp(req, { trusted: proxyGuard.isTrusted(req) }),
+  });
   const route = createRouter(guardRoutes(appRoutes({
     store, service, media, views, autoConnectPort, isupPort, logger, playback, ensureStream, rpcConsole, lab, phoneLinks,
     settingsChanges, alerts, allowLocalRecorders, clips, clipMaxSecs, exportNotes, evidence, bookmarks, tours, previews,
@@ -99,7 +105,7 @@ export function createApp({
 
   const server = http.createServer(async (req, res) => {
     const url = new URL(req.url ?? '/', 'http://localhost');
-    const rejection = checkRequest(req, allowedHosts);
+    const rejection = proxyGuard.check(req) ?? checkRequest(req, allowedHosts);
     if (rejection) {
       fail(res, rejection.status, rejection.message, { code: rejection.code });
       return;
@@ -128,7 +134,7 @@ export function createApp({
   server.on('upgrade', (req, socket, head) => {
     socket.on('error', () => socket.destroy());
     const url = new URL(req.url ?? '/', 'http://localhost');
-    if (!isUpgradeAllowed(req, allowedHosts) || !stripBase(url, basePath)) {
+    if (proxyGuard.check(req) || !isUpgradeAllowed(req, allowedHosts) || !stripBase(url, basePath)) {
       proxy.refuseUpgrade(socket, '403 Forbidden');
       return;
     }

@@ -1,4 +1,7 @@
 import { isIP } from 'node:net';
+import { createHash, timingSafeEqual } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import { plainAddress } from './client-ip.js';
 
 const SAFE_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
 const LOCAL_NAMES = new Set(['localhost']);
@@ -76,4 +79,71 @@ export function checkRequest(req, extraHosts = []) {
 export function isUpgradeAllowed(req, extraHosts = []) {
   const { host, origin } = req.headers;
   return isAllowedHost(host, extraHosts) && isSameOrigin(origin, host);
+}
+
+// Proxy trust (spec §2.4, §10.6 "Proxy"; closes security-review MEDIUM-1). With
+// NVR_APP_TRUST_PROXY=1 the app is only reached through Caddy, which adds X-Nvr-Proxy-Secret: a
+// request without the right secret is refused, so nothing else on the Docker network or the VM
+// can reach the app. This computer itself (loopback, the container's healthcheck) may still come
+// in without it, untrusted. Off (the default), nothing changes.
+
+/** The header Caddy adds (Node gives header names in lower case). */
+export const PROXY_SECRET_HEADER = 'x-nvr-proxy-secret';
+const MIN_SECRET_CHARS = 16;
+const NO_SECRET = 'NVR_APP_TRUST_PROXY=1 needs the proxy secret (at least 16 characters) in NVR_APP_PROXY_SECRET_FILE or NVR_APP_PROXY_SECRET.';
+/** @type {Readonly<Rejection>} */
+const PROXY_REQUIRED = Object.freeze({ status: 403, code: 'PROXY_REQUIRED', message: 'Open the app through its web address.' });
+
+const digest = (text) => createHash('sha256').update(text, 'utf8').digest();
+const isUsableSecret = (secret) => typeof secret === 'string' && secret.length >= MIN_SECRET_CHARS;
+const isLoopback = (address) => /^127\./.test(address) || address === '::1';
+
+/**
+ * Proxy settings from the environment. The secret is read only while trust is on: from the file
+ * NVR_APP_PROXY_SECRET_FILE (a Docker secret), else NVR_APP_PROXY_SECRET. Errors never hold it.
+ * @param {Record<string, string|undefined>} env
+ * @param {(file: string, encoding: 'utf8') => string} [readFile]
+ * @returns {Readonly<{ trustProxy: boolean, secret: string }>}
+ */
+export function readProxySettings(env, readFile = readFileSync) {
+  if (env.NVR_APP_TRUST_PROXY !== '1') return Object.freeze({ trustProxy: false, secret: '' });
+  const secret = readSecret(env, readFile);
+  if (!isUsableSecret(secret)) throw new Error(NO_SECRET);
+  return Object.freeze({ trustProxy: true, secret });
+}
+
+/** The secret from its file, else from the environment; '' when neither is set. */
+function readSecret(env, readFile) {
+  const file = (env.NVR_APP_PROXY_SECRET_FILE ?? '').trim();
+  if (!file) return (env.NVR_APP_PROXY_SECRET ?? '').trim();
+  try {
+    return String(readFile(file, 'utf8')).trim();
+  } catch (err) {
+    throw new Error(`Cannot read NVR_APP_PROXY_SECRET_FILE (${err?.code ?? 'unknown error'}).`);
+  }
+}
+
+/**
+ * @param {{ trustProxy?: boolean, secret?: string }} [settings]  from readProxySettings
+ * @returns {Readonly<{ check: (req: import('node:http').IncomingMessage) => Rejection|null,
+ *   isTrusted: (req: import('node:http').IncomingMessage) => boolean }>}
+ *   check: null when the request may go on; isTrusted: it carried the right secret (its
+ *   X-Forwarded-For can be believed, client-ip.js)
+ * @throws {Error} when trust is on without a usable secret
+ */
+export function createProxyGuard({ trustProxy = false, secret = '' } = {}) {
+  if (!trustProxy) return Object.freeze({ check: () => null, isTrusted: () => false });
+  if (!isUsableSecret(secret)) throw new Error(NO_SECRET);
+  const expected = digest(secret);
+  // Both sides hashed first: equal lengths for timingSafeEqual, and no early exit on a length.
+  const isTrusted = (req) => {
+    const given = req.headers?.[PROXY_SECRET_HEADER];
+    return typeof given === 'string' && timingSafeEqual(digest(given), expected);
+  };
+  const check = (req) => {
+    if (isTrusted(req)) return null;
+    const fromHere = req.headers?.[PROXY_SECRET_HEADER] === undefined && isLoopback(plainAddress(req.socket?.remoteAddress));
+    return fromHere ? null : PROXY_REQUIRED;
+  };
+  return Object.freeze({ check, isTrusted });
 }

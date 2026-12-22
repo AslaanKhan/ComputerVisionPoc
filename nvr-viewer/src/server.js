@@ -16,6 +16,7 @@ import { createMp4Jobs, STOP_GRACE_MS } from './clips/mp4-jobs.js';
 import { networkInterfaces } from 'node:os';
 import { existsSync } from 'node:fs';
 import { phoneLinks } from './web/phone-links.js';
+import { readProxySettings } from './web/guard.js';
 import { createPreviews } from './previews/index.js';
 import { createSettingsChangeService } from './settings-change/index.js';
 import { createAlerts } from './alerts/index.js';
@@ -31,6 +32,9 @@ const CLIPS_SHUTDOWN_MS = STOP_GRACE_MS + 1_000;
 const HARD_EXIT_MS = CLIPS_SHUTDOWN_MS + 7_000;
 
 async function main() {
+  // Proxy trust first, so a missing secret stops the start before anything runs (NVR_APP_TRUST_PROXY).
+  const proxyTrust = readProxySettings(process.env);
+  if (proxyTrust.trustProxy) logger.info('Proxy trust on: requests need the proxy secret; client addresses come from X-Forwarded-For.');
   const repos = await createJsonRepositories({
     files: {
       recorders: CONFIG.storeFile, views: CONFIG.viewsFile, tours: CONFIG.toursFile, bookmarks: CONFIG.bookmarksFile,
@@ -110,7 +114,7 @@ async function main() {
     isupPort: isup.enabled ? CONFIG.isupPort : 0,
     allowedHosts: CONFIG.allowedHosts, basePath: CONFIG.basePath,
     clips, clipMaxSecs: CONFIG.clipMaxSecs, rpcConsole: CONFIG.rpcConsole, cpplusWrites: CONFIG.cpplusWrites, lab: CONFIG.lab, warmSecs: CONFIG.warmSecs, previews, settingsChanges, alerts,
-    bookmarks, evidence, exportNotes, tours,
+    bookmarks, evidence, exportNotes, tours, proxyTrust,
     // For "Show QR" on a page opened at localhost: addresses a phone on this network could open,
     // worked out per request (adapters come and go). Off unless NVR_APP_PHONE_LINKS=1.
     phoneLinks: () => phoneLinks({

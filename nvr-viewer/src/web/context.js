@@ -4,6 +4,7 @@
 import { randomUUID } from 'node:crypto';
 import { can } from '../policy/can.js';
 import { legacySnapshot } from './legacy-snapshot.js';
+import { clientIp } from './client-ip.js';
 
 /** @type {Readonly<import('../policy/can.js').Principal>} The local admin of JSON mode and auth off. */
 export const LEGACY_PRINCIPAL = Object.freeze({ kind: 'legacy' });
@@ -17,15 +18,17 @@ export const LEGACY_PRINCIPAL = Object.freeze({ kind: 'legacy' });
 
 /**
  * @param {{ features?: import('./legacy-snapshot.js').LegacyFlags, now?: () => number,
- *   newRequestId?: () => string }} opts  features: today's server flags (spec §9.2)
+ *   newRequestId?: () => string, ipOf?: (req: import('node:http').IncomingMessage) => string }} opts
+ *   features: today's server flags (spec §9.2); ipOf: the client's address (client-ip.js; by default
+ *   the socket's, as when no proxy is trusted)
  * @returns {{ snapshot: import('../policy/can.js').PolicySnapshot,
  *   forRequest: (req: import('node:http').IncomingMessage) => RequestContext }}
  */
-export function createRequestContexts({ features = {}, now = Date.now, newRequestId = randomUUID } = {}) {
+export function createRequestContexts({ features = {}, now = Date.now, newRequestId = randomUUID, ipOf = (req) => clientIp(req) } = {}) {
   const snapshot = legacySnapshot({ ...features, now: now() });
   const forRequest = (req) => {
     const at = now();
-    const ip = req?.socket?.remoteAddress ?? '';
+    const ip = ipOf(req);
     const requestId = newRequestId();
     const policyCtx = Object.freeze({ now: at, ip, requestId });
     return Object.freeze({
