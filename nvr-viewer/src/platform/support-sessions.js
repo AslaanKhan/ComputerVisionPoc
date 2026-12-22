@@ -12,6 +12,10 @@
 
 import { z } from 'zod';
 import { hashToken, newToken } from '../identity/sessions.js';
+import { checkFeature } from '../policy/can.js';
+import { frozenSet } from '../policy/frozen.js';
+import { getPermission } from '../policy/permissions.js';
+import { readSnapshot } from '../policy/snapshot.js';
 import { parseInput } from '../tenancy/errors.js';
 import { NO_AUDIT, checkPlatformDeps, platformAudit, readOrg, refuse, requirePlatform, scopeSql } from './common.js';
 
@@ -40,16 +44,16 @@ const listSchema = z.strictObject({ orgId: z.uuid().optional(), live: z.boolean(
 
 const COLUMNS = `s.id, s.staff_user_id, s.org_id, s.mode, s.target_user_id, s.reason, s.ticket_ref, s.write_allowed,
   s.write_elevated_at, s.approval_request_id, s.break_glass, s.auth_session_id, s.started_at, s.expires_at,
-  s.ended_at, s.ended_reason`;
-const RETURNING = COLUMNS.replaceAll('s.', '');
+  s.ended_at, s.ended_reason, s.via`;
+export const RETURNING = COLUMNS.replaceAll('s.', '');
 const iso = (v) => (v instanceof Date ? v.toISOString() : v ?? null);
 
-function toView(r) {
+export function toView(r) {
   return Object.freeze({ id: r.id, staffUserId: r.staff_user_id, orgId: r.org_id, mode: r.mode,
     targetUserId: r.target_user_id ?? null, reason: r.reason, ticketRef: r.ticket_ref ?? null,
     writeAllowed: r.write_allowed, writeElevatedAt: iso(r.write_elevated_at), approvalRequestId: r.approval_request_id ?? null,
     breakGlass: r.break_glass, startedAt: iso(r.started_at), expiresAt: iso(r.expires_at), endedAt: iso(r.ended_at),
-    endedReason: r.ended_reason ?? null });
+    endedReason: r.ended_reason ?? null, via: r.via ?? 'platform' });
 }
 
 /**
@@ -63,9 +67,30 @@ export async function readSupport(q, supportSessionId, now) {
   if (!supportSessionId) return null;
   const { rows: [r] } = await q.query(`select ${COLUMNS} from app.support_sessions s where s.id = $1
     and s.ended_at is null and s.expires_at > $2::timestamptz`, [supportSessionId, new Date(now).toISOString()]);
-  return r ? Object.freeze({ id: r.id, orgId: r.org_id, mode: r.mode, staffUserId: r.staff_user_id,
+  if (!r) return null;
+  const base = { id: r.id, orgId: r.org_id, mode: r.mode, staffUserId: r.staff_user_id,
     targetUserId: r.target_user_id ?? undefined, writeAllowed: r.write_allowed, expiresAt: r.expires_at.getTime(),
-    breakGlass: r.break_glass }) : null;
+    breakGlass: r.break_glass, via: r.via ?? 'platform' };
+  if (base.via !== 'integrator') return Object.freeze(base);
+  // An integrator's people: what they hold in the parent now (checked on every request, so losing
+  // customers.manage there ends the rights here at once).
+  const parentOrgId = (await q.query('select parent_org_id from app.orgs where id = $1', [r.org_id])).rows[0]?.parent_org_id ?? null;
+  const parentPerms = parentOrgId ? await parentRights(q, parentOrgId, r.staff_user_id, now) : frozenSet([]);
+  return Object.freeze({ ...base, parentOrgId, parentPerms });
+}
+
+/**
+ * The org permissions a person holds as an active member of an active integrator, within its plan.
+ * @param {import('../db/tx.js').Queryable} q
+ * @returns {Promise<ReadonlySet<string>>}
+ */
+export async function parentRights(q, parentOrgId, userId, now) {
+  const { snapshot } = await readSnapshot(q, { orgId: parentOrgId, userId, now });
+  const m = snapshot.membership;
+  if (snapshot.org.status !== 'active' || snapshot.org.kind !== 'integrator' || m?.status !== 'active' || m.userId !== userId) {
+    return frozenSet([]);
+  }
+  return frozenSet([...m.perms].filter((p) => !checkFeature(snapshot, getPermission(p).feature ?? null)));
 }
 
 /** The same staff member without the support session (platform checks are made as themselves). */
@@ -85,7 +110,7 @@ async function checkTarget(q, orgId, userId) {
  * Links the support session to the live auth session and gives it a new token, or refuses when that session
  * is no longer live. orgId null: back to the staff member's own context.
  */
-async function relink(q, { authSessionId, userId, supportSessionId, orgId, now }) {
+export async function relink(q, { authSessionId, userId, supportSessionId, orgId, now }) {
   const token = newToken();
   const { rowCount } = await q.query(`update app.sessions set token_hash = $3, support_session_id = $4, active_org_id = $5
     where id = $1 and user_id = $2 and revoked_at is null and idle_expires_at > $6::timestamptz
@@ -217,20 +242,20 @@ export function createSupportSessions(deps) {
 }
 
 /** One live support session per auth session: leave it before starting another. */
-async function notBusy(q, authSessionId, now) {
+export async function notBusy(q, authSessionId, now) {
   const { rows } = await q.query(`select 1 from app.sessions a join app.support_sessions s on s.id = a.support_session_id
     where a.id = $1 and s.ended_at is null and s.expires_at > $2::timestamptz`, [authSessionId, new Date(now).toISOString()]);
   if (rows.length) throw refuse('SUPPORT_SESSION_ACTIVE', 409, undefined, 'Leave the current support session first.');
 }
 
-async function liveRow(q, id, now) {
+export async function liveRow(q, id, now) {
   if (typeof id !== 'string' || !/^[0-9a-f-]{36}$/i.test(id)) return null;
   const { rows: [r] } = await q.query(`select ${COLUMNS} from app.support_sessions s where s.id = $1 and s.ended_at is null
     and s.expires_at > $2::timestamptz for update`, [id, new Date(now).toISOString()]);
   return r ?? null;
 }
 
-async function finish(q, row, endedReason, now) {
+export async function finish(q, row, endedReason, now) {
   const { rows: [r] } = await q.query(`update app.support_sessions set ended_at = $2::timestamptz, ended_reason = $3
     where id = $1 returning ${RETURNING}`, [row.id, new Date(now).toISOString(), endedReason]);
   await q.query(`update app.sessions set support_session_id = null, active_org_id = null

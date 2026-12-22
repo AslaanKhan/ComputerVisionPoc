@@ -20,7 +20,7 @@ import { frozenSet, ownValue } from './frozen.js';
  *   schedule?: unknown, ipAllow?: string[]|null, playbackMaxDays?: number|null, revokedAt?: unknown }} Grant
  */
 /**
- * @typedef {{ source: 'membership'|'user'|'group'|'org'|'staff'|'apiKey'|'shareLink',
+ * @typedef {{ source: 'membership'|'user'|'group'|'org'|'staff'|'integrator'|'apiKey'|'shareLink',
  *   perms: ReadonlySet<string>, grant: object|null, until?: number|null }} RightSource
  *   grant: the constraints of the source (null: none of its own); until: when a constraint-free source ends.
  */
@@ -87,7 +87,26 @@ export function collectSources(principal, path, ctx, snap) {
 export function supportSessionFor(principal, ctx, snap) {
   const s = principal.kind === 'user' ? principal.support : null;
   const live = s && s.orgId === snap.org.id && Number.isFinite(s.expiresAt) && ctx.now < s.expiresAt;
-  return live && staffCoversOrg(principal.staff, snap.org) ? s : null;
+  if (!live) return null;
+  if (isIntegratorEntry(s)) return integratorCovers(s, snap.org) ? s : null;
+  return staffCoversOrg(principal.staff, snap.org) ? s : null;
+}
+
+/** An integrator's own people entering a customer org (§6.4, T7.1), not platform staff. */
+export const isIntegratorEntry = (s) => s?.via === 'integrator';
+/** A platform staff support session (the only kind exempt from the org IP list and its suspension). */
+export const isPlatformSession = (s) => Boolean(s) && !isIntegratorEntry(s);
+
+/**
+ * What an integrator's people never bring into a customer org: its ownership and billing, and the
+ * integrator-level permissions themselves.
+ */
+export const INTEGRATOR_EXCLUDED = frozenSet(['org.owner', 'billing.manage', 'customers.manage', 'support.approve']);
+
+/** Only the org's own parent, and only while the person still holds customers.manage there. */
+function integratorCovers(s, org) {
+  return s.mode === 'enter' && Boolean(org.parentOrgId) && s.parentOrgId === org.parentOrgId
+    && Boolean(s.parentPerms?.has?.('customers.manage'));
 }
 
 /**
@@ -108,6 +127,12 @@ function supportOrUserSources(principal, path, ctx, snap) {
   const session = supportSessionFor(principal, ctx, snap);
   const staff = principal.staff;
   if (!session) return [];
+  if (isIntegratorEntry(session)) {
+    // Their role in the parent integrator, here, minus what only the org's own people hold.
+    const perms = frozenSet([...session.parentPerms].filter((p) => !INTEGRATOR_EXCLUDED.has(p)));
+    const own = principal.userId ? userSources(principal.userId, path, snap) : [];
+    return [...own, { source: 'integrator', perms, grant: null, until: session.expiresAt }];
+  }
   if (session.mode === 'impersonate') {
     // The target's rights, computed the same way; the masks are applied by can().
     const ok = staffHolds(staff, 'platform.impersonate') && session.targetUserId;

@@ -2,6 +2,7 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { openTestDb } from './helpers/test-db.js';
+import { applyPendingPlatMigration } from './helpers/pending-plat-migration.js';
 import { buildTenancy, DAY } from './fixtures/tenancy.js';
 import { createOrgDeletion, GRACE_MS } from '../src/platform/org-deletion.js';
 
@@ -15,13 +16,11 @@ const forgotten = [];
 
 before(async () => {
   t = await openTestDb();
+  await applyPendingPlatMigration(t);
   world = await buildTenancy(t);
   service = createOrgDeletion({ sys: t.systemFor('src/platform/org-deletion.js'),
     audit: { write: (e) => { audit.push(e); } }, notify: { enqueue: async (_q, n) => { mail.push(n); } },
     forgetKeys: (id) => forgotten.push(id) });
-  // NEEDS A MIGRATION (DB lane): nvr_system has no DELETE on support_sessions yet, and the purge must remove
-  // them (they reference the org without a cascade). Granted here until the migration lands.
-  await t.admin.query('grant delete on app.support_sessions to nvr_system');
   for (const org of ['acme', 'beta']) {
     await t.admin.query(`insert into app.org_keys (org_id, version, wrapped_dek, kek_id) values ($1, 1, '\\x0102', 'file:v1')`,
       [world.ids.orgs[org]]);

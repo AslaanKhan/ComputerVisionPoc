@@ -9,7 +9,7 @@
 import { getPermission } from './permissions.js';
 import { allow, deny } from './decision.js';
 import { cleanLimit, featureDenyCode } from '../features/entitlements.js';
-import { collectSources, supportSessionFor } from './rights.js';
+import { collectSources, isIntegratorEntry, isPlatformSession, supportSessionFor } from './rights.js';
 import { evaluateSource, orgIpCode, toMs } from './constraints.js';
 import { isFreshAuth, platformCan, platformCanForOrg, staffHolds } from './platform.js';
 import { getPlatformRole } from './roles.js';
@@ -29,7 +29,8 @@ const PRINCIPAL_FEATURE = Object.freeze({ apiKey: 'api.keys', guest: 'sharing.gu
  *   kind: 'legacy'|'user'|'guest'|'apiKey', userId?: string, sessionId?: string, authAt?: number,
  *   amr?: string[],
  *   support?: { id: string, orgId: string, mode: 'enter'|'impersonate', staffUserId: string,
- *               targetUserId?: string, writeAllowed: boolean, expiresAt: number, breakGlass: boolean },
+ *               targetUserId?: string, writeAllowed: boolean, expiresAt: number, breakGlass: boolean,
+ *               via?: 'platform'|'integrator', parentOrgId?: string, parentPerms?: ReadonlySet<string> },
  *   staff?: import('./platform.js').StaffScope,
  *   apiKey?: { id: string, orgId: string, scopes: ReadonlySet<string>, siteIds?: string[], expiresAt?: number },
  *   shareLink?: { id: string, orgId: string, kind: 'camera'|'view'|'clip'|'evidence',
@@ -75,7 +76,8 @@ export function can(principal, perm, res, ctx, snap) {
 
   // Outside the org's IP list nothing else is told: not whether the resource exists, nor the plan. Only
   // staff entering the org are exempt (§11.2); an impersonation is judged as its target.
-  if (supportSessionFor(principal, ctx, snap)?.mode !== 'enter' && orgIpCode(snap.org, ctx.ip)) {
+  const session = supportSessionFor(principal, ctx, snap);
+  if (!(isPlatformSession(session) && session.mode === 'enter') && orgIpCode(snap.org, ctx.ip)) {
     return deny('IP_NOT_ALLOWED');
   }
   const path = snap.tree?.pathOf(res) ?? null;
@@ -87,7 +89,7 @@ export function can(principal, perm, res, ctx, snap) {
   // Holds nothing here, not even a sleeping grant: don't reveal that it exists, nor the org's plan.
   if (sources.length === 0) return deny('NOT_FOUND');
   // Only an active org lets its own people act; staff in a live support session in scope still can.
-  if (snap.org.status !== 'active' && !supportSessionFor(principal, ctx, snap)) return deny('ORG_SUSPENDED');
+  if (snap.org.status !== 'active' && !isPlatformSession(session)) return deny('ORG_SUSPENDED');
   // Everything they hold here is asleep: their own reason if one holds the permission, else nothing. The
   // feature layer is not reached, so the plan is not told either.
   if (!sources.some((s) => s.state.active)) return deny(sleepingReason(sources, perm) ?? 'NOT_FOUND');
@@ -148,6 +150,8 @@ function sleepingReason(sources, perm) {
 export function supportWrites(principal) {
   const { support, staff } = principal;
   if (!support?.writeAllowed) return false;
+  // An integrator's people: elevated, and still holding customers.manage in the parent.
+  if (isIntegratorEntry(support)) return Boolean(support.parentPerms?.has?.('customers.manage'));
   if (support.mode === 'impersonate') return staffHolds(staff, 'platform.impersonate.write');
   if (support.mode !== 'enter' || getPlatformRole(staff?.roleKey)?.enterReadOnly !== false) return false;
   return staffHolds(staff, 'platform.orgs.enter.write');

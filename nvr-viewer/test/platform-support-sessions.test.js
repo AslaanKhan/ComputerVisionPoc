@@ -3,6 +3,7 @@ import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
 import { openTestDb } from './helpers/test-db.js';
+import { applyPendingPlatMigration } from './helpers/pending-plat-migration.js';
 import { buildTenancy, DAY } from './fixtures/tenancy.js';
 import { createSupportSessions, readSupport } from '../src/platform/support-sessions.js';
 import { hashToken } from '../src/identity/sessions.js';
@@ -19,6 +20,7 @@ const auth = {};
 
 before(async () => {
   t = await openTestDb();
+  await applyPendingPlatMigration(t);
   world = await buildTenancy(t);
   service = createSupportSessions({ sys: t.systemFor('src/platform/support-sessions.js'),
     audit: { write: (e) => { audit.push(e); } } });

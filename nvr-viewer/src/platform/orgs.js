@@ -91,7 +91,7 @@ function toListItem(r) {
     customerOrgs: Number(r.customer_orgs) }) });
 }
 
-async function usageOf(q, org, now) {
+export async function usageOf(q, org, now) {
   const { rows: [counts] } = await q.query(USAGE_SQL, [org.id]);
   const { snapshot } = await readSnapshot(q, { orgId: org.id, userId: null, now });
   const used = { recorders: counts.recorders, cameras: counts.cameras,
@@ -102,14 +102,14 @@ async function usageOf(q, org, now) {
 }
 
 /** A plan an org made here may have: it exists, and it is not the platform's own. */
-async function requireOrgPlan(q, planKey) {
+export async function requireOrgPlan(q, planKey) {
   if (planKey === INTERNAL_PLAN) throw refuse('VALIDATION', 400, { issues: [{ path: 'plan', message: 'This plan is the platform\'s own.' }] });
   const { rows } = await q.query('select key from app.plans where key = $1', [planKey]);
   if (!rows[0]) throw refuse('VALIDATION', 400, { issues: [{ path: 'plan', message: 'Unknown plan.' }] });
 }
 
 /** A parent must be a top-level integrator with room for one more customer org. */
-async function requireParent(q, parentId, now) {
+export async function requireParent(q, parentId, now) {
   const parent = await readOrg(q, parentId, { lock: true });
   if (parent.kind !== 'integrator' || parent.parentOrgId !== null) {
     throw refuse('VALIDATION', 400, { issues: [{ path: 'parentId', message: 'Only an integrator can have customer orgs.' }] });

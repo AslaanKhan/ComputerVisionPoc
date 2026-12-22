@@ -3,6 +3,7 @@ import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
 import { openTestDb } from './helpers/test-db.js';
+import { applyPendingPlatMigration } from './helpers/pending-plat-migration.js';
 import { buildTenancy, DAY } from './fixtures/tenancy.js';
 import { createSupportSessions } from '../src/platform/support-sessions.js';
 import { createOrgApprovals, createSupportGate, expireApprovals } from '../src/platform/approvals.js';
@@ -21,6 +22,7 @@ const auth = {};
 
 before(async () => {
   t = await openTestDb();
+  await applyPendingPlatMigration(t);
   world = await buildTenancy(t);
   const { acme, beta, secureco } = world.ids.orgs;
   // Acme's parent is a ceiling too: the feature is turned on for both.

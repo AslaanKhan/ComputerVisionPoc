@@ -8,7 +8,7 @@
 import { z } from 'zod';
 import { FEATURES, FEATURE_KEYS } from '../features/catalogue.js';
 import { ceilingFor, planToggle } from '../features/dependencies.js';
-import { readSnapshot } from '../policy/snapshot.js';
+import { blocked, checkOverrideInput, needsConfirm, orgState, overrideWrites, writeOverrides } from './overrides.js';
 import { parseInput } from '../tenancy/errors.js';
 import { checkPlatformDeps, platformAudit, readOrg, refuse, requirePlatform } from './common.js';
 
@@ -23,19 +23,6 @@ const overrideSchema = z.strictObject({
   confirm: z.boolean().optional(),
 });
 const killSchema = z.strictObject({ featureKey, enabled: z.boolean(), reason: z.string().trim().min(3).max(500) });
-
-/** The planner's refusal as a service error. */
-function blocked(result) {
-  return refuse(result.code, 409, { blocker: result.blocker, blockedBy: result.blockedBy });
-}
-
-/** Other switches change too: the caller must have seen the list and confirmed. */
-function needsConfirm(result, confirmed) {
-  if (result.needsConfirmation && confirmed !== true) {
-    throw refuse('CONFIRMATION_REQUIRED', 409, { changes: result.changes },
-      'Other features change with this one. Confirm to apply all of them.');
-  }
-}
 
 async function planValues(q, planKey) {
   const { rows } = await q.query(`select feature_key, enabled, limit_value::text as limit_value from app.plan_features
@@ -52,15 +39,6 @@ const upsertPlanValue = (q, planKey, key, enabled, limit) => q.query(`insert int
     (plan_key, feature_key, enabled, limit_value) values ($1, $2, $3, $4)
   on conflict (plan_key, feature_key) do update set enabled = excluded.enabled, limit_value = excluded.limit_value`,
 [planKey, key, enabled, limit]);
-
-/** The org's effective entitlements, its parent's, and the kill switches (for the planner's ceiling). */
-async function orgState(q, org, now) {
-  const own = await readSnapshot(q, { orgId: org.id, userId: null, now });
-  const parent = org.parentOrgId ? (await readSnapshot(q, { orgId: org.parentOrgId, userId: null, now })).snapshot : null;
-  const switchedOff = (await q.query('select feature_key from app.platform_switches where not enabled')).rows
-    .map((r) => r.feature_key);
-  return { entitlements: own.snapshot.entitlements, parent: parent?.entitlements ?? null, switchedOff };
-}
 
 /** @param {import('./common.js').PlatformDeps} deps */
 export function createFeaturesService(deps) {
@@ -147,24 +125,12 @@ export function createFeaturesService(deps) {
      */
     async setOrgOverride(actor, input) {
       const body = parseInput(overrideSchema, input);
-      const kind = FEATURES[body.featureKey].kind;
-      if ((kind === 'switch') !== (body.on !== undefined) || (kind === 'limit') !== (body.limit !== undefined)) {
-        throw refuse('VALIDATION', 400, { featureKey: kind === 'switch' ? 'give on' : 'give limit' });
-      }
-      const expiresAt = body.expiresAt ? Date.parse(body.expiresAt) : null;
-      if (expiresAt !== null && expiresAt <= actor.ctx.now) throw refuse('VALIDATION', 400, { expiresAt: 'in the past' });
+      checkOverrideInput(body, actor.ctx.now);
       return run(async (q) => {
         const org = await readOrg(q, body.orgId);
         requirePlatform(actor, 'platform.features.manage', org);
-        const writes = kind === 'limit' ? [{ key: body.featureKey, on: true, limit: body.limit }]
-          : await switchWrites(q, org, body, actor.ctx.now);
-        for (const w of writes) {
-          await q.query(`insert into app.org_feature_overrides (org_id, feature_key, enabled, limit_value, reason,
-              expires_at, set_by) values ($1, $2, $3, $4, $5, $6, $7)
-            on conflict (org_id, feature_key) do update set enabled = excluded.enabled, limit_value = excluded.limit_value,
-              reason = excluded.reason, expires_at = excluded.expires_at, set_by = excluded.set_by, set_at = now()`,
-          [org.id, w.key, w.on, w.limit ?? null, body.reason, body.expiresAt ?? null, actor.principal.userId]);
-        }
+        const writes = await overrideWrites(q, org, body, actor.ctx.now);
+        await writeOverrides(q, org.id, writes, body, actor.principal.userId);
         await platformAudit(deps, actor, q, { orgId: org.id, action: 'platform.org.override', resourceType: 'org',
           resourceId: org.id, details: { featureKey: body.featureKey, writes, reason: body.reason, expiresAt: body.expiresAt ?? null } });
         return { orgId: org.id, writes };
@@ -204,15 +170,4 @@ export function createFeaturesService(deps) {
       });
     },
   });
-}
-
-// A switch override: the planner on the org's effective values, under its ceiling (kill switches,
-// platform-only, the parent). One write per switch that changes, the asked one first.
-async function switchWrites(q, org, body, now) {
-  const state = await orgState(q, org, now);
-  const ceiling = ceilingFor({ orgKind: org.kind, switchedOff: state.switchedOff, parent: state.parent });
-  const result = planToggle({ current: state.entitlements, key: body.featureKey, on: body.on, ceiling });
-  if (!result.ok) throw blocked(result);
-  needsConfirm(result, body.confirm);
-  return [{ key: body.featureKey, on: body.on }, ...result.changes.map((c) => ({ key: c.key, on: c.on }))];
 }
