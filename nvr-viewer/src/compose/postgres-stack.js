@@ -20,6 +20,9 @@ import { authPasskeyRoutes } from '../web/auth-passkey-routes.js';
 import { createAudit } from '../audit/audit.js';
 import { createSupportSessions } from '../platform/support-sessions.js';
 import { expireApprovals } from '../platform/approvals.js';
+import { createOrgDeletion } from '../platform/org-deletion.js';
+import { createShareLinks } from '../tenancy/share-links.js';
+import { createGuestCookies, guestSource, shareRoutes } from '../web/share-routes.js';
 import { createJobs, JOB_EVERY_MS } from './jobs.js';
 
 /**
@@ -71,7 +74,7 @@ function extendIdentity({ caps, outbox, env, webauthn, audit, logger, now, built
 }
 
 /** The identity services (NVR_APP_AUTH=required). */
-function buildIdentity(input, { outbox, audit, policy }) {
+function buildIdentity(input, { outbox, audit, policy, tenantAudit }) {
   const { caps, orgKeys, env, hasher, totpForPasskey, logger, now } = input;
   const webauthn = readWebAuthnConfig(env);
   const systems = {
@@ -88,16 +91,30 @@ function buildIdentity(input, { outbox, audit, policy }) {
       supportOf: (id, at) => identity.account.supportOf(id, at),
     },
   });
-  return { identity, passkeys: built.passkeys };
+  return { identity: withGuestLinks(input, identity, tenantAudit), passkeys: built.passkeys };
+}
+
+/** Guest share links (T6.6): their routes, and guest sessions as a principal source (context.js). */
+function withGuestLinks({ db, caps, env }, identity, audit) {
+  const publicUrl = String(env.NVR_APP_PUBLIC_URL ?? '');
+  const shareLinks = createShareLinks({ db, sys: caps['src/tenancy/share-links.js'], throttle: identity.throttle, audit, publicUrl });
+  const guestCookies = createGuestCookies(readCookieSettings(env));
+  return Object.freeze({
+    ...identity,
+    extraRoutes: [...identity.extraRoutes, ...shareRoutes({ shareLinks, guestCookies, publicUrl })],
+    principalSources: [guestSource({ shareLinks, guestCookies, sessionCookies: identity.cookies })],
+  });
 }
 
 /** The jobs of §11, §10: throttle and challenge clean-up, support sessions and approvals that ran out. */
-function buildJobs({ caps, identity, passkeys, audit, outbox, logger, now }) {
+function buildJobs({ caps, orgKeys, identity, passkeys, audit, outbox, logger, now }) {
   const platformDeps = (file) => ({ sys: caps[`src/platform/${file}`], audit, notify: outbox });
   const support = createSupportSessions(platformDeps('support-sessions.js'));
+  const deletion = createOrgDeletion({ ...platformDeps('org-deletion.js'), forgetKeys: orgKeys.forgetKeys });
   const jobs = [
     { name: 'support-expiry', everyMs: JOB_EVERY_MS.supportExpiry, run: () => support.expireDue(now()) },
     { name: 'approval-expiry', everyMs: JOB_EVERY_MS.approvalExpiry, run: () => expireApprovals(platformDeps('approvals.js'), now()) },
+    { name: 'org-purge', everyMs: JOB_EVERY_MS.orgPurge, run: () => deletion.purgeDue(now()) },
   ];
   if (identity) {
     jobs.push({ name: 'throttle-prune', everyMs: JOB_EVERY_MS.throttlePrune, run: () => identity.throttle.prune() });
@@ -123,9 +140,9 @@ export function createPostgresStack(input) {
   const mail = platformOrgId ? createMail({ ...input, now }) : null;
   if (authRequired && !mail) throw new Error('NVR_APP_AUTH=required needs the platform org: run scripts/bootstrap.js with auth off first.');
   const { identity = null, passkeys = null } = authRequired
-    ? buildIdentity({ ...input, hasher, now }, { outbox: mail.outbox, audit: identityAudit, policy })
+    ? buildIdentity({ ...input, hasher, now }, { outbox: mail.outbox, audit: identityAudit, policy, tenantAudit: audit })
     : {};
-  const jobs = buildJobs({ caps, identity, passkeys, audit, outbox: mail?.outbox ?? undefined, logger, now });
+  const jobs = buildJobs({ caps, orgKeys, identity, passkeys, audit, outbox: mail?.outbox ?? undefined, logger, now });
   return Object.freeze({
     roots, repos, audit, policy, identity, jobs,
     start() { mail?.worker.start(); jobs.start(); },

@@ -11,6 +11,7 @@ export const JOB_EVERY_MS = Object.freeze({
   challengePrune: HOUR,
   supportExpiry: MIN,
   approvalExpiry: 5 * MIN,
+  orgPurge: DAY,
 });
 
 /**
