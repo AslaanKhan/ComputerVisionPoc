@@ -6,12 +6,16 @@ import { readPlatformAudit } from '../audit/query.js';
 import { checkPlatformDeps, requirePlatform } from './common.js';
 
 /**
- * The staff member's orgs for readPlatformAudit: null for every org, else the listed ones. readPlatformAudit
- * adds each listed org's customer orgs, also for an entry without include_children (open point, DB lane).
+ * The staff member's orgs for readPlatformAudit: every org for scope 'all', else the listed ones, with the
+ * customer orgs only of the entries that include their children.
  * @param {import('../policy/platform.js').StaffScope} staff
- * @returns {string[]|null}
+ * @returns {{ orgIds: string[]|null, withChildren?: string[] }}
  */
-const scopeOrgIds = (staff) => (staff.orgScope === 'all' ? null : [...(staff.orgs?.keys() ?? [])]);
+const auditScope = (staff) => {
+  if (staff.orgScope === 'all') return { orgIds: null };
+  const entries = [...(staff.orgs?.entries() ?? [])];
+  return { orgIds: entries.map(([id]) => id), withChildren: entries.filter(([, kids]) => kids === true).map(([id]) => id) };
+};
 
 /** @param {import('./common.js').PlatformDeps} deps  sys: the capability of this module */
 export function createPlatformAudit(deps) {
@@ -23,7 +27,7 @@ export function createPlatformAudit(deps) {
      */
     async list(actor, filters = {}) {
       requirePlatform(actor, 'platform.audit.read');
-      return deps.sys.system('platform-console', (q) => readPlatformAudit(q, { orgIds: scopeOrgIds(actor.principal.staff) }, filters));
+      return deps.sys.system('platform-console', (q) => readPlatformAudit(q, auditScope(actor.principal.staff), filters));
     },
   });
 }

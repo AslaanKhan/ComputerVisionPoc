@@ -5,7 +5,6 @@ import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { openIdentityApp, PASSWORD } from './helpers/identity-app.js';
 import { seedOrg, seedMembership, ownerRole } from './helpers/db-seed.js';
-import { applyPendingPlatMigration } from './helpers/pending-plat-migration.js';
 import { platformRoutes } from '../src/web/platform-routes.js';
 import { supportRoutes } from '../src/web/support-routes.js';
 import { integratorRoutes } from '../src/web/integrator-routes.js';
@@ -41,7 +40,6 @@ before(async () => {
       ...orgSupportRoutes({ support: fake('support'), approvals: fake('approvals') }),
     ] }),
   });
-  await applyPendingPlatMigration(w.t);
   real.sessions = createSupportSessions({ sys: w.t.systemFor('src/platform/support-sessions.js') });
   acme = await seedOrg(w.t.admin, { slug: 'acme', plan: 'business' });
   secure = await seedOrg(w.t.admin, { slug: 'secure', kind: 'integrator', plan: 'integrator' });
