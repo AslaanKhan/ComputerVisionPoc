@@ -24,12 +24,20 @@ export function sendJson(res, status, payload) {
 export const ok = (res, data, status = 200) => sendJson(res, status, { success: true, data, error: null });
 
 /**
+ * A VALIDATION answer carries the standard details.issues [{path, message}] (spec §12.9): one that gives no
+ * details gets its message as the one issue. Details a route gives are kept (the main app's forms read
+ * their "field: message" list).
+ */
+const withIssues = (error, extra) => (extra.code === 'VALIDATION' && extra.details === undefined
+  ? { ...extra, details: { issues: [{ path: '', message: error }] } } : extra);
+
+/**
  * @param {import('node:http').ServerResponse} res
  * @param {number} status
  * @param {string} error
- * @param {{ code?: string, details?: string[] }} [extra]
+ * @param {{ code?: string, details?: unknown }} [extra]
  */
-export const fail = (res, status, error, extra = {}) => sendJson(res, status, { success: false, data: null, error, ...extra });
+export const fail = (res, status, error, extra = {}) => sendJson(res, status, { success: false, data: null, error, ...withIssues(error, extra) });
 
 /** Bodies already read, so an access resolver and the handler can both read one (a body streams once). */
 const readBodies = new WeakMap();
