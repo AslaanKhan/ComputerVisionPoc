@@ -115,6 +115,7 @@ export async function createEvidencePacks({
     return {
       cameraNo: note?.cameraNo ?? clip.meta?.cameraNo ?? clip.source, start: parseClock(start) === null ? null : start,
       end: parseClock(end) === null ? null : end, stamp, recorderName: note?.recorderName ?? '',
+      startedAt: note?.startedAt ?? null,
     };
   }
 

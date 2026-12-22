@@ -34,6 +34,25 @@ export const bufferAllowance = (entry) => Math.min(MAX_BUFFERED_CAP, MAX_BUFFERE
 const MAX_SESSIONS = 64;
 
 const NOTHING_RECORDED = 'Nothing was recorded on this camera from that moment.';
+/**
+ * A play session whose recording stops this much (or more) before the end it was asked for
+ * stopped early. Seen on the real recorder (NVR001, 22 Dec 2026): at 8x it ends the playback
+ * after the first second or so in some stretches of a file that play at 1x and 2x.
+ */
+export const EARLY_STOP_SECS = 10;
+
+/**
+ * Where a play session's recording stopped, once it has: early (before the end asked for, see
+ * EARLY_STOP_SECS) or at that end. `at` is the last recorded moment it sent (clock seconds), or
+ * its start when it sent nothing.
+ * @param {{ playing: { start: number, end: number }|null, lastSecs: number|null, rate: number }} entry
+ * @returns {{ early: boolean, at: number, rate: number }|null}  null: it never started
+ */
+export function stopOf(entry) {
+  if (!entry.playing) return null;
+  const at = entry.lastSecs ?? entry.playing.start;
+  return Object.freeze({ early: at < entry.playing.end - EARLY_STOP_SECS, at, rate: entry.rate });
+}
 
 /**
  * @param {{ cpplus: { acquire: (nvr: object) => Promise<object> },
@@ -82,12 +101,37 @@ export function createPlaybackSessions({
     if (entry.paused) entry.controls.setPaused(true);
     live.once('endOfData', () => { entry.ended = true; });
     if (entry.kind === 'download') measurePace(live, entry, nvr);
+    else noteStop(live, entry, nvr, name);
     live.once('close', () => { if (entry.live === live) { entry.live = null; entry.controls = null; } });
     // Each start is logged with its session: the same name twice means go2rtc opened it again.
     entry.starts += 1;
     const again = entry.starts > 1 ? `, again (start ${entry.starts})` : '';
-    logger.info(`CP Plus recordings: ${entry.kind === 'download' ? 'saving' : 'playing'} camera ${entry.cameraNo} on ${nvr.name ?? nvr.id} from ${formatClock(start)} (${name}${again}).`);
+    const span = `file ${formatClock(file.start)} to ${formatClock(file.end)}`;
+    logger.info(`CP Plus recordings: ${entry.kind === 'download' ? 'saving' : 'playing'} camera ${entry.cameraNo} on ${nvr.name ?? nvr.id} from ${formatClock(start)} (${span}; ${name}${again}).`);
     return live;
+  }
+
+  /**
+   * Keeps the last recorded moment a play session sent and, when its recording ends, where it
+   * stopped (the page asks, and plays on more slowly when a fast playback stopped early).
+   */
+  function noteStop(live, entry, nvr, name) {
+    entry.lastSecs = null;
+    entry.stop = null;
+    live.on('packet', (packet) => {
+      if (packet.audio) return;
+      const time = packetTime(packet.dhav);
+      if (time !== null) entry.lastSecs = time;
+    });
+    // The recorder's end mark, or a broken connection; not a stop of ours (page closed, no reader).
+    live.once('close', (err) => {
+      if (entry.live !== live || !(entry.ended || err)) return;
+      entry.stop = stopOf(entry);
+      if (!entry.stop?.early) return;
+      const secs = Math.round(entry.playing.end - entry.stop.at);
+      const left = secs < 120 ? `${secs} s` : `${Math.round(secs / 60)} min`;
+      logger.warn(`CP Plus recordings: camera ${entry.cameraNo} on ${nvr.name ?? nvr.id} stopped sending at ${formatClock(entry.stop.at)} at ${entry.rate}x, ${left} before the end of its file (${name}).`);
+    });
   }
 
   /**
@@ -133,6 +177,8 @@ export function createPlaybackSessions({
         return false;
       }
       res.write(entry.kind === 'play' ? retimer.apply(packet.dhav) : packet.dhav);
+      // A save's video starts here: its first picture's recording time, for the evidence certificate.
+      if (entry.kind === 'download' && entry.firstSecs === null && packet.video) entry.firstSecs = packetTime(packet.dhav);
       return true;
     };
     const reader = {
@@ -169,7 +215,7 @@ export function createPlaybackSessions({
       sessions.set(name, {
         nvrId: nvr.id, cameraNo, start, end, kind: kind === 'download' ? 'download' : 'play', audio: Boolean(audio),
         rate: 1, paused: false, live: null, controls: null, playing: null, ended: false, problem: '',
-        retimers: new Set(), createdAt: now(), starts: 0,
+        lastSecs: null, stop: null, firstSecs: null, retimers: new Set(), createdAt: now(), starts: 0,
       });
       return video.recordedSource(nvr.id, name, { download: kind === 'download', audio });
     },
@@ -212,6 +258,28 @@ export function createPlaybackSessions({
         kind: entry.kind, cameraNo: entry.cameraNo, rate: entry.rate, paused: entry.paused, running: Boolean(entry.live),
         ended: entry.ended, playing: entry.playing, problem: entry.problem,
       });
+    },
+
+    /**
+     * Whether a play session of `nvrId` still runs, and where its recording stopped once it has
+     * (`stop.early`: before the end it was asked for). Null for no such session.
+     * @param {string} name @param {string} nvrId
+     * @returns {{ running: boolean, ended: boolean, rate: number, stop: ReturnType<typeof stopOf> }|null}
+     */
+    status(name, nvrId) {
+      const entry = sessions.get(name);
+      if (!entry || entry.nvrId !== nvrId || entry.kind !== 'play') return null;
+      return Object.freeze({ running: Boolean(entry.live), ended: entry.ended, rate: entry.rate, stop: entry.stop });
+    },
+
+    /**
+     * The recording time (clock seconds) of the first picture a save of `nvrId` sent: where its
+     * video starts (the keyframe at or before the moment asked for). Null until then.
+     * @param {string} name @param {string} nvrId @returns {number|null}
+     */
+    firstSent(name, nvrId) {
+      const entry = sessions.get(name);
+      return entry && entry.nvrId === nvrId && entry.kind === 'download' ? entry.firstSecs : null;
     },
 
     has: (name) => sessions.has(name),

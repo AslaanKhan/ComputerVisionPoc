@@ -419,6 +419,20 @@ export function createNvrService({
      */
     controlPlayback: (nvr, name, change) => (cpplusPlayback ? cpplusPlayback.control(name, nvr.id, change) : null),
 
+    /**
+     * Whether a CP Plus play session still runs and where its recording stopped; null when the
+     * recorder has no such session (or is not one whose playback the app steers).
+     * @param {object} nvr @param {string} name
+     */
+    playbackStatus: (nvr, name) => (cpplusPlayback ? cpplusPlayback.status(name, nvr.id) : null),
+
+    /**
+     * Where a CP Plus save's video starts: the recording time (clock seconds) of the first picture
+     * it sent, or null (not known yet, or not a CP Plus save).
+     * @param {object} nvr @param {string} name
+     */
+    savedFrom: (nvr, name) => (cpplusPlayback ? cpplusPlayback.firstSent(name, nvr.id) : null),
+
     /** A play session's end (the page closed it): a CP Plus recording stops on the recorder. */
     endPlayback: (name) => cpplusPlayback?.close(name) ?? false,
 

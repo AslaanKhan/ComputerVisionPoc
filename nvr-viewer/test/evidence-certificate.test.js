@@ -79,16 +79,46 @@ test('the checksum list is in the form sha256sum -c reads', () => {
 });
 
 test('without a known length the contained range says so', () => {
-  assert.deepEqual(containedRange('2026-12-21T10:00:00', null), { start: null, end: null, durationSecs: null, complete: null });
+  assert.deepEqual(containedRange('2026-12-21T10:00:00', null), { start: null, end: null, durationSecs: null, complete: null, approximate: null });
 });
 
 test('a video short of the requested end is marked incomplete, and the certificate says so', () => {
   const short = containedRange('2026-12-21T10:00:00', 125, '2026-12-21T10:10:00');
-  assert.deepEqual(short, { start: '2026-12-21T10:00:00', end: '2026-12-21T10:02:05', durationSecs: 125, complete: false });
+  assert.deepEqual(short, { start: '2026-12-21T10:00:00', end: '2026-12-21T10:02:05', durationSecs: 125, complete: false, approximate: true });
   assert.equal(containedRange('2026-12-21T10:00:00', 597, '2026-12-21T10:10:00').complete, true, 'within the slack');
   const cert = sampleCert({ contained: short });
   assert.match(cert.contained.note, /only part of the time asked for/);
   assert.match(certificateHtml(cert), /No, only part of it/);
+});
+
+test('a CP Plus save states the range from its first picture, which may be a few seconds early', () => {
+  // The VM check of 22 Dec 2026: asked 11:40:00-11:41:00, the video showed 11:39:57-11:41:00
+  // (63 s), but the certificate said 11:40:00-11:41:03.
+  const range = containedRange('2026-12-21T11:40:00', 63, '2026-12-21T11:41:00', '2026-12-21T11:39:57');
+  assert.deepEqual(range, {
+    start: '2026-12-21T11:39:57', end: '2026-12-21T11:41:00', durationSecs: 63, complete: true, approximate: false, earlierSecs: 3,
+  });
+  const cert = sampleCert({ requested: { start: '2026-12-21T11:40:00', end: '2026-12-21T11:41:00' }, contained: range });
+  assert.deepEqual(cert.requested, { start: '2026-12-21T11:40:00', end: '2026-12-21T11:41:00' }, 'the requested range stays apart');
+  assert.match(cert.contained.note, /3 s before the requested start/);
+  const html = certificateHtml(cert);
+  assert.match(html, /<td>2026-12-21 11:39:57 to 2026-12-21 11:41:00<\/td>/);
+  assert.ok(!html.includes('About 2026-12-21 11:39:57'));
+});
+
+test('a first picture that starts late, or is not believable, is handled honestly', () => {
+  const late = containedRange('2026-12-21T11:40:00', 50, '2026-12-21T11:41:00', '2026-12-21T11:40:10');
+  assert.deepEqual([late.start, late.end, late.complete], ['2026-12-21T11:40:10', '2026-12-21T11:41:00', false], 'starts after the request: not complete');
+  const offClock = containedRange('2026-12-21T11:40:00', 60, '2026-12-21T11:41:00', '2026-12-21T09:00:00');
+  assert.deepEqual([offClock.start, offClock.approximate], ['2026-12-21T11:40:00', true], 'another clock: counted from the request, approximate');
+  assert.equal(containedRange('2026-12-21T11:40:00', 60, '2026-12-21T11:41:00', 'garbage').approximate, true);
+});
+
+test('without the first picture\'s time the certificate says the range is approximate', () => {
+  const cert = sampleCert({ contained: containedRange('2026-12-21T10:00:00', 299.6, '2026-12-21T10:05:00') });
+  assert.equal(cert.contained.approximate, true);
+  assert.match(cert.contained.note, /approximate/);
+  assert.match(certificateHtml(cert), /About 2026-12-21 10:00:00 to 2026-12-21 10:05:00 \(approximate\)/);
 });
 
 test('watermark lines carry camera, recorder, times and who exported, on one line each', () => {

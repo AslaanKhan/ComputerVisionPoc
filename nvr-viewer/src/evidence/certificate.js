@@ -44,9 +44,20 @@ const timeZoneName = () => {
  * @typedef {{ name: string, role: 'original'|'watermarked', size: number, sha256: string }} CertFile
  * @typedef {{ packId: string, appVersion: string, exportedAt: Date, exportedBy: string,
  *   recorder: ReturnType<typeof recorderFacts>, camera: { number: number, name: string },
- *   requested: { start: string|null, end: string|null }, contained: { start: string|null, end: string|null, durationSecs: number|null },
+ *   requested: { start: string|null, end: string|null }, contained: { start: string|null, end: string|null, durationSecs: number|null,
+ *     complete?: boolean|null, approximate?: boolean|null, earlierSecs?: number },
  *   files: CertFile[], watermark: { applied: boolean, lines: string[] } }} CertInput
  */
+
+/** What the certificate says about how the contained range was found. */
+function containedNote(contained) {
+  const how = contained.approximate === false
+    ? `The video starts with its first picture, recorded at the start given here${contained.earlierSecs
+      ? ` (${contained.earlierSecs} s before the requested start: a video starts on a whole picture, the one at or just before the moment asked for)` : ''}. Its length is measured from the file.`
+    : 'The start is approximate: the recording time of the video\'s first picture was not noted, so the range is counted from the requested start and the length measured from the file. The video may start a few seconds before the requested start.';
+  const part = contained.complete === false ? ' The recorder sent only part of the time asked for: the video ends at the time given here.' : '';
+  return `${how}${part}`;
+}
 
 /** @param {CertInput} input @returns {object} the certificate, frozen */
 export function buildCertificate(input) {
@@ -66,8 +77,7 @@ export function buildCertificate(input) {
     requested: Object.freeze({ ...input.requested }),
     contained: Object.freeze({
       ...input.contained,
-      note: `The video starts where the recorder began playing the recording, at or just before the requested start. Its length is measured from the file.${
-        input.contained.complete === false ? ' The recorder sent only part of the time asked for: the video ends at the time given here.' : ''}`,
+      note: containedNote(input.contained),
     }),
     method: 'The original file is the recording as the recorder sent it, copied without re-encoding the picture (sound converted to AAC where present).',
     watermark: Object.freeze({
@@ -91,6 +101,8 @@ export const escapeHtml = (value) => String(value ?? '').replace(/[&<>"']/g, (c)
 
 const row = (label, value) => `<tr><th scope="row">${escapeHtml(label)}</th><td>${escapeHtml(value ?? 'Not known')}</td></tr>`;
 const range = (r) => (r.start ? `${r.start.replace('T', ' ')} to ${r.end ? r.end.replace('T', ' ') : 'not known'}` : 'Not known');
+/** The contained range, marked "About" when it is counted from the request rather than measured. */
+const containedText = (r) => (r.start && r.approximate !== false ? `About ${range(r)} (approximate)` : range(r));
 const fileRow = (f) => `<tr><td>${escapeHtml(f.name)}</td><td>${escapeHtml(f.role)}</td><td>${escapeHtml(f.bytes)}</td><td class="hash">${escapeHtml(f.sha256)}</td></tr>`;
 
 /** A readable, printable page of the certificate (no scripts, every value escaped). @param {object} cert */
@@ -118,7 +130,7 @@ ${row('Camera', `${cert.camera.number}${cert.camera.name ? ` (${cert.camera.name
 </table>
 <h2>Time</h2><table>
 ${row('Requested', range(cert.requested))}
-${row('Contained in the video', range(cert.contained))}
+${row('Contained in the video', containedText(cert.contained))}
 ${row('Length of the video', length)}
 ${row('All of the requested time', cert.contained.complete === null || cert.contained.complete === undefined ? 'Not known' : cert.contained.complete ? 'Yes' : 'No, only part of it')}
 </table><p class="note">${escapeHtml(cert.clock)} ${escapeHtml(cert.contained.note)}</p>

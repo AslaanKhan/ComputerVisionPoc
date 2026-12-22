@@ -124,10 +124,14 @@ export function clipRoutes({
     if (!isExportSource(source)) { endSession(); return { status: 409, message: NO_EXPORT, code: 'NOT_SUPPORTED' }; }
     const input = exportInput(source, name);
     // A CP Plus download is read by ffmpeg itself (clip-sources.js): no go2rtc stream to open.
-    if (input.direct) return { name, inputArgs: input.inputArgs, leadSecs: SAVE_LEAD_SECS, close: async () => { endSession(); } };
+    if (input.direct) {
+      // The first picture's recording time is known only while the session is open.
+      const firstSecs = () => service.savedFrom?.(nvr, name) ?? null;
+      return { name, inputArgs: input.inputArgs, leadSecs: SAVE_LEAD_SECS, firstSecs, close: async () => { endSession(); } };
+    }
     if (!playback) { endSession(); return { status: 409, message: NO_EXPORT, code: 'NOT_SUPPORTED' }; }
     if (!(await playback.open(name, [source]))) { endSession(); return { status: 503, message: NO_PLAY_STREAM, code: 'UNAVAILABLE' }; }
-    return { name, inputArgs: input.inputArgs, leadSecs: 0, close: async () => { endSession(); return playback.close(name); } };
+    return { name, inputArgs: input.inputArgs, leadSecs: 0, firstSecs: () => null, close: async () => { endSession(); return playback.close(name); } };
   }
 
   async function startExport({ req, res, params }) {
@@ -141,8 +145,18 @@ export function clipRoutes({
     let current = await openRecording(nvr, cameraNo, start, end);
     if (!current.close) return fail(res, current.status, current.message, { code: current.code });
     const asked = { cameraNo, start: formatClock(start), end: formatClock(end), recorderName: nvr.name ?? '' };
+    // Where the saved video really starts (the first part's first picture), noted before that
+    // part's session closes; unknown (null) where the source does not say.
+    const first = current;
+    let startedAt = null;
+    const noteStart = () => {
+      if (startedAt !== null || current !== first) return;
+      const secs = first.firstSecs();
+      if (Number.isFinite(secs)) startedAt = formatClock(secs);
+    };
     // The recorder's playback may stop well before the end: the export goes on from where it got to.
     const continueFrom = async (offsetSecs) => {
+      noteStart();
       await current.close().catch(() => undefined);
       const next = await openRecording(nvr, cameraNo, start + offsetSecs, end);
       if (!next.close) return null;
@@ -150,8 +164,11 @@ export function clipRoutes({
       return { inputArgs: next.inputArgs };
     };
     const onEnd = async (clip) => {
+      noteStart();
       await current.close();
-      if (clip?.state === 'done') await notes?.note(clip.id, { ...asked, containedSecs: clip.receivedSecs, partial: clip.partial });
+      if (clip?.state === 'done') {
+        await notes?.note(clip.id, { ...asked, containedSecs: clip.receivedSecs, partial: clip.partial, ...(startedAt ? { startedAt } : {}) });
+      }
     };
     try {
       const clip = await clips.start({

@@ -55,6 +55,12 @@ export function createRecordingsApi(appApi = {}) {
      * @param {string} id @param {string} stream @param {{ speed?: number, paused?: boolean }} change
      */
     control: (id, stream, change) => call('POST', `${base(id)}/playback/${encodeURIComponent(stream)}/control`, change),
+    /**
+     * Where the recorder stopped a play session it steers (CP Plus), once it has.
+     * @returns {Promise<{ stream: string, running: boolean, ended: boolean, rate: number,
+     *   stoppedEarly: boolean, stoppedAt: string|null, stoppedRate: number|null }>}
+     */
+    playStatus: (id, stream) => call('GET', `${base(id)}/playback/${encodeURIComponent(stream)}`),
     /** Ends a play session; also works while the page is closing. */
     stop: (id, stream) => call('DELETE', `${base(id)}/playback/${encodeURIComponent(stream)}`, undefined, { keepalive: true }),
     /** Whether the server keeps timeline preview pictures: { enabled, everySecs, … }. */

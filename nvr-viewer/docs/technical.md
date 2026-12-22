@@ -203,6 +203,8 @@ TLS-gated, the **Dahua (CGI)** brand may already work. A model that rejects both
   `GET /api/nvrs/:id/recordings?camera=5[,6…]&from=…&to=…` (recorder-clock times
   `YYYY-MM-DDTHH:MM:SS`, at most a day), `POST /api/nvrs/:id/playback {camera, start}` (a 3-hour
   play session; returns its go2rtc stream name) and `DELETE /api/nvrs/:id/playback/:stream`.
+  For a CP Plus session, `GET /api/nvrs/:id/playback/:stream` says whether the recorder stopped it
+  early (`stoppedEarly`, `stoppedAt`, `stoppedRate`); the page then plays on at 2× (then 1×).
   Sessions nobody watches are removed within about two minutes.
 - ⏳ **CP Plus remote video** — carrying the video stream over the Auto Connect connection — is not built yet.
   RTSP (port 554) is not reachable through carrier NAT, so remote video needs the recorder's private

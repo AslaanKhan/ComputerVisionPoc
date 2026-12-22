@@ -116,6 +116,23 @@ export function recordingRoutes({ findNvr, service, media, playback, sendIsapiEr
     return fail(res, 409, "This recording's speed and pause are set in the player.", { code: 'NOT_SUPPORTED' });
   }
 
+  /**
+   * Where a play session the recorder steers (CP Plus) stopped, once it has: `stoppedEarly` when
+   * the recorder ended it before the end asked for, `stoppedAt` the last moment it sent.
+   */
+  async function playbackStatus({ res, params }) {
+    const nvr = findNvr(res, params.id);
+    if (!nvr) return undefined;
+    const parts = parsePlaybackName(params.stream);
+    const state = parts?.nvrId === params.id ? service.playbackStatus?.(nvr, params.stream) ?? null : null;
+    if (!state) return fail(res, 404, 'That play session does not exist.', { code: 'NOT_FOUND' });
+    const { stop } = state;
+    return ok(res, {
+      stream: params.stream, running: state.running, ended: state.ended, rate: state.rate,
+      stoppedEarly: Boolean(stop?.early), stoppedAt: stop ? formatClock(stop.at) : null, stoppedRate: stop?.rate ?? null,
+    });
+  }
+
   async function support({ res, params }) {
     const nvr = findNvr(res, params.id);
     if (!nvr) return undefined;
@@ -128,6 +145,7 @@ export function recordingRoutes({ findNvr, service, media, playback, sendIsapiEr
     { method: 'GET', pattern: new RegExp(`^/api/nvrs/${ID}/recordings$`), handler: search },
     { method: 'GET', pattern: new RegExp(`^/api/nvrs/${ID}/recordings/calendar$`), handler: calendar },
     { method: 'POST', pattern: new RegExp(`^/api/nvrs/${ID}/playback$`), handler: startPlayback },
+    { method: 'GET', pattern: new RegExp(`^/api/nvrs/${ID}/playback/(?<stream>[A-Za-z0-9_]{1,64})$`), handler: playbackStatus },
     { method: 'DELETE', pattern: new RegExp(`^/api/nvrs/${ID}/playback/(?<stream>[A-Za-z0-9_]{1,64})$`), handler: stopPlayback },
     { method: 'POST', pattern: new RegExp(`^/api/nvrs/${ID}/playback/(?<stream>[A-Za-z0-9_]{1,64})/control$`), handler: controlPlayback },
   ];

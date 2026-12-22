@@ -36,7 +36,9 @@ function fakeWatermark({ fail = false } = {}) {
   return { spawnFn, runs };
 }
 
-async function setup({ clipState = 'done', kind = 'rec', fontFile = 'FONT', spawn = fakeWatermark(), ffmpeg = true, maxKept, freeBytes = 1e12 } = {}) {
+async function setup({
+  clipState = 'done', kind = 'rec', fontFile = 'FONT', spawn = fakeWatermark(), ffmpeg = true, maxKept, freeBytes = 1e12, startedAt,
+} = {}) {
   const root = await mkdtemp(path.join(tmpdir(), 'nvr-evidence-'));
   const clipPath = path.join(root, `${CLIP_ID}.mp4`);
   const video = tinyMp4({ duration: 300_000 });
@@ -44,7 +46,7 @@ async function setup({ clipState = 'done', kind = 'rec', fontFile = 'FONT', spaw
   const font = path.join(root, 'font.ttf');
   await writeFile(font, 'font-bytes');
   const notes = createExportNotes({ dir: path.join(root, 'notes') });
-  await notes.note(CLIP_ID, { cameraNo: 3, start: '2026-12-21T10:00:00', end: '2026-12-21T10:05:00', recorderName: 'Shop' });
+  await notes.note(CLIP_ID, { cameraNo: 3, start: '2026-12-21T10:00:00', end: '2026-12-21T10:05:00', recorderName: 'Shop', ...(startedAt ? { startedAt } : {}) });
   const clips = {
     status: async (id) => (id === CLIP_ID ? { id, kind, nvrId: '1a2b3c4d', source: 3, state: clipState, size: video.length, meta: {} } : null),
     file: async (id) => (id === CLIP_ID ? { path: clipPath, size: video.length } : null),
@@ -88,6 +90,22 @@ test('a pack without a watermark: the original, its certificate and a checksum l
   assert.equal(cert.watermark.applied, false);
   const sums = files.get('SHA256SUMS.txt').toString();
   for (const [name, data] of files) if (name !== 'SHA256SUMS.txt') assert.ok(sums.includes(`${sha(data)}  ${name}\n`), name);
+});
+
+test('a save whose first picture is noted: the certificate states that range, and the requested one apart', async () => {
+  // Arrange: a CP Plus save asked from 10:00:00 that starts on the keyframe at 09:59:58.
+  const { packs } = await setup({ startedAt: '2026-12-21T09:59:58' });
+
+  // Act
+  const queued = await packs.create(request());
+  await packs.settled();
+
+  // Assert
+  const files = readZip(await readFile((await packs.file(queued.id)).path));
+  const cert = JSON.parse(files.get('certificate.json'));
+  assert.deepEqual(cert.requested, { start: '2026-12-21T10:00:00', end: '2026-12-21T10:05:00' });
+  assert.deepEqual([cert.contained.start, cert.contained.end, cert.contained.approximate], ['2026-12-21T09:59:58', '2026-12-21T10:04:58', false]);
+  assert.equal(cert.contained.complete, true, '2 s short of the end is within the slack');
 });
 
 test('with a watermark: both videos and both hashes, made in the work folder at low priority', async () => {

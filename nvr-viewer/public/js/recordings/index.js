@@ -13,6 +13,7 @@ import { createEventsPanel } from './events.js';
 import { createSyncView } from './sync-view.js';
 import { createMonthCalendar } from './month-calendar.js';
 import { buildControls, createTabs, legend } from './controls.js';
+import { speedLabel } from './clip-viewer.js';
 import { createDayMarks } from './day-marks.js';
 import { createBookmarksPanel } from './bookmarks.js';
 import { createEvidencePanel } from './evidence.js';
@@ -160,6 +161,12 @@ export function mountRecordings(container, { api: appApi = {}, nvrs = [], onClos
     // The recorder is read from the stream name: the picker may already show another one.
     close: (stream) => api.stop(stream.split('_')[1], stream),
     control: (stream, change) => api.control(stream.split('_')[1], stream, change),
+    status: (stream) => api.playStatus(stream.split('_')[1], stream),
+    // The recorder stopped a fast playback early (some stretches only play slower): say so.
+    onSlower: (from, to) => {
+      controls.speed.value = String(to);
+      showNotice(`The recorder could not play this part at ${speedLabel(from)}, so it plays on at ${speedLabel(to)}.`);
+    },
     onState: (s, message) => { showState(s, message); if (s === 'ended') carryOn(); },
     onPosition: (secs) => {
       controls.clock.textContent = `${timeOfDay(secs)} · ${longDate(dateOf(secs))}`;

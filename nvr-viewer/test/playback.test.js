@@ -187,6 +187,8 @@ function describeRoutes() {
       endPlayback: (name) => service.ended.push(name),
       // Like the CP Plus sessions: null once the session is closed (or when the player steers it).
       controlPlayback: (nvr, name, change) => (service.support.controls && !service.ended.includes(name) ? { rate: change.rate ?? 1, paused: Boolean(change.paused) } : null),
+      stops: new Map(),
+      playbackStatus: (nvr, name) => service.stops.get(name) ?? null,
     };
     const store = await createStore(path.join(await mkdtemp(path.join(tmpdir(), 'nvr-rec-')), 'nvrs.json'));
     nvrId = (await store.add({ name: 'Office', vendor: 'hikvision', host: '', registrationId: 'J1', httpPort: 80, rtspPort: 554, useHttps: false, username: '', password: '' })).id;
@@ -294,6 +296,22 @@ function describeRoutes() {
     const closed = await call('POST', url, { speed: 2 });
     assert.deepEqual([closed.status, closed.body.code], [404, 'NOT_FOUND'], 'a closed session says it has ended');
     assert.match(closed.body.error, /has ended/);
+  });
+
+  test('GET a play session says where the recorder stopped it, and whether that was early', async () => {
+    const name = `nvr_${nvrId}_pb_1_${START}_c0ffee`;
+    const url = `/api/nvrs/${nvrId}/playback/${name}`;
+    assert.equal((await call('GET', url)).status, 404, 'no such session');
+    service.stops.set(name, { running: true, ended: false, rate: 8, stop: null });
+    assert.deepEqual((await call('GET', url)).body.data, {
+      stream: name, running: true, ended: false, rate: 8, stoppedEarly: false, stoppedAt: null, stoppedRate: null,
+    });
+    service.stops.set(name, { running: false, ended: true, rate: 8, stop: { early: true, at: START + 30, rate: 8 } });
+    const stopped = (await call('GET', url)).body.data;
+    assert.deepEqual([stopped.stoppedEarly, stopped.stoppedAt, stopped.stoppedRate], [true, '2026-12-21T10:15:30', 8]);
+    assert.equal((await call('GET', `/api/nvrs/ffffffff/playback/${name}`)).status, 404, 'only through its own recorder');
+    assert.equal((await call('GET', `/api/nvrs/${nvrId}/playback/nvr_${nvrId}_102`)).status, 404, 'not a play session');
+    service.stops.clear();
   });
 
   test('the player proxy refuses a play session that is not open', async () => {

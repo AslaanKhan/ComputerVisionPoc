@@ -16,6 +16,19 @@ const STALL_MS = 12_000;
 
 /** Rapid jump clicks are gathered into one seek, so the recorder gets one request, not five. */
 const JUMP_GATHER_MS = 400;
+/** How often a fast playback the recorder steers is asked whether the recorder stopped it early. */
+const STATUS_EVERY_MS = 2_000;
+
+/**
+ * The speed to play on at when the recorder stopped a playback early at `rate`: 2x from faster
+ * (the real recorder plays at 2x where it stops at 8x), then 1x; null at 1x and slower.
+ * @param {number} rate @returns {number|null}
+ */
+export function slowerRate(rate) {
+  if (rate > 2) return 2;
+  if (rate > 1) return 1;
+  return null;
+}
 
 /**
  * An error from the player may quote ffmpeg's input URL; the gateway token in it is hidden.
@@ -84,10 +97,16 @@ export const playerUrl = (mediaUrl, stream) =>
  * @param {{ open: (start: number) => Promise<{ stream: string, controls?: boolean, media?: { url: string } }>,
  *   close: (stream: string) => Promise<unknown>,
  *   control?: (stream: string, change: { speed?: number, paused?: boolean }) => Promise<unknown>,
+ *   status?: ((stream: string) => Promise<{ stoppedEarly?: boolean, stoppedRate?: number|null }>)|null,
+ *   onSlower?: (from: number, to: number) => void,
  *   onState: (state: 'idle'|'starting'|'slow'|'playing'|'paused'|'ended'|'error', message?: string) => void,
  *   onPosition: (secs: number) => void, now?: () => number }} deps
+ *   status: where the recorder stopped a session it steers; a fast one it stopped early plays on
+ *   from the same moment at a slower speed (slowerRate), and onSlower says so
  */
-export function createPlayer(stage, { open, close, control = async () => undefined, onState, onPosition, now = Date.now }) {
+export function createPlayer(stage, {
+  open, close, control = async () => undefined, status = null, onSlower = () => undefined, onState, onPosition, now = Date.now,
+}) {
   // { stream, start, frame, startedAt, firstTime, spans, lastTime, lastMoveAt, playing, paused, controls }
   let session = null;
   let seq = 0;
@@ -111,9 +130,33 @@ export function createPlayer(stage, { open, close, control = async () => undefin
     try { return s.frame.contentDocument?.querySelector('video') ?? null; } catch { return null; }
   };
 
+  /** The speed the session runs at now (its latest speed change). */
+  const rateOf = (s) => s.spans[s.spans.length - 1].rate;
+
+  /**
+   * Asks the server, now and then, whether the recorder stopped a fast session early; if so the
+   * recording plays on from where the page is, more slowly.
+   */
+  function checkStop(s) {
+    if (!status || !s.controls || s.paused || s.asking || rateOf(s) <= 1 || now() - s.askedAt < STATUS_EVERY_MS) return;
+    s.asking = true;
+    s.askedAt = now();
+    status(s.stream).then((reply) => {
+      s.asking = false;
+      if (session !== s || !reply?.stoppedEarly) return;
+      const from = reply.stoppedRate ?? rateOf(s);
+      const next = slowerRate(from);
+      if (next === null) return;
+      rate = next;
+      onSlower(from, next);
+      play(position ?? s.start);
+    }, () => { s.asking = false; });
+  }
+
   function tick() {
     const s = session;
     if (!s) return;
+    checkStop(s);
     const video = videoOf(s);
     if (!s.playing) {
       const waited = now() - s.startedAt;
@@ -187,7 +230,7 @@ export function createPlayer(stage, { open, close, control = async () => undefin
     const sessionRate = controls ? rate : 1;
     session = {
       stream: opened.stream, start, frame: null, startedAt: now(), firstTime: null, spans: [{ at: 0, pos: start, rate: sessionRate }],
-      lastTime: null, lastMoveAt: now(), playing: false, slow: false, paused: false, controls,
+      lastTime: null, lastMoveAt: now(), playing: false, slow: false, paused: false, controls, askedAt: now(), asking: false,
     };
     if (controls && rate !== 1) {
       // Normally no video has gone out yet (mediaSecs 0); if some has, it went at 1x.

@@ -15,23 +15,49 @@ import {
 import { formatClock, parseClock } from '../recordings/clock.js';
 import { isPartial } from '../clips/export-parts.js';
 
+/** A first picture this far before the requested start (or after its end) is not believed. */
+const FIRST_PICTURE_TRUST_SECS = 60;
+
+/** The first picture's time when it is believable for the requested range, else null. */
+function believedStart(firstPicture, from, asked) {
+  const first = parseClock(firstPicture);
+  if (first === null || first < from - FIRST_PICTURE_TRUST_SECS) return null;
+  return asked !== null && first >= asked ? null : first;
+}
+
 /**
- * The time range the video holds: from the requested start, as long as the file plays; complete
- * when it reaches the requested end (within the slack an export allows), null when not known.
- * @param {string|null} start @param {number|null} durationSecs @param {string|null} [requestedEnd]
+ * The time range the video holds. Where the recording time of its first picture is known (a CP
+ * Plus save notes it: the keyframe at or up to a few seconds before the requested start), the
+ * range runs from there for the file's length; otherwise it is counted from the requested start
+ * and is only approximate (`approximate: true`). `complete`: the video covers the requested range
+ * to its end (within the slack an export allows); null when not known.
+ * @param {string|null} start  requested start @param {number|null} durationSecs  measured length
+ * @param {string|null} [requestedEnd] @param {string|null} [firstPicture]  "YYYY-MM-DDTHH:MM:SS"
+ * @returns {{ start: string|null, end: string|null, durationSecs: number|null, complete: boolean|null,
+ *   approximate: boolean|null, earlierSecs?: number }}
  */
-export function containedRange(start, durationSecs, requestedEnd = null) {
+export function containedRange(start, durationSecs, requestedEnd = null, firstPicture = null) {
   const from = parseClock(start);
-  if (from === null || durationSecs === null) return Object.freeze({ start: null, end: null, durationSecs, complete: null });
+  if (from === null || durationSecs === null) {
+    return Object.freeze({ start: null, end: null, durationSecs, complete: null, approximate: null });
+  }
   const asked = parseClock(requestedEnd);
-  const complete = asked === null ? null : !isPartial(durationSecs, asked - from);
-  return Object.freeze({ start, end: formatClock(from + Math.round(durationSecs)), durationSecs, complete });
+  const first = believedStart(firstPicture, from, asked);
+  const begins = first ?? from;
+  const ends = begins + Math.round(durationSecs);
+  // Complete: it starts by the requested start and runs to the requested end (within the slack).
+  const complete = asked === null ? null : begins <= from && !isPartial(begins + durationSecs - from, asked - from);
+  return Object.freeze({
+    start: formatClock(begins), end: formatClock(ends), durationSecs, complete, approximate: first === null,
+    ...(first === null ? {} : { earlierSecs: Math.max(0, from - first) }),
+  });
 }
 
 /**
  * @typedef {{ id: string, clipId: string, watermark: boolean, exportedBy: string, cameraName: string,
  *   createdAt: number }} PackSpec
- * @typedef {{ cameraNo: number, start: string|null, end: string|null, stamp: string }} ClipFacts
+ * @typedef {{ cameraNo: number, start: string|null, end: string|null, stamp: string, startedAt?: string|null }} ClipFacts
+ *   start/end: the requested range; startedAt: the recording time of the video's first picture, when known
  */
 
 async function addWatermark({ spec, clipPath, workDir, facts, recorder, exportedAt, durationSecs, deps }) {
@@ -76,7 +102,7 @@ export async function buildPack({ spec, clipPath, facts, recorder, workDir, outP
     const cert = buildCertificate({
       packId: spec.id, appVersion: deps.appVersion, exportedAt, exportedBy: spec.exportedBy, recorder,
       camera: { number: facts.cameraNo, name: spec.cameraName }, requested: { start: facts.start, end: facts.end },
-      contained: containedRange(facts.start, durationSecs, facts.end), files, watermark: { applied: spec.watermark, lines },
+      contained: containedRange(facts.start, durationSecs, facts.end, facts.startedAt ?? null), files, watermark: { applied: spec.watermark, lines },
     });
     const texts = [
       { name: 'certificate.json', data: Buffer.from(certificateJson(cert), 'utf8') },

@@ -3,7 +3,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
-import { MAX_BUFFERED_BYTES, bufferAllowance, createPlaybackSessions } from '../src/cpplus/playback-sessions.js';
+import {
+  EARLY_STOP_SECS, MAX_BUFFERED_BYTES, bufferAllowance, createPlaybackSessions, stopOf,
+} from '../src/cpplus/playback-sessions.js';
 import { createStartTrim, packetTime } from '../src/cpplus/start-trim.js';
 import { createRetimer, packDate, unpackDate } from '../src/cpplus/retime.js';
 import { parseClock } from '../src/recordings/clock.js';
@@ -238,6 +240,8 @@ test('a download session uses PlayBack.download over the asked range and is neve
   assert.equal(res.chunks.length, 0, 'held until the asked moment');
   upstream.emit('packet', { video: true, audio: false, keyframe: false, dhav: packet });
   assert.deepEqual(res.chunks, [kf.dhav, p.dhav, packet], 'from the last keyframe before it, never retimed');
+  assert.equal(sessions.firstSent(NAME, NVR.id), start - 2, 'the saved video starts with that keyframe');
+  assert.equal(sessions.firstSent(NAME, 'ffffffff'), null);
 });
 
 test('a save never asks before the start of the recording\'s file, and a file that starts later is kept whole', async () => {
@@ -273,7 +277,7 @@ test('a reader too far behind is dropped and logged with its session; a second s
   const res = fakeRes();
   video.serve({}, res, NVR, NAME);
   await settle();
-  assert.match(lines[0], new RegExp(`playing camera 1 on Office from 2026-12-21T11:35:01 \\(${NAME}\\)\\.$`));
+  assert.match(lines[0], new RegExp(`playing camera 1 on Office from 2026-12-21T11:35:01 \\(file 2026-12-21T11:35:01 to 2026-12-21T12:59:42; ${NAME}\\)\\.$`));
   res.writableLength = MAX_BUFFERED_BYTES + 1;
   upstream.emit('packet', { video: true, audio: false, dhav: dhavAt(FILE.start, 0) });
   assert.equal(res.ended, true);
@@ -308,4 +312,60 @@ test('speed or pause on a closed session is refused and sends nothing to the rec
   assert.equal(sessions.control(NAME, NVR.id, { paused: true }), null);
   assert.equal(upstream.sent.filter((f) => /CtlSpeed|Pause/.test(f.ParameterName ?? '')).length, 0);
   assert.ok(upstream.sent.length >= sentBefore);
+});
+
+test('where a play session stopped: early when the recorder ended it well before the end asked for', () => {
+  const playing = { start: FILE.start, end: FILE.end };
+  assert.equal(stopOf({ playing: null, lastSecs: null, rate: 1 }), null, 'never started');
+  assert.deepEqual(stopOf({ playing, lastSecs: FILE.end - 2, rate: 8 }), { early: false, at: FILE.end - 2, rate: 8 }, 'at the end of its file');
+  assert.deepEqual(stopOf({ playing, lastSecs: FILE.end - EARLY_STOP_SECS - 1, rate: 8 }).early, true);
+  assert.deepEqual(stopOf({ playing, lastSecs: null, rate: 8 }), { early: true, at: FILE.start, rate: 8 }, 'sent nothing: from its start');
+});
+
+test('a fast playback the recorder ends early says where, logs it, and the page can ask', async () => {
+  // Seen on NVR001 (22 Dec 2026): at 8x the recorder sent about a second from 17:58:30 and
+  // then its end mark, although the file runs on (1x and 2x play there).
+  const lines = [];
+  const logger = { info: (m) => lines.push(m), warn: (m) => lines.push(m), error() {} };
+  const video = fakeVideo();
+  const upstream = fakeUpstream();
+  const sessions = createPlaybackSessions({
+    cpplus: { acquire: async () => ({}) }, video, logger,
+    find: async () => ({ files: [FILE], truncated: false }), open: async () => upstream,
+  });
+  const start = at('2026-12-21T12:00:00');
+  sessions.create({ nvr: NVR, name: NAME, cameraNo: 1, start, end: start + 3 * 3600 });
+  sessions.control(NAME, NVR.id, { rate: 8 });
+  video.serve({}, fakeRes(), NVR, NAME);
+  await settle();
+  assert.deepEqual(sessions.status(NAME, NVR.id), { running: true, ended: false, rate: 8, stop: null });
+  upstream.emit('packet', { video: true, audio: false, dhav: dhavAt(start, 100) });
+  upstream.emit('packet', { video: false, audio: true, dhav: dhavAt(start + 5, 200) });
+  upstream.emit('packet', { video: true, audio: false, dhav: dhavAt(start + 1, 1100) });
+  upstream.emit('endOfData');
+  upstream.stop();
+  const status = sessions.status(NAME, NVR.id);
+  assert.deepEqual(status, { running: false, ended: true, rate: 8, stop: { early: true, at: start + 1, rate: 8 } }, 'sound packets do not count');
+  assert.match(lines.at(-1), /stopped sending at 2026-12-21T12:00:01 at 8x, 60 min before the end of its file/);
+  assert.equal(sessions.status(NAME, 'ffffffff'), null, 'only its own recorder may ask');
+});
+
+test('a play session closed by the page, or that reached the end of its file, is not an early stop', async () => {
+  const { video, upstream, sessions } = setup();
+  sessions.create({ nvr: NVR, name: NAME, cameraNo: 1, start: FILE.end - 30, end: FILE.end + 3600 });
+  video.serve({}, fakeRes(), NVR, NAME);
+  await settle();
+  upstream.emit('packet', { video: true, audio: false, dhav: dhavAt(FILE.end - 1, 0) });
+  upstream.emit('endOfData');
+  upstream.stop();
+  assert.equal(sessions.status(NAME, NVR.id).stop.early, false);
+  const other = setup();
+  other.sessions.create({ nvr: NVR, name: NAME, cameraNo: 1, start: FILE.start, end: FILE.start + 600 });
+  other.video.serve({}, fakeRes(), NVR, NAME);
+  await settle();
+  other.upstream.stop(); // no end mark, no error: ours (no reader left)
+  assert.equal(other.sessions.status(NAME, NVR.id).stop, null);
+  const download = setup();
+  download.sessions.create({ nvr: NVR, name: NAME, cameraNo: 1, start: FILE.start, end: FILE.start + 60, kind: 'download' });
+  assert.equal(download.sessions.status(NAME, NVR.id), null, 'saves have no status');
 });

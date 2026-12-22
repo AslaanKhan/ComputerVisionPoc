@@ -219,7 +219,10 @@ recording…" meanwhile.
 ### Playback speed
 
 - **CP Plus:** a speed list appears next to the buttons: **1/8×**, **1/4×**, **1/2×**, **1×**,
-  **2×**, **4×** and **8×**. The recorder sends the video at that speed.
+  **2×**, **4×** and **8×**. The recorder sends the video at that speed. In some stretches
+  of a recording the recorder stops a fast playback after a second or so (seen at 8× on one
+  CP Plus recorder, where 1× and 2× play fine). The app then plays on from the same moment at
+  2× (or 1×) and says so above the picture; choose a faster speed again later if you like.
 - **Hikvision:** recordings play at normal speed while they come from the recorder. To watch
   faster or slower, save the part you need (see below) and play the saved video. Saved videos
   play at any speed from 1/8× to 8×.
@@ -324,7 +327,10 @@ What is in the pack:
   unchanged.
 - **The export certificate** (`certificate.html`): a page you can open in a browser and print.
   It says which recorder and camera the video comes from, the time asked for and the time the
-  video really holds (on the recorder's own clock), who exported it and when.
+  video really holds (on the recorder's own clock), who exported it and when. A video starts on
+  a whole picture, so a CP Plus video may start up to 4 seconds before the time asked for: the
+  certificate gives the time of its first picture. Where that time is not known (Hikvision),
+  it says the range is approximate.
 - **A fingerprint of every file** (in the certificate and in `SHA256SUMS.txt`). A fingerprint
   is a long code worked out from the file. If anyone changes even a small part of the video,
   its fingerprint no longer matches. The certificate says how to check it.

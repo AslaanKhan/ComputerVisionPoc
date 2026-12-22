@@ -10,6 +10,8 @@ import { createNvrService } from '../src/nvr-service.js';
 import { createIsupGateway } from '../src/isup/gateway.js';
 import { createMp4Jobs } from '../src/clips/mp4-jobs.js';
 import { CONFIG } from '../src/config.js';
+import { createExportNotes } from '../src/clips/export-notes.js';
+import { parseClock } from '../src/recordings/clock.js';
 import { fakeFfmpeg, manualTimers } from './helpers/fake-ffmpeg.js';
 
 const HIK = Object.freeze({ id: '1a2b3c4d', name: 'Shop', updatedAt: 't1', host: '', vendor: 'hikvision', registrationId: 'J13218363' });
@@ -20,7 +22,9 @@ const silent = { info() {}, warn() {}, error() {} };
 const servers = [];
 after(() => Promise.all(servers.map((s) => new Promise((r) => s.close(r)))));
 
-async function startApp({ ffmpeg = fakeFfmpeg(), live = true, withClips = true, ensureDelayMs = 0, maxActive = 4, cpplusDownload = false } = {}) {
+async function startApp({
+  ffmpeg = fakeFfmpeg(), live = true, withClips = true, ensureDelayMs = 0, maxActive = 4, cpplusDownload = false, exportNotes = null,
+} = {}) {
   const store = { get: (id) => [HIK, HIK_DIRECT, CPPLUS].find((n) => n.id === id) ?? null, list: () => [HIK, HIK_DIRECT, CPPLUS] };
   const gatewayAsked = [];
   const isup = createIsupGateway({
@@ -38,6 +42,8 @@ async function startApp({ ffmpeg = fakeFfmpeg(), live = true, withClips = true, 
       ? `ffmpeg:http://127.0.0.1:41234/cpplus-playback/${nvr.id}/${opts.name}?token=Ab_c-9#input=cpplus#video=copy`
       : real.playbackSource(nvr, opts)),
     endPlayback: (name) => { ended.push(name); return true; },
+    // The first picture the save sent: the keyframe 3 s before 11:40:00, while its session is open.
+    savedFrom: (nvr, name) => (ended.includes(name) ? null : parseClock('2026-12-21T11:39:57')),
   });
   const registered = new Map();
   const removed = [];
@@ -54,7 +60,7 @@ async function startApp({ ffmpeg = fakeFfmpeg(), live = true, withClips = true, 
     logger: silent, setTimer: timers.setTimer, clearTimer: timers.clearTimer, maxActive,
     statfsFn: async () => ({ bavail: 1e9, bsize: 4096 }),
   }) : null;
-  const server = createApp({ store, service, media, publicDir: CONFIG.publicDir, logger: silent, clips, clipMaxSecs: 120 });
+  const server = createApp({ store, service, media, publicDir: CONFIG.publicDir, logger: silent, clips, clipMaxSecs: 120, exportNotes });
   servers.push(server);
   await new Promise((r) => server.listen(0, '127.0.0.1', r));
   const base = `http://127.0.0.1:${server.address().port}`;
@@ -216,7 +222,8 @@ test('HEAD works where GET does: a saved video\'s size without its bytes', async
 });
 
 test('a CP Plus save is read by ffmpeg straight from the loopback, a little longer for its keyframe start', async () => {
-  const { call, ffmpeg, registered, ended } = await startApp({ cpplusDownload: true });
+  const notes = createExportNotes({ dir: await mkdtemp(path.join(tmpdir(), 'nvr-clip-notes-')) });
+  const { call, ffmpeg, registered, ended } = await startApp({ cpplusDownload: true, exportNotes: notes });
   const res = await call('POST', `/api/nvrs/${CPPLUS.id}/exports`, { camera: 2, start: '2026-12-21T11:40:00', end: '2026-12-21T11:41:00' });
   assert.equal(res.status, 201);
   assert.equal(registered.size, 0, 'no go2rtc stream: go2rtc dropped the first seconds');
@@ -229,6 +236,8 @@ test('a CP Plus save is read by ffmpeg straight from the loopback, a little long
   assert.equal(args[args.indexOf('-t') + 1], '64', '60 s asked, plus up to 4 s before it to its keyframe');
   await call('POST', `/api/clips/${res.body.data.id}/stop`, {});
   assert.equal(ended.length, 1, 'the recorder session is ended once the video is saved');
+  const note = await notes.read(res.body.data.id);
+  assert.deepEqual([note?.start, note?.startedAt], ['2026-12-21T11:40:00', '2026-12-21T11:39:57'], 'the first picture is noted before the session ends');
 });
 
 test('exports: CP Plus is not offered (no session opened), bad ranges are refused', async () => {
