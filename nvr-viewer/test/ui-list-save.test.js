@@ -49,10 +49,32 @@ test('a STALE answer is thrown, with the latest list read again for the page', a
   assert.equal(calls.at(-1).ifMatch, '"2"', 'the next save is based on the list read after the refusal');
 });
 
-test('before anything is read, a save sends no If-Match', async () => {
+test('before anything is read (the first read failed), a save reads first and names that version', async () => {
   fakeServer(1);
   await createListSaver({ path: 'api/views', key: 'views' }).save([]);
-  assert.equal(calls[0].ifMatch, undefined);
+  assert.deepEqual(calls.map((c) => [c.method ?? 'GET', c.ifMatch]), [['GET', undefined], ['PUT', '"1"']]);
+});
+
+test('if that read fails too, nothing is sent', async () => {
+  fakeServer(1);
+  const ok = globalThis.fetch;
+  globalThis.fetch = async (url, opts = {}) => {
+    if (opts.method !== 'PUT') throw new TypeError('offline');
+    return ok(url, opts);
+  };
+  const err = await createListSaver({ path: 'api/tours', key: 'tours' }).save([{ id: 'x' }]).catch((e) => e);
+  assert.ok(err instanceof Error);
+  assert.equal(calls.filter((c) => c.method === 'PUT').length, 0, 'no save without a version');
+});
+
+test('a server that keeps no versions still gets the save, without If-Match', async () => {
+  calls = [];
+  globalThis.fetch = async (url, opts = {}) => {
+    calls.push({ method: opts.method, ifMatch: opts.headers?.['If-Match'] });
+    return { status: 200, json: async () => ({ success: true, data: { views: [] } }) };
+  };
+  await createListSaver({ path: 'api/views', key: 'views' }).save([]);
+  assert.deepEqual(calls.map((c) => [c.method ?? 'GET', c.ifMatch]), [['GET', undefined], ['PUT', undefined]]);
 });
 
 test('two saves started together take turns: the second names the version the first produced', async () => {
