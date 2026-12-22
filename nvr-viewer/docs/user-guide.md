@@ -20,7 +20,8 @@ at another site.
 6. [What each brand supports](#6-what-each-brand-supports)
 7. [Common problems](#7-common-problems)
 8. [For the administrator](#8-for-the-administrator)
-9. [Coming soon](#9-coming-soon)
+9. [Wall tours, pop-outs and instant replay](#9-wall-tours-pop-outs-and-instant-replay)
+10. [Coming soon](#10-coming-soon)
 
 **Which browser?** Use Google Chrome, Microsoft Edge or Brave on a computer. They play the
 video most smoothly. Other browsers work too, but the server works harder for them, and
@@ -780,9 +781,37 @@ Recordings themselves stay on the recorders' disks. The app does not copy them.
 
 ---
 
-## 9. Coming soon
+## 9. Wall tours, pop-outs and instant replay
 
-- **Wall tours:** the wall moves through your saved views by itself.
-- **Pop-outs:** a camera in its own window, for a second screen.
-- **Instant replay:** watch the last moments of a live camera again with one click.
-- **Low-latency mode:** live video with less delay.
+**Wall tours** move the wall through your saved views by itself, for example on a screen in the
+security room.
+
+1. Open the **View** menu and choose **New tour or change one…**.
+2. Give it a name, choose how long each screen stays (10 seconds to 2 minutes) and add the views or
+   recorders in the order you want.
+3. Tick **Skip cameras that are offline** if you don't want empty tiles.
+4. Start it from the **View** menu. A bar lets you go back, pause, go forward, go full screen or stop.
+   The tour waits while you move the mouse over the wall. **Stop** puts the wall back as it was.
+5. **Copy** gives a link that opens the tour full screen, handy for a wall screen.
+
+**Pop-outs** put a camera, or a whole view, in its own window, for a second screen.
+
+- Press the window button on a tile, or choose **Pop out this view** in the **View** menu.
+- While a camera is in another window, its tile says **Showing in another window**. Press
+  **Bring back** to return it. Closing the window also brings it back.
+- **Remember these windows** saves where your windows sit; **Open my remembered windows** opens
+  them again. **Use my other screens…** asks your browser for permission to use another monitor.
+
+**Instant replay** shows the last moments of a live camera again.
+
+1. Press **Replay** on a live tile and choose **the last 30 seconds** or **the last 60 seconds**.
+2. **Again** plays it once more. **Back to live** returns to live straight away.
+
+If the tile has only just started, the replay comes from the recorder instead, which takes a few
+seconds longer.
+
+---
+
+## 10. Coming soon
+
+- **Low-latency mode:** live video with less delay. Your administrator turns it on for the server.
