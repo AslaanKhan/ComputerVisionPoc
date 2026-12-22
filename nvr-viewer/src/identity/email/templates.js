@@ -114,6 +114,20 @@ const TEMPLATES = {
       'Check the platform activity log.',
     ]),
   },
+  // Org deletion (PLAT, platform/org-deletion.js): a 30-day grace, then everything is erased.
+  org_deletion_scheduled: {
+    params: z.object({ orgName: short, dueDate: short, reason: optionalShort }).strict(),
+    render: (p) => message(`${p.orgName} will be deleted on ${p.dueDate}`, [
+      `${p.orgName} has been scheduled for deletion on ${APP}. Its people can no longer use it.${p.reason ? ` Reason given: ${p.reason}.` : ''}`,
+      `On ${p.dueDate} all of its data is erased for good, including its recorders, cameras, views and settings, and its encryption keys are destroyed. Until then ${APP} support can restore it.`,
+    ]),
+  },
+  org_restored: {
+    params: z.object({ orgName: short }).strict(),
+    render: (p) => message(`${p.orgName} was restored`, [
+      `${p.orgName} is no longer scheduled for deletion. Its people can use it again.`,
+    ]),
+  },
 };
 
 /** The template names. */

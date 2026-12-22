@@ -38,6 +38,8 @@ test('every template renders a subject, text and HTML in plain English', () => {
     support_access: { orgName: 'MoreYeahs', staffName: 'Sam' },
     approval_request: { link: LINK, orgName: 'MoreYeahs', requester: 'Sam', action: 'open the recorder settings' },
     break_glass: { staffName: 'Sam', reason: 'locked out' },
+    org_deletion_scheduled: { orgName: 'Acme', dueDate: '21 January 2027', reason: 'contract ended' },
+    org_restored: { orgName: 'Acme' },
   };
   assert.deepEqual([...TEMPLATE_NAMES].sort(), Object.keys(samples).sort());
   for (const [name, params] of Object.entries(samples)) {
