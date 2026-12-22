@@ -17,6 +17,32 @@
 
 const node = (type, id) => Object.freeze({ type, id });
 
+// Each recorder's path, under its site; and its public id -> uuid.
+function indexRecorders(sitePaths, recorders) {
+  const paths = new Map();
+  const byPublicId = new Map();
+  for (const r of recorders) {
+    const parent = sitePaths.get(r.siteId);
+    if (!parent) throw new Error(`tree: recorder ${r.id} names unknown site ${r.siteId}`);
+    paths.set(r.id, Object.freeze([...parent, node('recorder', r.id)]));
+    if (r.publicId) byPublicId.set(r.publicId, r.id);
+  }
+  return { paths, byPublicId };
+}
+
+// Each camera's path, under its recorder; and "recorderId#cameraNo" -> camera id.
+function indexCameras(recorderPaths, cameras) {
+  const paths = new Map();
+  const byNo = new Map();
+  for (const c of cameras) {
+    const parent = recorderPaths.get(c.recorderId);
+    if (!parent) throw new Error(`tree: camera ${c.id} names unknown recorder ${c.recorderId}`);
+    paths.set(c.id, Object.freeze([...parent, node('camera', c.id)]));
+    byNo.set(`${c.recorderId}#${c.cameraNo}`, c.id);
+  }
+  return { paths, byNo };
+}
+
 /**
  * @param {TreeInput} input
  * @returns {ResourceTree}
@@ -25,32 +51,15 @@ export function buildTree({ orgId, sites = [], recorders = [], cameras = [] }) {
   if (typeof orgId !== 'string' || orgId === '') throw new TypeError('tree: orgId is required');
   const orgPath = Object.freeze([node('org', orgId)]);
   const sitePaths = new Map(sites.map((s) => [s.id, Object.freeze([...orgPath, node('site', s.id)])]));
-
-  const recorderPaths = new Map();
-  const recorderByPublicId = new Map();
-  for (const r of recorders) {
-    const parent = sitePaths.get(r.siteId);
-    if (!parent) throw new Error(`tree: recorder ${r.id} names unknown site ${r.siteId}`);
-    recorderPaths.set(r.id, Object.freeze([...parent, node('recorder', r.id)]));
-    if (r.publicId) recorderByPublicId.set(r.publicId, r.id);
-  }
-
-  const cameraPaths = new Map();
-  const cameraByNo = new Map();
-  for (const c of cameras) {
-    const parent = recorderPaths.get(c.recorderId);
-    if (!parent) throw new Error(`tree: camera ${c.id} names unknown recorder ${c.recorderId}`);
-    cameraPaths.set(c.id, Object.freeze([...parent, node('camera', c.id)]));
-    cameraByNo.set(`${c.recorderId}#${c.cameraNo}`, c.id);
-  }
-
-  const recorderUuid = (id) => (recorderPaths.has(id) ? id : recorderByPublicId.get(id));
+  const recs = indexRecorders(sitePaths, recorders);
+  const cams = indexCameras(recs.paths, cameras);
+  const recorderUuid = (id) => (recs.paths.has(id) ? id : recs.byPublicId.get(id));
 
   function cameraPath(ref) {
     const recId = ref.recorderId === undefined ? undefined : recorderUuid(ref.recorderId);
     if (ref.recorderId !== undefined && !recId) return null;
-    const camId = ref.cameraId ?? (recId && ref.cameraNo !== undefined ? cameraByNo.get(`${recId}#${ref.cameraNo}`) : undefined);
-    const path = camId === undefined ? undefined : cameraPaths.get(camId);
+    const camId = ref.cameraId ?? (recId && ref.cameraNo !== undefined ? cams.byNo.get(`${recId}#${ref.cameraNo}`) : undefined);
+    const path = camId === undefined ? undefined : cams.paths.get(camId);
     if (!path) return null;
     return recId && path[path.length - 2].id !== recId ? null : path;
   }
@@ -59,7 +68,7 @@ export function buildTree({ orgId, sites = [], recorders = [], cameras = [] }) {
     switch (ref.type) {
       case 'org': return orgPath;
       case 'site': return sitePaths.get(ref.siteId) ?? null;
-      case 'recorder': return recorderPaths.get(recorderUuid(ref.recorderId)) ?? null;
+      case 'recorder': return recs.paths.get(recorderUuid(ref.recorderId)) ?? null;
       case 'camera': return cameraPath(ref);
       default: return null;
     }

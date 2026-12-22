@@ -8,6 +8,7 @@ import { getPermission } from '../src/policy/permissions.js';
 import { computeEntitlements } from '../src/features/entitlements.js';
 import { frozenMap, frozenSet } from '../src/policy/frozen.js';
 import { ORG_ROLES } from '../src/policy/roles.js';
+import { canDelegate } from '../src/policy/delegate.js';
 import {
   ORG, REF, NOW, DAY, ctx, grant, snapshot, user, staff, support, staffUser,
 } from './helpers/policy-fixture.js';
@@ -235,4 +236,16 @@ test('L6: read-only sets and maps cannot be changed, not even through the protot
   m.forEach((v, k) => mSeen.push([k, v]));
   assert.deepEqual(mSeen, [['k', 1]]);
   assert.ok(Object.isFrozen(s) && Object.isFrozen(m));
+});
+
+test('L9: canDelegate: a role or grant you give must be within your own rights', () => {
+  const op = ORG_ROLES.operator.perms;
+  assert.deepEqual({ ...canDelegate(op, ORG_ROLES.viewer.perms) }, { ok: true, missing: [] });
+  const up = canDelegate(ORG_ROLES.viewer.perms, ['live.view', 'ptz.control', 'ptz.control', 'members.manage']);
+  assert.deepEqual({ ok: up.ok, missing: [...up.missing] }, { ok: false, missing: ['ptz.control', 'members.manage'] });
+  assert.equal(canDelegate(new Set(['platform.orgs.read']), ['platform.orgs.read']).ok, false,
+    'platform permissions are never given through an org role or grant');
+  assert.equal(canDelegate(op, []).ok, true);
+  assert.throws(() => canDelegate(op, ['live.teleport']), /unknown permission/);
+  assert.ok(Object.isFrozen(up) && Object.isFrozen(up.missing));
 });
