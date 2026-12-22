@@ -37,6 +37,7 @@ function names(state) {
       const m = state.members.find((x) => x.user.id === id);
       return m ? { type, id, name: m.user.name, email: m.user.email } : { type, id, name: null, email: null };
     }
+    if (type === 'org') return { type, id, name: state.orgs[id]?.name ?? null };
     return { type, id, name: type === 'group' ? state.groups.find((g) => g.id === id)?.name ?? null : null };
   };
   const resource = ({ type, id }) => {
@@ -79,10 +80,11 @@ export function sharingHandlers(state) {
     ['GET', /^api\/orgs\/o\d\/grants$/, () => ok({ items: state.grants.map((g) => view(state, g)) })],
     ['POST', /^api\/orgs\/o\d\/grants$/, (m, body) => {
       if (!body.subject?.id || !body.resource?.type) return fail(400, 'VALIDATION', 'Choose who and what to share.');
+      if (body.subject.type === 'org' && body.subject.id === state.activeOrg) return fail(400, 'VALIDATION', 'Give your own org a role, not a grant.');
       const refused = checkBody(state, body);
       if (refused) return refused;
       const { subject, resource, ...fields } = body;
-      return ok(view(state, add(subject, resource, fields)), 201);
+      return ok(view(state, add(subject, resource, fields, { crossOrg: subject.type === 'org' })), 201);
     }],
     ['PATCH', /^api\/orgs\/o\d\/grants\/([^/]+)$/, (m, body) => {
       const grant = state.grants.find((g) => g.id === m[1]);

@@ -5,6 +5,7 @@ import { clipDuration, clipsApi, downloadClip } from '../clips-api.js';
 import { bytes } from '../format.js';
 import { createClipViewer } from './clip-viewer.js';
 import { parseClock, timeOfDay } from './clock.js';
+import { guestLinks as defaultGuestLinks, LINK_MADE } from '../share/item-link.js';
 
 const POLL_MS = 3000;
 const SAVING = 'Saving. It appears below; download it when it is ready.';
@@ -90,11 +91,13 @@ const stateText = (clip) => {
 
 /**
  * @param {{ getContext: () => { nvrId: string, cameraNo: number|string|null, date: string, position: number|null, playback: boolean },
- *   recorderName: (nvrId: string) => string, evidence?: { element: HTMLElement, openFor: Function, refresh: Function, destroy: Function } }} deps
- *   evidence: the evidence packs panel (evidence.js), offered for each saved recording
+ *   recorderName: (nvrId: string) => string, evidence?: { element: HTMLElement, openFor: Function, refresh: Function, destroy: Function },
+ *   guestLinks?: { can: Function, open: Function } }} deps
+ *   evidence: the evidence packs panel (evidence.js), offered for each saved recording;
+ *   guestLinks: "Guest link…" for a saved video (share/item-link.js; signed in only)
  * @returns {{ exportRow: HTMLElement, savedSection: HTMLElement, refresh: () => Promise<void>, update: () => void, destroy: () => void }}
  */
-export function createSavedVideos({ getContext, recorderName, evidence = null }) {
+export function createSavedVideos({ getContext, recorderName, evidence = null, guestLinks = defaultGuestLinks }) {
   const from = el('input', { className: 'rec-date rec-time', attrs: { type: 'time', step: '1', 'aria-label': 'Save from' } });
   const to = el('input', { className: 'rec-date rec-time', attrs: { type: 'time', step: '1', 'aria-label': 'Save until' } });
   const note = el('span', { className: 'rec-export-note', attrs: { role: 'status' } });
@@ -155,6 +158,22 @@ export function createSavedVideos({ getContext, recorderName, evidence = null })
     className: 'rec-btn rec-btn-small', text, attrs: { type: 'button', title, 'aria-label': `${title}: ${text}`, ...need }, on: { click: onClick },
   });
 
+  async function shareClip(clip, label) {
+    try {
+      if (await guestLinks.open({ kind: 'clip', id: clip.id, label })) say(LINK_MADE);
+    } catch (err) {
+      say(err.message, true);
+    }
+  }
+
+  /** "Guest link…" for a finished video the person may share (never with sign-in off). */
+  function linkAction(clip, label) {
+    if (clip.state !== 'done') return null;
+    const cameraNo = clip.kind === 'rec' ? Number(clip.meta?.cameraNo ?? clip.source) : undefined;
+    if (!guestLinks.can('clip', { nvrId: clip.nvrId, cameraNo: Number.isInteger(cameraNo) ? cameraNo : undefined })) return null;
+    return action('Guest link…', label, () => shareClip(clip, label));
+  }
+
   function row(clip) {
     const label = savedLabel(clip, recorderName);
     const busy = clip.state === 'recording' || clip.state === 'stopping';
@@ -163,6 +182,7 @@ export function createSavedVideos({ getContext, recorderName, evidence = null })
       el('span', { className: 'rec-saved-state', text: stateText(clip) }),
       clip.state === 'done' ? action('Play', label, () => viewer.open(clipsApi.fileUrl(clip.id), label)) : null,
       clip.state === 'done' ? action('Download', label, () => downloadClip(clip.id)) : null,
+      linkAction(clip, label),
       clip.state === 'done' && clip.kind === 'rec' && evidence ? action('Evidence pack', label, () => evidence.openFor(clip, label), { 'data-perm': 'evidence.create', 'data-cap': 'recordings.evidence' }) : null,
       busy ? action('Stop', label, () => clipsApi.stop(clip.id).then(refresh, (err) => say(err.message, true))) : null,
       busy ? null : action('Delete', label, () => clipsApi.remove(clip.id).then(refresh, (err) => say(err.message, true))),

@@ -35,6 +35,7 @@ const PERMISSION_ROWS = [
   ['exports.manage', 'org', 'recordings.export', true, false, 'Stop or delete anyone\'s saved videos'],
   ['evidence.create', 'camera', 'recordings.evidence', true, false, 'Make an evidence pack'],
   ['evidence.read', 'camera', 'recordings.evidence', false, false, 'List and see evidence packs'],
+  ['evidence.download', 'camera', 'recordings.evidence', false, false, 'Download an evidence pack'],
   ['bookmarks.read', 'camera', 'recordings.bookmarks', false, false, 'See bookmarks'],
   ['bookmarks.write', 'camera', 'recordings.bookmarks', true, false, 'Add bookmarks, and edit or delete one\'s own'],
   ['health.view', 'recorder', 'health.recorder', false, false, 'Health and disks'],

@@ -24,6 +24,8 @@ export function createOrgApi(request) {
     setActiveOrg: (orgId) => request('PUT', 'api/me/active-org', { orgId }),
     children: async (orgId) => itemsOf(await request('GET', `${org(orgId)}/children`)),
     shared: async () => itemsOf(await request('GET', 'api/me/shared')),
+    /** The signed-in person: {user, orgs: [{id, name, kind, role, isActive}]}. */
+    me: () => request('GET', 'api/me'),
 
     members: async (orgId) => itemsOf(await request('GET', `${org(orgId)}/members`)),
     updateMember: (orgId, userId, patch) => request('PATCH', `${org(orgId)}/members/${enc(userId)}`, patch),

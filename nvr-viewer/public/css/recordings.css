@@ -161,7 +161,7 @@
 .rec-saved-empty { margin: 0; color: var(--text-3, #686b70); }
 .rec-saved-list { display: flex; flex-direction: column; gap: 6px; margin: 0; padding: 0; list-style: none; }
 .rec-saved-item {
-  display: grid; grid-template-columns: minmax(0, 1fr) auto auto auto auto; align-items: center; gap: 8px;
+  display: grid; grid-template-columns: minmax(0, 1fr); grid-auto-flow: column; grid-auto-columns: auto; align-items: center; gap: 8px;
   padding: 6px 10px; border: 1px solid var(--line, #d9dad5); border-radius: var(--radius, 6px); background: var(--raised, #fff);
 }
 .rec-saved-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -176,7 +176,7 @@
 .rec-clip-time { margin-left: 0; font-size: 13px; }
 
 @media (max-width: 640px) {
-  .rec-saved-item { grid-template-columns: minmax(0, 1fr) auto; }
+  .rec-saved-item { grid-template-columns: minmax(0, 1fr) auto; grid-auto-flow: row; }
 }
 
 /* Timeline preview pictures (NVR_APP_PREVIEWS): a picture above the time while hovering. */

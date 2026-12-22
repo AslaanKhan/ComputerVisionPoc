@@ -1,7 +1,8 @@
 /**
  * "New guest link" (spec §9.8, §12.3, T6.7): a link that opens one camera or one saved view without an
- * account. What it shows, live and/or recordings, how long it works (within the plan's longest), and
- * optionally a password, a number of opens, the networks it opens from and the stretch of recordings.
+ * account, or downloads one saved video or evidence pack. What it shows, live and/or recordings, how long
+ * it works (within the plan's longest), and optionally a password, a number of opens, the networks it
+ * opens from and the stretch of recordings.
  * The address is shown once, to copy: there is no email service yet.
  */
 import { el } from '../dom.js';
@@ -34,10 +35,10 @@ function select(label, rows, value = '') {
   return { input, node: el('div', { className: 'field' }, [el('label', { text: label, attrs: { for: id } }), input]) };
 }
 
-/** The form's fields and what they hold as a create body (or an error in words). */
-function linkFields({ caps, recorders, views, now }) {
-  const what = select('What it opens', whatChoices(recorders, views));
-  const perms = checklist({ legend: 'What the guest can do', items: PERMS, selected: ['live.view'] });
+const textOf = (input) => String(input.value ?? '').trim();
+
+/** How long it works, its name, a password, a number of opens and the networks: every kind of link has these. */
+function commonFields({ caps, now }) {
   const lengths = lengthsWithin(caps.current()?.limits?.['limit.guestLinkDays']?.max);
   const length = select('Works for', lengths.map(([d, t]) => [String(d), t]), String(lengths.find(([d]) => d === 1)?.[0] ?? lengths[0]?.[0] ?? ''));
   const label = field({ label: 'Name (optional)', name: 'link-label', autocomplete: 'off', hint: 'Only you and other admins see it, in the list of links.', attrs: { maxlength: '80' } });
@@ -46,14 +47,8 @@ function linkFields({ caps, recorders, views, now }) {
   const ipOk = caps.feature('sharing.ipAllowlist');
   const ips = field({ label: ipOk ? 'Only from these networks (optional)' : 'Only from these networks: not in your plan', name: 'link-ips', autocomplete: 'off', hint: 'Addresses or networks separated by commas, e.g. 203.0.113.0/24.' });
   ips.input.disabled = !ipOk;
-  const from = field({ label: 'Recordings from (optional)', name: 'link-pb-from', type: 'datetime-local', autocomplete: 'off' });
-  const to = field({ label: 'Recordings until (optional)', name: 'link-pb-to', type: 'datetime-local', autocomplete: 'off' });
 
   const read = () => {
-    const [type, ...rest] = what.input.value.split(':');
-    if (!type) return { error: 'Choose what the link opens.' };
-    const permissions = perms.values();
-    if (!permissions.length) return { error: 'Tick at least one thing the guest can do.' };
     if (!length.input.value) return { error: 'Your plan does not allow guest links this long.' };
     const pass = String(password.input.value ?? '');
     if (pass && pass.length < 8) return { error: 'Use at least 8 characters for the password.' };
@@ -61,19 +56,48 @@ function linkFields({ caps, recorders, views, now }) {
     if (maxUses !== null && (!Number.isInteger(maxUses) || maxUses < 1)) return { error: 'The number of opens must be a whole number, 1 or more.' };
     const ipAllow = ipOk ? parseIpList(ips.input.value) : [];
     if (badIp(ipAllow)) return { error: `"${badIp(ipAllow)}" is not an address or network.` };
+    return { body: {
+      validUntil: new Date(now() + Number(length.input.value) * DAY_MS).toISOString(),
+      ...(pass ? { password: pass } : {}), ...(maxUses ? { maxUses } : {}), ...(ipAllow.length ? { ipAllow } : {}),
+      ...(textOf(label.input) ? { label: textOf(label.input) } : {}),
+    } };
+  };
+  return { top: [length.node, label.node], limits: [password.node, uses.node, ips.node], read };
+}
+
+/** For a camera or a saved view: what it opens, live and/or recordings, and which stretch of recordings. */
+function choiceFields({ recorders, views }) {
+  const what = select('What it opens', whatChoices(recorders, views));
+  const perms = checklist({ legend: 'What the guest can do', items: PERMS, selected: ['live.view'] });
+  const from = field({ label: 'Recordings from (optional)', name: 'link-pb-from', type: 'datetime-local', autocomplete: 'off' });
+  const to = field({ label: 'Recordings until (optional)', name: 'link-pb-to', type: 'datetime-local', autocomplete: 'off' });
+  const read = () => {
+    const [type, ...rest] = what.input.value.split(':');
+    if (!type) return { error: 'Choose what the link opens.' };
+    const permissions = perms.values();
+    if (!permissions.length) return { error: 'Tick at least one thing the guest can do.' };
     const playbackFrom = isoFromLocal(from.input.value);
     const playbackTo = isoFromLocal(to.input.value);
     if (playbackFrom && playbackTo && Date.parse(playbackTo) <= Date.parse(playbackFrom)) return { error: 'The recordings must end after they start.' };
-    const body = {
-      resource: { type, id: rest.join(':') }, permissions, validUntil: new Date(now() + Number(length.input.value) * DAY_MS).toISOString(),
-      ...(pass ? { password: pass } : {}), ...(maxUses ? { maxUses } : {}), ...(ipAllow.length ? { ipAllow } : {}),
-      ...(playbackFrom ? { playbackFrom } : {}), ...(playbackTo ? { playbackTo } : {}),
-      ...(String(label.input.value ?? '').trim() ? { label: String(label.input.value).trim() } : {}),
-    };
-    return { body };
+    return { body: { resource: { type, id: rest.join(':') }, permissions, ...(playbackFrom ? { playbackFrom } : {}), ...(playbackTo ? { playbackTo } : {}) } };
   };
-  const nodes = [what.node, perms.node, length.node, label.node, el('h3', { className: 'share-sub', text: 'Limits (optional)' }), password.node, uses.node, ips.node,
-    el('div', { className: 'share-dates' }, [from.node, to.node])];
+  return { top: [what.node, perms.node], limits: [el('div', { className: 'share-dates' }, [from.node, to.node])], read };
+}
+
+/**
+ * The form's fields and what they hold as a create body (or an error in words).
+ * @param {{ caps: object, now: () => number, fixed?: FixedLink|null, recorders?: object[], views?: object[] }} opts
+ */
+function linkFields({ caps, now, fixed = null, recorders = [], views = [] }) {
+  const common = commonFields({ caps, now });
+  const choice = fixed ? null : choiceFields({ recorders, views });
+  const read = () => {
+    const picked = choice ? choice.read() : { body: { resource: fixed.resource, permissions: fixed.permissions } };
+    if (picked.error) return picked;
+    const rest = common.read();
+    return rest.error ? rest : { body: { ...picked.body, ...rest.body } };
+  };
+  const nodes = [...(choice?.top ?? []), ...common.top, el('h3', { className: 'share-sub', text: 'Limits (optional)' }), ...common.limits, ...(choice?.limits ?? [])];
   return { nodes, read };
 }
 
@@ -86,14 +110,22 @@ async function loadChoices(api) {
 }
 
 /**
- * @param {{ api: object, caps: object, orgId: string, now?: () => number }} opts
+ * A link to one thing chosen beforehand: a saved video ({type: 'clip'}, download) or an evidence pack
+ * ({type: 'evidence'}, download), named in `what` ("the saved video Gate, 10:00 to 10:05").
+ * @typedef {{ resource: { type: string, id: string }, permissions: string[], what: string }} FixedLink
+ */
+
+/**
+ * @param {{ api: object, caps: object, orgId: string, now?: () => number, fixed?: FixedLink|null }} opts
  * @returns {Promise<boolean>} true when a link was made
  */
-export async function newLinkDialog({ api, caps, orgId, now = Date.now }) {
-  const { recorders, views } = await loadChoices(api);
-  const fields = linkFields({ caps, recorders, views, now });
+export async function newLinkDialog({ api, caps, orgId, now = Date.now, fixed = null }) {
+  const choices = fixed ? {} : await loadChoices(api);
+  const fields = linkFields({ caps, now, fixed, ...choices });
   const made = await formDialog({
-    title: 'New guest link', intro: 'Anyone with the link can open it, without an account, until it ends or you withdraw it.',
+    title: 'New guest link',
+    intro: fixed ? `A link to download ${fixed.what}, without an account, until it ends or you withdraw it.`
+      : 'Anyone with the link can open it, without an account, until it ends or you withdraw it.',
     fields: fields.nodes, submitLabel: 'Make link', busyText: 'Making…',
     submit: async () => {
       const read = fields.read();

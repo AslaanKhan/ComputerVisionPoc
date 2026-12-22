@@ -2,6 +2,7 @@
 .org-dialog:has(.share-grid) { width: min(700px, calc(100vw - 24px)); }
 .org-dialog:has(.share-grid) .dialog-body { max-height: calc(100dvh - 40px); overflow: auto; }
 .share-sub { margin: 4px 0 -6px; font-size: 13px; font-weight: 650; color: var(--text-2); }
+.share-hint { margin: -4px 0 0; font-size: 12.5px; }
 .share-section { display: grid; gap: 8px; }
 .share-access { display: grid; margin: 0; padding: 0; list-style: none; border: 1px solid var(--line); border-radius: var(--radius); }
 .share-access > li { padding: 8px 10px; border-top: 1px solid var(--line); }
@@ -53,3 +54,7 @@ body[data-auth="guest"] > :not(.guest-view):not(dialog):not(.menu) { display: no
 .guest-problem:empty { display: none; }
 .guest-note { max-width: 560px; color: var(--text-2); }
 .guest-clip { display: grid; gap: 10px; justify-items: start; padding: 16px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); }
+/* What is shared with a group, on the Groups page. */
+.org-group-access { display: grid; gap: 6px; justify-items: start; margin-top: 6px; }
+.org-group-access > .share-access { justify-self: stretch; }
+.org-group-access .share-access-text { font-size: 12.5px; }

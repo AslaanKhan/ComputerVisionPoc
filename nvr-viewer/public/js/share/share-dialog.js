@@ -11,14 +11,33 @@ import { formDialog, linkDialog } from '../org/org-dialog.js';
 import { grantFields, withoutEmpty } from './grant-fields.js';
 import { accessFor, conditionsText, resourceWords, subjectWords } from './share-model.js';
 
+/** Whether this person may share outside the organisation (spec §6.2: sharing.crossOrg, grants.crossOrg). */
+const mayShareOutside = (caps) => caps.feature('sharing.crossOrg') && caps.can('grants.crossOrg');
+
+/**
+ * The other organisations a share may go to: the person's own (GET /api/me) and, for an integrator,
+ * its customers. Never a directory of every organisation. A failed read leaves the choice out.
+ */
+async function otherOrgs(api, caps, orgId) {
+  if (!mayShareOutside(caps)) return [];
+  const customers = caps.feature('integrator.customers') && caps.can('customers.manage');
+  const [mine, children] = await Promise.all([
+    api.me().then((me) => me?.orgs ?? [], () => []),
+    customers ? api.children(orgId).catch(() => []) : Promise.resolve([]),
+  ]);
+  const all = [...mine, ...children.map((c) => c.org).filter(Boolean)].filter((o) => o.id && o.id !== orgId);
+  return all.filter((o, i) => all.findIndex((x) => x.id === o.id) === i).map((o) => ({ id: o.id, name: o.name ?? 'An organisation' }));
+}
+
 /** What the dialog needs, read together; groups only where the person may list them. */
 async function loadData(api, caps, orgId) {
   const canGroups = caps.feature('members.groups') && caps.can('groups.manage');
-  const [grants, roles, members, groups] = await Promise.all([
+  const [grants, roles, members, groups, orgs] = await Promise.all([
     api.grants(orgId), api.roles(orgId), api.members(orgId).catch(() => []),
     canGroups ? api.groups(orgId).catch(() => []) : Promise.resolve([]),
+    otherOrgs(api, caps, orgId),
   ]);
-  return { grants, roles, members: members.filter((m) => m.status !== 'suspended'), groups };
+  return { grants, roles, members: members.filter((m) => m.status !== 'suspended'), groups, orgs };
 }
 
 /** For a recorder: share it whole or one of its cameras (those the server gave an id for grants). */
@@ -119,8 +138,7 @@ export async function openShareDialog({ api, caps, orgId, resource, timezone }) 
   }
 
   renderList();
-  const canEmail = caps.feature('sharing.crossOrg') && caps.can('grants.crossOrg');
-  const fields = grantFields({ caps, roles: data.roles, members: data.members, groups: data.groups, canEmail, timezone });
+  const fields = grantFields({ caps, roles: data.roles, members: data.members, groups: data.groups, orgs: data.orgs, canEmail: mayShareOutside(caps), timezone });
   const answer = await formDialog({
     title: `Share ${resource.type === 'org' ? 'the whole organisation' : `"${resource.name}"`}`,
     fields: [

@@ -3,6 +3,8 @@
  * with several people at once. Needs groups.manage and the members.groups feature. A group's members
  * come from the member list (each member names their groups); putting someone in a group gives them
  * what is shared with it, so the server may refuse a member the editor couldn't share with directly.
+ * With grants.manage and sharing.grants each group also lists what is shared with it, with Change…,
+ * Remove and "Give access…" (share/group-access.js).
  */
 import { el } from '../dom.js';
 import { icon } from '../icons.js';
@@ -11,6 +13,8 @@ import { field, messageLine } from '../auth/form-kit.js';
 import { uniqueId } from '../dialog-helpers.js';
 import { checklist } from './checklist.js';
 import { formDialog } from './org-dialog.js';
+import { accessLine, giveGroupAccess, grantsOfGroup, mayGrant } from '../share/group-access.js';
+import { editGrant, removeGrant } from '../share/share-dialog.js';
 
 const MEMBERS_SHOWN = 4;
 
@@ -42,12 +46,50 @@ export function createGroupsPage(root, { api, caps }) {
   const message = messageLine();
   let groups = [];
   let members = [];
+  let grants = [];
+  let roles = [];
 
   const orgId = () => caps.current()?.org?.id;
   const page = (children) => root.replaceChildren(el('div', { className: 'page org-page' }, children));
 
   async function load() {
-    [groups, members] = await Promise.all([api.groups(orgId()), api.members(orgId())]);
+    const sharing = mayGrant(caps);
+    [groups, members, grants, roles] = await Promise.all([
+      api.groups(orgId()), api.members(orgId()),
+      sharing ? api.grants(orgId()) : Promise.resolve([]),
+      sharing ? api.roles(orgId()) : Promise.resolve([]),
+    ]);
+  }
+
+  /** Runs a share action from a group's row; refreshes and says `note` when it changed something. */
+  const shareAct = (fn, note) => async () => {
+    message.clear();
+    try { if (await fn()) await refresh(note); } catch (err) { message.error(err.message); }
+  };
+
+  /** What is shared with the group, each with Change… and Remove; then Give access…. */
+  function accessBlock(group) {
+    if (!mayGrant(caps)) return null;
+    const list = grantsOfGroup(grants, group.id);
+    const row = (g) => {
+      const line = accessLine(g);
+      return el('li', { className: 'share-access-row' }, [
+        el('span', { className: 'share-access-text', text: line }),
+        el('div', { className: 'share-access-actions' }, [
+          el('button', { className: 'btn btn-sm', text: 'Change…', attrs: { type: 'button', 'aria-label': `Change: ${group.name}, ${line}` },
+            on: { click: shareAct(() => editGrant({ api, caps, orgId: orgId(), roles, grant: g }), 'Saved.') } }),
+          el('button', { className: 'btn btn-sm btn-quiet', text: 'Remove', attrs: { type: 'button', 'aria-label': `Remove: ${group.name}, ${line}` },
+            on: { click: shareAct(() => removeGrant({ api, orgId: orgId(), grant: g }), 'Access removed.') } }),
+        ]),
+      ]);
+    };
+    return el('div', { className: 'org-group-access' }, [
+      list.length ? el('ul', { className: 'share-access', attrs: { 'aria-label': `Shared with ${group.name}` } }, list.map(row))
+        : el('span', { className: 'muted', text: 'Nothing is shared with this group yet.' }),
+      el('button', { className: 'btn btn-sm', attrs: { type: 'button', 'aria-label': `Give ${group.name} access` },
+        on: { click: shareAct(() => giveGroupAccess({ api, caps, orgId: orgId(), group }), `${group.name} has the new access.`) } },
+      [icon('share-network', { size: 14 }), el('span', { text: 'Give access…' })]),
+    ]);
   }
 
   async function enter() {
@@ -84,6 +126,7 @@ export function createGroupsPage(root, { api, caps }) {
         el('strong', { text: group.name }),
         group.description ? el('span', { className: 'muted', text: group.description }) : null,
         el('span', { className: 'muted', text: `${count} ${count === 1 ? 'member' : 'members'}${count ? `: ${memberNames(inGroup)}` : ''}` }),
+        accessBlock(group),
       ]),
       el('button', { className: 'btn btn-sm', text: 'Edit', attrs: { type: 'button', 'aria-label': `Edit ${group.name}` }, on: { click: () => openGroup(group) } }),
       more,

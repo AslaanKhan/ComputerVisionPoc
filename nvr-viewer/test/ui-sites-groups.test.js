@@ -209,6 +209,53 @@ test('groups: editing only the members sends only the members', async () => {
   }
 });
 
+test('groups: what is shared with a group shows under it; Give access… asks where, down to one camera', async () => {
+  const { dom, org } = await mount(createGroupsPage, '#/settings/groups');
+  try {
+    assert.match(dom.texts(), /Viewer on the whole organisation · Recordings from the last 30 days/);
+    button(dom, 'Give Managers access').click();
+    await settle(10);
+    const dialog = lastDialog(dom);
+    assert.match(dom.texts(dialog), /Give Managers access/);
+    assert.equal(dom.texts(dialog).includes('Share with'), false, 'the group is already chosen');
+    const select = (label) => dialog.querySelector(`#${dialog.querySelectorAll('label').find((l) => l.textContent === label).getAttribute('for')}`);
+    await submit(dom, dialog);
+    assert.match(dom.texts(dialog), /Choose where they get access/);
+    select('Where').value = 'recorder:rec-lobby';
+    select('Where').dispatch('change');
+    await settle(10);
+    assert.deepEqual(select('Which cameras').querySelectorAll('option').map((o) => o.getAttribute('value')), ['', 'cam-lobby-1']);
+    select('Which cameras').value = 'cam-lobby-1';
+    select('What they can do').value = 'r-viewer';
+    await submit(dom, dialog);
+    const post = org.log.find((l) => l.method === 'POST');
+    assert.equal(post.path, 'api/orgs/o1/grants');
+    assert.deepEqual(post.body, { subject: { type: 'group', id: 'g1' }, resource: { type: 'camera', id: 'cam-lobby-1' }, roleId: 'r-viewer' });
+    assert.match(dom.texts(), /Managers has the new access/);
+    assert.match(dom.texts(), /Viewer on camera Lobby/);
+
+    button(dom, 'Remove: Managers, Viewer on camera Lobby').click();
+    await settle();
+    await submit(dom, lastDialog(dom));
+    assert.ok(org.log.some((l) => l.method === 'DELETE' && /grants\/gr\d+$/.test(l.path)));
+    assert.doesNotMatch(dom.texts(), /Viewer on camera Lobby/);
+  } finally {
+    dom.restore();
+  }
+});
+
+test('groups: no shares and no Give access… without grants.manage; the grants are not even read', async () => {
+  const { dom, org } = await mount(createGroupsPage, '#/settings/groups', { orgPerms: ['groups.manage', 'members.read', 'recorders.read'] });
+  try {
+    assert.match(dom.texts(), /Managers/);
+    assert.equal(button(dom, 'Give Managers access'), undefined);
+    assert.doesNotMatch(dom.texts(), /Viewer on the whole organisation/);
+    assert.equal(org.log.some((l) => /grants/.test(l.path)), false);
+  } finally {
+    dom.restore();
+  }
+});
+
 test('invite: the group picker adds groupIds when groups are chosen', async () => {
   const { dom, org } = await mount(createMembersPage, '#/settings/members');
   try {

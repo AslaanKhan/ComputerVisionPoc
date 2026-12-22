@@ -189,7 +189,7 @@ body[data-support] { height: calc(100% - var(--support-h)); margin-top: var(--su
 .org-site-recorder:first-child { border-top: 0; }
 .org-site-recorder > .icon { color: var(--text-3); }
 .org-site-recorder-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.org-group-row { grid-template-columns: 24px minmax(0, 1fr) auto auto; }
+.org-group-row { grid-template-columns: 24px minmax(0, 1fr) auto auto; align-items: start; }
 .org-group-row .settings-item-text > * { white-space: normal; overflow-wrap: anywhere; }
 
 /* Usage */

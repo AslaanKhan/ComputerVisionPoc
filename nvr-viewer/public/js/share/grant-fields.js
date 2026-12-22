@@ -41,15 +41,23 @@ function optional({ label, on, why, body }) {
   };
 }
 
-function whoField({ members, groups, canEmail }) {
+const ORG_HINT = 'Everyone there can use it as far as their own role in that organisation allows. Its owners decide who that is.';
+
+function whoField({ members, groups, orgs, canEmail }) {
   const options = [['', 'Choose…']];
   if (members.length) options.push([members.map((m) => [`user:${m.user.id}`, m.user.name ? `${m.user.name} (${m.user.email})` : m.user.email]), null, 'Members']);
   if (groups.length) options.push([groups.map((g) => [`group:${g.id}`, g.name]), null, 'Groups']);
+  if (orgs.length) options.push([orgs.map((o) => [`org:${o.id}`, o.name]), null, 'Other organisations']);
   if (canEmail) options.push(['email', 'Someone else, by email address…']);
   const who = select('Share with', options, '');
   const email = field({ label: 'Their email address', name: 'share-email', type: 'email', autocomplete: 'off', hint: 'They need an account; if they have none, they get an invitation to make one.' });
   email.node.hidden = true;
-  who.input.addEventListener('change', () => { email.node.hidden = who.input.value !== 'email'; });
+  const orgHint = el('p', { className: 'muted share-hint', text: ORG_HINT, attrs: { 'aria-live': 'polite' } });
+  orgHint.hidden = true;
+  who.input.addEventListener('change', () => {
+    email.node.hidden = who.input.value !== 'email';
+    orgHint.hidden = !who.input.value.startsWith('org:');
+  });
   const read = () => {
     const v = who.input.value;
     if (!v) return { error: 'Choose who to share with.' };
@@ -60,16 +68,17 @@ function whoField({ members, groups, canEmail }) {
     const [type, id] = [v.slice(0, v.indexOf(':')), v.slice(v.indexOf(':') + 1)];
     return { subject: { type, id } };
   };
-  return { nodes: [who.node, email.node], read };
+  return { nodes: [who.node, orgHint, email.node], read };
 }
 
+/** Dates are part of sharing itself; only the weekly hours need sharing.schedules. */
 function whenFields({ caps, grant, timezone }) {
   const why = caps.feature('sharing.schedules') ? null : NOT_IN_PLAN;
   const from = field({ label: 'From', name: 'share-from', type: 'datetime-local', autocomplete: 'off' });
   const until = field({ label: 'Until', name: 'share-until', type: 'datetime-local', autocomplete: 'off' });
   from.input.value = localFromIso(grant?.validFrom);
   until.input.value = localFromIso(grant?.validUntil);
-  const dates = optional({ label: 'Only between dates', on: Boolean(grant?.validFrom || grant?.validUntil), why,
+  const dates = optional({ label: 'Only between dates', on: Boolean(grant?.validFrom || grant?.validUntil), why: null,
     body: [el('div', { className: 'share-dates' }, [from.node, until.node])] });
   const tz = timeZoneField(grant?.schedule?.tz ?? timezone ?? browserTimeZone(), uniqueId('share-tz'));
   const grid = scheduleGrid({ windows: grant?.schedule?.windows ?? [] });
@@ -102,12 +111,14 @@ function backField(grant) {
 }
 
 /**
- * @param {{ caps: object, roles: object[], members?: object[], groups?: object[], canEmail?: boolean,
- *   grant?: object|null, timezone?: string, now?: () => number }} opts  `grant` set: editing (no "who")
+ * @param {{ caps: object, roles: object[], members?: object[], groups?: object[], orgs?: object[], canEmail?: boolean,
+ *   grant?: object|null, whoFixed?: boolean, timezone?: string, now?: () => number }} opts  `grant` set: editing (no "who");
+ *   `whoFixed`: a new share whose subject the caller already knows (a group's page), so no "who" either;
+ *   `orgs`: other organisations it may go to (sharing.crossOrg), as {id, name}
  * @returns {{ nodes: Node[], read: () => ({ error: string } | { value: object, email?: string, subject?: object }) }}
  */
-export function grantFields({ caps, roles, members = [], groups = [], canEmail = false, grant = null, timezone, now = Date.now }) {
-  const who = grant ? null : whoField({ members, groups, canEmail });
+export function grantFields({ caps, roles, members = [], groups = [], orgs = [], canEmail = false, grant = null, whoFixed = false, timezone, now = Date.now }) {
+  const who = grant || whoFixed ? null : whoField({ members, groups, orgs, canEmail });
   const role = select('What they can do', [['', 'Choose…'], ...roles.map((r) => [r.id, r.name])], grant?.role?.id ?? '');
   const when = whenFields({ caps, grant, timezone });
   const where = whereField({ caps, grant });

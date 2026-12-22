@@ -4,6 +4,7 @@
 import { el } from '../dom.js';
 import { bytes } from '../format.js';
 import { evidenceApi } from './bookmark-api.js';
+import { guestLinks as defaultGuestLinks, LINK_MADE } from '../share/item-link.js';
 
 const POLL_MS = 3000;
 const BY_MAX = 80;
@@ -28,9 +29,10 @@ export function packLabel(p, recorderName = () => '') {
 
 /**
  * @param {{ confirm: (opts: object) => Promise<boolean>, cameraName: (nvrId: string, cameraNo: number) => string,
- *   recorderName: (nvrId: string) => string, api?: typeof evidenceApi }} deps
+ *   recorderName: (nvrId: string) => string, api?: typeof evidenceApi, guestLinks?: { can: Function, open: Function } }} deps
+ *   guestLinks: "Guest link…" for a ready pack (share/item-link.js; signed in only)
  */
-export function createEvidencePanel({ confirm, cameraName, recorderName, api = evidenceApi }) {
+export function createEvidencePanel({ confirm, cameraName, recorderName, api = evidenceApi, guestLinks = defaultGuestLinks }) {
   const target = el('p', { className: 'rec-ev-form-title' });
   const by = el('input', { className: 'rec-date rec-ev-by', attrs: { type: 'text', maxlength: String(BY_MAX), autocomplete: 'name', placeholder: 'Your name' } });
   const watermark = el('input', { attrs: { type: 'checkbox' } });
@@ -45,9 +47,10 @@ export function createEvidencePanel({ confirm, cameraName, recorderName, api = e
     el('div', { className: 'rec-bm-actions' }, [make, el('button', { className: 'rec-btn', text: 'Cancel', attrs: { type: 'button' }, on: { click: () => close() } }), note]),
   ]);
   const list = el('ul', { className: 'rec-saved-list' });
+  const listNote = el('p', { className: 'rec-export-note', attrs: { role: 'status' } }); // outside the form, which is often closed
   const heading = el('h3', { className: 'rec-saved-title', text: 'Evidence packs' });
   const intro = el('p', { className: 'rec-saved-empty', text: 'Each pack is one zip file: the video, its SHA-256 fingerprint and an export certificate (who exported what, and when).' });
-  const element = el('section', { className: 'rec-evidence', attrs: { hidden: '' } }, [heading, intro, form, list]);
+  const element = el('section', { className: 'rec-evidence', attrs: { hidden: '' } }, [heading, intro, form, list, listNote]);
   let clip = null;
   let poll = null;
   let alive = true;
@@ -104,13 +107,26 @@ export function createEvidencePanel({ confirm, cameraName, recorderName, api = e
     try { await api.remove(p.id); await refresh(); } catch (err) { say(err.message, true); }
   }
 
+  async function share(p, label) {
+    try {
+      listNote.classList.remove('rec-status-error');
+      listNote.textContent = '';
+      if (await guestLinks.open({ kind: 'evidence', id: p.id, label })) listNote.textContent = LINK_MADE;
+    } catch (err) {
+      listNote.textContent = err.message;
+      listNote.classList.add('rec-status-error');
+    }
+  }
+
   function row(p) {
     const label = packLabel(p, recorderName);
+    const canShare = p.state === 'done' && guestLinks.can('evidence', { nvrId: p.nvrId, cameraNo: p.cameraNo });
     const busy = p.state === 'waiting' || p.state === 'building';
     return el('li', { className: `rec-saved-item rec-saved-${p.state === 'failed' ? 'failed' : 'done'}` }, [
       el('span', { className: 'rec-saved-name', text: label }),
       el('span', { className: 'rec-saved-state', text: packStateText(p) }),
       p.state === 'done' ? action('Download', label, () => download(p)) : null,
+      canShare ? action('Guest link…', label, () => share(p, label)) : null,
       busy ? null : action('Delete', label, () => remove(p, label)),
     ]);
   }

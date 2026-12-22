@@ -213,9 +213,41 @@ test('without the plan\'s schedules and IP lists those parts are off and say so;
     const dialog = await openRecorderShare(env);
     const boxes = dialog.querySelectorAll('input').filter((i) => i.getAttribute('type') === 'checkbox');
     assert.equal(boxes.length, 3);
-    assert.ok(boxes.every((b) => b.disabled));
-    assert.equal((env.dom.texts(dialog).match(/Not in your plan/g) ?? []).length, 3);
-    assert.equal(selectOf(dialog, 'Share with').querySelectorAll('option').some((o) => o.getAttribute('value') === 'email'), false);
+    assert.deepEqual(boxes.map((b) => b.disabled), [false, true, true], 'dates are part of sharing itself; hours and networks need the plan');
+    assert.equal((env.dom.texts(dialog).match(/Not in your plan/g) ?? []).length, 2);
+    const values = selectOf(dialog, 'Share with').querySelectorAll('option').map((o) => o.getAttribute('value'));
+    assert.equal(values.includes('email'), false);
+    assert.equal(values.some((v) => String(v).startsWith('org:')), false, 'no other organisations without sharing outside');
+    assert.equal(env.org.log.some((l) => l.path === 'api/me'), false, 'their organisations are not even read');
+  } finally {
+    env.dom.restore();
+  }
+});
+
+test('share with another organisation: only the person\'s own other orgs are offered, with what it means', async () => {
+  const env = await setup();
+  try {
+    const dialog = await openRecorderShare(env);
+    const who = selectOf(dialog, 'Share with');
+    const group = who.querySelectorAll('optgroup').find((g) => g.getAttribute('label') === 'Other organisations');
+    assert.deepEqual(group.querySelectorAll('option').map((o) => [o.getAttribute('value'), o.textContent]), [['org:o2', 'SecureCo']], 'not Acme itself');
+    const hint = dialog.querySelectorAll('p').find((p) => /its owners decide/i.test(p.textContent));
+    assert.equal(hint.hidden, true);
+    who.value = 'org:o2';
+    who.dispatch('change');
+    assert.equal(hint.hidden, false);
+    selectOf(dialog, 'What they can do').value = 'r-viewer';
+    dialog.querySelector('form').dispatch('submit');
+    await settle(10);
+    const post = env.org.log.find((l) => l.method === 'POST');
+    assert.equal(post.path, 'api/orgs/o1/grants');
+    assert.deepEqual(post.body.subject, { type: 'org', id: 'o2' });
+    assert.deepEqual(post.body.resource, { type: 'recorder', id: 'rec-lobby' });
+
+    const page = createSharingPage(env.dom.body, { api: env.api, caps: env.caps });
+    await page.enter();
+    await settle();
+    assert.match(env.dom.texts(), /SecureCo \(organisation\)/);
   } finally {
     env.dom.restore();
   }
