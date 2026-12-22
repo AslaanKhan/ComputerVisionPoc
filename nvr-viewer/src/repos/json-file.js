@@ -1,19 +1,44 @@
 // Shared plumbing of the JSON repositories: an atomic file write and a write queue.
 import { promises as fs } from 'node:fs';
+import { randomBytes } from 'node:crypto';
 import path from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
+
+/** Rename errors Windows gives while another process (a virus scanner, an indexer) holds the file. */
+const RETRY_CODES = Object.freeze(new Set(['EPERM', 'EBUSY', 'EACCES']));
+const RENAME_TRIES = 5;
+const RENAME_BACKOFF_MS = 20;
+
+/** Renames, trying again with a growing pause while the target is briefly locked. */
+async function renameWithRetry(fsImpl, from, to, sleep) {
+  for (let attempt = 1; ; attempt += 1) {
+    try {
+      return await fsImpl.rename(from, to);
+    } catch (err) {
+      if (!RETRY_CODES.has(err?.code) || attempt >= RENAME_TRIES) throw err;
+      await sleep(RENAME_BACKOFF_MS * 2 ** (attempt - 1));
+    }
+  }
+}
 
 /**
- * Writes `data` as pretty JSON: a temp file beside the target (mode 600), then a rename, so a
- * crash never leaves half a file.
+ * Writes `data` as pretty JSON: a new temp file beside the target (created, never reused, mode 600),
+ * then a rename, so a crash never leaves half a file. The temp file is removed when anything fails.
  * @param {string} filePath
  * @param {unknown} data
+ * @param {{ fsImpl?: typeof fs, sleep?: (ms: number) => Promise<unknown> }} [opts]  for tests
  * @returns {Promise<void>}
  */
-export async function writeJsonAtomic(filePath, data) {
-  await fs.mkdir(path.dirname(filePath), { recursive: true });
-  const tmp = `${filePath}.${process.pid}.tmp`;
-  await fs.writeFile(tmp, JSON.stringify(data, null, 2), { mode: 0o600 });
-  await fs.rename(tmp, filePath);
+export async function writeJsonAtomic(filePath, data, { fsImpl = fs, sleep = delay } = {}) {
+  await fsImpl.mkdir(path.dirname(filePath), { recursive: true });
+  const tmp = `${filePath}.${process.pid}.${randomBytes(6).toString('hex')}.tmp`;
+  try {
+    await fsImpl.writeFile(tmp, JSON.stringify(data, null, 2), { mode: 0o600, flag: 'wx' });
+    await renameWithRetry(fsImpl, tmp, filePath, sleep);
+  } catch (err) {
+    await fsImpl.rm(tmp, { force: true }).catch(() => undefined);
+    throw err;
+  }
 }
 
 /**
