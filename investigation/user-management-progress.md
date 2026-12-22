@@ -77,9 +77,11 @@ The build itself (M0–M7 in `user-management-tasks.md`) is finished. What follo
    - ~~Linked sign-ins.~~ **Done:** `f34bc98`. Account → Google and Microsoft sign-in, left out until the server names a provider. Link always asks the person to confirm it's them first: the start route needs a recent sign-in and is a page the browser opens, so a refusal there would show raw JSON.
    - Part 6 checks: full `npm test` 2964 tests, 2955 pass, 1 fail, 8 skipped; `npm run test:pg` 346 tests, 345 pass, 1 fail. The one failure in both is (d) (below), which passes alone (6/6) and touches nothing part 6 changed. It now fails in the plain run as well, not only the Postgres one: part 7 fixes its wait. **Part 6 complete.**
 7. **Then:**
-   - a short second check of the security fixes;
-   - the full test runs;
-   - the one-session VM deploy (§15.4a in `vm-footprint.md`), with the user's approval of the exact steps.
+   - ~~Hand-over to any customer (the user's decision).~~ **Done:** `aa888e8`. Whoever holds customers.manage in the integrator (as a member) may hand a recorder to any site of an active customer; a suspended customer is refused.
+   - ~~(d) and tenancy-leak-routes point 1.~~ **Done:** `88f6dc2`. (d): the mock recorder's 20 ms "speak first" timer still fired after the preamble was answered, writing plaintext into the TLS link (2 of 16 loaded runs failed before, 0 of 24 after). Point 1: about 48 opens of the public invitation page from one address against a limit of 30 a minute; the counter is cleared before each compared pair.
+   - ~~A short second check of the security fixes.~~ **Done:** every earlier fix confirmed in the current code. Six findings in the new transfer code, all fixed in `54dd02e`, each with a test that fails on the old code: T-1 HIGH (staff without a second factor or out of scope saw other orgs in the targets list), T-2 the target org's require-2FA, T-3 support sessions, T-4 suspended targets for staff, T-5 checks inside the move's transaction, T-6 the cap before the scope filter.
+   - ~~The full test runs (S0) on `54dd02e`.~~ `npm run test:pg` 353/353; `selftest.sh` PASS (cleaned up); the CSP hash matches the Caddyfile. `npm test`: the first run had one file-level failure, `identity-mfa.test.js` (its process ended after the first test, with no error printed); it passes alone (3 of 3) and in 16 runs under load, and the full rerun passed: 2972 tests, 2964 pass, 0 fail, 8 skipped (lowest free memory during it 2.4 GB, so likely a process lost under memory pressure; not proven). The PC end-to-end check in S0 (the real server in Postgres mode with a mock recorder, in a browser) is not done: it would mean running `src/server.js`, which is not run outside the VM; the test deploy, with its 2-minute rollback, is that check.
+   - The one-session VM deploy (§15.4a in `vm-footprint.md`): waiting for the user's approval of the exact steps. **Part 7 otherwise complete.**
 
 **Not in scope:**
 - T7.5 `live.audio`;
