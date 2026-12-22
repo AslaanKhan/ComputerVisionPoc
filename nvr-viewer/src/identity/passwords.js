@@ -18,6 +18,9 @@ export {
 export const HASH_PARAMS = Object.freeze({ memory: 19456, passes: 2, parallelism: 1, tagLength: 32, saltLength: 16 });
 const DEFAULT_THREADPOOL_SIZE = 4; // libuv's own default
 const MAX_QUEUE = 256;
+/** What the dummy hash of verify() hashes: fixed, never a real password. */
+const DUMMY_MESSAGE = Buffer.from('nvr-viewer dummy password', 'utf8');
+const DUMMY_SALT = Buffer.alloc(16, 0x5a);
 
 /**
  * How many hashes may run at once: half of libuv's thread pool (UV_THREADPOOL_SIZE, default 4),
@@ -61,12 +64,24 @@ export function createPasswordHasher({
     return encodePhc({ algorithm: 'argon2id', version: 19, memory, passes, parallelism, salt, hash: tag });
   };
 
+  /**
+   * A hash with today's parameters whose answer is thrown away, so a refusal before the real hash
+   * (an unreadable stored hash, an over-long password) takes as long as a wrong password does.
+   */
+  const dummyHash = () => {
+    const { memory, passes, parallelism, tagLength } = params;
+    return raw({ message: DUMMY_MESSAGE, nonce: DUMMY_SALT, memory, passes, parallelism, tagLength });
+  };
+
   /** @param {string} phc @param {string} password @returns {Promise<boolean>} */
   const verify = async (phc, password) => {
-    let parts;
-    try { parts = decodePhc(phc); } catch { return false; }
     const pw = normalizePassword(password);
-    if (charCount(pw) > PASSWORD_MAX) return false;
+    let parts;
+    try { parts = decodePhc(phc); } catch { parts = null; }
+    if (!parts || charCount(pw) > PASSWORD_MAX) {
+      await dummyHash();
+      return false;
+    }
     const tag = await raw({
       message: Buffer.from(pw, 'utf8'), nonce: parts.salt, memory: parts.memory, passes: parts.passes,
       parallelism: parts.parallelism, tagLength: parts.hash.length,

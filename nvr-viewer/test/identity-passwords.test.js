@@ -74,6 +74,32 @@ test('PHC bounds: at most 64 MiB and 4 passes; a stored hash above them fails ve
   }
 });
 
+test('verify spends a full hash on an unreadable hash or an over-long password, then answers false', async () => {
+  // Arrange: a fake argon2 that notes what it was asked and answers the tag of any stored hash.
+  const calls = [];
+  const hasher = createPasswordHasher({ argon2Impl: async (p) => { calls.push(p); return Buffer.alloc(p.tagLength, 9); } });
+  const good = encodePhc({ algorithm: 'argon2id', version: 19, memory: 19456, passes: 2, parallelism: 1,
+    salt: Buffer.alloc(16, 7), hash: Buffer.alloc(32, 9) });
+
+  // Act
+  const unreadable = await hasher.verify('not a hash', 'a long enough password');
+  const tooLong = await hasher.verify(good, 'x'.repeat(129));
+  const fine = await hasher.verify(good, 'a long enough password');
+
+  // Assert
+  assert.equal(unreadable, false);
+  assert.equal(tooLong, false, 'false even though the dummy hash "matched"');
+  assert.equal(fine, true);
+  assert.equal(calls.length, 3, 'one hash for each, the refused ones included');
+  for (const p of calls.slice(0, 2)) {
+    const { memory, passes, parallelism, tagLength } = p;
+    assert.deepEqual({ memory, passes, parallelism, tagLength },
+      { memory: HASH_PARAMS.memory, passes: HASH_PARAMS.passes, parallelism: HASH_PARAMS.parallelism, tagLength: HASH_PARAMS.tagLength },
+      'the dummy hash costs what a real one does');
+    assert.ok(p.message.length <= 128 * 4, 'an over-long password is not hashed whole');
+  }
+});
+
 test('needsRehash: true when stored parameters are weaker than the current ones', () => {
   const base = { algorithm: 'argon2id', version: 19, memory: 19456, passes: 2, parallelism: 1,
     salt: Buffer.alloc(16, 1), hash: Buffer.alloc(32, 2) };
