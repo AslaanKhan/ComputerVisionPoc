@@ -46,7 +46,7 @@ export function createIdentity({
     return answer === true || (answer?.required === true && (answer.providers?.length ?? 0) > 0);
   };
   const signIn = createSignIn({ sys: systems.signIn, sessions, throttle, hasher, passkeysOn, audit, notify, now, ssoRequiredFor });
-  const account = createAccount({ sys: systems.account, sessions, hasher, notify, outbox });
+  const account = createAccount({ sys: systems.account, sessions, hasher, throttle, notify, audit, outbox });
   const cookies = createCookieJar(cookieSettings);
   const mfa = systems.mfa && orgKeys ? createMfa({ sys: systems.mfa, orgKeys, sessions, throttle, audit, notify, now }) : null;
   const stepUp = systems.stepUp ? createStepUp({ sys: systems.stepUp, sessions, throttle, hasher, mfa, audit, notify }) : null;

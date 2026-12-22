@@ -2118,7 +2118,7 @@ verifyAuthenticationResponse({ response, expectedChallenge, expectedOrigin, expe
 
 | What | Limit | On exceeding |
 |---|---|---|
-| Sign-in failures per account | 5 free, then a growing delay: 1, 2, 4 … 15 min (`locked_until`) | `429` + `Retry-After`; the account's owner is emailed at the 10th failure |
+| Sign-in failures per account (a wrong password at step-up or `POST /api/me/password` counts too) | 5 free, then a growing delay: 1, 2, 4 … 15 min (`locked_until`) | `429` + `Retry-After`; the account's owner is emailed at the 10th failure |
 | Sign-in failures per IP (IPv6: per /64) | 30 per 15 min | `429` |
 | Sign-in attempts per email (whether or not it exists) | 10 per 15 min | `429` (stops enumeration through timing of the lock) |
 | 2FA codes per pending challenge | 5 | the challenge is dead; start again |

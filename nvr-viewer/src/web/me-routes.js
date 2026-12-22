@@ -2,7 +2,8 @@
 //   GET    /api/me                      -> {user: {id, email, displayName, locale, timezone, mfa: {totp, passkeys}},
 //                                           orgs: [{id, name, kind, role, isActive}], staff?: {role}}
 //   PATCH  /api/me {displayName?, locale?, timezone?} -> the user
-//   POST   /api/me/password {current, next} -> {}; every other session ends (a refused password: 400 VALIDATION)
+//   POST   /api/me/password {current, next} -> {}; every other session ends (a refused password: 400 VALIDATION;
+//                                           wrong current ones count as failed sign-ins: 429 RATE_LIMITED)
 //   GET    /api/me/sessions             -> {items: [{id, current, ip, userAgent, createdAt, lastSeenAt}], nextCursor: null}
 //   DELETE /api/me/sessions/:id         -> 204 (ending the current one also clears its cookie)
 //   POST   /api/me/sessions/revoke-all  -> {revoked: true}; every session but this one ends (§10.3)
@@ -13,7 +14,7 @@ import { SIGNED_IN, SIGNED_IN_SELF } from './access-constants.js';
 import { setCookies } from '../identity/cookies.js';
 import { PasswordChangeError } from '../identity/account.js';
 import { sendWeakPassword } from './auth-route-kit.js';
-import { busyAware, noContent, parseBody, userOnly } from './auth-http.js';
+import { busyAware, noContent, parseBody, rateLimited, userOnly } from './auth-http.js';
 import { capabilityRoutes, documentFor } from './capability-routes.js';
 import { DISPLAY_NAME_MAX } from '../identity/names.js';
 
@@ -45,9 +46,10 @@ function passwordHandler({ account }) {
     const body = await parseBody(req, res, PasswordChange);
     if (!body) return;
     try {
-      await account.changePassword({ userId: context.principal.userId, sessionId: context.principal.sessionId, ...body });
+      await account.changePassword({ userId: context.principal.userId, sessionId: context.principal.sessionId, ip: context.ip, ...body });
     } catch (err) {
       if (!(err instanceof PasswordChangeError)) throw err;
+      if (err.code === 'RATE_LIMITED') return rateLimited(res, err.retryAfter);
       if (err.code === 'INVALID_CREDENTIALS') return fail(res, 400, 'Your current password isn\'t right.', { code: 'INVALID_CREDENTIALS' });
       return sendWeakPassword(res, err.problems, 'next'); // §12.9: VALIDATION with details.issues
     }

@@ -9,6 +9,7 @@ import { checkPasswordPolicy } from './password-policy.js';
 import { frozenMap, frozenSet } from '../policy/frozen.js';
 import { readSupport } from '../platform/support-sessions.js';
 import { readBreakGlassNotice } from '../platform/break-glass-notice.js';
+import { NO_AUDIT } from './sign-in.js';
 
 /** The email template of each account event the identity services report. */
 const NOTICE_TEMPLATES = Object.freeze({ sign_in_failures: 'account_locked', password_changed: 'password_changed' });
@@ -20,14 +21,24 @@ const NOTICE_TEMPLATES = Object.freeze({ sign_in_failures: 'account_locked', pas
  * @typedef {Readonly<{ user: MeUser, orgs: readonly MeOrg[], staff?: Readonly<{ role: string }> }>} MeDocument
  */
 
+const PASSWORD_CHANGE_TEXT = Object.freeze({
+  INVALID_CREDENTIALS: 'the current password is wrong',
+  WEAK_PASSWORD: 'the new password breaks the password rules',
+  RATE_LIMITED: 'too many wrong passwords; wait a little',
+});
+
 /** Why a password change was refused (the route turns each into an answer). */
 export class PasswordChangeError extends Error {
-  /** @param {'INVALID_CREDENTIALS'|'WEAK_PASSWORD'} code @param {string[]} [problems] */
-  constructor(code, problems = []) {
-    super(code === 'WEAK_PASSWORD' ? 'the new password breaks the password rules' : 'the current password is wrong');
+  /**
+   * @param {'INVALID_CREDENTIALS'|'WEAK_PASSWORD'|'RATE_LIMITED'} code @param {string[]} [problems]
+   * @param {number} [retryAfter] RATE_LIMITED: seconds to wait
+   */
+  constructor(code, problems = [], retryAfter = 0) {
+    super(PASSWORD_CHANGE_TEXT[code]);
     this.name = 'PasswordChangeError';
     this.code = code;
     this.problems = Object.freeze([...problems]);
+    this.retryAfter = retryAfter;
   }
 }
 
@@ -47,13 +58,17 @@ const toUser = (u, f) => Object.freeze({
 /**
  * @param {{ sys: import('../db/tx.js').SystemDb, sessions: ReturnType<typeof import('./sessions.js').createSessions>,
  *   hasher: { verify: (phc: string, pw: string) => Promise<boolean>, hash: (pw: string) => Promise<string> },
- *   notify?: (event: { kind: 'password_changed', userId: string }) => Promise<void>|void,
+ *   throttle: ReturnType<typeof import('./throttle.js').createThrottle>,
+ *   notify?: (event: { kind: 'password_changed'|'sign_in_failures', userId: string }) => Promise<void>|void,
+ *   audit?: { write: (entry: object) => unknown },
  *   outbox?: { compose: Function, enqueue: Function }|null }} deps
- *   sys: the capability of 'src/identity/account.js'; outbox: the email outbox (src/identity/email/outbox.js),
- *   for notice()
+ *   sys: the capability of 'src/identity/account.js'; throttle: the sign-in throttle, which the password
+ *   change counts against (it guesses the current password); outbox: the email outbox
+ *   (src/identity/email/outbox.js), for notice()
  */
-export function createAccount({ sys, sessions, hasher, notify = () => {}, outbox = null }) {
+export function createAccount({ sys, sessions, hasher, throttle, notify = () => {}, audit = NO_AUDIT, outbox = null }) {
   if (!sys || typeof sys.system !== 'function') throw new TypeError('the account service needs the system capability');
+  if (!throttle) throw new TypeError('the account service needs the sign-in throttle');
 
   const readUser = async (q, userId) => {
     const u = (await q.query(`select id, email, display_name, locale, timezone from app.users
@@ -93,17 +108,29 @@ export function createAccount({ sys, sessions, hasher, notify = () => {}, outbox
     return readUser(q, userId);
   });
 
+  /** A wrong current password: counted as a failed sign-in (the 10th in a row tells the owner), then refused. */
+  async function refusePassword(userId, ip) {
+    const { notifyOwner } = await throttle.recordFailure({ ip, userId });
+    if (notifyOwner) await notify({ kind: 'sign_in_failures', userId });
+    await audit.write({ action: 'auth.password_change', outcome: 'denied', userId, ip: ip ?? null });
+    throw new PasswordChangeError('INVALID_CREDENTIALS');
+  }
+
   /**
    * §10.2: checks the current password, applies the password rules, stores the new hash, and ends every
-   * other session (security_version bump) in the same transaction.
-   * @param {{ userId: string, sessionId: string, current: string, next: string }} input
+   * other session (security_version bump) in the same transaction. The check counts against the sign-in
+   * throttle (§10.7) like sign-in and step-up do: a locked account is refused before the hash.
+   * @param {{ userId: string, sessionId: string, current: string, next: string, ip?: string }} input
    * @throws {PasswordChangeError|import('./passwords.js').PasswordHashBusyError}
    */
-  async function changePassword({ userId, sessionId, current, next }) {
+  async function changePassword({ userId, sessionId, current, next, ip }) {
+    const verdict = await throttle.checkSignIn({ ip, userId });
+    if (!verdict.allowed) throw new PasswordChangeError('RATE_LIMITED', [], verdict.retryAfter);
     const row = await sys.system('auth', async (q) => (await q.query(`select u.email, pc.phc from app.users u
       left join app.password_credentials pc on pc.user_id = u.id where u.id = $1 and u.status = 'active'`, [userId])).rows[0]);
     const good = await hasher.verify(row?.phc ?? '', current);
-    if (!row?.phc || !good) throw new PasswordChangeError('INVALID_CREDENTIALS');
+    if (!row?.phc || !good) return refusePassword(userId, ip);
+    await throttle.recordSuccess({ userId });
     const policy = checkPasswordPolicy(next, { email: row.email });
     if (!policy.ok) throw new PasswordChangeError('WEAK_PASSWORD', policy.problems);
     const phc = await hasher.hash(next);
