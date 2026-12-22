@@ -6,8 +6,8 @@
 const PHC = /^\$argon2id\$v=(\d+)\$m=(\d{1,7}),t=(\d{1,2}),p=(\d{1,2})\$([A-Za-z0-9+/]+)\$([A-Za-z0-9+/]+)$/;
 const ARGON2_VERSION = 19;
 const LIMITS = Object.freeze({
-  memory: [8, 262_144], // KiB: at most 256 MiB
-  passes: [1, 10],
+  memory: [8, 65_536], // KiB: at most 64 MiB (new hashes use 19 MiB)
+  passes: [1, 4], // new hashes use 2
   parallelism: [1, 16],
   salt: [8, 64],
   hash: [16, 64],

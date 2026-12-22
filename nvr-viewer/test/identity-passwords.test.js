@@ -60,6 +60,20 @@ test('PHC encode/decode round trip; malformed or unsafe strings are refused', ()
   }
 });
 
+test('PHC bounds: at most 64 MiB and 4 passes; a stored hash above them fails verify like any wrong one', async () => {
+  // Arrange
+  const tail = '$BwcHBwcHBwcHBwcHBwcHBw$CQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQk';
+  const phcOf = (m, t) => `$argon2id$v=19$m=${m},t=${t},p=1${tail}`;
+  const hasher = createPasswordHasher({ argon2Impl: async () => Buffer.alloc(32) });
+
+  // Act / Assert
+  assert.equal(decodePhc(phcOf(65536, 4)).memory, 65536);
+  for (const [m, t] of [[65537, 2], [262144, 2], [19456, 5], [19456, 10]]) {
+    assert.throws(() => decodePhc(phcOf(m, t)), TypeError, `m=${m},t=${t}`);
+    assert.equal(await hasher.verify(phcOf(m, t), 'a long enough password'), false, `m=${m},t=${t}`);
+  }
+});
+
 test('needsRehash: true when stored parameters are weaker than the current ones', () => {
   const base = { algorithm: 'argon2id', version: 19, memory: 19456, passes: 2, parallelism: 1,
     salt: Buffer.alloc(16, 1), hash: Buffer.alloc(32, 2) };
