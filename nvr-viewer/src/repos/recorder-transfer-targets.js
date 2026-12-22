@@ -3,8 +3,9 @@
 // would accept:
 //   - the source side: recorders.manage on the recorder as an active member (not through a grant);
 //   - platform staff with platform.orgs.manage: every active org they look after, with all its sites;
-//   - otherwise the source org's own customer orgs (active), when its plan has integrator.transfer, with the
-//     sites where the person holds recorders.manage in that org (their own membership there).
+//   - otherwise the source org's own customer orgs (active), when its plan has integrator.transfer: with all
+//     their sites for someone holding customers.manage in the source org (as a member, decision 2026-12-22),
+//     else with the sites where the person holds recorders.manage in that org (their own membership there).
 // A permission that only waits for a fresh sign-in counts here: the move asks for one, and api.js asks the
 // person again then. Read as nvr_system (systemFor('src/repos/recorder-transfer-targets.js')): a customer
 // org's sites are not visible to the source org's scope.
@@ -12,7 +13,7 @@ import { can } from '../policy/can.js';
 import { platformCanForOrg } from '../policy/platform.js';
 import { featureDenyCode } from '../features/entitlements.js';
 import { TenancyError } from '../tenancy/errors.js';
-import { TRANSFER_FEATURE, checkSourceRights } from './recorder-transfer.js';
+import { TRANSFER_FEATURE, checkSourceRights, integratorDecision } from './recorder-transfer.js';
 import { FIND_RECORDER } from './recorder-transfer-sql.js';
 
 /** At most this many target orgs are listed (platform staff may look after many). */
@@ -74,6 +75,7 @@ async function sitesAllowed(actor, rec, { org, sites, inPlan, snapshotOf }) {
   const staff = platformCanForOrg(actor.principal, 'platform.orgs.manage', { id: org.id, parentOrgId: org.parent_org_id }, actor.ctx);
   if (allowedOrFresh(staff)) return sites.map(named);
   if (!inPlan || org.parent_org_id !== rec.org_id || !sites.length) return [];
+  if (allowedOrFresh(integratorDecision(actor, rec.org_id))) return sites.map(named);
   const snap = await snapshotOf(org.id);
   if (snap?.org?.id !== org.id) return [];
   return sites

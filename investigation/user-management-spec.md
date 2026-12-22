@@ -2624,7 +2624,7 @@ caller has `recorders.read`. A member's `lastActiveAt` is `null` until the sessi
 | `DELETE /api/orgs/:org/sites/:id` | – | `204` | `409 SITE_NOT_EMPTY` with `details: {recorders: n}` |
 | `GET /api/nvrs` | – | as today, plus `siteId` on each recorder when sign-in is on | recorders without a `siteId` the UI knows are listed under "Other recorders" |
 | `PUT /api/nvrs/:id/site` | `{siteId}`; `:id` is the recorder's public id (as in every `/api/nvrs/:id` route) | `{id, siteId}` | `PERMISSION_DENIED` (needs `recorders.manage` on both sites), `NOT_FOUND` |
-| `GET /api/nvrs/:id/transfer-targets` | – | `{items: [{org: {id, name, slug}, sites: [{id, name}]}], inPlan}`: only places the move would accept (staff with `platform.orgs.manage`: every active org they look after; otherwise the source org's active customer orgs, when its plan has `integrator.transfer`, with the sites where the person holds `recorders.manage`) | `PERMISSION_DENIED` (needs `recorders.manage` on the recorder as a member), `NOT_FOUND` |
+| `GET /api/nvrs/:id/transfer-targets` | – | `{items: [{org: {id, name, slug}, sites: [{id, name}]}], inPlan}`: only places the move would accept (staff with `platform.orgs.manage`: every active org they look after; otherwise the source org's active customer orgs, when its plan has `integrator.transfer`: all their sites for someone holding `customers.manage` in the source org as a member, else the sites where the person holds `recorders.manage`) | `PERMISSION_DENIED` (needs `recorders.manage` on the recorder as a member), `NOT_FOUND` |
 | `POST /api/nvrs/:id/transfer` | `{toOrgId, toSiteId}` | the move's summary `{recorderId, fromOrgId, toOrgId, toSiteId, moved, removed, viewsChanged, toursChanged}` | `VALIDATION`, `STEP_UP_REQUIRED`, `NOT_IN_PLAN` `{feature}`, `LIMIT_REACHED` `{limit, used}`, `STALE`, `PERMISSION_DENIED`, `NOT_FOUND` |
 | `GET /api/orgs/:org/groups` | – | `[{id, name, description, memberCount: number}]` | needs `groups.manage` |
 | `POST /api/orgs/:org/groups` | `{name (1–60), description? (≤300)}` | `201` the group | `VALIDATION`, `409 NAME_TAKEN` |
@@ -3136,6 +3136,7 @@ system transaction (`platform-console`):
 - The old org's views (shared and personal) lose those tiles, and its tours those steps; a tour left with no steps is removed. Views are not moved, because one view can mix recorders.
 - `limit.recorders` is checked in the target org. The stored bytes move with the clips and packs. Both orgs get a `recorder.transfer` audit row.
 - Who may: `recorders.manage` on the recorder in the source org, plus `recorders.manage` on the target site or, for platform staff, `platform.orgs.manage` on the target org.
+- **Decision 2026-12-22:** someone holding `customers.manage` in the source org (as an active member, not through a grant) may put it in any site of an active customer org, without being a member there. They can already enter a customer with write access and add recorders, so this gives no new power. The plan feature, the step-up, the target's `limit.recorders` and the audit rows still apply. A suspended customer is refused.
 
 **The screen (part 6).** Sites → a recorder → **Hand over…** (shown with `recorders.manage` on it and either
 `integrator.transfer` in the plan or `platform.orgs.manage`; Postgres mode only). The choices come from

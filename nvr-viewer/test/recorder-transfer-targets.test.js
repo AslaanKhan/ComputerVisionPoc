@@ -1,8 +1,10 @@
 // Where a recorder may be moved (src/repos/recorder-transfer-targets.js) on PGlite: the list offers only what
-// the move itself would accept. An integrator's owner sees its customer orgs where they manage a site; not
-// a customer they have no say in, not another integrator's customer, not a suspended org; nothing without
-// integrator.transfer in the plan. Platform staff see every active org with all its sites. Someone who
-// cannot manage the recorder is refused.
+// the move itself would accept. Someone who manages the integrator's customers (customers.manage, decision
+// 2026-12-22) sees every active customer with all its sites; someone with recorders.manage only (an
+// Installer) sees the customers where they manage a site themselves. Never another org's customer or a
+// suspended org; nothing without integrator.transfer in the plan. Platform staff see every active org with
+// all its sites. Someone who cannot manage the recorder is refused. The move agrees: the owner hands it to
+// a customer they are not a member of; a suspended customer is refused.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { createTransferTargets } from '../src/repos/recorder-transfer-targets.js';
@@ -14,18 +16,22 @@ import { seedOrg, seedSite } from './helpers/db-seed.js';
 import { staff } from './helpers/policy-fixture.js';
 
 const PUB = 'aaaa0101';
-let t; let A; let targets; let customer; let customerSites; let other; let otherSite; let lone; let gone;
+let t; let A; let targets; let customer; let customerSites; let other; let otherSite; let lone; let loneSite; let gone;
+let installer;
 
 before(async () => {
   t = await openTenancyDb();
   A = await makeOrg(t, 'integrator-a', { publicId: PUB, plan: 'integrator', kind: 'integrator' });
-  // A's customer, where A's owner is an admin: two sites.
+  // An Installer of A: recorders.manage, no customers.manage.
+  installer = await addMember(t.admin, A.org, 'installer@integrator-a.test', 'installer');
+  // A's customer, where A's owner and the Installer are admins: two sites.
   customer = await seedOrg(t.admin, { slug: 'customer-shop', parent: A.org, plan: 'business' });
   customerSites = [await seedSite(t.admin, customer, 'Back office'), await seedSite(t.admin, customer, 'Front')];
   await addMember(t.admin, customer, 'owner@integrator-a.test', 'admin');
-  // A's customer where A's owner is not a member, a suspended customer, and an org that is not A's customer.
+  await addMember(t.admin, customer, 'installer@integrator-a.test', 'admin');
+  // A's customer where neither is a member, a suspended customer, and an org that is not A's customer.
   lone = await seedOrg(t.admin, { slug: 'customer-lone', parent: A.org, plan: 'business' });
-  await seedSite(t.admin, lone, 'Lone site');
+  loneSite = await seedSite(t.admin, lone, 'Lone site');
   gone = await seedOrg(t.admin, { slug: 'customer-gone', parent: A.org, plan: 'business' });
   await seedSite(t.admin, gone, 'Gone site');
   await addMember(t.admin, gone, 'owner@integrator-a.test', 'admin');
@@ -44,15 +50,23 @@ const listFor = async (userId, principalExtra = {}) => {
   return targets.list({ recorderId: PUB, actor: { ...actor, principal: { ...actor.principal, ...principalExtra } }, snapshotOf: snapshotOfFor(userId) });
 };
 
-test('an integrator\'s owner sees only its active customers where they manage a site, with those sites by name', async () => {
+test('whoever manages the integrator\'s customers sees every active customer with all its sites, by name', async () => {
   // Act
   const answer = await listFor(A.owner);
 
   // Assert
   assert.equal(answer.inPlan, true);
-  assert.deepEqual(answer.items.map((i) => i.org.id), [customer], 'not lone (no say), gone (suspended) or other (not a customer)');
-  assert.deepEqual(answer.items[0].sites, [{ id: customerSites[0], name: 'Back office' }, { id: customerSites[1], name: 'Front' }]);
-  assert.equal(answer.items[0].org.slug, 'customer-shop');
+  assert.deepEqual(answer.items.map((i) => i.org.id).sort(), [customer, lone].sort(), 'not gone (suspended) or other (not a customer)');
+  const shop = answer.items.find((i) => i.org.id === customer);
+  assert.deepEqual(shop.sites, [{ id: customerSites[0], name: 'Back office' }, { id: customerSites[1], name: 'Front' }]);
+  assert.equal(shop.org.slug, 'customer-shop');
+  assert.deepEqual(answer.items.find((i) => i.org.id === lone).sites, [{ id: loneSite, name: 'Lone site' }], 'no membership needed');
+});
+
+test('an Installer (no customers.manage) sees only the customers where they manage a site themselves', async () => {
+  const answer = await listFor(installer);
+  assert.deepEqual(answer.items.map((i) => i.org.id), [customer]);
+  assert.equal(answer.items[0].sites.length, 2);
 });
 
 test('someone who cannot manage the recorder is refused; an unknown recorder is not found', async () => {
@@ -100,4 +114,22 @@ test('staff signed in with a password alone are asked to confirm it\'s them for 
   // Assert
   assert.equal(err.code, 'STEP_UP_REQUIRED');
   assert.equal((await t.admin.query('select org_id from app.recorders where public_id = $1', [PUB])).rows[0].org_id, A.org);
+});
+
+test('the move agrees: a suspended customer is refused; the owner hands it to a customer they are not a member of', async () => {
+  // Arrange
+  const orgKeys = createOrgKeys({ db: t.systemFor('src/crypto/org-keys.js'), masterKey: { kekId: 'file:v1', version: 1, key: createSecretKey(randomBytes(32)) } });
+  const transfer = createRecorderTransfer({ sys: t.systemFor('src/repos/recorder-transfer.js'), orgKeys });
+  const actor = await actorFor(t, A.org, A.owner);
+  const to = async (org) => ({ ...actor, targetSnapshot: (await actorFor(t, org, A.owner)).snapshot });
+  const goneSite = (await t.admin.query('select id from app.sites where org_id = $1', [gone])).rows[0].id;
+
+  // Act
+  const suspended = await transfer.transferRecorder({ recorderId: PUB, toOrgId: gone, toSiteId: goneSite, actor: await to(gone) }).catch((e) => e);
+  const moved = await transfer.transferRecorder({ recorderId: PUB, toOrgId: lone, toSiteId: loneSite, actor: await to(lone) });
+
+  // Assert
+  assert.equal(suspended.code, 'PERMISSION_DENIED');
+  assert.equal(moved.toOrgId, lone);
+  assert.deepEqual((await t.admin.query('select org_id, site_id from app.recorders where public_id = $1', [PUB])).rows[0], { org_id: lone, site_id: loneSite });
 });

@@ -13,9 +13,10 @@
 //
 // Who may: an active member of the source org (rights from a grant do not count) holding recorders.manage
 // on the recorder's site, signed in within the step-up window; and in the target org recorders.manage on
-// the target site, the target being the source org's own customer org (an integrator hands a recorder to
-// its customer) and the source org's plan having integrator.transfer (NOT_IN_PLAN, 403), or, for platform
-// staff, platform.orgs.manage on the target org (no plan feature or parent needed).
+// the target site, or customers.manage in the source org (as an active member: any site of the customer,
+// decision 2026-12-22), the target being the source org's own active customer org (an integrator hands a
+// recorder to its customer) and the source org's plan having integrator.transfer (NOT_IN_PLAN, 403); or, for
+// platform staff, platform.orgs.manage on the target org (no plan feature or parent needed).
 //
 // Not done here (needs the user's go-ahead, it touches the gateway and real recorders): issued device IDs,
 // per-recorder ISUP keys and QR setup.
@@ -103,13 +104,35 @@ function authorizeMove(actor, { rec, target }, { toOrgId, toSiteId }) {
     if (staff.code === 'STEP_UP_REQUIRED') throw fromDeny(staff);
     throw new TenancyError('PERMISSION_DENIED', { message: 'A recorder can only be moved to one of your own customer organisations.' });
   }
-  const inTarget = can(actor.principal, 'recorders.manage', { type: 'site', orgId: toOrgId, siteId: toSiteId }, actor.ctx, targetSnap);
-  if (!inTarget.allow) throw fromDeny(inTarget);
+  if (target.status !== 'active') {
+    throw new TenancyError('PERMISSION_DENIED', { message: 'That customer organisation is suspended or being deleted.' });
+  }
   const off = featureDenyCode(actor.snapshot.entitlements?.get(TRANSFER_FEATURE));
   if (off) {
     throw new TenancyError(off, { status: deny(off).status, details: { feature: TRANSFER_FEATURE },
       message: 'Your plan does not include moving recorders to another organisation.' });
   }
+  // The integrator's people who manage its customers may put it in any site of one (decision 2026-12-22):
+  // they can already enter a customer with write access and add recorders there.
+  const asIntegrator = integratorDecision(actor, rec.org_id);
+  if (asIntegrator.allow) return;
+  if (asIntegrator.code === 'STEP_UP_REQUIRED') throw fromDeny(asIntegrator);
+  // Otherwise their own rights in the customer org: recorders.manage on the target site.
+  const inTarget = can(actor.principal, 'recorders.manage', { type: 'site', orgId: toOrgId, siteId: toSiteId }, actor.ctx, targetSnap);
+  if (!inTarget.allow) throw fromDeny(inTarget);
+}
+
+/**
+ * customers.manage in the source org, held as an active member (rights from a grant do not count).
+ * @param {TransferActor|import('../tenancy/actor.js').Actor} actor
+ * @param {string} sourceOrgId
+ * @returns {import('../policy/decision.js').Decision}
+ */
+export function integratorDecision(actor, sourceOrgId) {
+  const m = actor.snapshot.membership;
+  if (m?.status !== 'active' || m.userId !== actor.principal.userId) return deny('PERMISSION_DENIED');
+  const withoutGrants = Object.freeze({ ...actor.snapshot, grants: Object.freeze([]) });
+  return can(actor.principal, 'customers.manage', { type: 'org', orgId: sourceOrgId }, actor.ctx, withoutGrants);
 }
 
 /** The source side: an active member (not a grant holder) with recorders.manage on the recorder's site, fresh. */

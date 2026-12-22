@@ -16,8 +16,8 @@ export const canHandOver = (caps, recorder) => Boolean(recorder?.uuid)
 /** Why nothing is offered: no plan feature, or no customer org where the person manages a site. */
 export function noTargetsWords(answer) {
   if (answer?.inPlan === false) return 'Your plan does not include handing recorders to other organisations.';
-  return 'There is nowhere to hand it to. You can hand a recorder to one of your customers where you can manage '
-    + 'recorders on a site: ask that customer\'s Owner to add you, then try again.';
+  return 'There is nowhere to hand it to. You can hand a recorder to an active customer of yours if you manage customers '
+    + 'here, or if you manage recorders on one of its sites. Ask an Owner here for that right, then try again.';
 }
 
 /**

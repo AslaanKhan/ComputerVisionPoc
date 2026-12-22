@@ -51,7 +51,7 @@ test('hand-over words: who sees the button, why nothing is offered, refusals and
   assert.equal(canHandOver(caps({ 'integrator.transfer': true }, []), rec), false, 'cannot manage it');
   assert.equal(canHandOver(caps({ 'integrator.transfer': true }, ['recorders.manage']), { id: 'a1b2c3d4' }), false, 'no sign-in (JSON mode)');
   assert.match(noTargetsWords({ items: [], inPlan: false }), /Your plan does not include/);
-  assert.match(noTargetsWords({ items: [], inPlan: true }), /ask that customer's Owner to add you/);
+  assert.match(noTargetsWords({ items: [], inPlan: true }), /if you manage customers here, or if you manage recorders on one of its sites/);
   assert.equal(transferErrorMessage({ code: 'LIMIT_REACHED', details: { limit: 5, used: 5 } }, 'Beta Stores'),
     'Beta Stores already has 5 recorders, the most its plan allows. Nothing was moved.');
   assert.match(transferErrorMessage({ code: 'PERMISSION_DENIED' }, 'Beta Stores'), /manage recorders on that site of Beta Stores/);

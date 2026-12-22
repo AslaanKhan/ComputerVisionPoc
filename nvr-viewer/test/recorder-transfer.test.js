@@ -92,9 +92,10 @@ const count = async (table, org) => Number((await rows(`select count(*) as n fro
 before(seedWorld);
 after(() => t?.close());
 
-test('someone without recorders.manage in the target org (and not staff) cannot move it; nothing changes', async () => {
-  // Arrange: A's owner has no membership in B
-  const actor = { ...(await actorFor(t, A.org, A.owner)), targetSnapshot: (await actorFor(t, B.org, A.owner)).snapshot };
+test('someone without recorders.manage in the target org (and not staff, nor managing customers) cannot move it', async () => {
+  // Arrange: an Installer of A (recorders.manage, no customers.manage) with no membership in B
+  const installer = await addMember(t.admin, A.org, 'installer@source-org.test', 'installer');
+  const actor = { ...(await actorFor(t, A.org, installer)), targetSnapshot: (await actorFor(t, B.org, installer)).snapshot };
 
   // Act
   const err = await move(actor).catch((e) => e);
