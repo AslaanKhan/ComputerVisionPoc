@@ -1,0 +1,184 @@
+# PROPOSED, not applied (T1.14). Postgres for NVR Viewer (spec §15.2 steps 1–5), as an overlay on
+# compose.yaml, which stays as it is. On the VM it is turned on by one line in /opt/nvr-platform/.env:
+#   COMPOSE_FILE=compose.yaml:compose.postgres.yaml
+# so the usual "sudo docker compose up -d" picks it up; deleting that line turns it off again.
+# Steps, secrets and rollback: investigation/vm-footprint.md, section 15.
+#
+# Files it needs next to compose.yaml (/opt/nvr-platform):
+#   postgres/init.sql, postgres/pg_hba.conf, postgres/backup.sh   from deploy/postgres/ (root 644)
+#   secrets/  (root 700), each file holds one value and no other text:
+#     pg_superuser, pg_owner, pg_app, pg_system, pg_backup   owner 70:70  mode 0400  (Postgres, uid 70)
+#     db_app_url, db_system_url, db_migrate_url, nvr_master_key
+#                                                            owner 10001:10001 mode 0400 (the app, uid 10001)
+#   Compose secrets on a single host are bind mounts: the container sees the host file's owner and
+#   mode, so these owners matter (no container here keeps DAC_OVERRIDE to read past them).
+#
+# Memory: postgres 512 MB, postgres-backup 128 MB (the VM has 8 GB; about 1 GB in use on 2026-12-22).
+name: nvr-platform
+
+x-pg-image: &pg-image postgres:18-alpine@sha256:8b91ad9fee480dd9c050dd82285299bd6922db2a7cf19afb00fdb936ec561ce5
+
+services:
+  postgres:
+    image: *pg-image
+    container_name: nvr-postgres
+    restart: unless-stopped
+    # Runs as the image's postgres user from the start, so the entrypoint needs no capabilities at
+    # all (as root it would need CHOWN, SETUID, SETGID and DAC_OVERRIDE to step down). The volume
+    # takes the image's /var/lib/postgresql owner (70) when it is first created.
+    user: "70:70"
+    environment:
+      POSTGRES_DB: nvr
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD_FILE: /run/secrets/pg_superuser
+    # Sized for about 512 MB. max_connections: the app's two pools (NVR_APP_DB_POOL, 10 each),
+    # migrations, backups and the superuser's reserved slots fit with room to spare.
+    command:
+      - postgres
+      - -c
+      - hba_file=/etc/postgresql/pg_hba.conf
+      - -c
+      - listen_addresses=*
+      - -c
+      - password_encryption=scram-sha-256
+      - -c
+      - max_connections=40
+      - -c
+      - shared_buffers=128MB
+      - -c
+      - effective_cache_size=256MB
+      - -c
+      - work_mem=4MB
+      - -c
+      - maintenance_work_mem=32MB
+      - -c
+      - max_wal_size=512MB
+      - -c
+      - huge_pages=off
+      - -c
+      - log_min_duration_statement=2000
+    secrets: [pg_superuser, pg_owner, pg_app, pg_system, pg_backup]
+    volumes:
+      - nvr-postgres-data:/var/lib/postgresql   # PGDATA is /var/lib/postgresql/18/docker (postgres 18 images)
+      - ./postgres/init.sql:/docker-entrypoint-initdb.d/10-init.sql:ro
+      - ./postgres/pg_hba.conf:/etc/postgresql/pg_hba.conf:ro
+    # No published port: only the containers on the nvr-platform network reach 5432.
+    networks:
+      nvr:
+        aliases: [postgres]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    read_only: true
+    tmpfs:
+      - /var/run/postgresql:size=1m,uid=70,gid=70,mode=0775
+      - /tmp:size=16m,mode=1777
+    shm_size: 128m
+    mem_limit: 512m
+    pids_limit: 256
+    stop_grace_period: 60s
+    healthcheck:
+      # Over TCP: the first-start init server listens on the socket only, so this waits for the real one.
+      # As nvr_app: pg_hba lets that role in from here, so the probe logs nothing (it never sends a password).
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "nvr_app", "-d", "nvr", "-q"]
+      interval: 30s
+      timeout: 5s
+      retries: 5
+      start_period: 60s
+      start_interval: 2s
+
+  postgres-backup:
+    image: *pg-image
+    container_name: nvr-postgres-backup
+    restart: unless-stopped
+    user: "70:70"
+    entrypoint: ["/bin/sh", "/opt/nvr-backup/backup.sh"]
+    command: ["loop"]
+    environment:
+      PGHOST: postgres
+      PGDATABASE: nvr
+      PGUSER: nvr_backup
+      NVR_BACKUP_PASSWORD_FILE: /run/secrets/pg_backup
+      NVR_BACKUP_DIR: /var/lib/postgresql
+      NVR_BACKUP_AT: "02:30"     # UTC (08:00 IST)
+      NVR_BACKUP_DAILY: "7"
+      NVR_BACKUP_WEEKLY: "4"
+    secrets: [pg_backup]
+    volumes:
+      # Mounted on the image's postgres-owned folder, so the new volume belongs to uid 70.
+      - nvr-backups:/var/lib/postgresql
+      - ./postgres/backup.sh:/opt/nvr-backup/backup.sh:ro
+    networks: [nvr]
+    depends_on:
+      postgres:
+        condition: service_healthy
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    read_only: true
+    tmpfs: ["/tmp:size=16m,mode=1777"]
+    mem_limit: 128m
+    pids_limit: 64
+    healthcheck:
+      test: ["CMD", "/bin/sh", "/opt/nvr-backup/backup.sh", "health"]
+      interval: 10m
+      timeout: 10s
+      retries: 1
+      start_period: 30s
+
+  # One-off: "sudo docker compose run --rm nvr-migrate" applies the migrations as nvr_owner
+  # (npm run migrate). Never started by "up": only this container gets the owner's URL.
+  nvr-migrate:
+    image: nvr-viewer:latest
+    profiles: [tools]
+    command: ["node", "scripts/migrate.js"]
+    environment:
+      NVR_APP_DB_MIGRATE_URL_FILE: /run/secrets/db_migrate_url
+    secrets: [db_migrate_url]
+    networks: [nvr]
+    depends_on:
+      postgres:
+        condition: service_healthy
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    read_only: true
+    tmpfs: ["/tmp:size=16m,mode=1777"]
+    mem_limit: 512m
+    pids_limit: 128
+
+  # Added to the app as it is in compose.yaml. JSON stays the default: NVR_APP_STORAGE=postgres in
+  # .env switches it (step 4). The owner's URL is not given to the app.
+  nvr-viewer:
+    environment:
+      NVR_APP_STORAGE: ${NVR_APP_STORAGE:-json}
+      NVR_APP_DB_URL_FILE: /run/secrets/db_app_url
+      NVR_APP_DB_SYSTEM_URL_FILE: /run/secrets/db_system_url
+      NVR_APP_MASTER_KEY_FILE: /run/secrets/nvr_master_key
+    secrets: [db_app_url, db_system_url, nvr_master_key]
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+secrets:
+  pg_superuser:
+    file: ./secrets/pg_superuser
+  pg_owner:
+    file: ./secrets/pg_owner
+  pg_app:
+    file: ./secrets/pg_app
+  pg_system:
+    file: ./secrets/pg_system
+  pg_backup:
+    file: ./secrets/pg_backup
+  db_app_url:
+    file: ./secrets/db_app_url
+  db_system_url:
+    file: ./secrets/db_system_url
+  db_migrate_url:
+    file: ./secrets/db_migrate_url
+  nvr_master_key:
+    file: ./secrets/nvr_master_key
+
+volumes:
+  nvr-postgres-data:
+    name: nvr-postgres-data
+  nvr-backups:
+    name: nvr-backups

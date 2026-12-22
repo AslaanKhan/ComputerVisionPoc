@@ -388,3 +388,137 @@ sudo docker compose logs --since 5m nvr-viewer | grep -iE 'auto connect|waiting 
 - Backup `/root/nvr-backup-20261222T094503Z/`. Image `nvr-viewer:vm-20261222c` (= `:latest`) from `git archive 3d5e63f:nvr-viewer` (tests 1432/1432 on a clean copy): tile toolbar "More" menu (e935f85), AI lab server-controlled and off (d093ca0, `NVR_APP_LAB` unset), export progress fix (b3185ae), CP Plus fast-playback fallback and real certificate range (3d5e63f), settings wording (7304975). CSP theme hash unchanged.
 - `docker compose up -d nvr-viewer` at 09:45:50; healthy; NVR001 signed in at 09:46:01. `/api/status` shows `lab.enabled false`; `/nvr/lab-findings/stats` 404; page has no "AI Lab". No compose, Caddy, gateway or volume change. Build folder and cache removed.
 - Rollback: `sudo docker tag nvr-viewer:vm-20261222b nvr-viewer:latest && sudo docker compose up -d nvr-viewer`.
+
+## 15. PROPOSED, not applied: Postgres (spec §15.2 steps 1–5) and the proxy secret (T2.3)
+
+**PROPOSED, NOT APPLIED. Nothing below has been done on the VM; every step needs the user's approval first.** Prepared on the dev PC on 2026-12-22 (task T1.14). Files: `deploy/nvr-platform/compose.postgres.yaml`, `deploy/nvr-platform/compose.proxy-secret.yaml`, `deploy/postgres/` (`init.sql`, `pg_hba.conf`, `backup.sh`, `restore-drill.sh`, `selftest.sh`) and `nvr-viewer/scripts/restore-drill.js`.
+
+**Tested on the PC** (`bash deploy/postgres/selftest.sh`, Docker, throwaway secrets, everything removed afterwards): `compose.yaml` + both overlays merge and validate (nvr-viewer keeps its `isup-gateway` dependency and gets the new secrets); Postgres starts from an empty volume as uid 70 with **no capabilities** and a read-only root; `init.sql` makes the roles (nvr_app NOINHERIT; only nvr_system and nvr_backup bypass RLS; nobody is superuser); the superuser is refused over TCP; `nvr-migrate` applies every migration as nvr_owner, and a second run applies nothing; fixture rows; `backup.sh once` makes a 0600 dump in 0700 folders; the restore drill restores it into a throwaway server, passes the app's schema check and matches the live counts; a row added after the dump is reported (and fails `--strict`); a truncated dump fails the drill. Caddy's `{file.*}` placeholder was tested with the VM's exact image (`caddy:2-alpine`, v2.11.9, `sha256:003a9780…836f0`): it sends the file's content without the trailing newline and replaces a forged client header. File permissions were tested in containers: root without capabilities (Caddy) reads a `10001:0 0440` file but not a `10001` `0400` one, uid 70 reads its `70:70 0400` files.
+**Not tested:** anything on the VM; the app in Postgres mode (needs T1.11 and T1.12); the real recorders.
+
+**Prerequisites.** Steps 1–3 and 5 can go before the app supports Postgres: the database then runs idle with nightly backups. **Step 4 needs an nvr-viewer image built from a commit with T1.11 (the storage switch and startup checks) and T1.12 (`migrate:json`)**; step P needs one with T2.3. The image already sets `UV_THREADPOOL_SIZE=12` in its Dockerfile (password hashing uses at most half of it); nothing in compose is needed for that.
+
+**What it adds (inventory rows once applied):**
+
+| # | Type | Name / path | Notes |
+|---|------|-------------|-------|
+| C4 | Container | `nvr-postgres` | `postgres:18-alpine@sha256:8b91ad9fee480dd9c050dd82285299bd6922db2a7cf19afb00fdb936ec561ce5` (PostgreSQL 18.7). **No published port**; network `nvr-platform` only (alias `postgres`). uid 70, `cap_drop: [ALL]` with no additions, no-new-privileges, read-only root, tmpfs `/var/run/postgresql` and `/tmp`, mem 512 MB, shm 128 MB, pids 256, healthcheck `pg_isready`. shared_buffers 128 MB, max_connections 40. |
+| C5 | Container | `nvr-postgres-backup` | Same image, uid 70, runs `backup.sh loop`: `pg_dump -Fc` as `nvr_backup` daily at 02:30 UTC; keeps 7 daily + 4 weekly (Sunday's). mem 128 MB, same hardening. Healthy while a dump succeeded within 26 h. |
+| C6 | One-off | `nvr-migrate` (profile `tools`) | `docker compose run --rm nvr-migrate`: `node scripts/migrate.js` in the nvr-viewer image, the only container given the owner's URL. Never started by `up`. |
+| V4 | Volume | `nvr-postgres-data` → /var/lib/postgresql | The database (PGDATA `/var/lib/postgresql/18/docker`). **Secret content** (password hashes; recorder secrets are encrypted with the master key). |
+| V5 | Volume | `nvr-backups` | `daily/`, `weekly/` dumps (0600, folders 0700, owner 70) and `last-ok`. |
+| I4 | Image | postgres:18-alpine (digest above) | Pulled from Docker Hub. |
+| D4 | Files | `/opt/nvr-platform/compose.postgres.yaml`, `compose.proxy-secret.yaml` (root 644); `/opt/nvr-platform/postgres/` (root 755): `init.sql`, `pg_hba.conf`, `backup.sh` (644), `restore-drill.sh` (755) | |
+| D5 | Secrets | `/opt/nvr-platform/secrets/` (stays root 700); files in the table below | |
+| E1 | `.env` lines | `COMPOSE_FILE=…` (turns the overlays on), later `NVR_APP_STORAGE=postgres` | Delete the lines to undo. |
+
+**Secrets layout.** Each file holds one value with no trailing newline. Compose secrets on one host are bind mounts, so the container sees the host file's owner and mode; no container keeps `DAC_OVERRIDE` to read past them.
+
+| File in `/opt/nvr-platform/secrets/` | Owner | Mode | Read by | Holds |
+|---|---|---|---|---|
+| `pg_superuser` | 70:70 | 0400 | nvr-postgres (initdb) | the `postgres` superuser's password (usable only on the container's own socket) |
+| `pg_owner`, `pg_app`, `pg_system`, `pg_backup` | 70:70 | 0400 | nvr-postgres (`init.sql`, first start only); `pg_backup` also nvr-postgres-backup | 64 hex characters each |
+| `db_app_url` | 10001:10001 | 0400 | nvr-viewer (`NVR_APP_DB_URL_FILE`) | `postgres://nvr_app:<pg_app>@postgres:5432/nvr` |
+| `db_system_url` | 10001:10001 | 0400 | nvr-viewer (`NVR_APP_DB_SYSTEM_URL_FILE`) | `postgres://nvr_system:<pg_system>@postgres:5432/nvr` |
+| `db_migrate_url` | 10001:10001 | 0400 | nvr-migrate only (`NVR_APP_DB_MIGRATE_URL_FILE`) | `postgres://nvr_owner:<pg_owner>@postgres:5432/nvr` |
+| `nvr_master_key` | 10001:10001 | 0400 | nvr-viewer (`NVR_APP_MASTER_KEY_FILE`; the app refuses any group/other bit) | 32 random bytes, base64. **Backed up separately from the dumps.** |
+| `proxy_secret` (step P) | 10001:0 | 0440 | nvr-viewer and Caddy (root without capabilities reads it through group 0) | 64 hex characters |
+
+The connections stay inside the `nvr-platform` bridge, so they are not TLS (no port is published; `pg_hba.conf` takes the app roles only from that network, with SCRAM).
+
+**Steps (on the VM, in this order; backups first, the switch last):**
+
+```bash
+# 0. Backups first: section 6 (data volume without clips, Caddy data, /opt/nvr-platform), plus copies
+#    of the files this changes. Keep $ts for the rollback.
+ts=$(date -u +%Y%m%dT%H%M%SZ); B=/root/nvr-backup-$ts; sudo install -d -m 700 "$B"
+sudo tar czf "$B/nvr-viewer-data.tgz" -C /var/lib/docker/volumes/nvr-viewer-data/_data --exclude=./clips .
+sudo tar czf "$B/opt.tgz" -C /opt nvr-platform
+cd /opt/nvr-platform && sudo cp -p .env .env.bak-$ts && sudo cp -p Caddyfile Caddyfile.bak-$ts
+free -m; df -h /        # expect > 2 GB available and > 5 GB free disk
+
+# 1. (spec step 1) The service files. Upload deploy/nvr-platform/compose.postgres.yaml,
+#    deploy/nvr-platform/compose.proxy-secret.yaml and deploy/postgres/{init.sql,pg_hba.conf,backup.sh,restore-drill.sh}
+#    (e.g. tar over SSH as in section 4) into /opt/nvr-platform and /opt/nvr-platform/postgres, then:
+sudo chown -R root:root /opt/nvr-platform/postgres /opt/nvr-platform/compose.*.yaml
+sudo chmod 755 /opt/nvr-platform/postgres && sudo chmod 644 /opt/nvr-platform/postgres/* /opt/nvr-platform/compose.*.yaml
+sudo chmod 755 /opt/nvr-platform/postgres/restore-drill.sh
+sudo docker pull postgres:18-alpine@sha256:8b91ad9fee480dd9c050dd82285299bd6922db2a7cf19afb00fdb936ec561ce5
+
+# 2. (spec step 2) Secrets: made on the VM, never printed. Nothing below echoes a value.
+cd /opt/nvr-platform/secrets
+sudo sh -c 'umask 077; for f in pg_superuser pg_owner pg_app pg_system pg_backup; do openssl rand -hex 32 | tr -d "\n" > $f; done'
+sudo sh -c 'umask 077; u() { printf "postgres://%s:%s@postgres:5432/nvr" "$1" "$(cat "$2")"; };
+  u nvr_app pg_app > db_app_url; u nvr_system pg_system > db_system_url; u nvr_owner pg_owner > db_migrate_url;
+  openssl rand -base64 32 | tr -d "\n" > nvr_master_key'
+sudo chown 70:70 pg_superuser pg_owner pg_app pg_system pg_backup && sudo chmod 0400 pg_superuser pg_owner pg_app pg_system pg_backup
+sudo chown 10001:10001 db_app_url db_system_url db_migrate_url nvr_master_key && sudo chmod 0400 db_app_url db_system_url db_migrate_url nvr_master_key
+sudo ls -ln /opt/nvr-platform/secrets; sudo wc -c pg_* db_* nvr_master_key    # owners/modes as in the table; 64, ~84–87, 44 bytes
+#    Master key, kept apart from the dumps: copy it off the box now into a user-only folder on the PC
+#    (NOT next to the backup tars), e.g.
+#    ssh -i ~/.ssh/poc.pem ubuntu@3.110.37.141 'sudo cat /opt/nvr-platform/secrets/nvr_master_key' > <user-only folder>/nvr_master_key
+#    A lost master key = recorder passwords in the database cannot be decrypted (they must be typed again).
+
+# 3. (spec step 3) Turn the overlay on and start Postgres: init.sql runs once, on the empty volume.
+cd /opt/nvr-platform
+echo 'COMPOSE_FILE=compose.yaml:compose.postgres.yaml' | sudo tee -a .env > /dev/null
+sudo docker compose config -q && echo OK
+sudo docker compose up -d postgres && sudo docker compose ps postgres     # (healthy) within a minute
+sudo docker compose logs postgres | grep -E 'init process complete|ERROR|FATAL'   # expect only "init process complete"
+sudo docker exec nvr-postgres psql -X -At -U postgres -d nvr -c "select rolname, rolsuper, rolbypassrls, rolinherit from pg_roles where rolname like 'nvr\_%' order by 1"
+#   expect: nvr_app|f|f|f  nvr_backup|f|t|t  nvr_owner|f|f|t  nvr_system|f|t|t
+#   If init failed (a missing secret): fix it, then  sudo docker compose rm -sf postgres && sudo docker volume rm nvr-postgres-data  and start again.
+sudo docker compose run --rm nvr-migrate      # needs the new nvr-viewer image (it carries the migrations); expect "migrate: N applied; schema at N"
+sudo docker compose up -d                     # starts postgres-backup; RECREATES nvr-viewer (new env + secrets, still NVR_APP_STORAGE=json):
+                                              # recorders drop and re-register (CP Plus ~10 s, Hikvision ~10–60 s)
+sudo docker compose ps                        # all Up; postgres, postgres-backup (healthy)
+
+# 5. (spec step 5) Backups, proven before any data moves in.
+sudo docker compose exec postgres-backup sh /opt/nvr-backup/backup.sh once     # "backup: … ok: daily/nvr-<UTC>.dump"
+sudo ls -ln /var/lib/docker/volumes/nvr-backups/_data/daily                    # -r w------- 70 70
+sudo /opt/nvr-platform/postgres/restore-drill.sh                               # "restore drill: PASS", schema check OK
+#    Weekly copy off the box (with section 6's): the dumps are 0600 and hold password hashes; keep them in a
+#    user-only folder on the PC, apart from the master key.
+#    ssh -i ~/.ssh/poc.pem ubuntu@3.110.37.141 'sudo tar cf - -C /var/lib/docker/volumes/nvr-backups/_data daily weekly' > nvr-pg-dumps-<UTC>.tar
+
+# 4. (spec step 4) THE SWITCH: only with an image that has T1.11 and T1.12, and after step 5 passed.
+ts2=$(date -u +%Y%m%dT%H%M%SZ); sudo tar czf /root/nvr-backup-$ts/nvr-viewer-data-before-switch-$ts2.tgz \
+  -C /var/lib/docker/volumes/nvr-viewer-data/_data --exclude=./clips .
+sudo docker compose stop nvr-viewer
+sudo docker compose run --rm nvr-migrate                                       # "0 applied" unless the image is newer
+sudo docker compose run --rm --no-deps nvr-viewer npm run migrate:json -- --data /data   # exact command per T1.12; compare its counts with the JSON files
+echo 'NVR_APP_STORAGE=postgres' | sudo tee -a .env > /dev/null
+sudo docker compose up -d nvr-viewer && sudo docker compose ps nvr-viewer      # (healthy)
+sudo docker compose logs --since 5m nvr-viewer | grep -iE 'storage|schema|master key|nvr_app|error'
+#   expect the startup checks to pass (schema version, nvr_app not superuser/owner/BYPASSRLS, master key unwraps)
+sudo /opt/nvr-platform/postgres/restore-drill.sh     # after the next nightly dump (or run backup.sh once first)
+```
+
+Then the checks on the real recorders as after section 13: both recorders online, live on both, a CP Plus and a Hikvision recording plays, views and tours as before, a recorder's settings backups listed.
+
+**Step P (T2.3, M2 in the spec; independent of Postgres): the proxy secret.** Needs an image with T2.3. Order matters: Caddy sends the header first, then the app starts requiring it.
+
+```bash
+cd /opt/nvr-platform/secrets
+sudo sh -c 'umask 077; openssl rand -hex 32 | tr -d "\n" > proxy_secret' && sudo chown 10001:0 proxy_secret && sudo chmod 0440 proxy_secret
+cd /opt/nvr-platform && sudo cp -p Caddyfile Caddyfile.bak-$(date -u +%Y%m%dT%H%M%SZ)
+sudo nano Caddyfile      # replace the line   reverse_proxy nvr-viewer:8787   with these three lines:
+#		reverse_proxy nvr-viewer:8787 {
+#			header_up X-Nvr-Proxy-Secret {file./run/secrets/proxy_secret}
+#		}
+#  (Caddy v2.11.9 supports {file.*}; it re-reads the file per request and replaces any header a client sent.
+#   Caddy also replaces a client's X-Forwarded-For, as no trusted_proxies are set, so the app's "last hop" is real.)
+sudo sed -i 's#^COMPOSE_FILE=.*#&:compose.proxy-secret.yaml#' .env && grep ^COMPOSE_FILE .env
+sudo docker compose config -q && sudo docker compose up -d caddy nvr-viewer && sudo docker compose ps
+#   Checks: the app through Caddy works as before (with the Basic Auth login); straight to the app without the header is refused:
+sudo docker exec nvr-caddy wget -qO- http://nvr-viewer:8787/nvr/api/status   # expect "403 Forbidden" (PROXY_REQUIRED)
+```
+
+**Rollback:**
+
+- **The switch (step 4)**, possible until M2 (spec §15.4): `sudo sed -i '/^NVR_APP_STORAGE=/d' .env && sudo docker compose up -d nvr-viewer`. The JSON files are untouched (only the marker file is new); anything written in Postgres mode meanwhile is lost, so keep the window short.
+- **Step P:** first the app: drop `:compose.proxy-secret.yaml` from the `COMPOSE_FILE` line, `sudo docker compose up -d nvr-viewer caddy`; then (optional) `sudo cp -p Caddyfile.bak-<ts> Caddyfile && sudo docker compose restart caddy`; `sudo rm secrets/proxy_secret`.
+- **Postgres altogether (steps 1–3, 5):** `sudo cp -p .env.bak-<ts> .env` (no `COMPOSE_FILE`, no `NVR_APP_STORAGE`), then `sudo docker compose up -d --remove-orphans` (removes nvr-postgres and nvr-postgres-backup, recreates nvr-viewer without the database settings). The volumes stay; to remove them as well, after copying the dumps off: `sudo docker volume rm nvr-postgres-data nvr-backups`, `sudo rm -r /opt/nvr-platform/postgres /opt/nvr-platform/compose.postgres.yaml /opt/nvr-platform/compose.proxy-secret.yaml`, `sudo rm /opt/nvr-platform/secrets/{pg_superuser,pg_owner,pg_app,pg_system,pg_backup,db_app_url,db_system_url,db_migrate_url,nvr_master_key}`, `sudo docker rmi postgres:18-alpine@sha256:8b91ad9f…`.
+- **Restore a dump** (data loss in Postgres): stop nvr-viewer; `sudo docker compose stop postgres-backup`; restore the chosen `daily/…dump` into a fresh database (the roles exist already on the live cluster): as `postgres` on the socket (`sudo docker exec -i nvr-postgres …`) `dropdb nvr`, `createdb nvr`, then re-run the database part of `init.sql` (`revoke all on database nvr from public; grant connect on database nvr to nvr_owner, nvr_app, nvr_system, nvr_backup; grant create on database nvr to nvr_owner; create extension if not exists citext;`), then pipe the dump in: `sudo cat /var/lib/docker/volumes/nvr-backups/_data/daily/<file> | sudo docker exec -i nvr-postgres pg_restore -U postgres -d nvr --exit-on-error --single-transaction`; `sudo docker compose run --rm nvr-migrate`; start nvr-viewer. There is no point-in-time recovery on this VM (spec §15.4).
+
+**Removal (section 7) once applied:** add `sudo docker volume rm nvr-postgres-data nvr-backups` and the postgres image; `docker compose down --volumes` with the overlay on removes them too (they carry compose labels).
