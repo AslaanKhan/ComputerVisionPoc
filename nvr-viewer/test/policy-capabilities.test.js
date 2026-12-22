@@ -3,6 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { buildCapabilities, policyVersion, legacyPolicyVersion, POLICY_HEADER } from '../src/policy/capabilities.js';
 import { ORG_PERMISSION_KEYS, PLATFORM_PERMISSION_KEYS } from '../src/policy/permissions.js';
+import { nextScheduleStart } from '../src/policy/schedule.js';
 import { legacySnapshot } from '../src/web/legacy-snapshot.js';
 import {
   ORG, NOW, MIN, DAY, ctx, grant, snapshot, user, staffUser, support,
@@ -153,4 +154,26 @@ test('policyVersion: the X-Nvr-Policy value, stable across key order, new on any
     assert.notEqual(policyVersion(changed), a);
   }
   assert.throws(() => buildCapabilities({ principal: user('u'), snap: snapshot(), ctx: ctx() }), /versions/);
+});
+
+test('constraints.until includes the next start of a schedule window they hold (a night shift)', () => {
+  const nightShift = { tz: 'Asia/Kolkata', windows: [{ days: [1, 2, 3, 4, 5], from: '22:00', to: '06:00' }] };
+  const g = grant('user', 'u-g', { type: 'site', id: 'site-south' }, 'guard', { schedule: nightShift });
+  const d = doc(user('u-g'), snapshot({ grants: [g] }));
+  assert.deepEqual([d.orgPerms, d.cameraPerms], [[], {}], 'nothing yet at noon');
+  assert.equal(d.constraints.until, NOW + 10 * 60 * MIN, 'reload at 22:00 IST');
+  const weekend = { tz: 'Asia/Kolkata', windows: [{ days: [6], from: '09:00', to: '10:00' }] };
+  const sat = doc(user('u-g'), snapshot({ grants: [grant('user', 'u-g', cam(1), 'viewer', { schedule: weekend })] }));
+  assert.equal(sat.constraints.until, Date.UTC(2026, 11, 26, 3, 30), 'Saturday 09:00 IST');
+  const revoked = grant('user', 'u-g', cam(1), 'viewer', { schedule: nightShift, revokedAt: NOW - 1 });
+  assert.equal(doc(user('u-g'), snapshot({ grants: [revoked, grant('user', 'u-g', cam(2), 'viewer')] })).constraints.until,
+    null, 'a revoked grant never starts');
+});
+
+test('nextScheduleStart: the next window start, fail-closed on bad input', () => {
+  const s = { tz: 'Asia/Kolkata', windows: [{ days: [2], from: '13:00', to: '14:00' }, { days: [2], from: '11:00', to: '12:30' }] };
+  assert.equal(nextScheduleStart(s, NOW), NOW + 60 * MIN, 'today 13:00; the 11:00 window already started');
+  assert.equal(nextScheduleStart({ tz: 'Mars/Base', windows: s.windows }, NOW), null);
+  assert.equal(nextScheduleStart(null, NOW), null);
+  assert.equal(nextScheduleStart({ tz: 'UTC', windows: [{ days: [9], from: '01:00', to: '02:00' }] }, NOW), null);
 });

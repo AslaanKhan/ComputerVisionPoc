@@ -16,6 +16,7 @@ import { can, supportWrites } from './can.js';
 import { ORG_PERMISSION_KEYS, PLATFORM_PERMISSION_KEYS } from './permissions.js';
 import { supportSessionFor } from './rights.js';
 import { toMs } from './constraints.js';
+import { nextScheduleStart } from './schedule.js';
 import { FEATURES, FEATURE_KEYS } from '../features/catalogue.js';
 import { featureDenyCode } from '../features/entitlements.js';
 
@@ -152,14 +153,26 @@ function collectRights(principal, snap, ctx) {
 
 // playbackMaxDays: the most generous playback the principal has anywhere (null: no cap). until: the next
 // moment the document changes by itself: a right lapsing (a validity end, a schedule window closing, the
-// support session ending) or a grant of theirs starting.
+// support session ending) or a grant of theirs starting: its valid_from, or the next opening of its schedule
+// (so a night-shift grant shows up at 22:00 without waiting for another reload).
+function grantStarts(g, now) {
+  const from = toMs(g.validFrom);
+  const until = g.validUntil === null || g.validUntil === undefined ? Infinity : toMs(g.validUntil);
+  const starts = Number.isFinite(from) && from > now ? [from] : [];
+  if (g.schedule) {
+    const opens = nextScheduleStart(g.schedule, Math.max(now, Number.isFinite(from) ? from : now));
+    if (opens !== null && opens < until) starts.push(opens);
+  }
+  return starts;
+}
+
 function constraintsOf(allows, snap, now, legacy) {
   if (legacy) return { playbackMaxDays: null, until: null };
   const playback = allows.filter((a) => a.perm === 'playback.view').map((a) => a.d.obligations.playbackFrom);
   const playbackMaxDays = playback.length === 0 ? 0
     : playback.includes(null) ? null : Math.round((now - Math.min(...playback)) / DAY_MS);
   const lapses = allows.map((a) => a.d.obligations.until).filter((u) => u !== null);
-  const starts = (snap.grants ?? []).map((g) => toMs(g.validFrom)).filter((ms) => Number.isFinite(ms) && ms > now);
+  const starts = (snap.grants ?? []).filter((g) => !g.revokedAt).flatMap((g) => grantStarts(g, now));
   const next = [...lapses, ...starts];
   return { playbackMaxDays, until: next.length ? Math.min(...next) : null };
 }

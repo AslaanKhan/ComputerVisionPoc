@@ -80,3 +80,36 @@ export function scheduleState(schedule, now) {
   }
   return best === null ? { active: false } : { active: true, until: now + best * 1000 - clock.ms };
 }
+
+const SECONDS_PER_DAY = MINUTES_PER_DAY * 60;
+
+// Seconds from now until this window next opens (strictly later than now), within the coming week.
+function secondsToStart(win, clock) {
+  let best = null;
+  for (let k = 0; k <= 7; k += 1) {
+    const day = ((clock.day - 1 + k) % 7) + 1;
+    const wait = k * SECONDS_PER_DAY + win.from * 60 - clock.seconds;
+    if (win.days.has(day) && wait > 0 && (best === null || wait < best)) best = wait;
+  }
+  return best;
+}
+
+/**
+ * When the next window of the schedule opens, strictly after `now` (ms), or null when it never will
+ * (an unreadable schedule never matches, so it never starts either). Same wall-clock caveat as `until`.
+ * @param {Schedule | null | undefined} schedule
+ * @param {number} now
+ * @returns {number|null}
+ */
+export function nextScheduleStart(schedule, now) {
+  if (!schedule || typeof schedule.tz !== 'string' || !Array.isArray(schedule.windows)) return null;
+  const clock = localClock(schedule.tz, now);
+  if (!clock) return null;
+  let best = null;
+  for (const w of schedule.windows) {
+    const win = readWindow(w);
+    const wait = win && secondsToStart(win, clock);
+    if (wait && (best === null || wait < best)) best = wait;
+  }
+  return best === null ? null : now + best * 1000 - clock.ms;
+}
