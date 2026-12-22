@@ -6,8 +6,24 @@ const DAY_MS = 86_400_000;
 export const EXPORT_MAX_DAYS = 31;
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
 
+const partsOf = (day) => day.split('-').map(Number);
+
 /** Local midnight of a "YYYY-MM-DD" day, as ms, or NaN. @param {string} day */
 const dayStart = (day) => (DATE.test(day ?? '') ? new Date(`${day}T00:00:00`).getTime() : NaN);
+
+/** Local midnight after a "YYYY-MM-DD" day, as ms, or NaN: the day may have 23 or 25 hours. @param {string} day */
+const dayEnd = (day) => {
+  if (!DATE.test(day ?? '')) return NaN;
+  const [y, m, d] = partsOf(day);
+  return new Date(y, m - 1, d + 1).getTime();
+};
+
+/** The calendar day number of a "YYYY-MM-DD" day (whole days, whatever the clock changes did), or NaN. */
+const dayNumber = (day) => {
+  if (!DATE.test(day ?? '')) return NaN;
+  const [y, m, d] = partsOf(day);
+  return Date.UTC(y, m - 1, d) / DAY_MS;
+};
 
 /**
  * The filters as query parameters: the days become a from–to range of times (the "to" day is
@@ -17,10 +33,10 @@ const dayStart = (day) => (DATE.test(day ?? '') ? new Date(`${day}T00:00:00`).ge
  */
 export function auditQuery(f) {
   const from = dayStart(f.from);
-  const to = dayStart(f.to);
+  const to = dayEnd(f.to);
   return Object.fromEntries(Object.entries({
     from: Number.isFinite(from) ? new Date(from).toISOString() : '',
-    to: Number.isFinite(to) ? new Date(to + DAY_MS).toISOString() : '',
+    to: Number.isFinite(to) ? new Date(to).toISOString() : '',
     actor: (f.actor ?? '').trim(),
     action: (f.action ?? '').trim(),
     resource: (f.resource ?? '').trim(),
@@ -33,11 +49,12 @@ export function auditQuery(f) {
  * @returns {{ from: string, to: string } | { error: string }}
  */
 export function exportRange(f) {
-  const from = dayStart(f.from);
-  const to = dayStart(f.to);
+  const from = dayNumber(f.from);
+  const to = dayNumber(f.to);
   if (!Number.isFinite(from) || !Number.isFinite(to)) return { error: 'Pick a From and a To day to download.' };
   if (to < from) return { error: 'The To day is before the From day.' };
-  if ((to - from) / DAY_MS + 1 > EXPORT_MAX_DAYS) return { error: `A download covers at most ${EXPORT_MAX_DAYS} days. Pick a shorter range.` };
+  // Calendar days: a range across a clock change is not an hour longer or shorter here.
+  if (to - from + 1 > EXPORT_MAX_DAYS) return { error: `A download covers at most ${EXPORT_MAX_DAYS} days. Pick a shorter range.` };
   const q = auditQuery(f);
   return { from: q.from, to: q.to };
 }
