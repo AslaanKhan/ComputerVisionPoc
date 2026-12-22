@@ -5,6 +5,7 @@
 //
 // Errors are the tenancy services' TenancyError (src/tenancy/errors.js): one envelope mapping for routes.
 
+import { z } from 'zod';
 import { platformCan, platformCanForOrg, staffHolds } from '../policy/platform.js';
 import { TenancyError, fromDeny } from '../tenancy/errors.js';
 
@@ -21,6 +22,14 @@ import { TenancyError, fromDeny } from '../tenancy/errors.js';
  *   The email outbox (src/identity/email/outbox.js) fits this shape.
  * @typedef {{ sys: import('../db/tx.js').SystemDb, audit?: Audit, notify?: Notify }} PlatformDeps
  */
+
+/** Addresses no new org may take: the JSON migration's target org and the platform org. */
+export const RESERVED_ORG_SLUGS = Object.freeze(['moreyeahs', 'platform']);
+
+/** A new org's address (both the platform console and integrators make orgs). */
+export const orgSlug = z.string()
+  .regex(/^[a-z0-9][a-z0-9-]{1,38}[a-z0-9]$/, 'Lower-case letters, digits and dashes, 3 to 40.')
+  .refine((s) => !RESERVED_ORG_SLUGS.includes(s), 'That address is reserved. Choose another.');
 
 /** The default sinks until the audit module and the email templates are wired in: they do nothing. */
 export const NO_AUDIT = Object.freeze({ write: async () => {} });

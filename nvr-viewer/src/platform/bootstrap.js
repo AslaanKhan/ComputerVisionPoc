@@ -21,7 +21,7 @@ import { checkPasswordPolicy } from '../identity/password-policy.js';
 import { WEAK_TEXT, weakPasswordDetails } from '../web/auth-route-kit.js';
 import { hashPassword } from '../identity/passwords.js';
 import { parseInput } from '../tenancy/errors.js';
-import { ownerIfNone, TARGET_ORG } from '../migrate-json/org.js';
+import { ownerIfNone, trustedTargetOrgId } from '../migrate-json/org.js';
 import { NO_AUDIT, refuse } from './common.js';
 import { DISPLAY_NAME_MAX } from '../identity/names.js';
 
@@ -143,8 +143,8 @@ export function createBootstrap({ sys, publicUrl, orgKeys, hasher = { hash: hash
         if (body.displayName) await q.query('update app.users set display_name = $2 where id = $1', [userId, body.displayName]);
         const orgId = await platformOrg(q, orgKeys);
         await makeSuperAdmin(q, { userId, orgId, phc, at });
-        const moreyeahs = (await q.query('select id from app.orgs where slug = $1', [TARGET_ORG.slug])).rows[0];
-        if (moreyeahs) await ownerIfNone(q, moreyeahs.id, userId);
+        const moreyeahs = await trustedTargetOrgId(q);
+        if (moreyeahs) await ownerIfNone(q, moreyeahs, userId);
         await audit.write({ orgId, action: 'platform.bootstrap', outcome: 'success', actorKind: 'user', actorUserId: userId,
           platformVisible: true, resourceType: 'user', resourceId: userId, details: { email: found.email } }, q);
         const session = sessions ? await sessions.create({ userId, amr: ['pwd'], kind: 'setup', ip: body.ip,

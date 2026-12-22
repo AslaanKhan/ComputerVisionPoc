@@ -10,7 +10,7 @@ import { z } from 'zod';
 import { readSnapshot } from '../policy/snapshot.js';
 import { checkLimit, limitOf } from '../tenancy/limits.js';
 import { parseInput, rethrowDb } from '../tenancy/errors.js';
-import { ORG_COLUMNS, checkPlatformDeps, scopeSql, platformAudit, readOrg, refuse, requirePlatform, toOrg } from './common.js';
+import { ORG_COLUMNS, checkPlatformDeps, orgSlug, scopeSql, platformAudit, readOrg, refuse, requirePlatform, toOrg } from './common.js';
 import { createOwnerInvitation } from './owner-invitation.js';
 import { listOrgMembers } from './org-members.js';
 
@@ -31,7 +31,7 @@ const listSchema = z.strictObject({
 });
 const createSchema = z.strictObject({
   name: z.string().trim().min(1).max(100),
-  slug: z.string().regex(/^[a-z0-9][a-z0-9-]{1,38}[a-z0-9]$/, 'Lower-case letters, digits and dashes, 3 to 40.'),
+  slug: orgSlug,
   kind: z.enum(['personal', 'business', 'integrator']),
   plan: z.string().min(1).max(40),
   parentId: uuid.nullable().optional(),

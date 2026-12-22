@@ -18,7 +18,7 @@ import { authorize, orgIdOf } from '../tenancy/actor.js';
 import { checkLimit } from '../tenancy/limits.js';
 import { TenancyError, fromDeny, parseInput, rethrowDb } from '../tenancy/errors.js';
 import { deny } from '../policy/decision.js';
-import { NO_AUDIT, ORG_COLUMNS, checkPlatformDeps, readOrg, refuse, toOrg } from './common.js';
+import { NO_AUDIT, ORG_COLUMNS, checkPlatformDeps, orgSlug, readOrg, refuse, toOrg } from './common.js';
 import { requireOrgPlan, requireParent } from './orgs.js';
 import { checkOverrideInput, overrideWrites, writeOverrides } from './overrides.js';
 import { createOwnerInvitation } from './owner-invitation.js';
@@ -29,7 +29,7 @@ const MIN = 60e3;
 
 const childSchema = z.strictObject({
   name: z.string().trim().min(1).max(100),
-  slug: z.string().regex(/^[a-z0-9][a-z0-9-]{1,38}[a-z0-9]$/, 'Lower-case letters, digits and dashes, 3 to 40.'),
+  slug: orgSlug,
   kind: z.enum(['business', 'personal']), plan: z.string().min(1).max(40), ownerEmail: z.email().max(254),
 });
 const featureKey = z.string().refine((k) => Object.hasOwn(FEATURES, k), { message: 'Unknown feature.' });

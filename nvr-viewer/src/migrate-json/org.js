@@ -35,13 +35,39 @@ export async function ownerIfNone(q, orgId, userId) {
 }
 
 /**
- * Finds the org, or only reads (a dry run) without making anything.
+ * The org with the target's address, and whether it is the one the migration or bootstrap made: a
+ * top-level business org that nobody created (the console and integrators always record who did).
+ */
+async function readTargetRow(q) {
+  const { rows: [org] } = await q.query(`select id, (parent_org_id is null and kind = $2 and created_by is null) as trusted
+    from app.orgs where slug = $1`, [TARGET_ORG.slug, TARGET_ORG.kind]);
+  return org ?? null;
+}
+
+/**
+ * The target org's id when it is the one the migration or bootstrap made, else null (bootstrap then
+ * makes nobody its Owner).
+ * @param {import('../db/tx.js').Queryable} q
+ * @returns {Promise<string|null>}
+ */
+export async function trustedTargetOrgId(q) {
+  const org = await readTargetRow(q);
+  return org?.trusted ? org.id : null;
+}
+
+/**
+ * Finds the org, or only reads (a dry run) without making anything. Refuses an org with the target's
+ * address that the migration or bootstrap did not make.
  * @param {import('../db/tx.js').Queryable} q
  * @returns {Promise<{ orgId: string, siteId: string|null }|null>}
  */
 export async function findTargetOrg(q) {
-  const org = (await q.query('select id from app.orgs where slug = $1', [TARGET_ORG.slug])).rows[0];
+  const org = await readTargetRow(q);
   if (!org) return null;
+  if (!org.trusted) {
+    throw new Error(`An org with the address "${TARGET_ORG.slug}" exists, but the migration did not make it (it is under `
+      + 'another org, is not a business org, or someone created it). Nothing was moved: rename that org and run again.');
+  }
   const site = (await q.query('select id from app.sites where org_id = $1 order by created_at, id limit 1', [org.id])).rows[0];
   return { orgId: org.id, siteId: site?.id ?? null };
 }
