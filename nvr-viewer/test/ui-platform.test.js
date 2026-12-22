@@ -205,16 +205,43 @@ test('the platform org itself has no plan or suspend actions', async () => {
   }
 });
 
+test('View as… on an org lists its people by name from the flat members list, the caller left out', async () => {
+  const env = await openOrg('Acme', { platformPerms: [...STAFF, 'platform.impersonate'] });
+  try {
+    env.dom.findAll('button').find((b) => b.textContent === 'View as…').click();
+    await settle(10);
+    const dialog = env.dom.findAll('dialog').at(-1);
+    const [person] = dialog.querySelectorAll('select');
+    assert.deepEqual(person.options.map((o) => o.value), ['u2', 'u3']);
+    assert.match(person.options[0].textContent, /^Ravi Mehta \(ravi@acme\.test\)$/);
+    dialog.close('');
+  } finally {
+    env.dom.restore();
+  }
+});
+
 test('an org being deleted offers Restore, not Suspend; a live one offers Delete and, for Super Admins, Break glass', async () => {
   const perms = [...STAFF, 'platform.orgs.delete', 'platform.orgs.enter', 'platform.breakGlass'];
   const labels = (dom) => dom.findAll('button').map((b) => b.textContent);
   const live = await openOrg('Acme', { platformPerms: perms });
   try {
     const shown = labels(live.dom);
-    for (const label of ['Suspend…', 'Delete…', 'Break glass…']) assert.ok(shown.includes(label), label);
+    for (const label of ['Suspend…', 'Delete…']) assert.ok(shown.includes(label), label);
+    assert.equal(shown.includes('Break glass…'), false, 'only for an org that requires approval');
     assert.equal(shown.includes('Restore…'), false);
   } finally {
     live.dom.restore();
+  }
+  const guarded = await setup({ platformPerms: perms });
+  try {
+    guarded.org.state.platformOrgs = guarded.org.state.platformOrgs.map((o) => (o.id === 'o1' ? { ...o, security: { supportApprovalRequired: true } } : o));
+    const page = createOrgsPage(guarded.dom.body, { api: createPlatformApi(guarded.request), caps: guarded.caps });
+    location.hash = platformOrgHash('o1');
+    await page.enter();
+    await settle(10);
+    assert.ok(labels(guarded.dom).includes('Break glass…'));
+  } finally {
+    guarded.dom.restore();
   }
   const env = await setup({ platformPerms: perms });
   try {

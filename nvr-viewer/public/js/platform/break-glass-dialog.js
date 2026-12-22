@@ -8,7 +8,7 @@
 import { el } from '../dom.js';
 import { field } from '../auth/form-kit.js';
 import { formDialog } from '../org/org-dialog.js';
-import { minutesText, reloadHome, selectField, supportErrorMessage } from './support-dialogs.js';
+import { memberChoice, minutesText, reloadHome, selectField, supportErrorMessage } from './support-dialogs.js';
 
 export const BREAK_GLASS = Object.freeze({ reasonMin: 30, reasonMax: 500, minutes: Object.freeze([15, 30, 60]), initial: 30 });
 
@@ -18,10 +18,11 @@ export const breakGlassWarning = (orgName) => `This is for emergencies only. Eve
 
 /**
  * The form's fields and the body they make (or an error in words).
- * @param {{ id: string }} org @param {{ user: { id: string, name?: string, email?: string } }[]} members
+ * @param {{ id: string }} org @param {{ userId: string, name?: string, email?: string }[]} members  flat, as
+ *   GET /api/platform/orgs/:id/members lists them
  */
 export function breakGlassFields(org, members) {
-  const people = members.map((m) => [m.user.id, m.user.name ? `${m.user.name} (${m.user.email ?? ''})` : m.user.email ?? m.user.id]);
+  const people = members.map(memberChoice);
   const mode = selectField('What to do', [['enter', 'Enter the organisation'], ...(people.length ? [['impersonate', 'View it as one of its people']] : [])], 'enter');
   const person = people.length ? selectField('Person', people, people[0][0]) : null;
   if (person) person.node.hidden = true;

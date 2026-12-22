@@ -115,23 +115,76 @@ export async function enterDialog({ api, org, onStarted = reloadHome, memory = {
 }
 
 /**
- * @param {{ api: object, org: { id: string, name: string }, members: { user: { id: string, name?: string, email?: string } }[],
- *   onStarted?: () => void, memory?: object }} deps
+ * A member as GET /api/platform/orgs/:id/members lists them ({userId, name, email, …}), as a
+ * [value, label] choice: "Priya Shah (priya@acme.test)".
+ * @param {{ userId: string, name?: string, email?: string }} m @returns {[string, string]}
+ */
+export function memberChoice(m) {
+  const label = m.name && m.email ? `${m.name} (${m.email})` : m.name || m.email || m.userId;
+  return [m.userId, label];
+}
+
+/** The note under the person picker when the server cut the list short. @param {boolean} truncated */
+export const truncatedNote = (truncated) => (truncated ? 'Only the first people are listed. Search to find someone else.' : '');
+
+/**
+ * The person picker of "View as": a search box (sent as `q`), the list, and a note when the list is
+ * cut short. `excludeUserId` (the caller) is never offered.
+ * @param {{ api: object, orgId: string, members: object[], truncated: boolean, excludeUserId?: string|null }} deps
+ */
+export function personPicker({ api, orgId, members, truncated, excludeUserId = null }) {
+  const searchId = uniqueId('plat-person-search');
+  const search = el('input', { attrs: { id: searchId, type: 'search', name: 'person-search', autocomplete: 'off', maxlength: '100' } });
+  const select = el('select', { attrs: { id: uniqueId('plat-person'), 'aria-label': 'Person' } });
+  const note = el('p', { className: 'muted', attrs: { role: 'status' } });
+  const show = (items, cut, q = '') => {
+    const people = items.filter((m) => m.userId !== excludeUserId).map(memberChoice);
+    select.replaceChildren(...people.map(([v, t]) => el('option', { text: t, attrs: { value: v } })));
+    select.value = people[0]?.[0] ?? '';
+    note.textContent = !people.length && q ? `Nobody matches "${q}".` : truncatedNote(cut);
+  };
+  const find = async () => {
+    const q = String(search.value ?? '').trim();
+    try {
+      const answer = await api.orgMembers(orgId, { q });
+      show(answer.items, answer.truncated, q);
+    } catch (err) {
+      note.textContent = err?.message || 'The search didn\'t work. Try again.';
+    }
+  };
+  search.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); find(); } });
+  const button = el('button', { className: 'btn btn-sm', text: 'Search', attrs: { type: 'button' }, on: { click: find } });
+  show(members, truncated);
+  const node = el('div', { className: 'field' }, [
+    el('label', { text: 'Find a person by name or email', attrs: { for: searchId } }),
+    el('div', { className: 'plat-person-search' }, [search, button]),
+    select, note,
+  ]);
+  return { node, input: select, find };
+}
+
+/**
+ * @param {{ api: object, org: { id: string, name: string }, members: { userId: string, name?: string, email?: string }[],
+ *   truncated?: boolean, excludeUserId?: string|null, onStarted?: () => void, memory?: object }} deps
+ *   members: the first page of GET /api/platform/orgs/:id/members; truncated: the server cut it short
  * @returns {Promise<boolean>}
  */
-export async function viewAsDialog({ api, org, members, onStarted = reloadHome, memory = {} }) {
-  const people = members.map((m) => [m.user.id, m.user.name ? `${m.user.name} (${m.user.email ?? ''})` : m.user.email ?? m.user.id]);
-  if (!people.length) {
+export async function viewAsDialog({ api, org, members, truncated = false, excludeUserId = null, onStarted = reloadHome, memory = {} }) {
+  if (!members.some((m) => m.userId !== excludeUserId)) {
     await linkDialog({ title: `View ${org.name} as someone`, text: 'This organisation has no members you can view as.' });
     return false;
   }
-  const person = selectField('Person', people, people[0][0]);
+  const person = personPicker({ api, orgId: org.id, members, truncated, excludeUserId });
   const fields = commonFields('impersonate');
+  const targetOf = () => {
+    if (!person.input.value) throw new Error('Pick the person to view as.');
+    return person.input.value;
+  };
   const outcome = await formDialog({
     title: `View ${org.name} as someone`,
     intro: 'You see exactly what they see, read-only. Their account pages stay closed to you, and nothing you do looks like their own action.',
     fields: [person.node, ...fields.nodes], submitLabel: 'View as', busyText: 'Starting…',
-    submit: () => startSupport(api, { orgId: org.id, mode: 'impersonate', targetUserId: person.input.value, ...fields.read() }, memory),
+    submit: () => startSupport(api, { orgId: org.id, mode: 'impersonate', targetUserId: targetOf(), ...fields.read() }, memory),
   });
   return outcome ? afterStart(outcome, org.name, onStarted) : false;
 }

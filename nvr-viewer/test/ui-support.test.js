@@ -140,7 +140,7 @@ test('break-glass: a red warning first, 30 characters of reason, at most an hour
   try {
     assert.match(dom.texts(breakGlassFields({ id: 'o4' }, []).nodes[0]), /Enter the organisation/);
     let started = 0;
-    const members = [{ user: { id: 'u3', name: 'Priya Shah', email: 'priya@gamma.test' } }];
+    const members = [{ userId: 'u3', name: 'Priya Shah', email: 'priya@gamma.test', roleKey: 'viewer', roleName: 'Viewer', status: 'active' }];
     const done = breakGlassDialog({ api, org: { id: 'o4', name: 'Gamma Retail' }, members, onStarted: () => { started += 1; } });
     await settle();
     const dialog = lastDialog(dom);
@@ -211,14 +211,17 @@ test('delete: the slug typed out and a reason; a protected org needs the extra t
   }
 });
 
-test('view as: picks a member, 30 minutes by default, at most two hours', async () => {
+test('view as: picks a member from the flat list, 30 minutes by default, at most two hours', async () => {
   const { dom, org, api } = await setup();
   try {
-    const members = await api.orgMembers('o1');
-    const done = viewAsDialog({ api, org: { id: 'o1', name: 'Acme' }, members, onStarted: () => undefined });
+    const { items, truncated } = await api.orgMembers('o1');
+    assert.equal(truncated, false);
+    assert.equal(items.some((m) => m.userId === 'u-ana@example.com'), false, 'platform staff are never listed');
+    const done = viewAsDialog({ api, org: { id: 'o1', name: 'Acme' }, members: items, truncated, onStarted: () => undefined });
     await settle();
     const dialog = lastDialog(dom);
     const [person, time] = dialog.querySelectorAll('select');
+    assert.deepEqual(person.options.map((o) => o.textContent), ['Ravi Mehta (ravi@acme.test)', 'Priya Shah (priya.shah.long.address@acme-security-services.test)']);
     assert.equal(time.value, '30');
     assert.deepEqual(time.options.map((o) => o.value), ['15', '30', '60', '120']);
     person.value = 'u3';
@@ -229,6 +232,42 @@ test('view as: picks a member, 30 minutes by default, at most two hours', async 
     assert.equal(body.mode, 'impersonate');
     assert.equal(body.targetUserId, 'u3');
     assert.equal(body.minutes, 30);
+  } finally {
+    dom.restore();
+  }
+});
+
+test('view as: a cut-short list says so, and the search box asks the server with q', async () => {
+  const { dom, org, api } = await setup();
+  try {
+    org.state.membersPage = 1;
+    const first = await api.orgMembers('o1');
+    assert.equal(first.truncated, true);
+    const done = viewAsDialog({ api, org: { id: 'o1', name: 'Acme' }, members: first.items, truncated: first.truncated, onStarted: () => undefined });
+    await settle();
+    const dialog = lastDialog(dom);
+    assert.match(dom.texts(dialog), /Only the first people are listed\. Search to find someone else\./);
+    const search = byName(dialog, 'person-search');
+    search.value = 'priya';
+    dialog.querySelectorAll('button').find((b) => b.textContent === 'Search').click();
+    await settle(5);
+    const asked = org.log.filter((l) => l.method === 'GET' && l.path.endsWith('/members')).at(-1);
+    assert.equal(asked.query, 'q=priya');
+    const [person] = dialog.querySelectorAll('select');
+    assert.deepEqual(person.options.map((o) => o.value), ['u3']);
+    assert.equal(person.value, 'u3');
+    assert.doesNotMatch(dom.texts(dialog), /Only the first people/);
+    search.value = 'nobody-here';
+    search.dispatch('keydown', { key: 'Enter' });
+    await settle(5);
+    assert.match(dom.texts(dialog), /Nobody matches "nobody-here"/);
+    byName(dialog, 'support-reason').value = 'Priya cannot see the lobby camera';
+    dialog.querySelector('form').dispatch('submit');
+    await settle(5);
+    assert.match(dom.texts(dialog), /Pick the person to view as/);
+    assert.equal(org.log.some((l) => l.method === 'POST'), false);
+    dialog.close('');
+    assert.equal(await done, false);
   } finally {
     dom.restore();
   }

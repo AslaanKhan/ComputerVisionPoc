@@ -91,7 +91,7 @@ export function createOrgDetail(root, { api, caps, orgId, parentName = null, onB
     const list = [
       live && caps.can('platform.orgs.enter') ? button('Enter…', () => enterDialog({ api, org })) : null,
       live && caps.can('platform.impersonate') ? button('View as…', viewAs) : null,
-      live && caps.can('platform.breakGlass') ? button('Break glass…', breakGlass, 'btn-danger') : null,
+      live && org.security?.supportApprovalRequired === true && caps.can('platform.breakGlass') ? button('Break glass…', breakGlass, 'btn-danger') : null,
       manage && !pending ? button('Change plan…', changePlan) : null,
       manage && live ? button('Suspend…', () => setStatus('suspended'), 'btn-danger') : null,
       manage && org.status === 'suspended' ? button('Restore…', () => setStatus('active')) : null,
@@ -101,25 +101,31 @@ export function createOrgDetail(root, { api, caps, orgId, parentName = null, onB
     return list.length ? el('div', { className: 'plat-actions' }, list) : null;
   }
 
-  /** The org's people, for View as and break-glass; the caller left out. */
+  /** The org's people (flat: {userId, name, email, …}), for View as and break-glass; the caller left out. */
   async function membersToView() {
-    const me = caps.current()?.user?.id;
-    return (await api.orgMembers(org.id)).filter((m) => m.user?.id !== me);
+    const me = caps.current()?.user?.id ?? null;
+    const answer = await api.orgMembers(org.id);
+    return { items: answer.items.filter((m) => m.userId !== me), truncated: answer.truncated, me };
   }
 
   async function viewAs() {
     message.clear();
     try {
-      await viewAsDialog({ api, org, members: await membersToView() });
+      const { items, truncated, me } = await membersToView();
+      await viewAsDialog({ api, org, members: items, truncated, excludeUserId: me });
     } catch (err) {
-      message.error(err.message);
+      message.error(err?.message || 'The list of people didn\'t load. Try again.');
     }
   }
 
   async function breakGlass() {
     message.clear();
-    const members = caps.can('platform.impersonate') ? await membersToView().catch(() => []) : [];
-    await breakGlassDialog({ api, org, members });
+    try {
+      const members = caps.can('platform.impersonate') ? (await membersToView().catch(() => ({ items: [] }))).items : [];
+      await breakGlassDialog({ api, org, members });
+    } catch (err) {
+      message.error(err?.message || 'Break glass didn\'t open. Try again.');
+    }
   }
 
   async function deleteOrg() {

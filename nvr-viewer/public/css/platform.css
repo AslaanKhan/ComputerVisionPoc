@@ -31,6 +31,8 @@
 .plat-status-suspended, .plat-status-pending_deletion { color: var(--warn); }
 
 .plat-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+.plat-person-search { display: flex; gap: 6px; margin-bottom: 6px; }
+.plat-person-search input { flex: 1; min-width: 0; }
 .plat-usage { display: grid; grid-template-columns: max-content 1fr; gap: 4px 16px; margin: 0; }
 .plat-usage dt { color: var(--text-2); }
 .plat-usage dd { margin: 0; font-variant-numeric: tabular-nums; }

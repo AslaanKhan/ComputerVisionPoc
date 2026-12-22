@@ -22,7 +22,7 @@ export function platformState() {
       org('o1', 'Acme', 'business', 'business'),
       org('o2', 'SecureCo', 'integrator', 'integrator'),
       org('o3', 'Beta Stores', 'business', 'pro', { parentOrgId: 'o2' }),
-      org('o4', 'Gamma Retail', 'business', 'business', { parentOrgId: 'o2', status: 'suspended' }),
+      org('o4', 'Gamma Retail', 'business', 'business', { parentOrgId: 'o2', status: 'suspended', security: { supportApprovalRequired: true } }),
       org('o9', 'NVR Platform', 'platform', 'internal'),
     ],
     overrides: { o3: [{ featureKey: 'recordings.export', enabled: true, reason: 'Trial for December', expiresAt: '2027-01-31T00:00:00.000Z' }] },
@@ -35,7 +35,6 @@ export function platformState() {
       { id: 'ss-old', staffUserId: 'u-sam', staffName: 'Sam Lee', orgId: 'o3', orgName: 'Beta Stores', mode: 'impersonate', targetUserId: 'u3', targetName: 'Priya Shah', reason: 'Customer could not see camera 4', ticketRef: 'T-1182', writeAllowed: false, breakGlass: false, startedAt: '2026-12-21T09:00:00.000Z', expiresAt: '2026-12-21T09:30:00.000Z', endedAt: '2026-12-21T09:20:00.000Z', endedReason: 'ended' },
       { id: 'ss-live', staffUserId: 'u-sam', staffName: 'Sam Lee', orgId: 'o1', orgName: 'Acme', mode: 'enter', targetUserId: null, reason: 'Checking recorder health after the update', ticketRef: null, writeAllowed: true, breakGlass: false, startedAt: '2026-12-22T09:50:00.000Z', expiresAt: '2099-12-22T10:50:00.000Z', endedAt: null, endedReason: null },
     ],
-    approvalRequired: new Set(['o4']),
     platformApprovals: [],
   };
 }
@@ -69,15 +68,29 @@ function supportHandlers(state) {
     ['GET', /^api\/platform\/support-sessions$/, (m, b, init, query) => ok({
       items: state.supportSessions.filter((s) => query.get('live') !== 'true' || !s.endedAt), nextCursor: null })],
     ['POST', /^api\/platform\/support-sessions$/, (m, body) => startSupport(state, body)],
-    ['GET', /^api\/platform\/orgs\/([^/]+)\/members$/, () => ok({ items: state.members.map((x) => ({ user: x.user, role: x.role })) })],
+    ['GET', /^api\/platform\/orgs\/([^/]+)\/members$/, (m, b, init, query) => orgMembers(state, query)],
   ];
+}
+
+const MEMBERS_PAGE = 100;
+
+/** GET /api/platform/orgs/:id/members as org-members.js answers it: flat, staff left out, ?q&limit, truncated. */
+function orgMembers(state, query) {
+  const q = (query.get('q') ?? '').toLowerCase();
+  const limit = Number(query.get('limit')) || state.membersPage || MEMBERS_PAGE;
+  const staff = new Set(state.staff.map((s) => s.userId));
+  const found = state.members.filter((x) => !staff.has(x.user.id)
+    && (!q || x.user.name.toLowerCase().includes(q) || x.user.email.toLowerCase().includes(q)));
+  const items = found.slice(0, limit).map((x) => ({ userId: x.user.id, name: x.user.name, email: x.user.email,
+    roleKey: x.role?.key ?? null, roleName: x.role?.name ?? '', status: x.status }));
+  return ok({ items, truncated: found.length > limit });
 }
 
 const issue = (path, message) => fail(400, 'VALIDATION', 'Some details are not valid.', { issues: [{ path, message }] });
 
 /** The approval gate as approvals.js and break-glass.js run it (202 {approvalRequestId, existing}; expiresAt is dropped). */
 function supportGate(state, body) {
-  const required = state.approvalRequired.has(body.orgId);
+  const required = state.platformOrgs.find((o) => o.id === body.orgId)?.security?.supportApprovalRequired === true;
   if (body.breakGlass) {
     if (!required) return { refused: issue('breakGlass', 'This org does not require approval.') };
     if (!state.platformPerms.includes('platform.breakGlass')) return { refused: fail(403, 'PERMISSION_DENIED', 'You can\'t do that here.') };

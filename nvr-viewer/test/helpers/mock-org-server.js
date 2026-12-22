@@ -248,7 +248,8 @@ export function createMockOrgServer({ auth, orgPerms = ALL, platformPerms = [], 
       return withPolicy(new Response(JSON.stringify({ ...json, data: { ...json.data, ...mine } }), { status: 200, headers: { 'Content-Type': 'application/json' } }));
     }
     const inOrg = init.headers?.['X-Nvr-Org'];
-    log.push({ method, path, body, ifMatch: init.headers?.['If-Match'], ...(inOrg === undefined ? {} : { org: inOrg }) });
+    log.push({ method, path, body, ifMatch: init.headers?.['If-Match'], ...(inOrg === undefined ? {} : { org: inOrg }),
+      ...(searchParams.size ? { query: searchParams.toString() } : {}) });
     const answer = hit[2](hit[1].exec(path), body, init, searchParams);
     return withPolicy(new Response(answer.body === null ? null : JSON.stringify(answer.body), { status: answer.status, headers: { 'Content-Type': 'application/json' } }));
   }
