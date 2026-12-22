@@ -658,6 +658,18 @@ After acceptance: remove the `/root/nvr-backup-*` folders of S1–S5, the `.bak-
 
 `DOMAIN` and `TLS_EMAIL` in `.env` (section 5): `NVR_APP_PUBLIC_URL` follows automatically; set `NVR_APP_WEBAUTHN_RP_ID`, register passkeys for both super admins (break-glass prerequisite), then `NVR_APP_PASSKEY_REQUIRED_STEPUP=1`; HSTS in the Caddyfile; OIDC only if wanted (`NVR_APP_OIDC_*` client id and secret as secret files: check at that time); an email provider (`NVR_APP_MAIL`).
 
+### 15.4a One-session test deploy (the user's choice, 2026-12-22): S1 + S2 + S3 together, Basic Auth kept
+
+**PROPOSED, NOT APPLIED; needs the user's approval of these exact steps.** The user asked to put the whole build on the VM at once for testing, as one feature. The stages above run back to back in one sitting, with no soaks. **Caddy Basic Auth stays on** (it is the outer guard while testing; S5 stays a separate later step), and the app's own sign-in is on behind it.
+
+1. **PC:** S0 checks on the exact commit `<C>`: `npm test`, `npm run test:pg`, `selftest.sh` and the CSP hash. Then build on the VM as in 15.3 (tag `vm-<YYYYMMDD>`; `vm-20261222c` is kept).
+2. **VM:** backup (15.4 "Backup first"), then S1 steps 1–5: deploy files, secrets (never printed), the Caddy proxy-secret header, Postgres up, `nvr-migrate`, the app up in JSON mode, a backup and the restore drill. Quick check: both recorders online, Live plays.
+3. **VM:** S2 steps 1–4: stop the app, add the `compose.postgres-app.yaml` line, run `migrate:json --dry-run`, then the real run (it must say "Verified: identical"). Start in Postgres mode. Check that the orgs list shows `moreyeahs`.
+4. **The user, in their own SSH terminal:** the S3 bootstrap (`scripts/bootstrap.js`; the setup link is printed only there). **Me:** add the `compose.auth.yaml` line, `up -d nvr-viewer`. **The user, in the browser:** Basic Auth, the setup link, a password, TOTP, the recovery codes.
+5. **Checks** (about 20 min, no recorder writes): the S1–S3 checks and the recorder checks in 15.4. Then the user tests freely: the platform console → MoreYeahs → invite its Owner, members, roles, sharing.
+
+**Rollback at any point** (about 2 min, nothing lost from before the deploy): `sudo cp -p .env.bak-$ts .env && sudo docker tag nvr-viewer:vm-20261222c nvr-viewer:latest && sudo docker compose up -d --remove-orphans`, plus the Caddyfile from `Caddyfile.bak-$ts` if wanted. The old app reads the JSON files, which `migrate:json` only reads: it never changes or deletes them, and only adds the `MIGRATED_TO_PG` marker (the old app just warns about it). Anything created in the new build (users, orgs, shares) stays in the Postgres volume and is not seen by the old app.
+
 ### 15.5 Restore a dump, removal
 
 - **Restore a dump** (data loss in Postgres): stop nvr-viewer; `sudo docker compose stop postgres-backup`; restore the chosen `daily/…dump` into a fresh database (the roles exist already on the live cluster): as `postgres` on the socket (`sudo docker exec -i nvr-postgres …`) `dropdb nvr`, `createdb nvr`, then re-run the database part of `init.sql` (`revoke all on database nvr from public; grant connect on database nvr to nvr_owner, nvr_app, nvr_system, nvr_backup; grant create on database nvr to nvr_owner; create extension if not exists citext;`), then pipe the dump in: `sudo cat /var/lib/docker/volumes/nvr-backups/_data/daily/<file> | sudo docker exec -i nvr-postgres pg_restore -U postgres -d nvr --exit-on-error --single-transaction`; `sudo docker compose run --rm nvr-migrate`; start nvr-viewer and postgres-backup. The master key must be the one the dump was made with. There is no point-in-time recovery on this VM (spec §15.4).
