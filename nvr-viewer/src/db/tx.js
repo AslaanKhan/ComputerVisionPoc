@@ -53,6 +53,8 @@ export const SYSTEM_CALLERS = Object.freeze({
   'src/repos/live-alerts.pg.js': Object.freeze(['device-lookup']), // enabledAcrossOrgs: the alert hub, no request
   'src/repos/cameras.pg.js': Object.freeze(['device-lookup']), // seenForDevice: cameras a recorder listed, no request
   'src/repos/recorder-transfer.js': Object.freeze(['platform-console']), // a recorder moved to another org (T7.7)
+  // where it may go (read only): another org's sites are not visible to the source org's scope
+  'src/repos/recorder-transfer-targets.js': Object.freeze(['platform-console']),
   'src/tenancy/share-links.js': Object.freeze(['share-link']),
   'src/identity/email/worker.js': Object.freeze(['outbox']), // the outbox worker: claims, marks and erases rows
   'src/server.js': Object.freeze(['policy-load']), // the startup catalogue sync (src/features/sync.js, src/policy/sync.js)

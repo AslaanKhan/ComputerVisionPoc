@@ -2624,6 +2624,8 @@ caller has `recorders.read`. A member's `lastActiveAt` is `null` until the sessi
 | `DELETE /api/orgs/:org/sites/:id` | – | `204` | `409 SITE_NOT_EMPTY` with `details: {recorders: n}` |
 | `GET /api/nvrs` | – | as today, plus `siteId` on each recorder when sign-in is on | recorders without a `siteId` the UI knows are listed under "Other recorders" |
 | `PUT /api/nvrs/:id/site` | `{siteId}`; `:id` is the recorder's public id (as in every `/api/nvrs/:id` route) | `{id, siteId}` | `PERMISSION_DENIED` (needs `recorders.manage` on both sites), `NOT_FOUND` |
+| `GET /api/nvrs/:id/transfer-targets` | – | `{items: [{org: {id, name, slug}, sites: [{id, name}]}], inPlan}`: only places the move would accept (staff with `platform.orgs.manage`: every active org they look after; otherwise the source org's active customer orgs, when its plan has `integrator.transfer`, with the sites where the person holds `recorders.manage`) | `PERMISSION_DENIED` (needs `recorders.manage` on the recorder as a member), `NOT_FOUND` |
+| `POST /api/nvrs/:id/transfer` | `{toOrgId, toSiteId}` | the move's summary `{recorderId, fromOrgId, toOrgId, toSiteId, moved, removed, viewsChanged, toursChanged}` | `VALIDATION`, `STEP_UP_REQUIRED`, `NOT_IN_PLAN` `{feature}`, `LIMIT_REACHED` `{limit, used}`, `STALE`, `PERMISSION_DENIED`, `NOT_FOUND` |
 | `GET /api/orgs/:org/groups` | – | `[{id, name, description, memberCount: number}]` | needs `groups.manage` |
 | `POST /api/orgs/:org/groups` | `{name (1–60), description? (≤300)}` | `201` the group | `VALIDATION`, `409 NAME_TAKEN` |
 | `PATCH /api/orgs/:org/groups/:id` | `{name, description}` (both, when either changed) | the group | as POST, `NOT_FOUND` |
@@ -3134,6 +3136,13 @@ system transaction (`platform-console`):
 - The old org's views (shared and personal) lose those tiles, and its tours those steps; a tour left with no steps is removed. Views are not moved, because one view can mix recorders.
 - `limit.recorders` is checked in the target org. The stored bytes move with the clips and packs. Both orgs get a `recorder.transfer` audit row.
 - Who may: `recorders.manage` on the recorder in the source org, plus `recorders.manage` on the target site or, for platform staff, `platform.orgs.manage` on the target org.
+
+**The screen (part 6).** Sites → a recorder → **Hand over…** (shown with `recorders.manage` on it and either
+`integrator.transfer` in the plan or `platform.orgs.manage`; Postgres mode only). The choices come from
+`GET /api/nvrs/:id/transfer-targets`, added for this screen: the site list answers only for the org a request acts
+in, so another org's sites had no route. The dialog says what goes and what the organisation loses, and asks for a
+tick before it moves. Staff signed in with a password alone are now asked to confirm it's them (`STEP_UP_REQUIRED`)
+instead of being told the target is not their customer.
 
 **Pending, waiting for the user's go-ahead:** issued device IDs, per-recorder ISUP keys and QR setup (Phase 3).
 These touch the ISUP gateway and real recorders. Until then a moved ISUP or Auto Connect recorder keeps the

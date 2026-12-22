@@ -17,6 +17,7 @@ import { linksHandlers, linksState } from './mock-org-links.js';
 import { platformHandlers, platformState } from './mock-platform.js';
 import { extraHandlers, extraState } from './mock-org-extras.js';
 import { INTEGRATOR, customerHandlers, customersState, integratorCaps } from './mock-org-customers.js';
+import { transferHandlers, transferState } from './mock-org-transfer.js';
 import { ORG_PERMISSION_KEYS, PERMISSIONS as REAL_PERMISSIONS } from '../../src/policy/permissions.js';
 
 // The org permissions as GET /api/permissions gives them (src/web/permission-routes.js), from the real
@@ -97,6 +98,7 @@ export function createMockOrgServer({ auth, orgPerms = ALL, platformPerms = [], 
     ...linksState(),
     ...extraState(),
     ...customersState(),
+    ...transferState(),
     platformPerms: [...platformPerms],
   };
   const log = [];
@@ -225,6 +227,7 @@ export function createMockOrgServer({ auth, orgPerms = ALL, platformPerms = [], 
     ...sharingHandlers(state),
     ...linksHandlers(state),
     ...customerHandlers(state),
+    ...transferHandlers(state),
   ];
 
   async function fetchImpl(url, init = {}) {

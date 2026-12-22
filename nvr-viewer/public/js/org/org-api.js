@@ -62,6 +62,10 @@ export function createOrgApi(request) {
     deleteSite: (orgId, id) => request('DELETE', `${org(orgId)}/sites/${enc(id)}`),
     /** Moves a recorder to another site of the same org. */
     moveRecorder: (nvrId, siteId) => request('PUT', `api/nvrs/${enc(nvrId)}/site`, { siteId }),
+    /** Where a recorder may be handed over to: { items: [{ org, sites }], inPlan }. */
+    transferTargets: (nvrId) => request('GET', `api/nvrs/${enc(nvrId)}/transfer-targets`),
+    /** Hands a recorder to a site of another org (an integrator's customer, or by platform staff). */
+    transferRecorder: (nvrId, toOrgId, toSiteId) => request('POST', `api/nvrs/${enc(nvrId)}/transfer`, { toOrgId, toSiteId }),
     recorders: async () => itemsOf(await request('GET', 'api/nvrs')),
 
     /** The feature catalogue (names, categories, units) for the active org; platform-only ones left out. */

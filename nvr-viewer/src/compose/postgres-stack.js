@@ -29,6 +29,7 @@ import { createGuestCookies, guestSource, shareRoutes } from '../web/share-route
 import { guestRoutes } from '../web/guest-routes.js';
 import { createJobs, JOB_EVERY_MS } from './jobs.js';
 import { createRecorderTransfer } from '../repos/recorder-transfer.js';
+import { createTransferTargets } from '../repos/recorder-transfer-targets.js';
 import { transferRoutes } from '../web/transfer-routes.js';
 
 /**
@@ -136,7 +137,8 @@ function withOrgServices(built, input) {
 }
 
 /**
- * POST /api/nvrs/:id/transfer (T7.7): a recorder moved to another org. The target org's snapshot comes from
+ * POST /api/nvrs/:id/transfer (T7.7): a recorder moved to another org; GET …/transfer-targets: where it may
+ * go (read only, with its own system capability). The target org's snapshot comes from
  * the policy cache; a move drops the recorders' read cache.
  */
 function withTransfer(identity, { caps, orgKeys, audit, policy, roots }) {
@@ -144,7 +146,8 @@ function withTransfer(identity, { caps, orgKeys, audit, policy, roots }) {
     sys: caps['src/repos/recorder-transfer.js'], orgKeys, audit, onMoved: () => roots.recorders.dropCache(),
   });
   const targetSnapshot = ({ orgId, userId }) => policy.cache.get({ principalKey: `user:${userId}`, orgId, userId });
-  return Object.freeze({ ...identity, extraRoutes: [...identity.extraRoutes, ...transferRoutes({ transfer, targetSnapshot })] });
+  const targets = createTransferTargets({ sys: caps['src/repos/recorder-transfer-targets.js'] });
+  return Object.freeze({ ...identity, extraRoutes: [...identity.extraRoutes, ...transferRoutes({ transfer, targetSnapshot, targets })] });
 }
 
 /** The jobs of §11, §10: throttle and challenge clean-up, support sessions and approvals that ran out. */

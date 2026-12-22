@@ -34,7 +34,7 @@ import { CHANGE_PLACE, SNAPSHOT_PLACE } from './settings-backups.pg.js';
 import * as SQL from './recorder-transfer-sql.js';
 
 /** The plan feature a customer-side transfer needs in the source org (spec §6). */
-const TRANSFER_FEATURE = 'integrator.transfer';
+export const TRANSFER_FEATURE = 'integrator.transfer';
 const SETTINGS = Object.freeze([['changes', CHANGE_PLACE], ['snapshots', SNAPSHOT_PLACE]]);
 
 const inputSchema = z.object({
@@ -99,6 +99,8 @@ function authorizeMove(actor, { rec, target }, { toOrgId, toSiteId }) {
   const staff = platformCanForOrg(actor.principal, 'platform.orgs.manage', { id: target.id, parentOrgId: target.parent_org_id }, actor.ctx);
   if (staff.allow) return;
   if (target.parent_org_id !== rec.org_id) {
+    // Staff who only need to confirm it's them (a second factor, a fresh sign-in) are asked to, not refused.
+    if (staff.code === 'STEP_UP_REQUIRED') throw fromDeny(staff);
     throw new TenancyError('PERMISSION_DENIED', { message: 'A recorder can only be moved to one of your own customer organisations.' });
   }
   const inTarget = can(actor.principal, 'recorders.manage', { type: 'site', orgId: toOrgId, siteId: toSiteId }, actor.ctx, targetSnap);
@@ -112,6 +114,16 @@ function authorizeMove(actor, { rec, target }, { toOrgId, toSiteId }) {
 
 /** The source side: an active member (not a grant holder) with recorders.manage on the recorder's site, fresh. */
 function authorizeSource(actor, rec) {
+  checkSourceRights(actor, rec);
+  if (!isFreshAuth(actor.principal, actor.ctx.now)) throw fromDeny(deny('STEP_UP_REQUIRED'));
+}
+
+/**
+ * The source side's rights without the step-up window (the transfer targets list asks this too).
+ * @param {TransferActor|import('../tenancy/actor.js').Actor} actor
+ * @param {{ org_id: string, site_id: string }} rec
+ */
+export function checkSourceRights(actor, rec) {
   const site = { type: 'site', orgId: rec.org_id, siteId: rec.site_id };
   const source = can(actor.principal, 'recorders.manage', site, actor.ctx, actor.snapshot);
   if (!source.allow) throw fromDeny(source);
@@ -120,7 +132,6 @@ function authorizeSource(actor, rec) {
   const withoutGrants = Object.freeze({ ...actor.snapshot, grants: Object.freeze([]) });
   const own = can(actor.principal, 'recorders.manage', site, actor.ctx, withoutGrants);
   if (!member || !own.allow) throw new TenancyError('PERMISSION_DENIED');
-  if (!isFreshAuth(actor.principal, actor.ctx.now)) throw fromDeny(deny('STEP_UP_REQUIRED'));
 }
 
 /** One secret under the new org's key, read back before it is used. */

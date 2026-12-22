@@ -3,6 +3,8 @@
  * the recorders in each. People who see recorders see this page; sites.manage adds, renames and
  * deletes sites (only an empty one), and recorders.manage moves a recorder to another site, which
  * changes who sees it (a share on the old site no longer reaches it). A plan with one site says so.
+ * Hand over… gives a recorder to another organisation (transfer-dialog.js): an integrator's customer,
+ * or any org for platform staff.
  */
 import { el } from '../dom.js';
 import { icon } from '../icons.js';
@@ -11,6 +13,7 @@ import { field, messageLine } from '../auth/form-kit.js';
 import { uniqueId } from '../dialog-helpers.js';
 import { browserTimeZone, timeZoneField } from '../time-zone-field.js';
 import { formDialog } from './org-dialog.js';
+import { canHandOver, movedWords, noTargetsWords, transferDialog } from './transfer-dialog.js';
 import { recordersBySite, siteChanges, siteErrorMessage, siteLine } from './sites-model.js';
 
 const ONE_SITE = 'Your plan has one site. More sites are not in your plan.';
@@ -87,6 +90,9 @@ export function createSitesPage(root, { api, caps }) {
         className: 'btn btn-sm btn-quiet', attrs: { type: 'button', 'aria-label': `Share ${label}` },
         on: { click: () => share({ type: 'recorder', id: r.uuid, nvrId: r.id, name: label, siteId: site.id, siteName: site.name }, site.timezone) },
       }, [el('span', { text: 'Share…' })]) : null,
+      canHandOver(caps, r) ? el('button', {
+        className: 'btn btn-sm btn-quiet', attrs: { type: 'button', 'aria-label': `Hand over ${label} to another organisation` }, on: { click: () => handOver(r) },
+      }, [el('span', { text: 'Hand over…' })]) : null,
     ]);
   }
 
@@ -196,6 +202,22 @@ export function createSitesPage(root, { api, caps }) {
       submit: () => api.moveRecorder(recorder.id, select.value).catch((err) => { throw new Error(siteErrorMessage(err), { cause: err }); }),
     });
     if (answer) await refresh(`${label} is now in ${targets.find((s) => s.id === select.value)?.name ?? 'the other site'}.`);
+  }
+
+  async function handOver(recorder) {
+    message.clear();
+    const label = recorder.name || recorder.id;
+    try {
+      const answer = await api.transferTargets(recorder.id);
+      if (!answer?.items?.length) {
+        message.error(noTargetsWords(answer));
+        return;
+      }
+      const done = await transferDialog({ api, recorder, items: answer.items });
+      if (done) await refresh(movedWords(label, done.org.name, done.site.name, done.result));
+    } catch (err) {
+      message.error(err.message);
+    }
   }
 
   return Object.freeze({ enter });

@@ -56,7 +56,8 @@ export const CAPABILITY_MODULES = Object.freeze([
   'src/identity/step-up.js', 'src/identity/throttle.js', 'src/identity/recovery.js', 'src/identity/webauthn.js',
   'src/identity/email/worker.js', 'src/audit/audit.js', 'src/crypto/org-keys.js', 'src/policy/snapshot.js', 'src/repos/recorders.pg.js',
   'src/platform/support-sessions.js', 'src/platform/approvals.js', 'src/platform/bootstrap.js',
-  'src/repos/live-alerts.pg.js', 'src/repos/cameras.pg.js', 'src/repos/recorder-transfer.js', 'scripts/migrate-json-to-pg.js', 'src/tenancy/share-links.js',
+  'src/repos/live-alerts.pg.js', 'src/repos/cameras.pg.js', 'src/repos/recorder-transfer.js', 'src/repos/recorder-transfer-targets.js',
+  'scripts/migrate-json-to-pg.js', 'src/tenancy/share-links.js',
   'src/platform/org-deletion.js', 'src/identity/passkey-hooks.js', 'src/identity/oidc/oidc.js', ...ORG_SERVICE_MODULES,
 ]);
 

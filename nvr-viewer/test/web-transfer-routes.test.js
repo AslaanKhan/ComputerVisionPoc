@@ -1,6 +1,7 @@
 // POST /api/nvrs/:id/transfer (src/web/transfer-routes.js) over HTTP, behind the real access layer and
 // request contexts, with signed-in users on PGlite: the owner of an Integrator org who also administers the
-// customer org moves a recorder there; a viewer is refused; a business-plan source is NOT_IN_PLAN.
+// customer org moves a recorder there; a viewer is refused; a business-plan source is NOT_IN_PLAN. GET
+// /api/nvrs/:id/transfer-targets lists that customer and its site for the owner, and refuses the viewer.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { openIdentityApp, PASSWORD } from './helpers/identity-app.js';
@@ -9,6 +10,7 @@ import { seedOrg, seedSite, seedRecorder, seedMembership } from './helpers/db-se
 import { createAudit } from '../src/audit/audit.js';
 import { loadSnapshot } from '../src/policy/snapshot.js';
 import { createRecorderTransfer } from '../src/repos/recorder-transfer.js';
+import { createTransferTargets } from '../src/repos/recorder-transfer-targets.js';
 import { transferRoutes } from '../src/web/transfer-routes.js';
 
 let app; let source; let target; let targetSite; let ownerC; let viewerC;
@@ -17,7 +19,8 @@ let app; let source; let target; let targetSite; let ownerC; let viewerC;
 function routes({ t, orgKeys }) {
   const transfer = createRecorderTransfer({ sys: t.systemFor('src/repos/recorder-transfer.js'), orgKeys, audit: createAudit({ db: t.db }) });
   const sys = t.systemFor('src/policy/snapshot.js');
-  return transferRoutes({ transfer, targetSnapshot: async (input) => (await loadSnapshot(sys, input)).snapshot });
+  const targets = createTransferTargets({ sys: t.systemFor('src/repos/recorder-transfer-targets.js') });
+  return transferRoutes({ transfer, targets, targetSnapshot: async (input) => (await loadSnapshot(sys, input)).snapshot });
 }
 
 const signedIn = async (email) => {
@@ -47,6 +50,18 @@ after(() => app.close());
 
 /** Acting in the source org (the owner belongs to both). */
 const move = (c, id, body) => c.call('POST', `/api/nvrs/${id}/transfer`, body, { 'X-Nvr-Org': source });
+
+test('the owner is offered the customer org and its site; a viewer is refused the list', async () => {
+  // Act
+  const res = await ownerC.call('GET', '/api/nvrs/aaaa0001/transfer-targets', undefined, { 'X-Nvr-Org': source });
+  const viewer = await viewerC.call('GET', '/api/nvrs/aaaa0001/transfer-targets', undefined, { 'X-Nvr-Org': source });
+
+  // Assert
+  assert.equal(res.status, 200, JSON.stringify(res.body));
+  assert.equal(res.body.data.inPlan, true);
+  assert.deepEqual(res.body.data.items.map((i) => [i.org.id, i.org.slug, i.sites.map((s) => s.id)]), [[target, 'customer', [targetSite]]]);
+  assert.equal(viewer.status, 403);
+});
 
 test('an owner who also administers the customer org moves the recorder there', async () => {
   // Act
