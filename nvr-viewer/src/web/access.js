@@ -102,7 +102,8 @@ const ownsIt = async (access, arg, context) => typeof access.owner?.isOwner === 
 /**
  * anyCamera and filter (§9.3): a permission refused on the recorder (or the org) is allowed when it holds on
  * anything under it: a recorder of the org (filter only), or a camera (talk, the preview wall, and the lists a
- * handler filters item by item). Returns the first allow, or null.
+ * handler filters item by item). The `anyOf` permissions count too (a guest's live.view on one camera lists
+ * it). Returns the first allow, or null.
  */
 function anyBelowAllow(access, ref, context) {
   const tree = context.snap?.tree;
@@ -114,7 +115,12 @@ function anyBelowAllow(access, ref, context) {
     ? tree.recorders.map((r) => ({ type: 'recorder', orgId: ref.orgId, recorderId: r.id })) : [];
   const cameras = tree.cameras.filter((c) => !recorder || c.recorderId === recorder.id)
     .map((c) => ({ type: 'camera', orgId: ref.orgId, cameraId: c.id }));
-  return [...recorders, ...cameras].map((below) => context.can(access.perm, below)).find((d) => d.allow) ?? null;
+  const perms = [access.perm, ...(access.anyOf ?? [])];
+  for (const below of [...recorders, ...cameras]) {
+    const allowed = perms.map((perm) => context.can(perm, below)).find((d) => d.allow);
+    if (allowed) return allowed;
+  }
+  return null;
 }
 
 /** The main permission's answer, else the first allow among `anyOf` and (anyCamera) the cameras below. */

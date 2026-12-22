@@ -338,3 +338,17 @@ test('the alert stream ends within 30 s once alerts.view is taken away or the si
   await tick();
   assert.equal(b.res.writableFinished, true, 'another sign-in on the same connection: the stream ended');
 });
+
+test('a guest link with live.view on one camera gets the camera list with just that camera', async () => {
+  const guestCan = (perm, ref) => (perm === 'live.view' && ref?.type === 'camera' && ref.recorderId === SHOP && ref.cameraNo === 1
+    ? { allow: true, obligations: {} } : DENIED);
+  const guest = { forRequest: async () => Object.freeze({
+    principal: Object.freeze({ kind: 'guest', shareLink: { id: 'l1' } }), snap: { org: { id: 'o1' }, tree },
+    requestId: 'r1', ip: '127.0.0.1', policyVersion: 'v', can: judge(guestCan),
+  }) };
+  const listCameras = async () => [1, 2].map((cameraNo) => ({ cameraNo, name: `Cam ${cameraNo}`, main: { id: `${cameraNo}01` }, sub: { id: `${cameraNo}02` } }));
+  const routes = guardRoutes(buildRoutes({ store, service: { ...service, listCameras, streamAddress: async () => null }, media, ptz }), { contexts: guest });
+  const res = await call(routes, 'GET', `/api/nvrs/${SHOP}/cameras`);
+  assert.equal(res.statusCode, 200, JSON.stringify(res.body));
+  assert.deepEqual(res.body.data.cameras.map((c) => c.cameraNo), [1]);
+});

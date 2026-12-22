@@ -442,7 +442,8 @@ export function buildRoutes({
     },
     {
       method: 'GET', pattern: /^\/api\/nvrs\/(?<id>[a-f0-9]{8})\/cameras$/,
-      access: { perm: 'recorders.read', resource: recorderParam('id'), filter: true },
+      // live.view too: a guest link holds no recorders.read, only the cameras it shares (the list is filtered).
+      access: { perm: 'recorders.read', anyOf: ['live.view'], resource: recorderParam('id'), filter: true },
       handler: async ({ res, params, context }) => {
         const nvr = await findNvr(res, params.id);
         if (!nvr) return;
