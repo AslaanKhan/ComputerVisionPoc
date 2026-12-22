@@ -24,9 +24,7 @@ The build itself (M0–M7 in `user-management-tasks.md`) is finished. What follo
 
 | Item | Files |
 |---|---|
-| Role editor shows field errors (screens item 13) | `public/js/org/role-editor.js`, `roles-page.js`, `test/ui-roles.test.js`, `test/helpers/mock-envelope.js`, `test/helpers/mock-org-server.js` |
 | Integrator customer pages | `public/js/org/org-api.js` (createChild, setChildOverride, clearChildOverride, fleet), new `customer-dialogs.js`, new `customers-model.js` |
-| Email change cancelled by reset or sign-out-everywhere (sign-in item 5) | new `test/identity-review-email-change.test.js` (the test only; the fix is not written) |
 
 ## Remaining, in the proposed order (one part at a time)
 
@@ -48,7 +46,7 @@ The build itself (M0–M7 in `user-management-tasks.md`) is finished. What follo
    - ~~The stream lease taken only after the proxy accepts.~~ **Done:** `3d9167d` (place reserved when judged, counted and audited on 101).
    - ~~Rate limits on PTZ and the camera list.~~ **Done:** `9383848` (PTZ 20/s per user; camera list 10 at once per person and recorder, then one per 3 s).
    - ~~The `NVR_APP_BLOCK_PRIVATE_TARGETS` setting, off by default.~~ **Done:** `aa41787` (turning it on for the VM is the user's decision). Part 3 suites: 609 tests, 608 pass, 1 skipped. **Part 3 complete.**
-   - Found on the way, for later: (a) in Postgres mode a live clip has no `app.clips` row (only exports write notes), so a guest link to a live clip is refused as "does not exist"; and a live clip's maker is remembered only while the server runs. (b) `tenancy-leak-routes.test.js` "point 1" once failed with 429 on invitation accept when run alongside many files; it passes alone and in the part 3 run. Check in the full run (part 7).
+   - Found on the way, for later: (a) **done in part 5, `1aa8e90`:** in Postgres mode a live clip has no `app.clips` row (only exports write notes), so a guest link to a live clip is refused as "does not exist"; and a live clip's maker is remembered only while the server runs. (b) `tenancy-leak-routes.test.js` "point 1" once failed with 429 on invitation accept when run alongside many files; it passes alone and in the part 3 run. Check in the full run (part 7).
 4. **Database hardening**
    - ~~Usage limits reserved up front (parallel exports can't overshoot).~~ **Done:** `5b1ca42` (exports, live clips and evidence packs hold their minutes and expected size, in memory per org, until they end; settled to the real amount or given back; spec §6.3).
    - ~~tx-guard quoted identifiers.~~ **Done:** `ae06107` (`"set_config"(…)` and `U&"…"` refused before they run).
@@ -58,12 +56,21 @@ The build itself (M0–M7 in `user-management-tasks.md`) is finished. What follo
    - ~~SYSTEM_CALLERS listed per file.~~ **Done:** `88abc5a` (no folders; `alert-hub.js`, `break-glass.js` and `src/jobs/` dropped, as they never call system(); a test checks each listed file uses each of its reasons).
    - Part 4 checks: full `npm test` 2912 tests, 2904 pass, 0 fail, 8 skipped; `npm run test:pg` 341 tests, 339 pass, 2 fail, neither from part 4 (below). **Part 4 complete.**
    - Found on the way, for later: (c) `platform-contract.test.js` "4: plan limit back to Off" fails on real Postgres only: `limit_value` comes back as the string `'5'` there (bigint), the number 5 on PGlite; goes with the plan limit "Off" item in part 5. (d) `background-writes-pg.test.js` "once org B pins the certificate" timed out once in the full Postgres run and passes alone (mock CP Plus dial under load); check again in part 7. (e) The `retention` system reason has no module now (the retention job is not built); its tests borrow `platform-console`.
-5. **Screens vs server (remaining)**
-   - Role editor (in progress).
-   - Audit CSV day rounding; plan limit "Off".
-   - Reason caps of 500; VALIDATION issues in the platform overrides/orgs.
-   - Evidence guest-link wording; setup page name prefill.
-   - The test mocks brought in line with the real server (auth, org, platform).
+5. **Screens vs server**
+   - ~~Role editor field errors.~~ **Done:** `d135cce`.
+   - ~~Audit CSV day rounding.~~ **Done:** `1e38d3a` (whole local days).
+   - ~~Plan limit "Off".~~ **Done:** `f49eb93` (a number / no limit / Off; also fixes (c) below: `limit_value::int`).
+   - ~~Reason caps of 500.~~ **Done:** `20aaf24` (kill switch and staff removal take 500; others 300).
+   - ~~VALIDATION issues in the platform overrides.~~ **Done:** `c5fca90` (each refusal names its field; orgs.js already did).
+   - ~~Evidence guest-link wording.~~ **Done:** `47aae8d`.
+   - ~~Setup page name prefill.~~ **Done:** `56e25cb` (GET /api/setup/:token; an expired link says so before the form).
+   - ~~API keys of a suspended maker.~~ **Done:** `ab7f3cd` (the list marks them Paused).
+   - ~~A live clip has no `app.clips` row ((a) from part 3).~~ **Done:** `1aa8e90` (noted when it starts and when kept: a guest link to it works, its maker outlives a restart; an evidence pack from a live clip now gets the camera, not the stream number).
+   - ~~Auth mock (item 22).~~ **Done:** `b5ff79e`. It showed two UI faults, fixed: the account page never showed a refused new password under its field (`next`); a refused passkey at step-up said "password or code".
+   - ~~Org mocks (item 23).~~ **Done:** `1c03213`. VALIDATION with field paths, NOT_IN_PLAN, NOT_AN_INTEGRATOR, session names, the permission catalogue built from the real one. It showed one UI fault, fixed: Support access replaced the server's "View as" name, so people without members.read saw "a member".
+   - ~~Platform mock (item 24).~~ **Done:** `9234d5b` (202 expiresAt, 204 override clear, staff removal without data, elevate answers the session; the fake DOM gains closest()).
+   - Part 5 checks: full `npm test` 2934 tests, 2926 pass, 0 fail, 8 skipped; `npm run test:pg` 341 tests, 340 pass, 1 fail: (d) again (below). (c) passes now. **Part 5 complete.**
+   - (d) again: `background-writes-pg.test.js` "once org B pins the certificate" fails in the full Postgres run ("condition not met in time" after 15 s) and passes alone (6/6). Twice in a row now: in part 7, fix the test's wait under load rather than only checking it again.
 6. **Missing screens**
    - Integrator customer pages (in progress): create customer, overrides, fleet.
    - Recorder transfer.
