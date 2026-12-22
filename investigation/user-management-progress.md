@@ -35,7 +35,7 @@ The build itself (M0–M7 in `user-management-tasks.md`) is finished. What follo
    - ~~Members of a suspended or deleting org keep grants other orgs gave that org.~~ **Done:** rights.js plus SHARES_WITH_USER `so.status = 'active'`; tested in `review-policy-fixes.test.js`.
    - ~~Elevate must honour the org's approval.~~ **Done:** `12c983b` (202 until approved, then the approval is spent; banner handles it).
    - ~~The capability document only for live grants or members; break-glass notice for members only.~~ **Done:** `26cf0aa`.
-   - Integrator customer plans capped at the integrator's limits.
+   - ~~Integrator customer plans capped at the integrator's limits.~~ **Done:** `b27116c`. **Part 1 complete.**
 2. **Sign-in**
    - Email change cancelled on reset or sign-out-everywhere (test written).
    - No control characters in names or email subjects.
