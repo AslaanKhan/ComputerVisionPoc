@@ -59,7 +59,7 @@ export async function breakGlassDialog({ api, org, members = [], onStarted = rel
       try {
         return await api.startSupport(read.body);
       } catch (err) {
-        throw new Error(supportErrorMessage(err));
+        throw new Error(supportErrorMessage(err), { cause: err });
       }
     },
   });

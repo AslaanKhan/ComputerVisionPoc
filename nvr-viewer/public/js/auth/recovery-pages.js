@@ -4,6 +4,7 @@
  */
 import { el } from '../dom.js';
 import { FORGOT_SENT, authErrorMessage } from './auth-copy.js';
+import { showIssues } from '../form-issues.js';
 import { tokenFromPaste } from './auth-routes.js';
 import {
   asyncForm, field, linkButton, messageLine, newPasswordFields, submitButton,
@@ -85,6 +86,7 @@ export function showReset(deps, token) {
           body: [el('div', { className: 'auth-actions' }, [el('button', { className: 'btn btn-primary', text: 'Sign in', attrs: { type: 'button' }, on: { click: () => deps.go('#/sign-in') } })])],
         });
       } catch (err) {
+        showIssues(form, err);
         message.error(authErrorMessage(err, 'link'));
       }
     },

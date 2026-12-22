@@ -1,6 +1,7 @@
 /** Password: change it with the current one. Other devices are signed out afterwards (spec §10.2). */
 import { el } from '../dom.js';
 import { authErrorMessage } from '../auth/auth-copy.js';
+import { showIssues } from '../form-issues.js';
 import {
   asyncForm, messageLine, newPasswordFields, passwordField, submitButton,
 } from '../auth/form-kit.js';
@@ -30,6 +31,7 @@ export function passwordBlock({ me, authApi }) {
         form.querySelectorAll('input').forEach((input) => { if (input !== username) input.value = ''; });
         message.info('Password changed. You\'ve been signed out on your other devices.');
       } catch (err) {
+        showIssues(form, err);
         message.error(err?.code === 'INVALID_CREDENTIALS' ? 'Your current password isn\'t right.' : authErrorMessage(err));
         current.input.focus();
       }

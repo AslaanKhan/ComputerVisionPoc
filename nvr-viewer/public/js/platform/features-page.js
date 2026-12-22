@@ -151,7 +151,7 @@ export function createFeaturesPage(root, { api, caps }) {
       intro: [effect || 'Nothing else changes with it.', `Every organisation on the ${plan.name} plan gets this at once, unless it has its own override.`].join(' '),
       fields: [], submitLabel: on ? 'Turn on' : 'Turn off', busyText: 'Saving…', danger: !on,
       submit: () => api.setPlanSwitch(plan.key, feature.key, { on, confirm: true })
-        .catch((err) => { throw new Error(featureErrorMessage(byKey, feature.key, err)); }),
+        .catch((err) => { throw new Error(featureErrorMessage(byKey, feature.key, err), { cause: err }); }),
     });
     if (!answer) return;
     const also = (answer.changes ?? []).map((c) => nameOf(byKey, c.key));
@@ -166,7 +166,7 @@ export function createFeaturesPage(root, { api, caps }) {
       intro: `Every organisation on the ${plan.name} plan gets this at once, unless it has its own override. Lowering a limit never deletes anything.`,
       fields: fields.nodes, submitLabel: 'Save', busyText: 'Saving…',
       submit: () => api.setPlanSwitch(plan.key, feature.key, { limit: fields.value() })
-        .catch((err) => { throw new Error(featureErrorMessage(byKey, feature.key, err)); }),
+        .catch((err) => { throw new Error(featureErrorMessage(byKey, feature.key, err), { cause: err }); }),
     });
     if (answer) await refresh(`${feature.name} in the ${plan.name} plan is now ${limitText(fields.value(), feature.unit)}.`);
   }
@@ -184,7 +184,7 @@ export function createFeaturesPage(root, { api, caps }) {
       fields: [reason.node], danger: !enabled,
       submitLabel: enabled ? 'Turn back on' : 'Switch off', busyText: 'Saving…',
       submit: () => api.setKillSwitch(feature.key, { enabled, reason: readReason(reason) })
-        .catch((err) => { throw new Error(featureErrorMessage(byKey, feature.key, err)); }),
+        .catch((err) => { throw new Error(featureErrorMessage(byKey, feature.key, err), { cause: err }); }),
     });
     if (answer) await refresh(enabled ? `${feature.name} is back on.` : `${feature.name} is off for everyone.`);
   }

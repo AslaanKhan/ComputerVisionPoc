@@ -46,7 +46,7 @@ export function enterCustomerDialog({ api, parent, child }) {
         const answer = await api.enterChild(parent.id, child.id, body);
         return answer?.session ?? answer ?? {};
       } catch (err) {
-        throw new Error(customerEnterMessage(err));
+        throw new Error(customerEnterMessage(err), { cause: err });
       }
     },
   });

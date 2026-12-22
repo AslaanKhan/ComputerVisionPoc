@@ -80,7 +80,7 @@ export async function editOverride({ api, org, feature, row, byKey, rows }) {
     intro: row.override?.reason ? `Current override: ${row.override.reason}` : 'An override replaces the plan\'s value for this organisation only.',
     fields, submitLabel: 'Save override', busyText: 'Saving…',
     submit: () => api.setOverride(org.id, feature.key, { ...body(), reason: readReason(reason), ...(until.value() ? { expiresAt: until.value() } : {}) })
-      .catch((err) => { throw new Error(err.code ? featureErrorMessage(byKey, feature.key, err) : err.message); }),
+      .catch((err) => { throw new Error(err.code ? featureErrorMessage(byKey, feature.key, err) : err.message, { cause: err }); }),
   });
   clear?.addEventListener('click', async () => {
     const yes = await confirmDialog({ title: 'Use the plan\'s value', text: `${org.name} gets ${feature.name} as its plan has it.`, confirmLabel: 'Remove override' });

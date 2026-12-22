@@ -7,6 +7,7 @@ import { el } from '../dom.js';
 import { icon } from '../icons.js';
 import { focusBack, uniqueId } from '../dialog-helpers.js';
 import { messageLine, setBusy } from '../auth/form-kit.js';
+import { clearIssues, showIssues } from '../form-issues.js';
 
 const COPIED_MS = 2000;
 
@@ -56,10 +57,12 @@ export function formDialog({ title, intro, fields, submitLabel, busyText, submit
         running = true;
         setBusy(send, true, busyText);
         message.clear();
+        clearIssues(d);
         try {
           result = await submit();
           d.close('ok');
         } catch (err) {
+          showIssues(d, err);
           message.error(err?.message || 'That didn\'t work. Try again.');
         } finally {
           running = false;

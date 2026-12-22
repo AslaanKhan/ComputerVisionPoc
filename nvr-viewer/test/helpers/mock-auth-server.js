@@ -76,6 +76,10 @@ export function createMockAuthServer(opts = {}) {
     'POST api/auth/forgot': () => ok({ sent: true }, 202),
     'POST api/auth/reset': ({ token, password }) => {
       if (token !== TOKENS.reset) return fail(400, 'TOKEN_INVALID', 'This link has expired or was already used.');
+      if (password === 'password password') {
+        const issues = [{ path: ['password'], message: 'Use a password that is harder to guess.' }];
+        return { status: 400, body: { success: false, data: null, error: issues[0].message, code: 'VALIDATION', details: { issues } }, headers: {} };
+      }
       state.users[0].password = password;
       return ok({});
     },

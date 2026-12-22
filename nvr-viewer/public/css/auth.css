@@ -106,3 +106,7 @@ body[data-auth="page"] > :not(.auth-view):not(dialog):not(.menu) { display: none
   background: var(--accent-soft); color: var(--accent); border: 1px solid var(--accent-line);
   font-size: 10.5px; font-weight: 700; letter-spacing: .02em;
 }
+
+/* A refused field (form-issues.js): the server's words under it. */
+.field .field-issue { color: var(--bad); }
+.field [aria-invalid="true"] { border-color: var(--bad); }

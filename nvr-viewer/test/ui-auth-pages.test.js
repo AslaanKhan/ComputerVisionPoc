@@ -256,3 +256,14 @@ test('Google and Microsoft sign-in: buttons only for the providers the server li
   await open('#/sign-in');
   assert.equal(dom.findAll('a').some((a) => /^Sign in with /.test(a.textContent)), false, 'none set up: none shown');
 });
+
+test('a refused new password is shown under the field, not as a dead link', async () => {
+  await open(`#/reset?token=${TOKENS.reset}`);
+  fill(input('new-password'), 'password password');
+  fill(input('confirm-password'), 'password password');
+  await submit();
+  const issue = dom.find('.field-issue');
+  assert.equal(issue?.textContent, 'Use a password that is harder to guess.');
+  assert.equal(input('new-password').getAttribute('aria-invalid'), 'true');
+  assert.equal(dom.find('.auth-message').textContent, 'Use a password that is harder to guess.');
+});

@@ -4,6 +4,7 @@
  * button, a password field with Show, and the strength meter. No inline styles or scripts.
  */
 import { el } from '../dom.js';
+import { clearIssues } from '../form-issues.js';
 import { uniqueId } from '../dialog-helpers.js';
 import { newPasswordProblem, passwordStrength } from './password-rules.js';
 
@@ -129,6 +130,7 @@ export function asyncForm({ className = 'auth-form', label, children, submit, bu
     if (running) return;
     running = true;
     setBusy(submit, true, busyText);
+    clearIssues(form);
     try {
       await onSubmit();
     } finally {

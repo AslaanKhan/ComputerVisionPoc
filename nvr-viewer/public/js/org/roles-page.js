@@ -120,7 +120,7 @@ export function createRolesPage(root, { api, caps }) {
         try {
           await api.createRole(orgId(), input);
         } catch (err) {
-          throw new Error(roleErrorMessage(err));
+          throw new Error(roleErrorMessage(err), { cause: err });
         }
         await load();
         showList(`Made ${input.name}.`);

@@ -9,6 +9,7 @@
  */
 import { el } from '../dom.js';
 import { LINK_PROBLEM, authErrorMessage } from './auth-copy.js';
+import { showIssues } from '../form-issues.js';
 import { signInHash } from './auth-routes.js';
 import {
   asyncForm, field, messageLine, newPasswordFields, submitButton,
@@ -78,6 +79,7 @@ function createForm(deps, token, inv) {
       try {
         afterAccept(deps, await deps.authApi.acceptInvitation(token, { displayName, password: fields.password.value }));
       } catch (err) {
+        showIssues(form, err);
         message.error(err?.code === 'ACCOUNT_EXISTS' ? 'There\'s already an account with this email. Sign in to join.' : authErrorMessage(err, 'link'));
       }
     },

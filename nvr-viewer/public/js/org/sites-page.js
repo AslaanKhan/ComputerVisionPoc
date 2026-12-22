@@ -162,7 +162,7 @@ export function createSitesPage(root, { api, caps }) {
       const changes = siteChanges(site, values);
       return Object.keys(changes).length ? await api.updateSite(orgId(), site.id, changes) : site;
     } catch (err) {
-      throw new Error(siteErrorMessage(err));
+      throw new Error(siteErrorMessage(err), { cause: err });
     }
   }
 
@@ -193,7 +193,7 @@ export function createSitesPage(root, { api, caps }) {
       intro: 'Who can see this recorder may change: anything shared on the site it leaves no longer reaches it, and what is shared on the new site does.',
       fields: [el('div', { className: 'field' }, [el('label', { text: 'Move to', attrs: { for: id } }), select])],
       submitLabel: 'Move', busyText: 'Moving…',
-      submit: () => api.moveRecorder(recorder.id, select.value).catch((err) => { throw new Error(siteErrorMessage(err)); }),
+      submit: () => api.moveRecorder(recorder.id, select.value).catch((err) => { throw new Error(siteErrorMessage(err), { cause: err }); }),
     });
     if (answer) await refresh(`${label} is now in ${targets.find((s) => s.id === select.value)?.name ?? 'the other site'}.`);
   }

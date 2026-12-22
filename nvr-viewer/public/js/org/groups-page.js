@@ -183,7 +183,7 @@ export function createGroupsPage(root, { api, caps }) {
         if (!sameSet(before, v.userIds)) await api.setGroupMembers(orgId(), saved.id, v.userIds);
         return saved;
       } catch (err) {
-        throw new Error(groupErrorMessage(err));
+        throw new Error(groupErrorMessage(err), { cause: err });
       }
     };
   }

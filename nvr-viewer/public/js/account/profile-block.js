@@ -5,6 +5,7 @@
 import { el } from '../dom.js';
 import { authErrorMessage } from '../auth/auth-copy.js';
 import { asyncForm, field, messageLine, submitButton } from '../auth/form-kit.js';
+import { showIssues } from '../form-issues.js';
 import { accountBlock, factLine } from './block.js';
 import { browserTimeZone, timeZoneField } from '../time-zone-field.js';
 
@@ -16,7 +17,7 @@ function profileForm({ me, authApi, onChanged }) {
   const zone = timeZoneField(me.user.timezone ?? browserTimeZone(), 'account-timezone');
   if (!zone.input.value) zone.input.value = me.user.timezone ?? '';
   const submit = submitButton('Save', 'btn btn-primary btn-sm');
-  return asyncForm({
+  const form = asyncForm({
     className: 'account-form',
     label: 'Profile',
     submit,
@@ -30,10 +31,12 @@ function profileForm({ me, authApi, onChanged }) {
         message.info('Saved.');
         onChanged();
       } catch (err) {
+        showIssues(form, err);
         message.error(authErrorMessage(err));
       }
     },
   });
+  return form;
 }
 
 /** @param {{ me: object, authApi: object }} deps */
@@ -56,6 +59,7 @@ function emailForm({ me, authApi }) {
         message.info(`We've sent a link to ${value}. Your email changes when you open it.`);
         email.input.value = '';
       } catch (err) {
+        showIssues(form, err);
         message.error(authErrorMessage(err));
       }
     },

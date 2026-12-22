@@ -56,7 +56,7 @@ export async function deleteOrgDialog({ api, org }) {
           guard.show();
           throw new Error('This organisation is protected. Tick the box to confirm, then Delete again.');
         }
-        throw new Error(deletionErrorMessage(err));
+        throw new Error(deletionErrorMessage(err), { cause: err });
       }
     },
   });
@@ -76,7 +76,7 @@ export async function restoreOrgDialog({ api, org }) {
       try {
         return await api.restoreOrg(org.id, { reason: readReason(reason) });
       } catch (err) {
-        throw new Error(deletionErrorMessage(err));
+        throw new Error(deletionErrorMessage(err), { cause: err });
       }
     },
   });

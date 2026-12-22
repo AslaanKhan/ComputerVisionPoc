@@ -73,7 +73,7 @@ export async function startSupport(api, body, memory = {}) {
   try {
     answer = await api.startSupport(kept ? { ...body, approvalRequestId: kept.id } : body);
   } catch (err) {
-    if (!kept || err?.code !== 'APPROVAL_INVALID') throw new Error(supportErrorMessage(err));
+    if (!kept || err?.code !== 'APPROVAL_INVALID') throw new Error(supportErrorMessage(err), { cause: err });
     forgetApproval(kept.id, memory);
     return startSupport(api, body, memory);
   }

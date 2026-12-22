@@ -5,6 +5,7 @@
  */
 import { el } from '../dom.js';
 import { authErrorMessage } from './auth-copy.js';
+import { showIssues } from '../form-issues.js';
 import {
   asyncForm, field, linkButton, messageLine, newPasswordFields, submitButton,
 } from './form-kit.js';
@@ -59,6 +60,7 @@ export function showSetup(deps, token) {
         await deps.authApi.setup(token, { password: fields.password.value, displayName });
         showMfaSetup(deps, { first: true });
       } catch (err) {
+        showIssues(form, err);
         message.error(authErrorMessage(err, 'link'));
       }
     },
