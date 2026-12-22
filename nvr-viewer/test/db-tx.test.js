@@ -1,0 +1,129 @@
+// The DB layer's tiny interface (spec §2.1, §4.2): query, tenant and system, on the PGlite adapter.
+// Roles and a tenant table are set up by hand here; test/helpers/test-db.js builds them from migrations.
+import { test, before, after } from 'node:test';
+import assert from 'node:assert/strict';
+import { PGlite } from '@electric-sql/pglite';
+import { createPgliteDriver } from '../src/db/pglite-adapter.js';
+import { createDb, SYSTEM_REASONS } from '../src/db/tx.js';
+
+const ORG_A = '0190f0c0-0000-7000-8000-00000000000a';
+const ORG_B = '0190f0c0-0000-7000-8000-00000000000b';
+const USER = '0190f0c0-0000-7000-8000-0000000000aa';
+
+let pglite; let db;
+
+before(async () => {
+  pglite = await PGlite.create();
+  await pglite.exec(`
+    create role nvr_owner nologin;
+    create role nvr_app nologin noinherit;
+    create role nvr_system nologin bypassrls;
+    create schema app authorization nvr_owner;
+    grant usage on schema app to nvr_app, nvr_system;
+    set role nvr_owner;
+    create table app.things (id serial primary key, org_id uuid not null, name text not null);
+    alter table app.things enable row level security;
+    alter table app.things force row level security;
+    create policy tenant_read on app.things for select
+      using (org_id = any (coalesce(string_to_array(nullif(current_setting('app.org_ids', true), ''), ',')::uuid[], '{}')));
+    create policy tenant_write on app.things for all
+      using (org_id = nullif(current_setting('app.org_id', true), '')::uuid)
+      with check (org_id = nullif(current_setting('app.org_id', true), '')::uuid);
+    grant select, insert, update, delete on app.things to nvr_app, nvr_system;
+    grant usage on sequence app.things_id_seq to nvr_app, nvr_system;
+    reset role;
+  `);
+  await pglite.query('insert into app.things (org_id, name) values ($1, $2), ($3, $4)', [ORG_A, 'a1', ORG_B, 'b1']);
+  db = createDb({ app: createPgliteDriver(pglite) });
+});
+
+after(async () => { await pglite.close(); });
+
+const names = (q) => q.query('select name from app.things order by name').then((r) => r.rows.map((x) => x.name));
+
+test('SYSTEM_REASONS is the frozen list from the spec', () => {
+  assert.ok(Object.isFrozen(SYSTEM_REASONS));
+  assert.deepEqual([...SYSTEM_REASONS].sort(), ['auth', 'bootstrap', 'crypto', 'device-lookup', 'migrate-json', 'outbox',
+    'platform-console', 'policy-load', 'retention', 'scheduler', 'share-link', 'throttle']);
+});
+
+test('tenant() runs as nvr_app with the context set for this transaction only', async () => {
+  const seen = await db.tenant({ userId: USER, orgIds: [ORG_A], writeOrgId: ORG_A, requestId: 'req-1' }, async (q) =>
+    (await q.query(`select current_user u, current_setting('app.user_id') uid, current_setting('app.org_ids') ids,
+      current_setting('app.org_id') w, current_setting('app.request_id') rid, current_setting('statement_timeout') st`)).rows[0]);
+  assert.deepEqual(seen, { u: 'nvr_app', uid: USER, ids: ORG_A, w: ORG_A, rid: 'req-1', st: '5s' });
+  const afterTx = (await pglite.query("select current_user u, coalesce(current_setting('app.org_ids', true), '') ids")).rows[0];
+  assert.deepEqual(afterTx, { u: 'postgres', ids: '' });
+});
+
+test('row-level security: org A sees only its rows, an empty context sees none, A+B sees both', async () => {
+  assert.deepEqual(await db.tenant({ orgIds: [ORG_A] }, names), ['a1']);
+  assert.deepEqual(await db.tenant({ orgIds: [ORG_B] }, names), ['b1']);
+  assert.deepEqual(await db.tenant({ orgIds: [] }, names), []);
+  assert.deepEqual(await db.tenant({ orgIds: [ORG_A, ORG_B] }, names), ['a1', 'b1']);
+});
+
+test('a write into another org is refused and a read-only context cannot write', async () => {
+  await assert.rejects(db.tenant({ orgIds: [ORG_A], writeOrgId: ORG_A }, (q) =>
+    q.query('insert into app.things (org_id, name) values ($1, $2)', [ORG_B, 'sneaky'])), /row-level security/);
+  await assert.rejects(db.tenant({ orgIds: [ORG_A] }, (q) =>
+    q.query('insert into app.things (org_id, name) values ($1, $2)', [ORG_A, 'ro'])), /row-level security/);
+  const hit = await db.tenant({ orgIds: [ORG_A], writeOrgId: ORG_A }, (q) =>
+    q.query("update app.things set name = 'x' where name = 'b1'"));
+  assert.equal(hit.rowCount, 0);
+});
+
+test('tenant() rolls back when the callback throws', async () => {
+  await assert.rejects(db.tenant({ orgIds: [ORG_A], writeOrgId: ORG_A }, async (q) => {
+    await q.query('insert into app.things (org_id, name) values ($1, $2)', [ORG_A, 'rolled-back']);
+    throw new Error('boom');
+  }), /boom/);
+  assert.deepEqual(await db.tenant({ orgIds: [ORG_A] }, names), ['a1']);
+});
+
+test('tenant() refuses a malformed context before touching the database', async () => {
+  const bad = [
+    null,
+    { orgIds: 'not-an-array' },
+    { orgIds: ['not-a-uuid'] },
+    { orgIds: [`${ORG_A},${ORG_B}`] },
+    { orgIds: [ORG_A], writeOrgId: ORG_B },
+    { orgIds: [ORG_A], userId: 'admin' },
+    { orgIds: [ORG_A], requestId: 'x'.repeat(200) },
+    { orgIds: [ORG_A], requestId: 'bad\nline' },
+  ];
+  for (const ctx of bad) {
+    await assert.rejects(db.tenant(ctx, names), (err) => err instanceof TypeError, JSON.stringify(ctx));
+  }
+});
+
+test('two statements in one query cannot be smuggled in (no RESET ROLE)', async () => {
+  await assert.rejects(db.tenant({ orgIds: [ORG_A] }, (q) => q.query('reset role; select 1')),
+    /cannot insert multiple commands/);
+});
+
+test('system() needs a known reason and runs as nvr_system, which bypasses RLS', async () => {
+  await assert.rejects(db.system('because', names), /unknown system reason/);
+  const seen = await db.system('auth', async (q) => ({
+    u: (await q.query('select current_user u')).rows[0].u, names: await names(q),
+  }));
+  assert.deepEqual(seen, { u: 'nvr_system', names: ['a1', 'b1'] });
+});
+
+test('system() reports its reason to the debug logger only', async () => {
+  const lines = [];
+  const logged = createDb({ app: createPgliteDriver(pglite), log: { debug: (m) => lines.push(m) } });
+  await logged.system('throttle', (q) => q.query('select 1'));
+  assert.deepEqual(lines, ['db.system: throttle']);
+});
+
+test('query() runs as the tenant role with an empty context', async () => {
+  const r = await db.query('select current_user u, (select count(*)::int from app.things) n');
+  assert.deepEqual(r.rows, [{ u: 'nvr_app', n: 0 }]);
+  assert.equal(typeof r.rowCount, 'number');
+});
+
+test('createDb refuses unsafe role names and a missing driver', () => {
+  assert.throws(() => createDb({}), TypeError);
+  assert.throws(() => createDb({ app: createPgliteDriver(pglite), roles: { tenant: 'x; drop', system: 'nvr_system' } }), TypeError);
+});
