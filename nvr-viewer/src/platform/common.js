@@ -140,6 +140,22 @@ export async function bumpScopes(q, scopes) {
     listed.filter((o) => o.includeChildren).map((o) => o.orgId)]);
 }
 
+/**
+ * The staff member's org scope as an SQL condition: every org, or the listed ones (and their customer orgs
+ * where include_children). Pushes its parameters onto `params`.
+ * @param {import('../policy/platform.js').StaffScope|undefined} staff
+ * @param {unknown[]} params
+ * @param {string} idColumn e.g. 'o.id'
+ * @param {string} parentColumn e.g. 'o.parent_org_id'
+ * @returns {string}
+ */
+export function scopeSql(staff, params, idColumn, parentColumn) {
+  if (staff?.orgScope === 'all') return 'true';
+  const entries = [...(staff?.orgs?.entries() ?? [])];
+  params.push(entries.map(([id]) => id), entries.filter(([, children]) => children).map(([id]) => id));
+  return `(${idColumn} = any($${params.length - 1}::uuid[]) or ${parentColumn} = any($${params.length}::uuid[]))`;
+}
+
 export const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 export { ORG_COLUMNS };
 

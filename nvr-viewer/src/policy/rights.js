@@ -90,6 +90,19 @@ export function supportSessionFor(principal, ctx, snap) {
   return live && staffCoversOrg(principal.staff, snap.org) ? s : null;
 }
 
+/**
+ * Whose org rights a request's snapshot is read for: the target while impersonating (the target's rights,
+ * §11.3), otherwise the signed-in user (staff entering keep their own membership, if any, plus the staff
+ * source). Null for API keys and guests.
+ * @param {import('./can.js').Principal} principal
+ * @returns {string|null}
+ */
+export function snapshotUserOf(principal) {
+  if (principal?.kind !== 'user') return null;
+  if (principal.support?.mode === 'impersonate') return principal.support.targetUserId ?? null;
+  return principal.userId ?? null;
+}
+
 function supportOrUserSources(principal, path, ctx, snap) {
   if (!principal.support) return principal.userId ? userSources(principal.userId, path, snap) : [];
   const session = supportSessionFor(principal, ctx, snap);

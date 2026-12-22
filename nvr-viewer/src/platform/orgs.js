@@ -10,7 +10,7 @@ import { z } from 'zod';
 import { readSnapshot } from '../policy/snapshot.js';
 import { checkLimit, limitOf } from '../tenancy/limits.js';
 import { parseInput, rethrowDb } from '../tenancy/errors.js';
-import { ORG_COLUMNS, checkPlatformDeps, platformAudit, readOrg, refuse, requirePlatform, toOrg } from './common.js';
+import { ORG_COLUMNS, checkPlatformDeps, scopeSql, platformAudit, readOrg, refuse, requirePlatform, toOrg } from './common.js';
 import { createOwnerInvitation } from './owner-invitation.js';
 
 const MAX_PAGE = 200;
@@ -61,18 +61,9 @@ const USAGE_LIMITS = Object.freeze([['recorders', 'limit.recorders'], ['cameras'
   ['members', 'limit.members'], ['views', 'limit.views'], ['guestLinks', 'limit.guestLinks'],
   ['apiKeys', 'limit.apiKeys'], ['customerOrgs', 'limit.customerOrgs']]);
 
-/** The staff member's org scope as SQL: every org, or the listed ones (and their customers where asked). */
-function scopeFilter(staff, params) {
-  if (staff?.orgScope === 'all') return 'true';
-  const listed = [...(staff?.orgs?.keys() ?? [])];
-  const withChildren = [...(staff?.orgs?.entries() ?? [])].filter(([, c]) => c).map(([id]) => id);
-  params.push(listed, withChildren);
-  return `(o.id = any($${params.length - 1}::uuid[]) or o.parent_org_id = any($${params.length}::uuid[]))`;
-}
-
 function listQuery(staff, filter) {
   const params = [];
-  const where = [scopeFilter(staff, params)];
+  const where = [scopeSql(staff, params, 'o.id', 'o.parent_org_id')];
   const add = (sql, value) => { params.push(value); where.push(sql.replace('?', `$${params.length}`)); };
   if (filter.q) {
     params.push(`%${filter.q.replace(/[\\%_]/g, '\\$&')}%`);
