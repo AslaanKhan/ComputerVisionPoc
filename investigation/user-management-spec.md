@@ -2197,7 +2197,11 @@ scope for the first release; the table exists so that nothing has to move later.
 - **Write elevation:** `POST /api/platform/support-sessions/:id/elevate {reason}` needs
   `platform.orgs.enter.write` (enter mode; decision 2026-12-22: writing in an org no longer needs the right to
   manage orgs) or `platform.impersonate.write` (impersonation, Super Admin only), plus step-up. It sets
-  `write_allowed`.
+  `write_allowed`. Where the org requires approval (§11.4), an approval binds its write flag, so a read-only
+  session needs a new approval that covers write: the first elevate answers `202 {approvalRequestId, existing,
+  expiresAt}` and emails the approvers ("… and make changes"); once approved, elevate with that
+  `approvalRequestId` spends it. Break-glass sessions skip this; an integrator's own people in a customer org
+  are not platform support and are not asked (review fix 2026-12-22).
 - **Banner** (every page, cannot be dismissed): "You are in **Acme Ltd** as platform support (read-only) · 37 min
   left · Request write access · Leave". The header uses a distinct colour.
 - **Audit:** every request in the session writes `actor_kind = 'staff'` with `support_session_id`, the org's

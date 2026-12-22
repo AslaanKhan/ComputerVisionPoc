@@ -39,7 +39,7 @@ export const startSchema = z.strictObject({
 });
 // The banner asks for 1-200 characters (spec §12.9); a start needs a real reason (10+).
 export const elevateReason = z.string().trim().min(1).max(500);
-const elevateSchema = z.strictObject({ reason: elevateReason });
+const elevateSchema = z.strictObject({ reason: elevateReason, approvalRequestId: z.uuid().optional() });
 const endSchema = z.strictObject({ reason: z.string().trim().max(500).optional() });
 const listSchema = z.strictObject({ orgId: z.uuid().optional(), live: z.boolean().optional(),
   limit: z.number().int().min(1).max(200).optional(), cursor: z.uuid().optional() });
@@ -146,6 +146,16 @@ export async function relink(q, { authSessionId, userId, supportSessionId, orgId
 }
 
 /**
+ * What an elevation asks the approval gate for: the session as it is (mode, target, its full length, so a
+ * retry asks for the same thing), now with write.
+ */
+function writeRequestOf(row, body) {
+  const minutes = Math.round((Date.parse(iso(row.expires_at)) - Date.parse(iso(row.started_at))) / MIN);
+  return { mode: row.mode, targetUserId: row.target_user_id ?? null, reason: body.reason, minutes, write: true,
+    approvalRequestId: body.approvalRequestId };
+}
+
+/**
  * @param {import('./common.js').PlatformDeps & { gate?: (q: import('../db/tx.js').Queryable,
  *   input: { actor: object, org: object, body: object }) => Promise<{ approvalRequestId?: string|null,
  *   breakGlass?: boolean, pending?: object }> }} deps
@@ -194,18 +204,29 @@ export function createSupportSessions(deps) {
       });
     },
 
-    /** Write access for the caller's own live session: the write permission of its mode, with step-up. */
+    /**
+     * Write access for the caller's own live session: the write permission of its mode, with step-up.
+     * Where the org requires approval (spec §11.4), an approval binds its write flag, so going from read to
+     * write needs a new one that covers write: { pending } until an approver says yes, then the request's
+     * approvalRequestId spends it. Break-glass sessions already passed the gate their own way.
+     * @returns {Promise<object>} the session view, or { pending: {approvalRequestId, existing, expiresAt} }
+     */
     async elevate(actor, supportSessionId, input) {
       const body = parseInput(elevateSchema, input);
       return run(async (q) => {
         const row = await liveRow(q, supportSessionId, actor.ctx.now);
         if (!row || row.staff_user_id !== actor.principal.userId) throw refuse('NOT_FOUND', 404);
-        requirePlatform(asThemselves(actor), WRITE_PERM[row.mode], await readOrg(q, row.org_id));
+        const org = await readOrg(q, row.org_id);
+        requirePlatform(asThemselves(actor), WRITE_PERM[row.mode], org);
         if (row.write_allowed) return toView(row);
+        const gate = deps.gate && !row.break_glass
+          ? await deps.gate(q, { actor, org, body: writeRequestOf(row, body) }) : {};
+        if (gate.pending) return Object.freeze({ pending: gate.pending });
         const { rows: [next] } = await q.query(`update app.support_sessions set write_allowed = true,
             write_elevated_at = $2::timestamptz, write_reason = $3 where id = $1 returning ${RETURNING}`,
         [row.id, new Date(actor.ctx.now).toISOString(), body.reason]);
-        await audit(q, actor, next, 'support.session.elevate', { reason: body.reason });
+        await audit(q, actor, next, 'support.session.elevate', { reason: body.reason,
+          approvalRequestId: gate.approvalRequestId ?? null });
         return toView(next);
       });
     },

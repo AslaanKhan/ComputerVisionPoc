@@ -265,3 +265,40 @@ test('banner: request write access asks for a reason, then reloads', async () =>
     dom.restore();
   }
 });
+
+test('banner: where the org approves changes, the first request waits; asking again sends the approval', async () => {
+  const dom = installAuthDom();
+  try {
+    const sent = [];
+    let doc = supportDoc({ id: 's1', mode: 'enter', expiresAt: '2026-12-22T11:00:00Z', writeAllowed: false });
+    const listeners = [];
+    const caps = { current: () => doc, onChange: (fn) => listeners.push(fn), reload: async () => { doc = supportDoc({ ...doc.support, writeAllowed: true }); listeners.forEach((fn) => fn(doc)); } };
+    const answers = [
+      { approvalRequestId: 'a1', existing: false, expiresAt: '2026-12-23T10:00:00Z' }, // 202: asked
+      Promise.reject(Object.assign(new Error('not valid'), { code: 'APPROVAL_INVALID' })), // a1 was denied
+      { approvalRequestId: 'a2', existing: false, expiresAt: '2026-12-23T10:00:00Z' }, // asked afresh
+      { id: 's1', writeAllowed: true }, // a2 approved
+    ];
+    answers[1].catch(() => undefined);
+    const banner = startSupportBanner({
+      caps, request: async (m, u, b) => { sent.push(b); return answers.shift(); }, onSupportReadOnly: () => () => undefined,
+      ask: async () => 'Ticket 42', onLeft: () => undefined, now: () => NOW,
+    });
+    banner.stop();
+    const ask = dom.body.querySelectorAll('button').find((b) => b.textContent === 'Request write access');
+    ask.click();
+    await settle();
+    assert.match(dom.texts(), /approves changes first/);
+    assert.match(dom.texts(), /Read-only/);
+    ask.click();
+    await settle();
+    assert.deepEqual(sent.slice(1), [{ reason: 'Ticket 42', approvalRequestId: 'a1' }, { reason: 'Ticket 42' }],
+      'a refused approval is forgotten and the request made afresh');
+    ask.click();
+    await settle();
+    assert.deepEqual(sent[3], { reason: 'Ticket 42', approvalRequestId: 'a2' });
+    assert.match(dom.texts(), /Changes allowed/);
+  } finally {
+    dom.restore();
+  }
+});

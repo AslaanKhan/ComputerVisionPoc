@@ -112,14 +112,36 @@ export function startSupportBanner({ caps, request, onSupportReadOnly, ask, onLe
     details.hidden = !view.notice;
   }
 
+  // Where the org approves support access, write needs its own approval: the first request answers 202
+  // {approvalRequestId}; asking again once an approver said yes sends that id, which switches write on.
+  let waiting = null; // { sessionId, id }
+
+  const elevate = (reason) => {
+    const sessionId = caps.current()?.support?.id;
+    const kept = waiting?.sessionId === sessionId ? waiting.id : null;
+    return request('POST', `${sessionPath()}/elevate`, kept ? { reason, approvalRequestId: kept } : { reason })
+      .catch((err) => {
+        if (!kept || err?.code !== 'APPROVAL_INVALID') throw err;
+        waiting = null; // denied, expired or used: ask afresh
+        return request('POST', `${sessionPath()}/elevate`, { reason });
+      });
+  };
+
   async function askWrite() {
     const reason = await ask({
       title: 'Request write access', label: 'Why do you need to make changes?', confirmLabel: 'Request',
-      hint: 'This is recorded in the organisation\'s audit log.', maxLength: 200,
+      hint: 'This is recorded in the organisation\'s audit log.', maxLength: 500,
     });
     if (!reason) return;
     try {
-      await request('POST', `${sessionPath()}/elevate`, { reason });
+      const answer = await elevate(reason);
+      if (answer?.approvalRequestId) {
+        waiting = { sessionId: caps.current()?.support?.id, id: answer.approvalRequestId };
+        note.textContent = 'This organisation approves changes first. Its owners have been asked; '
+          + 'request write access again once they have said yes.';
+        return;
+      }
+      waiting = null;
       note.textContent = 'Write access is on.';
       await caps.reload();
     } catch (err) {

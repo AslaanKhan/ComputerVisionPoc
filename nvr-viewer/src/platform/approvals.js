@@ -90,7 +90,8 @@ async function requestApproval(q, deps, { actor, org, wanted }) {
   [org.id, staffUserId, JSON.stringify(wanted), iso(now + PENDING_MS), iso(now)]);
   if (deps.publicUrl) {
     const requester = (await q.query('select display_name from app.users where id = $1', [staffUserId])).rows[0]?.display_name;
-    const action = wanted.mode === 'enter' ? 'enter your organisation' : 'view the app as one of your people';
+    const looks = wanted.mode === 'enter' ? 'enter your organisation' : 'view the app as one of your people';
+    const action = wanted.write ? `${looks} and make changes` : looks;
     for (const to of await approverEmails(q, org.id)) {
       await notify(deps, q, { to, template: 'approval_request', params: { link: pageLink(deps.publicUrl, REVIEW_PAGE),
         orgName: org.name, requester: requester ?? 'Platform support', action } });

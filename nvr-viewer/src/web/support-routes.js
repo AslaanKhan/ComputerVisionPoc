@@ -3,7 +3,8 @@
 //   POST /api/platform/support-sessions {orgId, mode, targetUserId?, reason, ticketRef?, minutes?, write?,
 //        approvalRequestId?, breakGlass?} -> 201 {session} (+ the rotated session cookie), or
 //        202 {approvalRequestId, existing, expiresAt} when the org wants to approve first platform.orgs.enter
-//   POST /api/platform/support-sessions/:id/elevate {reason (1-200)} -> the session      signed in (below)
+//   POST /api/platform/support-sessions/:id/elevate {reason (1-500), approvalRequestId?} -> the session, or
+//        202 {approvalRequestId, existing, expiresAt} when the org must approve write first   signed in (below)
 //   POST /api/platform/support-sessions/:id/end {reason?} -> {session} (+ cookie when it was one's own)
 // The banner calls elevate and end with the capability document's support.id for every kind of session: an
 // integrator's own people in a customer org go to the integrator service, everyone else to the platform one.
@@ -65,6 +66,10 @@ export function supportRoutes({ sessions, integrators, cookies }) {
         const session = integratorPath(context.principal, params.id)
           ? await integrators.elevateChild(actor, params.id, body)
           : await sessions.elevate(actor, params.id, body);
+        if (session.pending) {
+          const { approvalRequestId, existing, expiresAt } = session.pending;
+          return ok(res, { approvalRequestId, existing: existing === true, expiresAt: expiresAt ?? null }, 202);
+        }
         return ok(res, session);
       }),
     },

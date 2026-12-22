@@ -99,6 +99,35 @@ test('approval required: a pending request, the approvers emailed, approve, then
   assert.ok(audit.some((e) => e.action === 'support.approval.approve' && e.orgId === world.ids.orgs.acme));
 });
 
+test('elevating a read-only session needs its own approval, one that covers write (spec §11.4)', async () => {
+  const sup = await staff('support');
+  const asked = await sessions.start(sup, enter('acme', { minutes: 30 }));
+  await approvals.approve(await member('acme-owner'), asked.pending.approvalRequestId);
+  const { session } = await sessions.start(sup, enter('acme', { minutes: 30, approvalRequestId: asked.pending.approvalRequestId }));
+  assert.equal(session.writeAllowed, false);
+
+  mail.length = 0;
+  const first = await sessions.elevate(sup, session.id, { reason: 'reset the Gate camera stream' });
+  assert.ok(first.pending, 'no write without the org saying yes');
+  const writeId = first.pending.approvalRequestId;
+  assert.equal(first.pending.existing, false);
+  assert.equal((await one('select write_allowed from app.support_sessions where id = $1', [session.id])).write_allowed, false);
+  const payload = (await one('select payload from app.approval_requests where id = $1', [writeId])).payload;
+  assert.deepEqual([payload.mode, payload.write, payload.minutes], ['enter', true, 30]);
+  assert.ok(mail.some((m) => m.template === 'approval_request' && /make changes/.test(m.params.action)));
+  const again = await sessions.elevate(sup, session.id, { reason: 'reset the Gate camera stream' });
+  assert.deepEqual([again.pending.approvalRequestId, again.pending.existing], [writeId, true]);
+
+  assert.equal(await code(sessions.elevate(sup, session.id, { reason: 'x', approvalRequestId: writeId })), 'APPROVAL_INVALID',
+    'not approved yet');
+  await approvals.approve(await member('acme-owner'), writeId);
+  const elevated = await sessions.elevate(sup, session.id, { reason: 'reset the Gate camera stream', approvalRequestId: writeId });
+  assert.equal(elevated.writeAllowed, true);
+  assert.equal(await status(writeId), 'used');
+  assert.equal(await status(asked.pending.approvalRequestId), 'used', 'the read approval was spent at the start');
+  await sessions.end(sup, session.id);
+});
+
 test('deny, expiry, and break-glass needs its own check', async () => {
   const viewAs = { orgId: world.ids.orgs.acme, mode: 'impersonate', targetUserId: world.ids.users['acme-viewer'],
     reason: 'customer says the Gate camera is missing' };
