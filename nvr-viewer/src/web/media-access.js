@@ -132,7 +132,8 @@ export function createMediaAccess({ contexts, owners, audit = null, logger = nul
 
   return Object.freeze({
     /**
-     * @returns {Promise<{ ok: true, lease: (socket: import('node:stream').Duplex) => void } | { ok: false, status: string }>}
+     * @returns {Promise<{ ok: true, lease: (socket: import('node:stream').Duplex) => void, org?: string|null }
+     *   | { ok: false, status: string }>}  org: the caller's org (talk's per-org cap); none with sign-in off
      */
     async judge(req, url) {
       const target = targetOf(url);
@@ -148,7 +149,7 @@ export function createMediaAccess({ contexts, owners, audit = null, logger = nul
       const no = refusal(context, target);
       if (no) return { ok: false, status: no.status };
       if (overLimit(context)) return { ok: false, status: '429 Too Many Requests' };
-      return { ok: true, lease: leaseFor(req, context, target) };
+      return { ok: true, lease: leaseFor(req, context, target), org: orgOf(context) };
     },
 
     /** The player page and its scripts need someone signed in (spec §9.4 step 7). */

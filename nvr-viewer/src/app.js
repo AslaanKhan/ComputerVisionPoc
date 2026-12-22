@@ -170,7 +170,7 @@ export function createApp({
     mediaAccess.judge(req, url).then((verdict) => {
       if (!verdict.ok) { proxy.refuseUpgrade(socket, verdict.status); return; }
       verdict.lease(socket);
-      if (alerts?.talk?.handleUpgrade(req, socket, head, url)) return;
+      if (alerts?.talk?.handleUpgrade(req, socket, head, url, { org: verdict.org ?? null })) return;
       proxy.handleUpgrade(req, socket, head, url);
     }).catch((err) => {
       logger.error(`upgrade ${loggablePath(url.pathname)} failed: ${err?.message ?? err}`);

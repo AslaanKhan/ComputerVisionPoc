@@ -16,6 +16,10 @@ const seesAlert = (context, alert) => allowsItem(context, 'alerts.view', alert.n
 
 const ID = '(?<id>[a-f0-9]{8})';
 const KEEPALIVE_MS = 15_000;
+/** How many recent alerts GET /api/alerts sends. */
+const RECENT_LIMIT = 50;
+/** The org a listener counts against (null with sign-in off: only the server-wide cap). */
+const orgOf = (context) => (context?.principal?.kind === 'legacy' ? null : context?.snap?.org?.id ?? context?.orgId ?? null);
 /** How often a listener's rights are judged again (spec §9.3). */
 const RECHECK_MS = 30_000;
 const STATUS = Object.freeze({ BUSY: 409, CONFLICT: 409, DEVICE_CHANGED: 409, NOT_FOUND: 404, UNREACHABLE: 503, TIMEOUT: 504, FORBIDDEN: 502 });
@@ -43,7 +47,9 @@ export function alertRoutes({ store, alerts }) {
     if (!alerts) return ok(res, { events: false, talk: false, kinds: [], recorders: [], recent: [] });
     const status = await alerts.status();
     const recorders = (await store.list()).filter((n) => alerts.isIsup(n) && allows(context, 'alerts.view', n.id)).map((n) => n.id);
-    const recent = status.events ? alerts.hub.recent().filter((a) => seesAlert(context, a)) : [];
+    // The caller's own alerts are picked before the 50 are cut, so other orgs' alerts never crowd them out.
+    const mine = (a) => seesAlert(context, a);
+    const recent = status.events ? alerts.hub.recent(RECENT_LIMIT, mine).filter(mine) : [];
     return ok(res, { ...status, kinds: ALERT_TYPES.map(({ key, label }) => ({ key, label })), recorders, recent });
   }
 
@@ -52,7 +58,7 @@ export function alertRoutes({ store, alerts }) {
     // Each listener gets only the alerts it may see (§9.3), with its rights judged again every 30 s.
     let judged = context;
     const send = (alert) => seesAlert(judged, alert) && res.write(`event: alert\nid: ${alert.id}\ndata: ${JSON.stringify(alert)}\n\n`);
-    const unsubscribe = alerts.hub.subscribe(send);
+    const unsubscribe = alerts.hub.subscribe(send, { org: orgOf(context) });
     if (!unsubscribe) return fail(res, 429, 'Too many pages are listening for alerts.', { code: 'BUSY' });
     res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache', Connection: 'keep-alive', 'X-Accel-Buffering': 'no' });
     res.write('retry: 5000\n\n');

@@ -11,6 +11,8 @@ const KEY_RE = /^[A-Za-z0-9+/]{22}==$/;
 const HANDSHAKE_TIMEOUT_MS = 10_000;
 export const MAX_TALKS_PER_RECORDER = 1;
 export const MAX_TALKS = 4;
+/** Talk links one org may hold at once, so one tenant cannot take every place on the server. */
+export const MAX_TALKS_PER_ORG = 2;
 const SWITCHED_RE = /^HTTP\/1\.[01] 101 /;
 
 const refuse = (socket, status) => {
@@ -25,12 +27,17 @@ export function createTalkProxy({ wsUrl, token, findRecorder, canTalk, logger = 
   const target = new URL(wsUrl);
   /** Open talk links per recorder id. */
   const open = new Map();
+  /** Open talk links per org (only for signed-in callers; sign-in off has no org). */
+  const perOrg = new Map();
   const total = () => [...open.values()].reduce((a, b) => a + b, 0);
-  const take = (id) => open.set(id, (open.get(id) ?? 0) + 1);
-  const release = (id) => {
-    const left = (open.get(id) ?? 1) - 1;
-    if (left > 0) open.set(id, left); else open.delete(id);
+  const bump = (map, key, by) => {
+    const left = (map.get(key) ?? 0) + by;
+    if (left > 0) map.set(key, left); else map.delete(key);
   };
+  const take = (id, org) => { bump(open, id, 1); if (org !== null) bump(perOrg, org, 1); };
+  const release = (id, org) => { bump(open, id, -1); if (org !== null) bump(perOrg, org, -1); };
+  const full = (id, org) => (open.get(id) ?? 0) >= MAX_TALKS_PER_RECORDER || total() >= MAX_TALKS
+    || (org !== null && (perOrg.get(org) ?? 0) >= MAX_TALKS_PER_ORG);
   const secure = target.protocol === 'wss:';
   const port = Number(target.port) || (secure ? 443 : 80);
 
@@ -38,12 +45,12 @@ export function createTalkProxy({ wsUrl, token, findRecorder, canTalk, logger = 
    * Handles the upgrade when the path is a talk path; returns false otherwise. The recorder is looked
    * up first (a repository may answer with a promise); a lookup that fails is refused, never left open.
    * @param {import('node:http').IncomingMessage} req @param {import('node:net').Socket} socket
-   * @param {Buffer} head @param {URL} url
+   * @param {Buffer} head @param {URL} url @param {{ org?: string|null }} [lease]  org: the caller's org, for its cap
    */
-  function handleUpgrade(req, socket, head, url) {
+  function handleUpgrade(req, socket, head, url, lease = {}) {
     const match = TALK_PATH_RE.exec(url.pathname);
     if (!match) return false;
-    Promise.resolve(findRecorder(match[1])).then((nvr) => link(req, socket, head, match, nvr)).catch((err) => {
+    Promise.resolve(findRecorder(match[1])).then((nvr) => link(req, socket, head, match, nvr, lease.org ?? null)).catch((err) => {
       logger?.warn?.(`Talk: the recorder could not be read (${err.message}).`);
       if (!socket.destroyed) refuse(socket, '500 Internal Server Error');
     });
@@ -51,15 +58,15 @@ export function createTalkProxy({ wsUrl, token, findRecorder, canTalk, logger = 
   }
 
   /** Links an accepted talk upgrade to the gateway, or refuses it. */
-  function link(req, socket, head, match, nvr) {
+  function link(req, socket, head, match, nvr, org) {
     const channel = Number(match[2]);
     const key = String(req.headers['sec-websocket-key'] ?? '');
     if (!nvr || !canTalk(nvr)) { refuse(socket, '404 Not Found'); return; }
     if (!KEY_RE.test(key) || req.headers['sec-websocket-version'] !== '13' || channel < 1) { refuse(socket, '400 Bad Request'); return; }
-    if ((open.get(nvr.id) ?? 0) >= MAX_TALKS_PER_RECORDER || total() >= MAX_TALKS) { refuse(socket, '429 Too Many Requests'); return; }
-    take(nvr.id);
+    if (full(nvr.id, org)) { refuse(socket, '429 Too Many Requests'); return; }
+    take(nvr.id, org);
     let released = false;
-    const done = () => { if (!released) { released = true; release(nvr.id); } };
+    const done = () => { if (!released) { released = true; release(nvr.id, org); } };
     const pathOut = `${target.pathname.replace(/\/+$/, '')}/talk/${encodeURIComponent(nvr.registrationId)}/${channel}?codec=g711u`;
     const request = [
       `GET ${pathOut} HTTP/1.1`, `Host: ${target.host}`, 'Upgrade: websocket', 'Connection: Upgrade',
