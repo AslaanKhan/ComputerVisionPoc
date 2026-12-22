@@ -1,4 +1,6 @@
-// Contract of the bookmark repository (src/repos, user-management spec §5.2).
+// Contract of the bookmark repository (src/repos, user-management spec §5.2). Reads are awaited:
+// the JSON repository answers at once, the Postgres one with a promise. The recorders 'ab12cd34'
+// and '00000000' must exist where the storage needs them (Postgres).
 import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { BOOKMARK_ID_RE } from '../../src/bookmarks/validate.js';
@@ -13,9 +15,9 @@ const hasCode = (code) => (err) => err?.code === code;
 export function bookmarksContract(label, factory) {
   describe(`bookmark repository contract (${label})`, () => {
     test('starts empty', () => withRepo(factory, async ({ repo }) => {
-      assert.deepEqual([...repo.list()], []);
-      assert.equal(repo.count(), 0);
-      assert.equal(repo.get('0123456789ab'), null);
+      assert.deepEqual([...await repo.list()], []);
+      assert.equal(await repo.count(), 0);
+      assert.equal(await repo.get('0123456789ab'), null);
     }));
 
     test('add stamps a new bookmark, and get, list and count find it', () => withRepo(factory, async ({ repo, reopen }) => {
@@ -27,9 +29,9 @@ export function bookmarksContract(label, factory) {
       assert.equal(added.end, null);
       assert.equal(added.createdAt, T1);
       assert.equal(added.updatedAt, T1);
-      assert.deepEqual(repo.get(added.id), added);
-      assert.equal(repo.count(), 1);
-      assert.deepEqual({ ...(await reopen()).get(added.id) }, { ...added });
+      assert.deepEqual(await repo.get(added.id), added);
+      assert.equal(await repo.count(), 1);
+      assert.deepEqual({ ...await (await reopen()).get(added.id) }, { ...added });
     }, { now: steppingClock(T1) }));
 
     test('list filters by recorder, camera and time, newest moment first', () => withRepo(factory, async ({ repo }) => {
@@ -40,11 +42,11 @@ export function bookmarksContract(label, factory) {
       await repo.add(mark({ nvrId: '00000000' }));
 
       // Act
-      const camera1 = repo.list({ nvrId: 'ab12cd34', cameraNo: 1 });
+      const camera1 = await repo.list({ nvrId: 'ab12cd34', cameraNo: 1 });
 
       // Assert
       assert.deepEqual(camera1.map((b) => b.id), [late.id, early.id]);
-      assert.equal(repo.list().length, 4);
+      assert.equal((await repo.list()).length, 4);
     }));
 
     test('update changes the given fields and the time', () => withRepo(factory, async ({ repo }) => {
@@ -60,20 +62,20 @@ export function bookmarksContract(label, factory) {
       const added = await repo.add(mark());
       await assert.rejects(repo.update('0123456789ab', { note: 'x' }), hasCode('NOT_FOUND'));
       await assert.rejects(repo.update(added.id, { end: '2026-12-21T09:00:00' }), hasCode('VALIDATION'));
-      assert.equal(repo.get(added.id).end, null);
+      assert.equal((await repo.get(added.id)).end, null);
     }));
 
     test('remove answers true once, then false, and the removal lasts', () => withRepo(factory, async ({ repo, reopen }) => {
       const added = await repo.add(mark());
       assert.equal(await repo.remove(added.id), true);
       assert.equal(await repo.remove(added.id), false);
-      assert.equal((await reopen()).count(), 0);
+      assert.equal(await (await reopen()).count(), 0);
     }));
 
     test('overlapping adds are all kept', () => withRepo(factory, async ({ repo, reopen }) => {
       await Promise.all([1, 2, 3, 4].map((n) => repo.add(mark({ cameraNo: n }))));
-      assert.equal(repo.count(), 4);
-      assert.equal((await reopen()).count(), 4);
+      assert.equal(await repo.count(), 4);
+      assert.equal(await (await reopen()).count(), 4);
     }));
   });
 }

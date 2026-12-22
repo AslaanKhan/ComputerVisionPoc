@@ -51,5 +51,10 @@ export function exportNotesContract(label, factory) {
       assert.ok(await repo.read(CLIP));
       assert.equal(await repo.read(OTHER), null);
     }));
+
+    test('how much a finished file holds keeps its tenths, and the first picture\'s time is kept', () => withRepo(factory, async ({ repo, reopen }) => {
+      await repo.note(CLIP, note({ containedSecs: 12.3, partial: true, startedAt: '2026-12-21T10:00:02' }));
+      assert.deepEqual({ ...(await (await reopen()).read(CLIP)) }, note({ containedSecs: 12.3, partial: true, startedAt: '2026-12-21T10:00:02' }));
+    }));
   });
 }
