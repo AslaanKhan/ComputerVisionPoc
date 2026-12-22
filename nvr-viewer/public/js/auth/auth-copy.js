@@ -38,6 +38,8 @@ export function authErrorMessage(err, where = 'form') {
       : 'Too many tries. Wait a few minutes, then try again.';
   }
   if (e.code && BY_CODE[e.code]) return BY_CODE[e.code];
+  // A refused new password on a link page (reset, setup, invite) is the server's own words, not a bad link.
+  if (e.code === 'VALIDATION' && e.message) return e.message;
   if (where === 'sign-in' && e.status === 401) return BY_CODE.INVALID_CREDENTIALS;
   if (where === 'code' && e.status === 401) return BY_CODE.INVALID_CODE;
   if (where === 'link' && (e.status === 400 || e.status === 404 || e.status === 410)) return LINK_PROBLEM;

@@ -7,7 +7,7 @@ import { openIdentityWorld, tokenIn, PUBLIC_URL } from './helpers/identity-world
 import { callRoute } from './helpers/route-call.js';
 import { createRecovery } from '../src/identity/recovery.js';
 import { authRecoveryRoutes, LINK_LIMIT } from '../src/web/auth-recovery-routes.js';
-import { PUBLIC, SIGNED_IN } from '../src/web/access-constants.js';
+import { PUBLIC, SIGNED_IN_SELF } from '../src/web/access-constants.js';
 import { BodyError } from '../src/web/http-utils.js';
 
 let w; let routes;
@@ -28,7 +28,7 @@ test('every route declares its access: the public ones, and change email for a s
   assert.equal(access[String(/^\/api\/auth\/forgot$/)], PUBLIC);
   assert.equal(access[String(/^\/api\/auth\/reset$/)], PUBLIC);
   assert.equal(access[String(/^\/api\/auth\/verify-email$/)], PUBLIC);
-  assert.equal(access[String(/^\/api\/me\/email$/)], SIGNED_IN);
+  assert.equal(access[String(/^\/api\/me\/email$/)], SIGNED_IN_SELF);
 });
 
 test('forgot answers 202 {sent: true} for a known and an unknown address alike', async () => {
@@ -58,23 +58,23 @@ test('reset with the emailed link sets the password; the link then answers TOKEN
   const token = tokenIn((await w.mails())[0].text);
   const okRes = await callRoute(routes, 'POST', '/api/auth/reset', { body: { token, password: 'violet harbour lantern 42' } });
   assert.equal(okRes.statusCode, 200);
-  assert.deepEqual(okRes.body.data, { reset: true });
+  assert.deepEqual(okRes.body.data, {});
   const again = await callRoute(routes, 'POST', '/api/auth/reset', { body: { token, password: 'violet harbour lantern 43' } });
   assert.equal(again.statusCode, 400);
   assert.equal(again.body.code, 'TOKEN_INVALID');
   assert.equal(again.body.error, 'This link has expired or was already used.');
 });
 
-test('reset with a weak password: 400 WEAK_PASSWORD with the policy problems', async () => {
+test('reset with a weak password: 400 VALIDATION with the policy problems (§12.9)', async () => {
   await w.clearMail();
   w.clock.add(3600e3);
   await callRoute(routes, 'POST', '/api/auth/forgot', { body: { email: 'ann@example.com' } });
   const token = tokenIn((await w.mails())[0].text);
   const res = await callRoute(routes, 'POST', '/api/auth/reset', { body: { token, password: 'password' } });
   assert.equal(res.statusCode, 400);
-  assert.equal(res.body.code, 'WEAK_PASSWORD');
+  assert.equal(res.body.code, 'VALIDATION');
   assert.equal(res.body.error, 'Use at least 12 characters.');
-  assert.deepEqual(res.body.details, ['too_short']);
+  assert.deepEqual(res.body.details, { problems: ['too_short'] });
 });
 
 test('verify-email: a bad token is TOKEN_INVALID; a change link moves the address', async () => {

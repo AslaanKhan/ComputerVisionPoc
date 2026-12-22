@@ -80,6 +80,10 @@ test('/s/:token sets the guest cookie and redirects to the guest view; the sourc
   const res = await openRaw(made.token, '198.51.100.31');
   assert.equal(res.statusCode, 302);
   assert.equal(res.headers.location, `${PUBLIC_URL}/#/guest`);
+  // The token leaves the address bar at once and is never sent on as a Referer (spec §12.3).
+  assert.ok(!res.headers.location.includes(made.token));
+  assert.equal(res.headers['referrer-policy'], 'no-referrer');
+  assert.equal(res.headers['cache-control'], 'no-store');
   const cookie = [res.headers['set-cookie']].flat().find((c) => c.startsWith(`${guestCookies.name}=`));
   assert.match(cookie, /HttpOnly/);
   assert.match(cookie, /Secure/);
@@ -101,6 +105,9 @@ test('a password link shows the password page (strict CSP), and the JSON post op
   assert.match(page.headers['content-security-policy'], /default-src 'none'; script-src 'nonce-/);
   assert.ok(page.text.includes('type="password"'));
   assert.ok(!page.text.includes(made.token));
+  assert.equal(page.headers['referrer-policy'], 'no-referrer');
+  assert.equal(page.headers['cache-control'], 'no-store');
+  assert.match(page.text, /location\.replace\(/, 'the /s/<token> entry is replaced in the history once the password is right');
   const wrong = await callRoute(routes, 'POST', `/s/${made.token}`, { body: { password: 'nope' }, context: { ip: '198.51.100.32' } });
   assert.equal(wrong.statusCode, 401);
   assert.equal(wrong.body.code, 'BAD_PASSWORD');
@@ -114,5 +121,6 @@ test('an unknown or withdrawn link shows a plain page with 404', async () => {
   const res = await openRaw('A'.repeat(43), '198.51.100.33');
   assert.equal(res.statusCode, 404);
   assert.ok(res.text.includes('expired or was withdrawn'));
+  assert.equal(res.headers['referrer-policy'], 'no-referrer');
   assert.equal(res.headers['set-cookie'], undefined);
 });

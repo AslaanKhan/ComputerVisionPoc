@@ -77,7 +77,7 @@ export function createMockAuthServer(opts = {}) {
     'POST api/auth/reset': ({ token, password }) => {
       if (token !== TOKENS.reset) return fail(400, 'TOKEN_INVALID', 'This link has expired or was already used.');
       state.users[0].password = password;
-      return ok({ reset: true });
+      return ok({});
     },
     'POST api/auth/verify-email': ({ token }) => (token === TOKENS.verify ? ok({ verified: true }) : fail(400, 'TOKEN_INVALID', 'This link has expired or was already used.')),
     'POST api/auth/sign-out': () => { state.signedIn = null; return { status: 204, body: null }; },

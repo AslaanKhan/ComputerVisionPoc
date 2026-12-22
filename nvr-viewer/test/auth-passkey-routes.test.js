@@ -8,7 +8,7 @@ import { callRoute } from './helpers/route-call.js';
 import { createPasskeys, readWebAuthnConfig } from '../src/identity/webauthn.js';
 import { authPasskeyRoutes } from '../src/web/auth-passkey-routes.js';
 import { createCookieJar, cookieSettings } from '../src/identity/cookies.js';
-import { PUBLIC, SIGNED_IN } from '../src/web/access-constants.js';
+import { PUBLIC, SIGNED_IN_SELF } from '../src/web/access-constants.js';
 
 const RP = 'nvr.example.com';
 const ORIGIN = 'https://nvr.example.com';
@@ -32,7 +32,7 @@ const userCtx = (userId, { authAgoMs = 0, sessionId = null } = {}) => ({
 });
 
 test('access: sign-in routes are public, the account routes need a signed-in user', () => {
-  for (const r of routes) assert.equal(r.access, r.pattern.source.includes('auth') ? PUBLIC : SIGNED_IN, String(r.pattern));
+  for (const r of routes) assert.equal(r.access, r.pattern.source.includes('auth') ? PUBLIC : SIGNED_IN_SELF, String(r.pattern));
 });
 
 test('add a passkey from the account page, then sign in with it alone', async () => {

@@ -22,7 +22,9 @@ export const LINK_LIMIT = Object.freeze({ limit: 30, windowMs: 15 * 60_000 });
 function sendError(res, err) {
   if (!(err instanceof RecoveryError)) throw err;
   if (err.code === 'WEAK_PASSWORD') {
-    return fail(res, 400, WEAK_TEXT[err.details?.[0]] ?? 'Choose a stronger password.', { code: err.code, details: [...(err.details ?? [])] });
+    // §12.9: a password the rules refuse is VALIDATION, with the rules it broke in details.problems.
+    const problems = [...(err.details ?? [])];
+    return fail(res, 400, WEAK_TEXT[problems[0]] ?? 'Choose a stronger password.', { code: 'VALIDATION', details: { problems } });
   }
   return fail(res, err.code === 'NOT_FOUND' ? 404 : 400, err.message, { code: err.code });
 }
@@ -61,7 +63,7 @@ export function authRecoveryRoutes({ recovery, throttle }) {
         if (!body || !(await linkAllowed(res, context?.ip))) return;
         try {
           await recovery.reset({ token: body.token, password: body.password, ip: context?.ip });
-          ok(res, { reset: true });
+          ok(res, {});
         } catch (err) {
           sendError(res, err);
         }

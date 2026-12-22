@@ -116,6 +116,8 @@ test('error words', () => {
   assert.equal(waitText(61), '2 minutes');
   assert.match(authErrorMessage({ status: 429 }), /Wait a few minutes/);
   assert.match(authErrorMessage({ status: 400, message: 'x' }, 'link'), /expired or was already used/);
+  assert.equal(authErrorMessage({ status: 400, code: 'VALIDATION', message: 'Use at least 12 characters.' }, 'link'),
+    'Use at least 12 characters.', 'a weak password on a link page is not a link problem');
   assert.equal(authErrorMessage({ message: 'Server words.' }), 'Server words.');
   assert.equal(authErrorMessage(null), 'Something went wrong. Try again.');
 });
