@@ -23,6 +23,8 @@ const ICONS = [
   'bell', 'microphone',
   // Live wall: tours and pop-out windows
   'slideshow', 'app-window',
+  // Sign-in and the account page
+  'user-circle', 'sign-out', 'key', 'shield-check', 'fingerprint', 'devices',
 ];
 
 const assets = path.join(ROOT_DIR, 'node_modules', '@phosphor-icons', 'core', 'assets', 'regular');

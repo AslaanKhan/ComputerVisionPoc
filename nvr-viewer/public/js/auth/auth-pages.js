@@ -1,0 +1,67 @@
+/**
+ * Shows the sign-in pages before the app starts, and moves between them as the address changes
+ * (#/sign-in, #/forgot, #/reset?token=…, #/setup?token=…, #/verify-email?token=…).
+ */
+import { mountAuthView } from './auth-view.js';
+import { parseAuthRoute, signInHash } from './auth-routes.js';
+import { createSignInFlow } from './sign-in-flow.js';
+import { passkeysOffered } from './webauthn-client.js';
+import { showPassword } from './sign-in-page.js';
+import { showForgot, showReset, showVerifyEmail } from './recovery-pages.js';
+import { showMfaSetup, showSetup } from './setup-page.js';
+
+const COOKIE_TROUBLE = 'You signed in, but this browser didn\'t keep the sign-in. Allow cookies for this site, and open it with https://, then try again.';
+
+/**
+ * @param {{ authApi: ReturnType<typeof import('./auth-api.js').createAuthApi>,
+ *   session: import('./auth-routes.js').Session, onSignedIn: (returnHash: string) => void,
+ *   onStartApp: () => void, doc?: Document, passkeys?: boolean }} deps
+ *   onSignedIn: signed in now (the app loads at returnHash); onStartApp: already signed in, start the app here
+ * @returns {Promise<{ render: () => void, stop: () => void }>}
+ */
+export async function startAuthPages({ authApi, session, onSignedIn, onStartApp, doc = document, passkeys }) {
+  const view = mountAuthView(doc);
+  const offered = passkeys ?? await passkeysOffered(authApi);
+  const go = (hash) => { location.hash = hash; };
+  const signedIn = session.mode === 'signed-in';
+  let returnHash = '#/home';
+
+  /** Checks the server sees the new session before leaving, so a refused cookie can't loop. */
+  async function done() {
+    try {
+      await authApi.me();
+    } catch {
+      showPassword(signInDeps, { error: COOKIE_TROUBLE });
+      return;
+    }
+    onSignedIn(returnHash);
+  }
+  const pageDeps = { view, authApi, go };
+  const setupDeps = { ...pageDeps, onDone: () => done() };
+  const signInDeps = {
+    view, go, passkeys: offered, flow: createSignInFlow({ authApi }),
+    onDone: () => done(), onMfaSetup: () => showMfaSetup(setupDeps),
+  };
+
+  function render() {
+    const route = parseAuthRoute(location.hash);
+    if (!route) { go(signInHash(location.hash)); return; } // someone typed an app address: sign in first
+    // Tokens are read once, then dropped from the address bar and the history.
+    if (route.token) history.replaceState(history.state, '', `#/${route.page}`);
+    returnHash = route.returnHash;
+    if (route.page === 'forgot') showForgot(pageDeps);
+    else if (route.page === 'reset') showReset(pageDeps, route.token);
+    else if (route.page === 'setup') showSetup(setupDeps, route.token);
+    else if (route.page === 'verify-email') {
+      showVerifyEmail({ ...pageDeps, signedIn, onContinue: () => { stop(); view.remove(); onStartApp(); } }, route.token);
+    } else if (signedIn) { stop(); view.remove(); onStartApp(); }
+    else showPassword(signInDeps);
+  }
+  // replaceState (dropping a token) fires no hashchange, so this only follows the person's moves.
+  const onHash = () => render();
+  function stop() { window.removeEventListener('hashchange', onHash); }
+
+  window.addEventListener('hashchange', onHash);
+  render();
+  return { render, stop };
+}

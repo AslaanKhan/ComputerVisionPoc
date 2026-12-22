@@ -1,0 +1,40 @@
+/**
+ * The page's entry point. It asks the server who is here (GET /api/me), then either starts the
+ * app or shows the sign-in pages first (spec §13).
+ *
+ * With sign-in off (NVR_APP_AUTH=off) the server never answers 401, so the app starts straight
+ * away, exactly as before: no sign-in screen, no redirect, no account entry.
+ */
+import { authApi } from './auth-api.js';
+import { planStart } from './auth-routes.js';
+import { readSession, setSession } from './session.js';
+
+/** Starts the app (and, for a signed-in person, the account entry and page). */
+async function startApp(session) {
+  await import('../app.js');
+  if (session.mode !== 'signed-in') return;
+  const { startAccount } = await import('../account/account-start.js');
+  startAccount({ authApi, session });
+}
+
+/** Comes back to the app after signing in: a fresh load, so every part starts signed in. */
+function enterApp(returnHash) {
+  history.replaceState(history.state, '', returnHash || '#/home');
+  location.reload();
+}
+
+async function showAuthPages(session) {
+  const { startAuthPages } = await import('./auth-pages.js');
+  startAuthPages({ authApi, session, onSignedIn: enterApp, onStartApp: () => startApp(session) });
+}
+
+async function boot() {
+  const session = await readSession(authApi);
+  setSession(session);
+  const plan = planStart(session, location.hash);
+  if (plan.kind === 'auth') { await showAuthPages(session); return; }
+  if (plan.hash) history.replaceState(history.state, '', plan.hash);
+  await startApp(session);
+}
+
+boot();
