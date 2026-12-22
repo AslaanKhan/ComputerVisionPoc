@@ -2349,6 +2349,119 @@ sha256 is compared in constant time. The principal's `kind` is `apiKey`. API key
 | `POST /api/platform/support-sessions/:id/elevate`, `POST …/:id/end` | `{reason}` | §11 |
 | `GET /api/platform/audit?…` | as the org audit, across orgs | `platform.audit.read` |
 
+### 12.9 UI contract as built (2026-12-22)
+
+What the browser code in `public/js/` sends and expects, route by route. The server must match it exactly; where it
+differs from the tables above, this section is what the UI was built against (UI lane). Shapes are JSON; `?` marks
+an optional field; `→` is the `data` of a `{success: true}` envelope.
+
+**Conventions the UI relies on**
+- Every answer is the envelope `{success, data, error, code?, details?}`. A `204` has no body and is read as `null`.
+- A list may be `{items, nextCursor}` or a bare array; the UI reads both.
+- `401 {code: 'UNAUTHENTICATED'}` on any route except the public ones below: the UI goes to `#/sign-in?return=<hash>`.
+- `401 {code: 'STEP_UP_REQUIRED'}`: the UI shows the re-auth dialog (`POST /api/auth/step-up`), then sends the same
+  request once more. A second `STEP_UP_REQUIRED` is shown as an error. Never use `403` for step-up.
+- `403 {code: 'NOT_IN_PLAN'}` and `403 {code: 'SUPPORT_READ_ONLY'}` get fixed UI wording; the server's `error` text is
+  not shown for these two. Other codes show the server's `error` text, which must be plain English.
+- `429` carries `Retry-After` (seconds); the UI reads it as `err.retryAfter`.
+- Codes listed for the management routes are the ones the server is expected to send; unless a row says
+  otherwise, the UI shows their `error` text as it is.
+- Every answer (including errors and `204`) carries `X-Nvr-Policy: <version>`; a value different from the last one
+  makes the UI read the capability document again.
+- `PATCH` of a role sends `If-Match: <updatedAt>` exactly as the role's `updatedAt` was received; a mismatch is
+  `409 {code: 'STALE'}`.
+- Token links are `<public url>/#/<page>?token=<base64url 16–256>`; pages: `reset`, `setup`, `verify-email`,
+  `invite`. The UI removes the token from the address bar once read.
+
+**Sign-in (public; the UI sends these without the 401 handling)**
+
+| Route | Request | Answer | Codes the UI handles |
+|---|---|---|---|
+| `GET /api/me` | – | signed in: see below; with `NVR_APP_AUTH=off`: any answer without `user.id`, or `404` | `401 UNAUTHENTICATED` → sign-in page |
+| `GET /api/auth/methods` | – | `{passkeys: boolean}` | any error → passkeys hidden |
+| `POST /api/auth/sign-in` | `{email, password}` | `{next: 'done'}` or `{next: 'mfa', methods: ('totp'\|'recovery'\|'passkey')[]}` or `{next: 'mfa_setup'}` | `401 INVALID_CREDENTIALS`; `429` + `Retry-After` for throttling and lockout |
+| `POST /api/auth/mfa` | `{code: '123456'}` or `{recoveryCode}` or `{webauthn}` | `{next: 'done'}` | `INVALID_CODE`, `INVALID_RECOVERY_CODE`, `MFA_EXPIRED`, `429` |
+| `POST /api/auth/passkey/options` | `{}` | WebAuthn `PublicKeyCredentialRequestOptionsJSON` | – |
+| `POST /api/auth/passkey/verify` | `{webauthn: AuthenticationResponseJSON}` | `{next: 'done'}` | `PASSKEY_FAILED` |
+| `POST /api/auth/step-up` | `{password, code?}` or `{webauthn}` | `{authAt}` | `INVALID_CREDENTIALS`, `INVALID_CODE` (the dialog stays open) |
+| `POST /api/auth/forgot` | `{email}` | `202`, the same whether or not the email exists | `429` |
+| `POST /api/auth/reset` | `{token, password}` | `{}` (never signs in) | `TOKEN_INVALID` or `TOKEN_EXPIRED` (also any `400`/`404`/`410`: "link expired"), `VALIDATION` (`details`: password problems, plain English) |
+| `POST /api/auth/verify-email` | `{token}` | `{verified: true}` | `TOKEN_INVALID` |
+| `POST /api/setup/:token` | `{password, displayName}` | `{next: 'mfa_setup'}` (signed in, TOTP setup must follow) | `TOKEN_INVALID`, `VALIDATION` |
+| `POST /api/auth/sign-out` | `{}` | `204` | – |
+
+**Me (signed in)**
+
+| Route | Request | Answer | Notes |
+|---|---|---|---|
+| `GET /api/me` | – | `{user: {id, email, displayName, timezone?, mfa: {totp: boolean, passkeys: number}}, orgs: [{id, name, kind, role, isActive}], staff?: {role}, capabilities?}` | `capabilities` (§8.5) saves one request at start; without it the UI calls the next route |
+| `GET /api/me/capabilities` | – | §8.5 as built, plus `support.id` (the support session's id) | |
+| `PUT /api/me/active-org` | `{orgId}` | `{capabilities}` | the UI reloads at `#/home` afterwards |
+| `GET /api/me/shared` | – | `[{org: {id, name}, recorders: [{id, name, cameras: number[]}]}]` | only `org` is read today |
+| `PATCH /api/me` | `{displayName?, timezone?}` | the new `user` | |
+| `POST /api/me/password` | `{current, next}` | `{}` | `INVALID_CREDENTIALS` (wrong current), `VALIDATION` |
+| `POST /api/me/email` | `{newEmail}` | `202` | step-up |
+| `GET /api/me/sessions` | – | `[{id, current: boolean, userAgent, ip, lastSeenAt, createdAt}]` | |
+| `DELETE /api/me/sessions/:id` | – | `204` | |
+| `POST /api/me/sessions/revoke-all` | `{}` | `{}` | ends every other session |
+| `POST /api/me/mfa/totp` | `{}` | `{uri: 'otpauth://…', secret}` | step-up |
+| `POST /api/me/mfa/totp/confirm` | `{code}` | `{recoveryCodes: string[]}` | `INVALID_CODE` |
+| `DELETE /api/me/mfa/totp` | – | `204` | step-up |
+| `POST /api/me/recovery-codes` | `{}` | `{recoveryCodes: string[]}` | step-up |
+| `GET /api/me/passkeys` | – | `[{id, name, createdAt, lastUsedAt?}]` | |
+| `POST /api/me/passkeys/options` | `{}` | `PublicKeyCredentialCreationOptionsJSON` | step-up |
+| `POST /api/me/passkeys` | `{webauthn: RegistrationResponseJSON, name}` | the passkey | |
+| `PATCH /api/me/passkeys/:id` | `{name}` | the passkey | |
+| `DELETE /api/me/passkeys/:id` | – | `204` | |
+
+**Members and invitations** (`:org` is the capability document's `org.id`)
+
+| Route | Request | Answer | Codes |
+|---|---|---|---|
+| `GET /api/orgs/:org/members` | – | `[{user: {id, name, email}, role: {id, name}, groups: [{id, name}], status: 'active'\|'suspended', joinedAt, mfa: boolean, lastActiveAt: string\|null}]` | |
+| `PATCH /api/orgs/:org/members/:userId` | `{roleId}` or `{status: 'active'\|'suspended'}` | the member, same shape | `PERMISSION_DENIED` (role above the caller's), `LAST_OWNER` |
+| `DELETE /api/orgs/:org/members/:userId` | – | `204` (the caller may remove themselves: "Leave") | `LAST_OWNER` |
+| `POST /api/orgs/:org/members/:userId/reset-link` | `{}` | `{link, expiresAt: number (ms)}` | `NOT_FOUND`; needs `members.manage` |
+| `GET /api/orgs/:org/invitations` | – | `[{id, email, role: {id, name}, groups?: [{id, name}], createdAt, expiresAt}]` | |
+| `POST /api/orgs/:org/invitations` | `{email, roleId, groupIds?: string[]}` | `201 {id, email, role, createdAt, expiresAt, emailed: boolean, link?}` | `VALIDATION`, `ALREADY_MEMBER`, `LIMIT_REACHED` |
+| `POST /api/orgs/:org/invitations/:id/resend` | `{}` | `{…invitation, emailed, link?}` | |
+| `DELETE /api/orgs/:org/invitations/:id` | – | `204` | |
+| `GET /api/orgs/:org/children` | – | `[{org: {id, name, kind, plan, status}}]` | the UI ignores any error (not an integrator) |
+
+`link` is the invitation link (page `invite`). It is returned whenever it could not be emailed (`emailed: false`),
+and may be returned also when it was; the UI then shows it with a Copy button.
+
+**Roles and the permission catalogue**
+
+| Route | Request | Answer | Codes |
+|---|---|---|---|
+| `GET /api/orgs/:org/roles` | – | `[{id, key?: 'owner'\|'admin'\|…, name, description?, builtin: boolean, permissions: string[], updatedAt}]` | |
+| `POST /api/orgs/:org/roles` | `{name (1–60), description (0–200), permissions: string[]}` | `201` the role | `VALIDATION`, `PERMISSION_DENIED` (a permission the caller lacks), `NOT_IN_PLAN` |
+| `PATCH /api/orgs/:org/roles/:id` + `If-Match` | same as POST | the role, with a new `updatedAt` | `STALE` (409), as POST |
+| `DELETE /api/orgs/:org/roles/:id` | – | `204` | `409 ROLE_IN_USE` with `details: {members: n, invitations: n, grants: n}` |
+| `GET /api/permissions` | – | `[{key, level, feature: string\|null, write: boolean, sensitive: boolean, entitled: boolean, description}]` | org permissions only; `entitled` for the active org |
+
+Owner (`key: 'owner'`) is offered only to someone holding `org.owner`; other roles only when all their permissions
+are in the caller's `orgPerms`. The server still checks (§7.3).
+
+**Audit**
+
+| Route | Request | Answer |
+|---|---|---|
+| `GET /api/orgs/:org/audit?from&to&actor&action&resource&cursor` | `from`, `to`: ISO times (`to` exclusive: the UI sends the day after the To day); `actor`, `action`, `resource`: free text (the UI does not interpret it; `action` is matched as a prefix); page size: the server's | `{items: [{id, at, actor: {kind: 'user'\|'staff'\|'impersonation'\|'api_key'\|'guest'\|'system', label}, action, outcome: 'success'\|'failure', resource: {type, id, name?}\|null, ip, details: object\|null}], nextCursor: string\|null}` |
+| `GET /api/orgs/:org/audit/export?from&to` | as above, at most 31 days (the UI refuses longer) | `text/csv` download (a plain link, not the envelope) |
+
+Rows with `actor.kind` `staff` or `impersonation` are shown as "Platform support".
+
+**Support session (the banner)**
+
+| Route | Request | Answer |
+|---|---|---|
+| `POST /api/platform/support-sessions/:id/elevate` | `{reason (1–200)}` | `{}` (any); the UI then reads the capability document again; step-up as §11.2 |
+| `POST /api/platform/support-sessions/:id/end` | `{}` | `{}` (any); the UI reloads at `#/home` |
+
+`:id` is the capability document's `support.id`; without it the banner shows no buttons.
+
 ---
 
 ## 13. UI
