@@ -1,6 +1,6 @@
 // Roles (spec §12.3, §12.9): the service (src/tenancy/roles.js) authorises itself (entitled ∩ the caller's
 // own permissions, built-ins never change); the access declarations here are what access.js checks first.
-//   GET    /api/orgs/:org/roles      -> [{id, key, name, description, builtin, permissions, updatedAt}]  members.read
+//   GET    /api/orgs/:org/roles      -> [{id, key, name, description, builtin, permissions, updatedAt}]  members.read, grants.manage or groups.manage
 //   POST   /api/orgs/:org/roles      {name, description?, permissions} -> 201 the role              roles.manage
 //   PATCH  /api/orgs/:org/roles/:id  + If-Match: <updatedAt> -> the role (409 STALE on a mismatch)   roles.manage
 //   DELETE /api/orgs/:org/roles/:id  -> 204 (409 ROLE_IN_USE {members, invitations, grants})          roles.manage
@@ -8,6 +8,10 @@ import { ok } from './http-utils.js';
 import { noContent } from './auth-http.js';
 import { actorOf, orgRoute } from './tenancy-route-kit.js';
 import { objectBody, onOrg, orgPath, param } from './org-route-kit.js';
+import { LIST_PEOPLE_PERMS } from '../tenancy/actor.js';
+
+/** The list is also for whoever manages sharing or groups: their pickers need it (the service checks the same). */
+const LIST_ACCESS = Object.freeze({ ...onOrg(LIST_PEOPLE_PERMS[0]), anyOf: LIST_PEOPLE_PERMS.slice(1) });
 
 const MAX_IF_MATCH = 64;
 
@@ -26,7 +30,7 @@ export function roleRoutes({ roles }) {
   const LIST = orgPath('/roles');
   const ONE = orgPath('/roles/:id');
   return [
-    { method: 'GET', pattern: LIST, access: onOrg('members.read'),
+    { method: 'GET', pattern: LIST, access: LIST_ACCESS,
       handler: orgRoute(async ({ res, context }) => ok(res, await roles.list(actorOf(context)))) },
     { method: 'POST', pattern: LIST, access: onOrg('roles.manage'),
       handler: orgRoute(async ({ req, res, context }) => {

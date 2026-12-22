@@ -4,7 +4,7 @@
 // database at commit (memberships_last_owner) so two Owners stepping down at once cannot both succeed.
 
 import { z } from 'zod';
-import { audited, authorize, checkDeps, notFound, orgIdOf, runInOrg, userIdOf } from './actor.js';
+import { LIST_PEOPLE_PERMS, audited, authorize, authorizeAny, checkDeps, notFound, orgIdOf, runInOrg, userIdOf } from './actor.js';
 import { assertCanGive, readRole } from './delegation.js';
 import { checkLimit } from './limits.js';
 import { TenancyError, invalid, parseInput } from './errors.js';
@@ -101,7 +101,7 @@ export function createMembersService(deps) {
   return Object.freeze({
     /** @returns {Promise<MemberView[]>} */
     async list(actor) {
-      authorize(actor, 'members.read');
+      authorizeAny(actor, LIST_PEOPLE_PERMS);
       return runInOrg(deps, actor, { write: false }, async (q) => {
         const { rows } = await q.query(`${MEMBER_SQL} order by lower(u.display_name), m.user_id`, [orgIdOf(actor)]);
         return Object.freeze(rows.map(toView));

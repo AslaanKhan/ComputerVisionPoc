@@ -93,6 +93,28 @@ test('members: the UI shape with mfa and lastActiveAt; a role change; the last O
   assert.equal(last.body.code, 'LAST_OWNER');
 });
 
+test('members and roles lists: also for whoever manages sharing or groups (their pickers need them)', async () => {
+  const roleWith = async (name, permissions) => {
+    const made = await ownerC.call('POST', o('/roles'), { name, permissions });
+    assert.equal(made.status, 201, JSON.stringify(made.body));
+    return made.body.data.id;
+  };
+  const sharer = await app.addUser('sharer@home.test');
+  await seedMembership(app.t.admin, org, sharer, await roleWith('Sharing only', ['grants.manage', 'live.view']));
+  const grouper = await app.addUser('grouper@home.test');
+  await seedMembership(app.t.admin, org, grouper, await roleWith('Groups only', ['groups.manage', 'live.view']));
+  const watcher = await app.addUser('watcher@home.test');
+  await seedMembership(app.t.admin, org, watcher, await roleWith('Watch only', ['live.view']));
+  for (const email of ['sharer@home.test', 'grouper@home.test']) {
+    const c = await signedIn(email);
+    assert.equal((await c.call('GET', o('/members'))).status, 200, email);
+    assert.equal((await c.call('GET', o('/roles'))).status, 200, email);
+  }
+  const w = await signedIn('watcher@home.test');
+  assert.equal((await w.call('GET', o('/members'))).status, 403);
+  assert.equal((await w.call('GET', o('/roles'))).status, 403);
+});
+
 test('roles: create, If-Match on change (STALE), ROLE_IN_USE with counts, delete', async () => {
   const made = await ownerC.call('POST', o('/roles'), { name: 'Guard', description: 'Night shift', permissions: ['live.view', 'recorders.read'] });
   assert.equal(made.status, 201, JSON.stringify(made.body));

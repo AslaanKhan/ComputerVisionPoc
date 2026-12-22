@@ -49,6 +49,18 @@ export function authorize(actor, perm, res = orgRef(actor)) {
 }
 
 /**
+ * Like authorize, for the first of several permissions that allows; refused with the first one's reason.
+ * @param {Actor} actor @param {readonly string[]} perms
+ */
+export function authorizeAny(actor, perms, res = orgRef(actor)) {
+  const decisions = perms.map((perm) => can(actor.principal, perm, res, actor.ctx, actor.snapshot));
+  if (!decisions.some((d) => d.allow)) throw fromDeny(decisions[0]);
+}
+
+/** Who may read the members and roles lists: members.read, and those whose pickers need them (sharing, groups). */
+export const LIST_PEOPLE_PERMS = Object.freeze(['members.read', 'grants.manage', 'groups.manage']);
+
+/**
  * The org permissions the actor holds at a resource, as can() judges them (so only features the org is
  * entitled to). A permission that needs a fresh sign-in or write elevation still counts as held: holding
  * it is what delegation asks about.

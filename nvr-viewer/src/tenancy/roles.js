@@ -5,7 +5,7 @@
 
 import { z } from 'zod';
 import { ORG_PERMISSION_KEYS } from '../policy/permissions.js';
-import { audited, authorize, checkDeps, notFound, orgIdOf, runInOrg } from './actor.js';
+import { LIST_PEOPLE_PERMS, audited, authorize, authorizeAny, checkDeps, notFound, orgIdOf, runInOrg } from './actor.js';
 import { UPDATED_AT_SQL, assertCanGive, assertEntitled, readRole, toRoleView } from './delegation.js';
 import { TenancyError, parseInput } from './errors.js';
 import { uuid } from './validate.js';
@@ -84,7 +84,7 @@ export function createRolesService(deps) {
   return Object.freeze({
     /** @returns {Promise<import('./delegation.js').RoleView[]>} */
     async list(actor) {
-      authorize(actor, 'members.read');
+      authorizeAny(actor, LIST_PEOPLE_PERMS);
       return runInOrg(deps, actor, { write: false }, async (q) => {
         const { rows } = await q.query(`select r.id, r.org_id, r.key, r.name, r.description, r.is_builtin,
             ${UPDATED_AT_SQL} as updated_at,
