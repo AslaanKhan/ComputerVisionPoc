@@ -2507,6 +2507,30 @@ caller has `recorders.read`. A member's `lastActiveAt` is `null` until the sessi
   `invitation.link` to copy (no email provider yet). Sharing with another organisation is not offered yet.
 - "How far back" offers no limit, 1, 7, 30 or 90 days (an existing other value is kept as a choice).
 
+**Guest links and the guest view** (T6.7; `#/settings/links` needs `shareLinks.manage` and `sharing.guestLinks`;
+`public/js/share/links.js`, `link-dialog.js`, `public/js/guest/*`)
+- List: `GET /api/orgs/:org/share-links` → `[link]` (or `{items}`), each read as `toLinkView` gives it: `{id,
+  resource: {type, id, name?}, permissions, validUntil, hasPassword, maxUses, useCount, ipAllow, label, revokedAt,
+  active}`. Live links first; Withdraw on a live one sends `DELETE …/:id` (`204`). **Assumed:** `resource.name`
+  (the camera's or view's name) when the server can give it; without it the line says "Camera" / "Saved view".
+- New link sends `POST /api/orgs/:org/share-links {resource: {type: 'camera'|'view', id}, permissions: ['live.view'
+  and/or 'playback.view'], validUntil, password?, maxUses?, ipAllow?, playbackFrom?, playbackTo?, label?}`; empty
+  ones are left out. A camera is named by its `uuid` (as for grants); a view by the `id` `GET /api/views` gives.
+  `validUntil` is now plus 1 hour, 1, 7, 30, 90 or 365 days, only those within `limits['limit.guestLinkDays'].max`.
+  New link… is off when the live links reach `limits['limit.guestLinks'].max`. The answer's `url` is shown once in
+  a copy box. Clip and evidence links are made where the clip is, not here (not built in the UI yet).
+- The guest view: `boot.js` sends `#/guest` straight to `public/js/guest/guest-view.js`, before `GET /api/me`. It
+  reads `GET /api/me/capabilities` without the 401 handling (a guest never goes to sign-in). `mode: 'guest'`: the
+  cameras are the `cameraPerms` keys holding `live.view` (`"nvrId:cameraNo"`); each recorder's
+  `GET /api/nvrs/:id/cameras` gives the names and `sub.stream` for the player (`media/stream.html?src=…&mode=mse`).
+  `mode: 'legacy'` or a `404`: sign-in is off, so the app starts as before. Another mode: a signed-in person, told
+  the link opens as them. An error (`401`/`403`): "This link has ended".
+- **Assumed, not built yet:** `GET /api/guest/link` (a guest only) → `{kind, label?, expiresAt?, clip?: {name, url}}`:
+  the title, the end shown ("Open until 18:30"), and for a clip link the download. Without it the page still shows
+  the cameras, titled "Shared camera(s)", ending at `constraints.until`.
+- The page stops at the earlier of `expiresAt` and `constraints.until`, and asks for the capability document every
+  30 s; when it is no longer a guest's (or reaches fewer cameras) the video stops and "This link has ended" shows.
+
 **Invitations (public; the page `#/invite?token=…`)**
 
 | Route | Request | Answer | Codes |
