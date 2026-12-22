@@ -14,7 +14,10 @@ const BRANDS = Object.freeze({ hikvision: 'Hikvision', cpplus: 'CP Plus', dahua:
 /** "CP Plus · 192.168.1.64" or "Hikvision · connects from another site". */
 export function whereLabel(nvr, overview) {
   const brand = BRANDS[nvr.vendor] ?? BRANDS[overview?.data?.vendor] ?? '';
-  const where = nvr.host ? nvr.host : `connects from another site (ID ${nvr.registrationId || '—'})`;
+  // Without recorders.manage the server sends no address: only how the recorder is reached.
+  const hidden = nvr.host === undefined && nvr.registrationId === undefined;
+  const where = hidden ? (nvr.connection === 'direct' ? '' : 'connects from another site')
+    : nvr.host || `connects from another site (ID ${nvr.registrationId || '—'})`;
   return [brand, where].filter(Boolean).join(' · ');
 }
 

@@ -6,6 +6,7 @@ import { PERMISSIONS } from '../policy/permissions.js';
 import { parseClipId } from '../clips/mp4-jobs.js';
 import { cameraOfStream } from './body-camera.js';
 import { clockSecondsAt } from '../recordings/clock.js';
+import { connectionOf, toPublic } from '../repos/recorder-rules.js';
 
 const RECORDER_RE = /^[a-f0-9]{8}$/;
 const MAX_CAMERA_NO = 256;
@@ -114,6 +115,28 @@ const treeRecorder = (context, recorderId) => context.snap?.tree?.recorders.find
 export function recorderIds(context, publicId) {
   const row = treeRecorder(context, publicId);
   return { uuid: row?.id ?? publicId, siteId: row?.siteId ?? null };
+}
+
+/** How a recorder is reached: told only to recorders.manage (security review finding 5). */
+const CONNECTION_FIELDS = Object.freeze(['host', 'httpPort', 'rtspPort', 'sdkPort', 'useHttps', 'username', 'registrationId',
+  'deviceId', 'tlsPin', 'tlsWaiting', 'hasIsupKey']);
+
+/**
+ * A recorder as GET /api/nvrs shows it to this principal (spec §9.3): everything but its secrets with
+ * recorders.manage; without it, nothing of how it is reached; with no recorders.read on the recorder itself (a
+ * camera shared on its own), only what the live and recordings pages need to name and draw it.
+ * @param {import('./context.js').RequestContext} context @param {Record<string, any>} record  the stored recorder
+ * @returns {Record<string, unknown>}
+ */
+export function recorderView(context, record) {
+  const ids = recorderIds(context, record.id);
+  const shown = { ...toPublic(record), connection: connectionOf(record), ...ids };
+  if (allows(context, 'recorders.manage', record.id)) return shown;
+  if (allows(context, 'recorders.read', record.id)) {
+    return Object.fromEntries(Object.entries(shown).filter(([key]) => !CONNECTION_FIELDS.includes(key)));
+  }
+  const { id, name, vendor, deviceKind, connection, updatedAt } = shown;
+  return { id, name, vendor, deviceKind: deviceKind ?? 'recorder', connection, updatedAt, ...ids };
 }
 
 /** A camera's uuid from the policy tree, or null (JSON mode, or a camera not saved yet). */

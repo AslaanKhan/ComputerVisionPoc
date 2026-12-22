@@ -130,7 +130,8 @@ export function renderRecorder(body, meta, {
     ['Status', el('span', { className: `state ${status.tone}`, attrs: { title: status.title }, text: status.label })],
     ['Last answered', lastSeenAt ? mono(timeOfDay(lastSeenAt)) : ''],
     [isStandalone ? 'Video' : 'Cameras', working],
-    ...(isAdmin ? [
+    // The address is sent only to whoever manages the recorder (recorders.manage).
+    ...(isAdmin && nvr.rtspPort !== undefined ? [
       ['Address', mono(addressLabel(nvr))],
       ['RTSP port', mono(String(nvr.rtspPort))],
       ['Protocol', nvr.vendor],

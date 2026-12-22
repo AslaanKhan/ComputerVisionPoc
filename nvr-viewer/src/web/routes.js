@@ -23,7 +23,7 @@ import { isLocalDirectRequest } from './phone-links.js';
 import { createRecorderLifecycle, identityChanged } from '../recorder-lifecycle.js';
 import { SIGNED_IN } from './access-constants.js';
 import { ORG, PLATFORM, cameraFromStream, cameraParam, recorderParam } from './resolvers.js';
-import { allows, cameraUuid, recorderIds, seesCamera, seesRecorder } from './list-filter.js';
+import { allows, cameraUuid, recorderView, seesCamera, seesRecorder } from './list-filter.js';
 import { mergeViews, viewsFor } from './layout-visibility.js';
 
 const LOG_LIMIT_MAX = 500;
@@ -367,8 +367,9 @@ export function buildRoutes({
       method: 'GET', pattern: /^\/api\/nvrs$/,
       access: { perm: 'recorders.read', resource: ORG, filter: true },
       // uuid and siteId: what the org pages share and group by (from the policy tree; JSON mode: the public id, null).
+      // Connection details only with recorders.manage; a camera-only viewer gets the name and kind (list-filter.js).
       handler: async ({ res, context }) => ok(res, (await store.list()).filter((n) => seesRecorder(context, n.id))
-        .map((n) => ({ ...toPublic(n), ...recorderIds(context, n.id) }))),
+        .map((n) => recorderView(context, n))),
     },
     {
       method: 'POST', pattern: /^\/api\/nvrs\/test$/,
