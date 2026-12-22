@@ -15,6 +15,7 @@ export const PLATFORM_PAGES = Object.freeze([
   { sub: 'features', label: 'Plans and features', icon: 'toggle-right', perm: 'platform.orgs.read' },
   { sub: 'support', label: 'Support sessions', icon: 'headset', perm: 'platform.orgs.read' },
   { sub: 'staff', label: 'Staff', icon: 'identification-badge', perm: 'platform.staff.manage' },
+  { sub: 'audit', label: 'Audit log', icon: 'scroll', perm: 'platform.audit.read' },
 ]);
 
 const PAGES = Object.freeze({
@@ -22,6 +23,7 @@ const PAGES = Object.freeze({
   features: async () => (await import('./features-page.js')).createFeaturesPage,
   support: async () => (await import('./support-page.js')).createSupportPage,
   staff: async () => (await import('./staff-page.js')).createStaffPage,
+  audit: async () => (await import('./audit-page.js')).createPlatformAuditPage,
 });
 
 /** Is this person platform staff (any platform permission)? @param {object|null} doc the capability document */

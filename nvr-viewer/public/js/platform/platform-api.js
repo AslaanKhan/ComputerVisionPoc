@@ -67,6 +67,9 @@ export function createPlatformApi(request) {
     updateStaff: (userId, input) => request('PATCH', `api/platform/staff/${enc(userId)}`, input),
     removeStaff: (userId, input) => request('DELETE', `api/platform/staff/${enc(userId)}`, input),
 
+    /** The platform audit log: {from?, to?, actor?, action?, resource?, limit?, cursor?} → {items (with orgId), nextCursor}. */
+    audit: (filter = {}) => request('GET', `api/platform/audit${query(filter)}`),
+
     supportSessions: async (filter = {}) => {
       const answer = await request('GET', `api/platform/support-sessions${query(filter)}`);
       return { items: itemsOf(answer), nextCursor: answer?.nextCursor ?? null };

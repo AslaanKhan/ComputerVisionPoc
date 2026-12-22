@@ -2,6 +2,8 @@
  * The audit log (#/settings/audit, spec §13): filter by time, person, action and resource; each row
  * opens to its details; rows done by platform staff are marked "Platform support"; "Show more"
  * follows the server's cursor; a CSV download (at most 31 days) where the plan has it.
+ * The platform console's log (platform/audit-page.js) is this page with another `source`: the
+ * platform route, an Organisation column, a page size, and no download.
  */
 import { el, facts } from '../dom.js';
 import { icon } from '../icons.js';
@@ -30,12 +32,36 @@ function download(url) {
 }
 
 /**
- * @param {HTMLElement} root
- * @param {{ api: ReturnType<typeof import('./org-api.js').createOrgApi>, caps: object }} deps
+ * @typedef {{ title: string, read: (q: Record<string, string>) => Promise<{ items?: object[], nextCursor?: string|null }>,
+ *   exportUrl: ((range: { from: string, to: string }) => string)|null, orgName?: ((orgId: string|null) => string)|null,
+ *   pageSizes?: number[]|null }} AuditSource
+ *   orgName: adds the Organisation column; pageSizes: a "Per page" choice sent as `limit`
  */
-export function createAuditPage(root, { api, caps }) {
+
+/** The org's own log (the default source). */
+const orgSource = (api, caps) => {
+  const orgId = () => caps.current()?.org?.id;
+  return { title: 'Audit log', read: (q) => api.audit(orgId(), q), exportUrl: (range) => api.auditExportUrl(orgId(), range), orgName: null, pageSizes: null };
+};
+
+function pageSizeField(sizes) {
+  if (!sizes?.length) return null;
+  const id = uniqueId('audit-limit');
+  const input = el('select', { attrs: { id, name: 'limit' } }, sizes.map((n) => el('option', { text: String(n), attrs: { value: String(n) } })));
+  input.value = String(sizes[0]);
+  return { key: 'limit', input, node: el('div', { className: 'field' }, [el('label', { text: 'Per page', attrs: { for: id } }), input]) };
+}
+
+/**
+ * @param {HTMLElement} root
+ * @param {{ api?: ReturnType<typeof import('./org-api.js').createOrgApi>, caps?: object, source?: AuditSource }} deps
+ */
+export function createAuditPage(root, { api, caps, source }) {
+  const src = source ?? orgSource(api, caps);
+  const columns = src.orgName ? 6 : 5;
   const message = messageLine();
   const fields = FILTERS.map(filterField);
+  const perPage = pageSizeField(src.pageSizes);
   const values = () => Object.fromEntries(fields.map((f) => [f.key, f.input.value]));
   const body = el('tbody');
   const count = el('p', { className: 'muted org-audit-count', attrs: { role: 'status', 'aria-live': 'polite' } });
@@ -43,7 +69,6 @@ export function createAuditPage(root, { api, caps }) {
   let cursor = null;
   let shown = 0;
   let busy = false;
-  const orgId = () => caps.current()?.org?.id;
 
   function row(item) {
     const detailsId = uniqueId('audit-row');
@@ -63,10 +88,11 @@ export function createAuditPage(root, { api, caps }) {
         el('code', { className: 'org-audit-action', text: item.action ?? '' }),
         item.outcome === 'failure' ? el('span', { className: 'org-chip', text: 'Failed' }) : null,
       ]),
+      src.orgName ? el('td', { attrs: { 'data-label': 'Organisation' }, text: src.orgName(item.orgId ?? null) }) : null,
       el('td', { attrs: { 'data-label': 'Resource' }, text: resourceText(item.resource) }),
     ]);
     const details = el('tr', { className: 'org-audit-details', attrs: { id: detailsId, hidden: '' } }, [
-      el('td', { attrs: { colspan: '5' } }, [facts(detailRows(item))]),
+      el('td', { attrs: { colspan: String(columns) } }, [facts(detailRows(item))]),
     ]);
     toggle.addEventListener('click', () => {
       const open = toggle.getAttribute('aria-expanded') !== 'true';
@@ -82,7 +108,8 @@ export function createAuditPage(root, { api, caps }) {
     message.clear();
     more.disabled = true;
     try {
-      const answer = await api.audit(orgId(), { ...auditQuery(values()), ...(append && cursor ? { cursor } : {}) });
+      const limit = perPage ? { limit: perPage.input.value } : {};
+      const answer = await src.read({ ...auditQuery(values()), ...limit, ...(append && cursor ? { cursor } : {}) });
       const items = answer?.items ?? [];
       if (!append) { body.replaceChildren(); shown = 0; }
       items.forEach((item) => body.append(...row(item)));
@@ -102,24 +129,25 @@ export function createAuditPage(root, { api, caps }) {
     const range = exportRange(values());
     if ('error' in range) { message.error(range.error); return; }
     message.clear();
-    download(api.auditExportUrl(orgId(), range));
+    download(src.exportUrl(range));
   }
 
   function render() {
     const form = el('form', { className: 'org-audit-filters', attrs: { 'aria-label': 'Filter the audit log', novalidate: '' } }, [
       ...fields.map((f) => f.node),
+      perPage?.node ?? null,
       el('div', { className: 'org-audit-buttons' }, [
         el('button', { className: 'btn btn-primary btn-sm', text: 'Show', attrs: { type: 'submit' } }),
         el('button', { className: 'btn btn-quiet btn-sm', text: 'Clear', attrs: { type: 'button' }, on: { click: () => { fields.forEach((f) => { f.input.value = ''; }); load(); } } }),
       ]),
     ]);
     form.addEventListener('submit', (e) => { e.preventDefault(); load(); });
-    const csv = el('button', {
+    const csv = !src.exportUrl ? null : el('button', {
       className: 'btn btn-sm', attrs: { type: 'button', 'data-cap': 'audit.export', title: 'Download the From–To days as CSV (at most 31 days)' }, on: { click: exportCsv },
     }, [icon('download-simple', { size: 14 }), el('span', { text: 'Download CSV' })]);
-    const head = ['When', 'Who', 'Action', 'Resource'].map((t) => el('th', { text: t, attrs: { scope: 'col' } }));
+    const head = ['When', 'Who', 'Action', ...(src.orgName ? ['Organisation'] : []), 'Resource'].map((t) => el('th', { text: t, attrs: { scope: 'col' } }));
     root.replaceChildren(el('div', { className: 'page org-page' }, [el('section', { className: 'home-block', attrs: { 'aria-labelledby': 'org-audit-title' } }, [
-      el('div', { className: 'home-block-head' }, [el('h2', { text: 'Audit log', attrs: { id: 'org-audit-title' } }), csv]),
+      el('div', { className: 'home-block-head' }, [el('h2', { text: src.title, attrs: { id: 'org-audit-title' } }), csv]),
       form,
       message.node,
       count,

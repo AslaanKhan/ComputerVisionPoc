@@ -4,6 +4,8 @@ import { createRequest } from '../public/js/api.js';
 import { createCaps } from '../public/js/caps.js';
 import { createPlatformApi } from '../public/js/platform/platform-api.js';
 import { createOrgsPage } from '../public/js/platform/orgs-page.js';
+import { createPlatformAuditPage } from '../public/js/platform/audit-page.js';
+import { PLATFORM_PAGES } from '../public/js/platform/platform-start.js';
 import { platformOrgHash } from '../public/js/router.js';
 import {
   createIssues, moveSentence, moveTargets, orgAdminError, slugFrom,
@@ -215,6 +217,44 @@ test('a full integrator and a narrow staff scope are refused in plain words', as
     assert.equal(dialog.open, true);
     assert.match(dom.texts(dialog), /SecureCo already has 2 customer organisations/);
     assert.equal(org.state.platformOrgs.find((o) => o.id === 'o1').parentOrgId, null);
+  } finally {
+    dom.restore();
+  }
+});
+
+test('the platform audit log: filters, per page, the organisation of each row, Show more; no download', async () => {
+  const tab = PLATFORM_PAGES.find((p) => p.sub === 'audit');
+  assert.equal(tab.perm, 'platform.audit.read');
+  const dom = installAuthDom({ hash: '#/platform/audit' });
+  try {
+    const auth = createMockAuthServer({ signedIn: 'ana@example.com', stepUpFresh: true });
+    const org = createMockOrgServer({ auth, platformPerms: STAFF });
+    const request = createRequest({ fetchImpl: org.fetch });
+    const page = createPlatformAuditPage(dom.body, { api: createPlatformApi(request) });
+    await page.enter();
+    await settle(10);
+    const first = org.log.find((l) => l.path === 'api/platform/audit');
+    assert.ok(first, 'the platform route');
+    assert.match(dom.texts(), /Showing 30 entries/);
+    const row = dom.findAll('tr').find((r) => /platform\.org\.create/.test(dom.texts(r)));
+    assert.match(dom.texts(row), /Sam Lee.*Platform support.*Beta Stores/s);
+    assert.equal(button(dom, 'Download CSV'), undefined);
+    const perPage = named(dom.body, 'limit');
+    assert.deepEqual(perPage.options.map((o) => o.value), ['50', '100', '200']);
+    named(dom.body, 'action').value = 'platform.org';
+    dom.body.querySelector('form').dispatch('submit');
+    await settle(10);
+    const asked = org.log.filter((l) => l.path === 'api/platform/audit').at(-1);
+    assert.match(dom.texts(), /Showing 16 entries/);
+    assert.ok(asked);
+    org.state.platformAudit = [...org.state.platformAudit, ...org.state.platformAudit.map((e) => ({ ...e, id: `${e.id}b` }))];
+    named(dom.body, 'action').value = '';
+    dom.body.querySelector('form').dispatch('submit');
+    await settle(10);
+    assert.match(dom.texts(), /Showing 50 entries; there are more/);
+    button(dom, 'Show more').click();
+    await settle(10);
+    assert.match(dom.texts(), /Showing 60 entries\./);
   } finally {
     dom.restore();
   }
