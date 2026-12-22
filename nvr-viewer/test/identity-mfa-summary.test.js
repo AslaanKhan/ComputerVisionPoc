@@ -56,3 +56,18 @@ test('this module may use only the auth reason', async () => {
   const sys = t.systemFor('src/identity/mfa-summary.js');
   await assert.rejects(sys.system('crypto', async () => {}), /not allowed/);
 });
+
+test('lastActiveFor: each member\'s latest sign-in activity, to the hour; null when never', async () => {
+  await t.admin.query(`insert into app.sessions (token_hash, kind, user_id, auth_at, security_version, last_seen_at, idle_expires_at, absolute_expires_at)
+    values (sha256('a1'), 'user', $1, now(), 1, '2026-12-20T09:47:13Z', now() + interval '1 day', now() + interval '1 day'),
+           (sha256('a2'), 'user', $1, now(), 1, '2026-12-21T14:05:59Z', now() - interval '1 day', now() - interval '1 day'),
+           (sha256('b1'), 'setup', $2, now(), 1, '2026-12-22T08:00:00Z', now() + interval '1 day', now() + interval '1 day')`, [ann, bob]);
+  const out = await summary.lastActiveFor(org, [ann, bob, cy]);
+  assert.deepEqual({ ...out }, { [ann]: '2026-12-21T14:00:00.000Z', [bob]: null, [cy]: null });
+  assert.deepEqual({ ...(await summary.lastActiveFor(org, [])) }, {});
+});
+
+test('lastActiveFor refuses non-members and bad input, as mfaSummaryFor does', async () => {
+  await assert.rejects(summary.lastActiveFor(org, [ann, outsider]), (err) => err instanceof MfaSummaryError && err.code === 'NOT_MEMBER');
+  await assert.rejects(summary.lastActiveFor('nope', [ann]), (err) => err instanceof MfaSummaryError && err.code === 'BAD_INPUT');
+});
