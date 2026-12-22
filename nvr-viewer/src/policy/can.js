@@ -9,6 +9,7 @@ import { getPermission } from './permissions.js';
 import { allow, deny } from './decision.js';
 import { featureDenyCode } from '../features/entitlements.js';
 import { userSources } from './rights.js';
+import { evaluateSource } from './constraints.js';
 
 const DAY_MS = 86400e3;
 
@@ -52,15 +53,21 @@ export function can(principal, perm, res, ctx, snap) {
   const path = snap.tree?.pathOf(res) ?? null;
   if (!path) return deny('NOT_FOUND');
 
-  const sources = collectSources(principal, path, snap);
-  // Sees nothing here: don't reveal that it exists, nor what the org's plan holds.
-  if (sources.length === 0) return deny('NOT_FOUND');
+  const sources = collectSources(principal, path, snap)
+    .map((s) => ({ ...s, state: evaluateSource(s, ctx, snap) }));
+  const active = sources.filter((s) => s.state.active);
+  // Sees nothing here (now): don't reveal that it exists, nor what the org's plan holds.
+  if (active.length === 0) return deny('NOT_FOUND');
 
   const featureDenied = checkFeature(snap, P.feature);
   if (featureDenied) return featureDenied;
 
-  const granting = sources.filter((s) => s.perms.has(perm));
-  if (granting.length === 0) return deny('PERMISSION_DENIED');
+  const granting = active.filter((s) => s.perms.has(perm));
+  if (granting.length === 0) {
+    // e.g. OUTSIDE_SCHEDULE when a grant for this permission exists but is asleep now.
+    const sleeping = sources.find((s) => !s.state.active && s.perms.has(perm));
+    return deny(sleeping?.state.code ?? 'PERMISSION_DENIED');
+  }
 
   return allow(obligationsFor(granting, ctx, snap));
 }
@@ -90,8 +97,14 @@ function collectSources(principal, path, snap) {
   return [];
 }
 
+// Union semantics: the most generous active source wins, then the plan caps it.
 function obligationsFor(granting, ctx, snap) {
   const planDays = snap.entitlements.get('limit.playbackDays');
-  const maxDays = planDays?.enabled ? planDays.limit ?? Infinity : 0;
-  return { playbackFrom: maxDays === Infinity ? null : ctx.now - maxDays * DAY_MS, until: null, readOnly: false };
+  const planMax = planDays?.enabled ? planDays.limit ?? Infinity : 0;
+  const grantMax = Math.max(...granting.map((s) => s.state.playbackMaxDays ?? Infinity));
+  const maxDays = Math.min(planMax, grantMax);
+  // The right lapses when the last source holding it lapses; one open-ended source keeps it open.
+  const untils = granting.map((s) => s.state.until);
+  const until = untils.includes(null) ? null : Math.max(...untils);
+  return { playbackFrom: maxDays === Infinity ? null : ctx.now - maxDays * DAY_MS, until, readOnly: false };
 }
