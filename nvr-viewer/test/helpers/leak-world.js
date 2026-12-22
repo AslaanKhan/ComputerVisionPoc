@@ -37,6 +37,9 @@ const SEEDERS = Object.freeze({
   invitations: ({ q, c }) => q(`insert into app.invitations (org_id, email, role_id, token_hash, invited_by, expires_at)
     select $1, $2, r.id, $3, $4, $5 from app.roles r where r.org_id is null and r.key = 'viewer'`,
   [c.org, `${c.marker}@x.test`, randomBytes(32), c.owner, iso(c.at + 24 * HOUR)]),
+  share_invitations: ({ q, c }) => q(`insert into app.share_invitations (org_id, email, grant_spec, token_hash, invited_by, expires_at)
+    values ($1, $2, $3::jsonb, $4, $5, $6)`, [c.org, `${c.marker}@share.test`, JSON.stringify({ note: c.marker }), randomBytes(32),
+    c.owner, iso(c.at + 24 * HOUR)]),
   org_list_versions: ({ q, c }) => q(`insert into app.org_list_versions (org_id, list) values ($1, 'views')
     on conflict do nothing`, [c.org]),
   settings_changes: ({ q, c }) => q(`insert into app.settings_changes (id, org_id, recorder_id, part_key, state, record_ciphertext,
