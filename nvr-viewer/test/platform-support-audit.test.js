@@ -11,6 +11,7 @@ import { createAuditLog, readPlatformAudit } from '../src/audit/query.js';
 import { createSupportSessions, readSupport } from '../src/platform/support-sessions.js';
 import { createIntegratorService } from '../src/platform/integrators.js';
 import { createOrgSupport } from '../src/platform/org-support.js';
+import { createPlatformAudit } from '../src/platform/platform-audit.js';
 import { readSnapshot } from '../src/policy/snapshot.js';
 
 const HOUR = 3600e3;
@@ -138,4 +139,13 @@ test('audit: what an integrator\'s people do in a customer org is theirs, not pl
   const staffRow = toAuditRow({ orgId: id('acme'), action: 'recorder.update', outcome: 'success',
     principal: { kind: 'user', userId: world.ids.users.support, support: { ...support, via: 'platform' } } });
   assert.deepEqual([staffRow.actor_kind, staffRow.platform_visible], ['staff', true]);
+});
+
+test('the platform log for the console: within the staff member\'s org scope, platform.audit.read only', async () => {
+  const log = createPlatformAudit({ sys: t.systemFor('src/platform/platform-audit.js') });
+  const mine = await log.list(await staff(), { action: 'support.session.' });
+  assert.ok(mine.items.length > 0);
+  assert.deepEqual([...new Set(mine.items.map((i) => i.orgId))], [id('acme')], 'support\'s scope is Acme');
+  const sec = await member('sec-owner', 'secureco');
+  assert.equal(await code(log.list(sec, {})), 'PERMISSION_DENIED', 'not platform staff');
 });

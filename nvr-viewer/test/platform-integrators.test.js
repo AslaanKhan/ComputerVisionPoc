@@ -3,7 +3,6 @@ import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
 import { openTestDb } from './helpers/test-db.js';
-import { applyPendingPlatMigration } from './helpers/pending-plat-migration.js';
 import { buildTenancy, DAY, IPS } from './fixtures/tenancy.js';
 import { createIntegratorService } from '../src/platform/integrators.js';
 import { readSupport } from '../src/platform/support-sessions.js';
@@ -21,7 +20,6 @@ const auth = {};
 
 before(async () => {
   t = await openTestDb();
-  await applyPendingPlatMigration(t);
   world = await buildTenancy(t);
   service = createIntegratorService({ sys: t.systemFor('src/platform/integrators.js'), publicUrl: 'https://nvr.example.test',
     audit: { write: (e) => { audit.push(e); } } });
@@ -110,6 +108,9 @@ test('entering a customer org: the parent role\'s rights, read-only until elevat
     { reason: 'restart the camera stream' })), 'STEP_UP_REQUIRED');
   const up = await service.elevateChild(sec, session.id, { reason: 'restart the camera stream' });
   assert.equal(up.writeAllowed, true);
+  const fromInside = { ...sec, snapshot: acme, principal: { ...sec.principal, support } };
+  assert.equal((await service.elevateChild(fromInside, session.id, { reason: 'asked from the banner' })).writeAllowed, true,
+    'from inside the customer org (the request is judged there)');
   assert.equal(decide({ ...principal, support: await read() }, 'ptz.control', cam).allow, true);
 
   // customers.manage gone in the parent (here: its feature switched off platform-wide) ends the rights at once.

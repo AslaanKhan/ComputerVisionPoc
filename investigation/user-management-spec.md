@@ -2533,6 +2533,53 @@ in the page), because the shell keeps only `#/<section>/<page>` in the address.
 
 `:id` is the capability document's `support.id`; without it the banner shows no buttons.
 
+The same two routes serve every kind of session: an integrator's own people inside a customer org reach the
+integrator service through them. `elevate` answers the session (`{id, writeAllowed, …}`); `end` answers
+`{session}`. Both set the rotated session cookie when the session was the caller's own. A stale sign-in is
+`401 STEP_UP_REQUIRED`.
+
+**Support sessions and approvals, the org's side** (`#/settings/organisation`; never inside a support session:
+`403 PERMISSION_DENIED`)
+
+| Route | Request | Answer | Codes |
+|---|---|---|---|
+| `GET /api/orgs/:org/support-sessions?live=true&limit` | – | `{items: [{id, staffUserId, orgId, mode, targetUserId, reason, ticketRef, writeAllowed, writeElevatedAt, approvalRequestId, breakGlass, startedAt, expiresAt, endedAt, endedReason, via: 'platform'\|'integrator'}]}` | needs `support.approve`, Owner or `audit.read` |
+| `POST /api/orgs/:org/support-sessions/:id/end` | `{reason?}` | the session (`endedReason: 'revoked_by_org'`) | `NOT_FOUND` (ended, expired or another org's); needs `support.approve` or Owner |
+| `GET /api/orgs/:org/approval-requests?status` | – | `[request]` | `NOT_IN_PLAN` without `support.approvalRequired` |
+| `POST /api/orgs/:org/approval-requests/:id/approve`, `…/deny` | `{note?}` | the request | `NOT_FOUND` (no longer pending) |
+
+**An integrator's customers** (`:org` is the integrator; `customers.manage`; not while viewing as someone)
+
+| Route | Request | Answer | Codes |
+|---|---|---|---|
+| `GET /api/orgs/:org/children` | – | `[{org: {id, slug, name, kind, plan, status, parentOrgId, …}, usage: {recorders, cameras, members}}]` | `NOT_IN_PLAN`, `NOT_AN_INTEGRATOR` |
+| `POST /api/orgs/:org/children` | `{name, slug, kind: 'business'\|'personal', plan, ownerEmail}` | `201 {org, invitation: {id, email, link, expiresAt}}` (show `link`: no email provider yet) | `VALIDATION`, `LIMIT_REACHED`, `409 NAME_TAKEN` (the slug) |
+| `PUT /api/orgs/:org/children/:child/overrides/:key` | `{on?, limit?, reason, expiresAt?, confirm?}` | the changes | `ABOVE_PARENT`, `SET_BY_PLATFORM`, `CONFIRMATION_REQUIRED` |
+| `DELETE /api/orgs/:org/children/:child/overrides/:key` | – | `204` | |
+| `POST /api/orgs/:org/children/:child/enter` | `{reason (10–500), minutes?, write?}` | `201 {session}` and the new session cookie; the UI reloads at `#/home` | `STEP_UP_REQUIRED` (write), `ORG_SUSPENDED` |
+| `GET /api/orgs/:org/fleet` | – | `{items: [{org, recorders, health: {recorders, online, offline, cameras, lastSeenAt}\|null}], totals}` | `NOT_IN_PLAN` (`health.fleet`) |
+
+**Platform console** (`#/platform`; staff only; the shapes `public/js/platform/platform-api.js` sends)
+
+| Route | Request | Answer | Permission |
+|---|---|---|---|
+| `GET /api/platform/orgs?q&kind&plan&status&parentId&limit&cursor` | – | `{items, nextCursor}` | `platform.orgs.read` |
+| `POST /api/platform/orgs` | `{name, slug, kind, plan, parentId?, ownerEmail}` | `201 {org, invitation}` | `platform.orgs.manage` |
+| `GET /api/platform/orgs/:id` | – | the org with `usage` | `platform.orgs.read` |
+| `PATCH /api/platform/orgs/:id` | `{plan?, status?: 'active'\|'suspended', parentId?, reason?}` | the org | `platform.orgs.manage` |
+| `DELETE /api/platform/orgs/:id` | `{confirmSlug, reason, confirmProtected?}` | the org, `status: 'pending_deletion'`, `deletionDueAt` (30 days) | `platform.orgs.delete`; `PROTECTED_ORG`, `CONFIRMATION_REQUIRED`, `HAS_CUSTOMERS`, `ALREADY_PENDING` |
+| `POST /api/platform/orgs/:id/restore` | `{reason}` | the org | `platform.orgs.manage`; `NOT_PENDING` |
+| `GET /api/platform/orgs/:id/entitlements` | – | `[{key, plan: {enabled, limit}, override: {enabled, limit, reason, expiresAt}\|null, effective}]` | `platform.orgs.read` |
+| `PUT /api/platform/orgs/:id/overrides/:key`, `DELETE …` | `{on?, limit?, reason, expiresAt?, confirm?}` / – (`204`) | the changes | `platform.features.manage` |
+| `GET /api/platform/features` | – | `{features, plans: [{key, name, values}], killSwitches}` | `platform.orgs.read` |
+| `PUT /api/platform/plans/:plan/features/:key` | `{on, confirm?}` or `{limit}` | `{planKey, featureKey, on, changes}` or the limit | `platform.features.manage` |
+| `PUT /api/platform/switches/:key` | `{enabled, reason}` | the switch | `platform.killSwitch` (passkey, or TOTP while passkeys are off) |
+| `GET /api/platform/staff` | – | `{items, health}` | holding `platform.staff.manage` (no step-up to read) |
+| `POST /api/platform/staff`, `PATCH …/:userId`, `DELETE …/:userId` | `{email, roleKey, orgScope, orgs?: [{orgId, includeChildren}], note?}` / the changed fields / `{reason}` | the staff member | `platform.staff.manage` (passkey) |
+| `GET /api/platform/support-sessions?orgId&live&limit&cursor` | – | `{items: [{…session, orgName}], nextCursor}` | `platform.orgs.read` |
+| `POST /api/platform/support-sessions` | `{orgId, mode, targetUserId?, reason (10–500), ticketRef?, minutes?, write?, approvalRequestId?, breakGlass?}` | `201 {session}` and the new session cookie, or `202 {approvalRequestId, existing}` | §11.2–§11.6 |
+| `GET /api/platform/audit?from&to&actor&action&resource&cursor&limit` | – | as the org audit, with `orgId` on each item | `platform.audit.read`, within the staff scope |
+
 ---
 
 ## 13. UI

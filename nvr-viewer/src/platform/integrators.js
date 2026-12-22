@@ -22,7 +22,7 @@ import { NO_AUDIT, ORG_COLUMNS, checkPlatformDeps, readOrg, refuse, toOrg } from
 import { requireOrgPlan, requireParent } from './orgs.js';
 import { checkOverrideInput, overrideWrites, writeOverrides } from './overrides.js';
 import { createOwnerInvitation } from './owner-invitation.js';
-import { LIMITS, RETURNING, finish, liveRow, notBusy, notifyOwners, relink, toView } from './support-sessions.js';
+import { LIMITS, RETURNING, finish, liveRow, notBusy, notifyOwners, parentRights, relink, toView, elevateReason } from './support-sessions.js';
 
 const PERM = 'customers.manage';
 const MIN = 60e3;
@@ -39,7 +39,7 @@ const overrideSchema = z.strictObject({ featureKey, on: z.boolean().optional(),
   confirm: z.boolean().optional() });
 const enterSchema = z.strictObject({ orgId: z.uuid(), reason: z.string().trim().min(10).max(500),
   minutes: z.number().int().min(1).max(LIMITS.enter.maxMinutes).optional(), write: z.boolean().optional() });
-const elevateSchema = z.strictObject({ reason: z.string().trim().min(10).max(500) });
+const elevateSchema = z.strictObject({ reason: elevateReason });
 
 /** Org-side audit: the integrator's own person, not platform staff. */
 const orgAudit = (deps, actor, q, entry) => (deps.audit ?? NO_AUDIT).write({ outcome: 'success', actorKind: 'user',
@@ -172,15 +172,20 @@ export function createIntegratorService(deps) {
       });
     },
 
-    /** Write access in the person's own integrator session: a fresh sign-in and a reason. */
+    /**
+     * Write access in the person's own integrator session: a fresh sign-in and a reason. Asked from inside the
+     * customer org (the banner), so the rights are read in the parent, not from the request's snapshot: the
+     * person must still hold customers.manage in the integrator that owns the org.
+     */
     async elevateChild(actor, sessionId, input) {
       const body = parseInput(elevateSchema, input);
-      requireIntegrator(actor);
       if (!isFreshAuth(actor.principal, actor.ctx.now)) throw fromDeny(deny('STEP_UP_REQUIRED'));
       return run(async (q) => {
         const row = await liveRow(q, sessionId, actor.ctx.now);
         if (!row || row.via !== 'integrator' || row.staff_user_id !== actor.principal.userId) throw new TenancyError('NOT_FOUND');
-        await readChild(q, actor, row.org_id);
+        const child = await readOrg(q, row.org_id);
+        const perms = child.parentOrgId ? await parentRights(q, child.parentOrgId, row.staff_user_id, actor.ctx.now) : null;
+        if (!perms?.has(PERM)) throw new TenancyError('NOT_FOUND');
         const { rows: [next] } = await q.query(`update app.support_sessions set write_allowed = true, write_elevated_at = $2::timestamptz,
           write_reason = $3 where id = $1 returning ${RETURNING}`, [row.id, new Date(actor.ctx.now).toISOString(), body.reason]);
         await orgAudit(deps, actor, q, { orgId: row.org_id, action: 'support.session.elevate', supportSessionId: row.id,

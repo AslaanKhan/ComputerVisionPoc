@@ -1,5 +1,6 @@
 // T5.4: the org's side of support sessions (spec §11.2). An org sees who entered it (platform staff or its
-// integrator's people) and can end a live session at once. Ending one needs support.approve, or Owner.
+// integrator's people) and can end a live session at once. Ending one needs support.approve, or Owner;
+// seeing them also audit.read (spec §12.3).
 //
 // Runs as the org's own member (nvr_app, the tenant transaction): the database lets the org set only
 // ended_at / ended_reason, and only on its own rows (policy ss_revoke). The staff member's auth session keeps
@@ -13,21 +14,23 @@ import { authorize, audited, checkDeps, notFound, orgIdOf, runInOrg } from '../t
 import { parseInput } from '../tenancy/errors.js';
 import { RETURNING, toView } from './support-sessions.js';
 
-/** Either permission lets the org see and end support sessions. */
+/** Any of these lets the org end support sessions; seeing them, also audit.read. Owner last: its refusal is the one given. */
 const MANAGE = Object.freeze(['support.approve', 'org.owner']);
+const READ = Object.freeze(['support.approve', 'audit.read', 'org.owner']);
 
 const listSchema = z.strictObject({ live: z.boolean().optional(), limit: z.number().int().min(1).max(200).optional() });
 const endSchema = z.strictObject({ reason: z.string().trim().max(500).optional() });
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /**
- * Passes when the actor holds any of MANAGE; else throws the Owner refusal (support.approve may only be
+ * Passes when the actor holds any of the permissions; else throws the Owner refusal (support.approve may only be
  * missing from the plan, which would read as "upgrade" to someone who simply is not allowed).
  * @param {import('../tenancy/actor.js').Actor} actor
+ * @param {readonly string[]} perms
  */
-function requireManage(actor) {
+function requireAny(actor, perms) {
   let last;
-  for (const perm of MANAGE) {
+  for (const perm of perms) {
     try {
       authorize(actor, perm);
       return;
@@ -51,7 +54,7 @@ export function createOrgSupport(deps) {
      */
     async list(actor, input = {}) {
       const body = parseInput(listSchema, input);
-      requireManage(actor);
+      requireAny(actor, READ);
       const now = new Date(actor.ctx.now).toISOString();
       return runInOrg(deps, actor, { write: false }, async (q) => {
         const { rows } = await q.query(`select ${RETURNING} from app.support_sessions where org_id = $1
@@ -70,7 +73,7 @@ export function createOrgSupport(deps) {
      */
     async end(actor, sessionId, input = {}) {
       const body = parseInput(endSchema, input);
-      requireManage(actor);
+      requireAny(actor, MANAGE);
       if (typeof sessionId !== 'string' || !UUID.test(sessionId)) throw notFound();
       const now = new Date(actor.ctx.now).toISOString();
       return runInOrg(deps, actor, { write: true }, async (q) => {

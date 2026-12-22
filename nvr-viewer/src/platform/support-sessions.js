@@ -37,7 +37,9 @@ export const startSchema = z.strictObject({
   if (v.mode === 'enter' && v.targetUserId) ctx.addIssue({ code: 'custom', path: ['targetUserId'], message: 'Only for "view as".' });
   if (v.minutes > LIMITS[v.mode].maxMinutes) ctx.addIssue({ code: 'custom', path: ['minutes'], message: `At most ${LIMITS[v.mode].maxMinutes} minutes.` });
 });
-const elevateSchema = z.strictObject({ reason });
+// The banner asks for 1-200 characters (spec §12.9); a start needs a real reason (10+).
+export const elevateReason = z.string().trim().min(1).max(500);
+const elevateSchema = z.strictObject({ reason: elevateReason });
 const endSchema = z.strictObject({ reason: z.string().trim().max(500).optional() });
 const listSchema = z.strictObject({ orgId: z.uuid().optional(), live: z.boolean().optional(),
   limit: z.number().int().min(1).max(200).optional(), cursor: z.uuid().optional() });
