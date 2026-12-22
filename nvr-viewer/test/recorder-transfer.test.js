@@ -35,8 +35,9 @@ async function seedWorld() {
   t = await openTenancyDb();
   const masterKey = { kekId: 'file:v1', version: 1, key: createSecretKey(randomBytes(32)) };
   orgKeys = createOrgKeys({ db: t.systemFor('src/crypto/org-keys.js'), masterKey });
-  A = await makeOrg(t, 'source-org', { publicId: PUB, plan: 'integrator' }); // integrator.transfer is an Integrator feature
+  A = await makeOrg(t, 'source-org', { publicId: PUB, plan: 'integrator', kind: 'integrator' }); // integrator.transfer is an Integrator feature
   B = await makeOrg(t, 'target-org', { publicId: 'bbbb0001' });
+  await t.admin.query('update app.orgs set parent_org_id = $1 where id = $2', [A.org, B.org]); // A hands it to its customer
   await t.db.system('bootstrap', async (q) => { await orgKeys.createForOrg(q, A.org); await orgKeys.createForOrg(q, B.org); });
   const blob = await orgKeys.encryptField(A.org, secretPlace(A.recorder), secretOf({ password: 'pw-123', isupKey: '' }));
   await t.admin.query(`update app.recorders set secret_ciphertext = $2, secret_key_version = $3, username = 'admin',

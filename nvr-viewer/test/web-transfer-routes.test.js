@@ -31,11 +31,11 @@ before(async () => {
   app = await openIdentityApp({ extraRoutes: routes });
   const owner = await app.addUser('owner@home.test', { member: true });
   source = (await app.t.admin.query("select id from app.orgs where slug = 'home'")).rows[0].id;
-  await app.t.admin.query("update app.orgs set plan_key = 'integrator' where id = $1", [source]);
+  await app.t.admin.query("update app.orgs set plan_key = 'integrator', kind = 'integrator' where id = $1", [source]);
   const site = await seedSite(app.t.admin, source);
   await seedRecorder(app.t.admin, source, site, { publicId: 'aaaa0001' });
   await seedRecorder(app.t.admin, source, site, { publicId: 'aaaa0002' });
-  target = await seedOrg(app.t.admin, { slug: 'customer', plan: 'business' });
+  target = await seedOrg(app.t.admin, { slug: 'customer', plan: 'business', parent: source }); // its customer
   targetSite = await seedSite(app.t.admin, target);
   await seedMembership(app.t.admin, target, owner, await roleId(app.t.admin, 'admin'));
   const viewer = await app.addUser('viewer@home.test');

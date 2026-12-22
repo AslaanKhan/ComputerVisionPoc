@@ -11,15 +11,17 @@
 // any of them changed meanwhile. limit.recorders is checked in the target org; stored bytes move with the
 // clips and packs (usage counters); both orgs get an audit row.
 //
-// Who may: recorders.manage on the recorder in the source org, and in the target org recorders.manage on
-// the target site (then the source org's plan must have integrator.transfer: NOT_IN_PLAN, 403) or, for
-// platform staff, platform.orgs.manage on that org (no plan feature needed).
+// Who may: an active member of the source org (rights from a grant do not count) holding recorders.manage
+// on the recorder's site, signed in within the step-up window; and in the target org recorders.manage on
+// the target site, the target being the source org's own customer org (an integrator hands a recorder to
+// its customer) and the source org's plan having integrator.transfer (NOT_IN_PLAN, 403), or, for platform
+// staff, platform.orgs.manage on the target org (no plan feature or parent needed).
 //
 // Not done here (needs the user's go-ahead, it touches the gateway and real recorders): issued device IDs,
 // per-recorder ISUP keys and QR setup.
 import { z } from 'zod';
 import { can } from '../policy/can.js';
-import { platformCanForOrg } from '../policy/platform.js';
+import { isFreshAuth, platformCanForOrg } from '../policy/platform.js';
 import { deny } from '../policy/decision.js';
 import { featureDenyCode } from '../features/entitlements.js';
 import { readKeyVersion } from '../crypto/envelope.js';
@@ -91,12 +93,14 @@ async function readState({ sys }, recorderId, toOrgId) {
 function authorizeMove(actor, { rec, target }, { toOrgId, toSiteId }) {
   if (!actor?.principal || !actor.ctx || actor.snapshot?.org?.id !== rec.org_id) throw new TenancyError('NOT_FOUND');
   if (toOrgId === rec.org_id) throw new TenancyError('VALIDATION', { message: 'The recorder is already in that organisation.' });
-  const source = can(actor.principal, 'recorders.manage', { type: 'recorder', orgId: rec.org_id, recorderId: rec.id }, actor.ctx, actor.snapshot);
-  if (!source.allow) throw fromDeny(source);
+  authorizeSource(actor, rec);
   const targetSnap = actor.targetSnapshot;
   if (targetSnap?.org?.id !== toOrgId) throw new TenancyError('NOT_FOUND');
   const staff = platformCanForOrg(actor.principal, 'platform.orgs.manage', { id: target.id, parentOrgId: target.parent_org_id }, actor.ctx);
   if (staff.allow) return;
+  if (target.parent_org_id !== rec.org_id) {
+    throw new TenancyError('PERMISSION_DENIED', { message: 'A recorder can only be moved to one of your own customer organisations.' });
+  }
   const inTarget = can(actor.principal, 'recorders.manage', { type: 'site', orgId: toOrgId, siteId: toSiteId }, actor.ctx, targetSnap);
   if (!inTarget.allow) throw fromDeny(inTarget);
   const off = featureDenyCode(actor.snapshot.entitlements?.get(TRANSFER_FEATURE));
@@ -104,6 +108,19 @@ function authorizeMove(actor, { rec, target }, { toOrgId, toSiteId }) {
     throw new TenancyError(off, { status: deny(off).status, details: { feature: TRANSFER_FEATURE },
       message: 'Your plan does not include moving recorders to another organisation.' });
   }
+}
+
+/** The source side: an active member (not a grant holder) with recorders.manage on the recorder's site, fresh. */
+function authorizeSource(actor, rec) {
+  const site = { type: 'site', orgId: rec.org_id, siteId: rec.site_id };
+  const source = can(actor.principal, 'recorders.manage', site, actor.ctx, actor.snapshot);
+  if (!source.allow) throw fromDeny(source);
+  const m = actor.snapshot.membership;
+  const member = m?.status === 'active' && m.userId === actor.principal.userId;
+  const withoutGrants = Object.freeze({ ...actor.snapshot, grants: Object.freeze([]) });
+  const own = can(actor.principal, 'recorders.manage', site, actor.ctx, withoutGrants);
+  if (!member || !own.allow) throw new TenancyError('PERMISSION_DENIED');
+  if (!isFreshAuth(actor.principal, actor.ctx.now)) throw fromDeny(deny('STEP_UP_REQUIRED'));
 }
 
 /** One secret under the new org's key, read back before it is used. */
