@@ -219,7 +219,10 @@ function listOrgs(state, query) {
   const items = state.platformOrgs.filter((o) => (!q || o.name.toLowerCase().includes(q) || o.slug.includes(q))
     && ['kind', 'status'].every((f) => !query.get(f) || o[f] === query.get(f))
     && (!query.get('plan') || o.planKey === query.get('plan')));
-  return ok({ items: items.map((o) => listItem(state, o)), nextCursor: null });
+  const limit = Number(query.get('limit')) || state.orgsPage || 50;
+  const start = Number(query.get('cursor') ?? 0);
+  const next = start + Math.min(limit, state.orgsPage ?? limit);
+  return ok({ items: items.slice(start, next).map((o) => listItem(state, o)), nextCursor: next < items.length ? String(next) : null });
 }
 
 /** The handlers, as [method, pattern, (match, body, init, query) => answer]. */

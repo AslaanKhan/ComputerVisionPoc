@@ -10,7 +10,7 @@ import { toggleMenu } from '../ui-kit.js';
 import { field, messageLine } from '../auth/form-kit.js';
 import { uniqueId } from '../dialog-helpers.js';
 import { formDialog } from '../org/org-dialog.js';
-import { checklist } from '../org/checklist.js';
+import { scopePicker } from './staff-scope.js';
 import { reasonField, readReason } from './feature-fields.js';
 
 /** The platform roles (src/policy/roles.js PLATFORM_ROLES), in the order offered. */
@@ -115,19 +115,18 @@ export function createStaffPage(root, { api }) {
     const scopeId = uniqueId('plat-scope');
     const scope = el('select', { attrs: { id: scopeId } }, [el('option', { text: 'Every org', attrs: { value: 'all' } }), el('option', { text: 'Only the orgs ticked below', attrs: { value: 'list' } })]);
     scope.value = s?.orgScope ?? 'all';
-    const orgs = (await api.orgs({})).items.filter((o) => !o.parentOrgId && o.kind !== 'platform');
-    const picks = checklist({ legend: 'Orgs (with their customers)', items: orgs.map((o) => ({ value: o.id, label: o.name })), selected: (s?.orgs ?? []).map((o) => o.orgId) });
+    const picks = scopePicker({ orgs: await api.allOrgs(), current: s?.orgs ?? [] });
     const read = () => {
       const value = String(email.input.value ?? '').trim();
       if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(value)) throw new Error('Type the email address of their account.');
-      const list = picks.values();
+      const list = picks.entries();
       if (role.value === SUPER && scope.value === 'list') throw new Error('A Super Admin covers every org.');
       if (scope.value === 'list' && !list.length) throw new Error('Tick at least one org, or choose Every org.');
-      return { email: value, roleKey: role.value, orgScope: scope.value, ...(scope.value === 'list' ? { orgs: list.map((orgId) => ({ orgId, includeChildren: true })) } : {}) };
+      return { email: value, roleKey: role.value, orgScope: scope.value, ...(scope.value === 'list' ? { orgs: list } : {}) };
     };
     return {
       nodes: [email.node, el('div', { className: 'field' }, [el('label', { text: 'Platform role', attrs: { for: roleId } }), role]),
-        el('div', { className: 'field' }, [el('label', { text: 'Which orgs', attrs: { for: scopeId } }), scope]), picks.node],
+        el('div', { className: 'field' }, [el('label', { text: 'Which orgs', attrs: { for: scopeId } }), scope]), ...picks.nodes],
       read,
     };
   }
@@ -135,7 +134,7 @@ export function createStaffPage(root, { api }) {
   async function openStaff(s) {
     message.clear();
     let form;
-    try { form = await staffForm(s); } catch (err) { message.error(err.message); return; }
+    try { form = await staffForm(s); } catch (err) { message.error(`Couldn't list the organisations, so nothing was changed. ${err.message}`); return; }
     const answer = await formDialog({
       title: s ? `Change ${s.displayName || s.email}` : 'Add platform staff',
       intro: s ? 'Their rights change at once.' : 'They must already have an account. You\'ll be asked to confirm it\'s you.',

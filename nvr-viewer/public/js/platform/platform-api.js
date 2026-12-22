@@ -11,6 +11,10 @@ const query = (params) => {
   return pairs.length ? `?${new URLSearchParams(pairs).toString()}` : '';
 };
 
+/** The server's largest page of orgs, and how many pages allOrgs reads at most (10,000 orgs). */
+const ORGS_PAGE = 200;
+const ALL_ORGS_MAX_PAGES = 50;
+
 /** @param {(method: string, url: string, body?: any, opts?: object) => Promise<any>} request */
 export function createPlatformApi(request) {
   return Object.freeze({
@@ -20,6 +24,21 @@ export function createPlatformApi(request) {
       return { items: itemsOf(answer), nextCursor: answer?.nextCursor ?? null };
     },
     org: (id) => request('GET', `api/platform/orgs/${enc(id)}`),
+    /**
+     * Every org, page after page (the server gives at most 200 a page). Throws if a page fails, so a
+     * caller never works from part of the list.
+     */
+    allOrgs: async (filter = {}) => {
+      const all = [];
+      let cursor;
+      for (let page = 0; page < ALL_ORGS_MAX_PAGES; page += 1) {
+        const answer = await request('GET', `api/platform/orgs${query({ ...filter, limit: ORGS_PAGE, cursor })}`);
+        all.push(...itemsOf(answer));
+        cursor = answer?.nextCursor ?? null;
+        if (!cursor) return all;
+      }
+      throw new Error('There are too many organisations to list here.');
+    },
     createOrg: (input) => request('POST', 'api/platform/orgs', input),
     updateOrg: (id, input) => request('PATCH', `api/platform/orgs/${enc(id)}`, input),
     /** Starts the 30-day grace: {confirmSlug, reason, confirmProtected?}. */

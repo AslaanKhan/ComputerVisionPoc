@@ -7,6 +7,7 @@ import { enterDialog, minutesText, startOutcome, supportErrorMessage, viewAsDial
 import { breakGlassDialog, breakGlassFields } from '../public/js/platform/break-glass-dialog.js';
 import { deleteOrgDialog, restoreOrgDialog } from '../public/js/platform/org-delete-dialog.js';
 import { approvalFor } from '../public/js/platform/approval-memory.js';
+import { scopeChoices, scopeEntries } from '../public/js/platform/staff-scope.js';
 import { createStaffPage, healthWords, scopeText } from '../public/js/platform/staff-page.js';
 import { createSupportPage, modeText, statusText } from '../public/js/platform/support-page.js';
 import { createMockAuthServer } from './helpers/mock-auth-server.js';
@@ -253,7 +254,49 @@ test('staff page: health note, table, and adding someone for some orgs only', as
     dialog.querySelectorAll('input').find((i) => i.value === 'o1').checked = true;
     dialog.querySelector('form').dispatch('submit');
     await settle(10);
-    assert.deepEqual(org.log.find((l) => l.method === 'POST').body, { email: 'new@platform.test', roleKey: 'support', orgScope: 'list', orgs: [{ orgId: 'o1', includeChildren: true }] });
+    assert.deepEqual(org.log.find((l) => l.method === 'POST').body, { email: 'new@platform.test', roleKey: 'support', orgScope: 'list', orgs: [{ orgId: 'o1', includeChildren: false }] });
+  } finally {
+    dom.restore();
+  }
+});
+
+test('staff scope: every org listed, customers hinted, customers per integrator; unknown orgs kept', () => {
+  const choices = scopeChoices([{ id: 'o2', name: 'SecureCo', kind: 'integrator' }, { id: 'o3', name: 'Beta', kind: 'business', parentOrgId: 'o2' },
+    { id: 'o9', name: 'NVR Platform', kind: 'platform' }]);
+  assert.deepEqual(choices.orgs.map((o) => [o.value, o.hint ?? '']), [['o2', ''], ['o3', 'Customer of SecureCo']]);
+  assert.deepEqual(choices.integrators.map((o) => o.value), ['o2']);
+  assert.deepEqual(scopeEntries(['o3'], ['o2'], [{ orgId: 'gone', includeChildren: true }], new Set(['o2', 'o3'])),
+    [{ orgId: 'o3', includeChildren: false }, { orgId: 'o2', includeChildren: true }, { orgId: 'gone', includeChildren: true }]);
+});
+
+test('staff page: changing orgs pages through every org first and sends customers per org', async () => {
+  const { dom, org, api, caps } = await setup();
+  org.state.orgsPage = 2;
+  try {
+    const page = createStaffPage(dom.body, { api, caps });
+    await page.enter();
+    await settle();
+    dom.findAll('button').find((b) => b.getAttribute('aria-label') === 'Options for Sam Lee').click();
+    dom.findAll('button').find((b) => dom.texts(b).includes('Change role or orgs')).click();
+    await settle(15);
+    assert.equal(org.log.filter((l) => l.path.startsWith('api/platform/orgs')).length, 3, 'five orgs, two a page');
+    const dialog = lastDialog(dom);
+    const box = (legend, value) => dialog.querySelectorAll('fieldset').find((f) => dom.texts(f).startsWith(legend))
+      .querySelectorAll('input').find((i) => i.value === value);
+    assert.equal(box('Orgs', 'o2').checked, true);
+    assert.equal(box('Also cover', 'o2').checked, true);
+    assert.ok(box('Orgs', 'o4'), 'a customer on the last page is listed');
+    box('Orgs', 'o2').checked = false;
+    box('Orgs', 'o2').dispatch('change');
+    assert.equal(box('Also cover', 'o2').checked, false, 'unticking the org unticks its customers');
+    box('Also cover', 'o2').checked = true;
+    box('Also cover', 'o2').dispatch('change');
+    assert.equal(box('Orgs', 'o2').checked, true, 'ticking its customers ticks the org');
+    box('Also cover', 'o2').checked = false;
+    box('Orgs', 'o4').checked = true;
+    dialog.querySelector('form').dispatch('submit');
+    await settle(10);
+    assert.deepEqual(org.log.find((l) => l.method === 'PATCH').body.orgs, [{ orgId: 'o2', includeChildren: false }, { orgId: 'o4', includeChildren: false }]);
   } finally {
     dom.restore();
   }

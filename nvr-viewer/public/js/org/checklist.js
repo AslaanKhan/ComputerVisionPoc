@@ -8,7 +8,7 @@ import { uniqueId } from '../dialog-helpers.js';
 /**
  * @param {{ legend: string, items: { value: string, label: string, hint?: string }[],
  *   selected?: Iterable<string>, empty?: string }} opts
- * @returns {{ node: HTMLElement, values: () => string[] }}
+ * @returns {{ node: HTMLElement, values: () => string[], boxOf: (value: string) => HTMLInputElement|null }}
  */
 export function checklist({ legend, items, selected = [], empty = 'Nothing to choose from.' }) {
   const chosen = new Set(selected);
@@ -29,5 +29,6 @@ export function checklist({ legend, items, selected = [], empty = 'Nothing to ch
   return {
     node: el('fieldset', { className: 'org-checkset' }, [el('legend', { text: legend }), list]),
     values: () => boxes.filter((b) => b.box.checked).map((b) => b.box.value),
+    boxOf: (value) => boxes.find((b) => b.box.value === value)?.box ?? null,
   };
 }
