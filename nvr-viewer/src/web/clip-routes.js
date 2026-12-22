@@ -13,14 +13,24 @@ import { SAVE_LEAD_SECS } from '../cpplus/start-trim.js';
 import { playbackStreamName } from '../recordings/playback-streams.js';
 import { ORG, cameraFromBody, clipItemParam, clipParam } from './resolvers.js';
 import { BODY_CAMERA } from './body-camera.js';
-import { cameraObligations, clipCamera, filterItems, playbackWindowOf } from './list-filter.js';
+import { cameraObligations, clipCamera, createSessionOwners, filterItems, playbackWindowOf } from './list-filter.js';
+import { inReadScope } from './request-scope.js';
 import { TenancyError } from '../tenancy/errors.js';
 import { sendTenancyError } from './tenancy-route-kit.js';
 
 const NVR = '(?<id>[a-f0-9]{8})';
 const CLIP = '(?<clip>(?:live|rec)_[a-f0-9]{8}_\\d{1,5}_\\d{8}T\\d{6}_[a-f0-9]{6})';
-/** Who may stop or delete a saved video: whoever made it, or whoever manages every one (spec §9.3). */
-const CREATOR_OR_MANAGE = Object.freeze({ orPerm: 'exports.manage' });
+/** Whoever may make a saved video on a camera: they reach their own (stop, delete, list) without exports.read. */
+const MAKERS = Object.freeze(['clips.record', 'exports.create', 'exports.manage']);
+/** The user behind a request (a saved recording keeps it), or null. */
+const userOf = (context) => (context.principal?.kind === 'user' && context.principal.userId) || null;
+/** Who made a video, as this server remembers it while it runs: a user, or an API key; else null. */
+function makerKeyOf(context) {
+  const p = context.principal ?? {};
+  if (p.kind === 'user' && p.userId) return `user:${p.userId}`;
+  if (p.kind === 'apiKey' && p.apiKey?.id) return `apiKey:${p.apiKey.id}`;
+  return null;
+}
 /** A download (?download=1) also needs exports.download; playing it in the page needs exports.read only. */
 const downloadPerm = ({ url }) => (url.searchParams.get('download') === '1' ? ['exports.download'] : []);
 const NO_CLIPS = 'Saving video is not set up on this server.';
@@ -90,6 +100,31 @@ export function clipRoutes({
 }) {
   /** "nvrId:streamId" -> the live clip being started, so presses that arrive together share it. */
   const startingLive = new Map();
+  /**
+   * Who made each video (spec §9.3: the maker stops and deletes it, and always sees it listed): remembered
+   * while the server runs; a saved recording's maker is also kept with its note (notes.madeBy), so it
+   * outlives a restart. Everyone who pressed record on a tile that was already recording shares the clip.
+   */
+  const makers = createSessionOwners();
+  const noteMaker = (clip, context) => {
+    const key = makerKeyOf(context);
+    if (clip?.id && key) makers.add(clip.id, key);
+    return clip;
+  };
+  /** The saved recordings this user asked for, kept with their notes (none without notes or a user). */
+  const savedBy = async (context) => {
+    const me = userOf(context);
+    if (!me || typeof notes?.madeBy !== 'function') return new Set();
+    return new Set(await inReadScope(context, () => notes.madeBy(me)));
+  };
+  /** Did the asker make this video? */
+  const madeIt = async (id, context) => {
+    const key = makerKeyOf(context);
+    if (key && makers.has(id, key)) return true;
+    return (await savedBy(context)).has(id);
+  };
+  const CREATOR_OR_MANAGE = Object.freeze({ orPerm: 'exports.manage', isOwner: ({ params, context }) => madeIt(params.clip, context) });
+  const CREATOR_OR_READ = Object.freeze({ orPerm: 'exports.read', isOwner: ({ params, context }) => madeIt(params.clip, context) });
   const findNvr = async (res, id) => {
     const nvr = await store.get(id);
     if (!nvr) fail(res, 404, 'Recorder not found.', { code: 'NOT_FOUND' });
@@ -116,10 +151,14 @@ export function clipRoutes({
   async function list({ res, context }) {
     if (!clips) return ok(res, { available: false, reason: NO_CLIPS, clips: [] });
     const ffmpeg = await clips.available();
-    // Only the clips of cameras this principal may see exports of (§9.3).
-    const visible = filterItems(context, 'exports.read', await clips.list(), (c) => clipCamera(c.id));
-    const saved = await Promise.all(visible.map(withNote));
-    return ok(res, { ...ffmpeg, maxClipSecs: clipMaxSecs, maxExportSecs: MAX_EXPORT_SECS, clips: saved });
+    // Only the clips of cameras this principal may see exports of, and their own (§9.3).
+    const all = await clips.list();
+    const visible = new Set(filterItems(context, 'exports.read', all, (c) => clipCamera(c.id)).map((c) => c.id));
+    const key = makerKeyOf(context);
+    const saved = all.some((c) => !visible.has(c.id)) ? await savedBy(context) : new Set();
+    const own = (c) => (key !== null && makers.has(c.id, key)) || saved.has(c.id);
+    const shown = await Promise.all(all.filter((c) => visible.has(c.id) || own(c)).map(withNote));
+    return ok(res, { ...ffmpeg, maxClipSecs: clipMaxSecs, maxExportSecs: MAX_EXPORT_SECS, clips: shown });
   }
 
   async function launchLive(nvr, streamId) {
@@ -136,7 +175,7 @@ export function clipRoutes({
     });
   }
 
-  async function startLive({ req, res, params }) {
+  async function startLive({ req, res, params, context }) {
     const nvr = await findNvr(res, params.id);
     if (!nvr) return undefined;
     const request = await readParsed(req, BODY_CAMERA.liveClip.parse);
@@ -144,7 +183,7 @@ export function clipRoutes({
     const { streamId } = request.value;
     // A second press on the same tile gets the clip already being recorded (or being started).
     const already = clips.running().find((j) => j.kind === 'live' && j.nvrId === nvr.id && j.source === Number(streamId));
-    if (already) return ok(res, already);
+    if (already) return ok(res, noteMaker(already, context));
     const key = `${nvr.id}:${streamId}`;
     let pending = startingLive.get(key);
     const first = !pending;
@@ -152,7 +191,7 @@ export function clipRoutes({
       pending = launchLive(nvr, streamId).finally(() => startingLive.delete(key));
       startingLive.set(key, pending);
     }
-    return ok(res, await pending, first ? 201 : 200);
+    return ok(res, noteMaker(await pending, context), first ? 201 : 200);
   }
 
   /**
@@ -219,7 +258,8 @@ export function clipRoutes({
       noteStart();
       await current.close();
       if (clip?.state === 'done') {
-        await notes?.note(clip.id, { ...asked, containedSecs: clip.receivedSecs, partial: clip.partial, ...(startedAt ? { startedAt } : {}) });
+        await notes?.note(clip.id, { ...asked, containedSecs: clip.receivedSecs, partial: clip.partial, ...(startedAt ? { startedAt } : {}) },
+          { createdBy: userOf(context) });
       }
       await countSaved(metered, clip, end - start);
     };
@@ -231,7 +271,8 @@ export function clipRoutes({
         // go2rtc opens a finished playback again while ffmpeg still reads it: end the file there.
         watchEnd: true,
       });
-      await notes?.note(clip.id, asked, { onlyNew: true });
+      noteMaker(clip, context);
+      await notes?.note(clip.id, asked, { onlyNew: true, createdBy: userOf(context) });
       return ok(res, clip, 201);
     } catch (err) {
       await current.close().catch(() => undefined);
@@ -268,14 +309,16 @@ export function clipRoutes({
   }
 
   return [
-    { method: 'GET', pattern: /^\/api\/clips$/, access: { perm: 'exports.read', resource: ORG, filter: true }, handler: list },
+    { method: 'GET', pattern: /^\/api\/clips$/, access: { perm: 'exports.read', anyOf: [...MAKERS], resource: ORG, filter: true }, handler: list },
     { method: 'POST', pattern: new RegExp(`^/api/nvrs/${NVR}/clips$`), access: { perm: 'clips.record', resource: cameraFromBody(BODY_CAMERA.liveClip) }, handler: withClips(startLive) },
     { method: 'POST', pattern: new RegExp(`^/api/nvrs/${NVR}/exports$`), access: { perm: 'exports.create', resource: cameraFromBody(BODY_CAMERA.export), also: ['playback.view'] }, handler: withClips(startExport) },
-    { method: 'GET', pattern: new RegExp(`^/api/clips/${CLIP}$`), access: { perm: 'exports.read', resource: clipParam('clip') }, handler: withClips(status) },
-    { method: 'POST', pattern: new RegExp(`^/api/clips/${CLIP}/stop$`), access: { perm: 'exports.read', resource: clipParam('clip'), owner: CREATOR_OR_MANAGE, audit: 'clip.stop', write: true }, handler: withClips(stop) },
+    // Its maker follows a video they made (the recording tile polls it) without exports.read.
+    { method: 'GET', pattern: new RegExp(`^/api/clips/${CLIP}$`), access: { perm: 'exports.read', anyOf: [...MAKERS], resource: clipParam('clip'), owner: CREATOR_OR_READ }, handler: withClips(status) },
+    // Stop and delete: the video's maker, or exports.manage (§9.3).
+    { method: 'POST', pattern: new RegExp(`^/api/clips/${CLIP}/stop$`), access: { perm: 'exports.read', anyOf: [...MAKERS], resource: clipParam('clip'), owner: CREATOR_OR_MANAGE, audit: 'clip.stop', write: true }, handler: withClips(stop) },
     // The file (§9.3): exports.download, or exports.read to play it inline; ?download=1 needs exports.download.
     // Judged on the clip itself, so a clip guest link reaches its own clip only.
     { method: 'GET', pattern: new RegExp(`^/api/clips/${CLIP}/file$`), access: { perm: 'exports.download', anyOf: ['exports.read'], resource: clipItemParam('clip'), also: downloadPerm }, handler: withClips(file) },
-    { method: 'DELETE', pattern: new RegExp(`^/api/clips/${CLIP}$`), access: { perm: 'exports.read', resource: clipParam('clip'), owner: CREATOR_OR_MANAGE, audit: 'clip.delete', write: true }, handler: withClips(remove) },
+    { method: 'DELETE', pattern: new RegExp(`^/api/clips/${CLIP}$`), access: { perm: 'exports.read', anyOf: [...MAKERS], resource: clipParam('clip'), owner: CREATOR_OR_MANAGE, audit: 'clip.delete', write: true }, handler: withClips(remove) },
   ];
 }

@@ -18,6 +18,12 @@ export function bookmarksContract(label, factory) {
       assert.deepEqual([...await repo.list()], []);
       assert.equal(await repo.count(), 0);
       assert.equal(await repo.get('0123456789ab'), null);
+      assert.equal(await repo.creatorOf('0123456789ab'), null);
+    }));
+
+    test('creatorOf: a bookmark added with no user in the scope has no known author', () => withRepo(factory, async ({ repo }) => {
+      const added = await repo.add(mark());
+      assert.equal(await repo.creatorOf(added.id), null);
     }));
 
     test('add stamps a new bookmark, and get, list and count find it', () => withRepo(factory, async ({ repo, reopen }) => {

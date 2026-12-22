@@ -9,18 +9,22 @@ import { CLOCK_IN, CLOCK_OUT, writeOrgOf } from './pg-common.js';
 
 /** @typedef {import('../clips/export-notes.js').ExportNote} ExportNote */
 
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 const NOTE = `camera_no, ${CLOCK_OUT('start_at')} as start_at, ${CLOCK_OUT('end_at')} as end_at, recorder_name,
   contained_secs, partial, ${CLOCK_OUT('started_at')} as started_at`;
 const CLEAR_NOTE = 'start_at = null, end_at = null, recorder_name = null, contained_secs = null, partial = null, started_at = null';
 
 /** The columns a note sets, after the clip's own ($1 id … $5 kind): $6 onwards. */
 const NOTE_VALUES = `$6, ${CLOCK_IN('$7')}, ${CLOCK_IN('$8')}, $9, $10, $11, ${CLOCK_IN('$12')}, $13`;
+// created_by ($14): who asked for the save; set by the first note and never changed after.
 const UPSERT = (onlyNew) => `insert into app.clips (id, org_id, recorder_id, recorder_public_id, kind,
-    camera_no, start_at, end_at, recorder_name, contained_secs, partial, started_at, state)
-  values ($1, $2, $3, $4, $5, ${NOTE_VALUES})
+    camera_no, start_at, end_at, recorder_name, contained_secs, partial, started_at, state, created_by)
+  values ($1, $2, $3, $4, $5, ${NOTE_VALUES}, $14::uuid)
   on conflict (id) do update set camera_no = excluded.camera_no, start_at = excluded.start_at, end_at = excluded.end_at,
     recorder_name = excluded.recorder_name, contained_secs = excluded.contained_secs, partial = excluded.partial,
-    started_at = excluded.started_at, state = excluded.state, deleted_at = null
+    started_at = excluded.started_at, state = excluded.state, deleted_at = null,
+    created_by = coalesce(app.clips.created_by, excluded.created_by)
   ${onlyNew ? 'where app.clips.start_at is null' : ''}`;
 
 /** @returns {ExportNote} */
@@ -42,10 +46,11 @@ export function createClipsPg({ db, logger = { warn() {} } }) {
 
     /**
      * @param {string} id @param {ExportNote} raw
-     * @param {{ onlyNew?: boolean }} [opts]  onlyNew: keep a note already there (it may already say how it ended)
+     * @param {{ onlyNew?: boolean, createdBy?: string|null }} [opts]  onlyNew: keep a note already there (it may
+     *   already say how it ended); createdBy: the user who asked for the save (kept from the first note)
      * @returns {Promise<boolean>} whether the note was written
      */
-    async function note(id, raw, { onlyNew = false } = {}) {
+    async function note(id, raw, { onlyNew = false, createdBy = null } = {}) {
       const clip = parseClipId(id);
       const value = cleanNote(raw);
       if (!clip || !value) return false;
@@ -56,7 +61,7 @@ export function createClipsPg({ db, logger = { warn() {} } }) {
           return q.query(UPSERT(onlyNew), [
             id, org, recorder?.id ?? null, clip.nvrId, clip.kind === 'live' ? 'live' : 'export',
             value.cameraNo, value.start, value.end, value.recorderName, value.containedSecs ?? null, value.partial ?? null,
-            value.startedAt ?? null, value.containedSecs === undefined ? 'saving' : 'done',
+            value.startedAt ?? null, value.containedSecs === undefined ? 'saving' : 'done', UUID.test(String(createdBy)) ? createdBy : null,
           ]);
         });
         return out.rowCount > 0;
@@ -92,7 +97,15 @@ export function createClipsPg({ db, logger = { warn() {} } }) {
       return gone.length;
     }
 
-    return Object.freeze({ note, read, forget, prune });
+    /** The saved recordings this user asked for, by id (one's own are always listed, spec §9.3). @param {string} userId */
+    async function madeBy(userId) {
+      if (!UUID.test(String(userId))) return [];
+      return (await tx(async (q) => (await q.query(
+        'select id from app.clips where created_by = $1 and deleted_at is null', [userId],
+      )).rows)).map((r) => r.id);
+    }
+
+    return Object.freeze({ note, read, forget, prune, madeBy });
   };
 
   return Object.freeze({ forScope });

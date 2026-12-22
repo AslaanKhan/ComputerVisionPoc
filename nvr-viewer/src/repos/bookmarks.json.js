@@ -70,6 +70,8 @@ export async function createBookmarksJson(filePath, {
     list: (query) => selectBookmarks(bookmarks, query),
     get: (id) => bookmarks.find((b) => b.id === id) ?? null,
     count: () => bookmarks.length,
+    /** The JSON files have no user accounts, so no bookmark has a known author. */
+    creatorOf: () => null,
     add, update, remove,
   });
 }

@@ -20,3 +20,21 @@ export const runInScope = (current, fn) => storage.run(Object.freeze({ ...curren
 
 /** @returns {RequestScope|undefined} the scope of the request this code runs for, if any */
 export const currentScope = () => storage.getStore();
+
+/**
+ * Runs fn in a read-only scope of the request's active org, unless a scope is already set. For what runs
+ * before the handler's own scope exists: a route's resource resolver or owner check reading a row through
+ * the request-bound repositories (scoped-repos.js), which refuse to run outside any scope.
+ * @template T
+ * @param {{ scope?: DbScope, snap?: { org: { id: string }, entitlements?: any }|null,
+ *   principal?: { userId?: string|null }, requestId?: string }} context
+ * @param {() => T} fn
+ * @returns {T}
+ */
+export function inReadScope(context, fn) {
+  if (currentScope()) return fn();
+  const org = context.snap?.org?.id ?? null;
+  const scope = context.scope ?? Object.freeze({ orgIds: Object.freeze(org ? [org] : []), writeOrgId: null,
+    userId: context.principal?.userId ?? null, requestId: context.requestId ?? null });
+  return runInScope({ scope, entitlements: context.snap?.entitlements ?? null }, fn);
+}

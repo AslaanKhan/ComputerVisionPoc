@@ -58,5 +58,8 @@ export function createExportNotesJson({ dir, logger = { warn() {} } }) {
     return gone.length;
   }
 
-  return Object.freeze({ note, read, forget, prune });
+  /** The JSON files have no user accounts, so no saved recording has a known maker. */
+  const madeBy = async () => [];
+
+  return Object.freeze({ note, read, forget, prune, madeBy });
 }

@@ -48,6 +48,9 @@ export function createBookmarksPg({ db, now = () => new Date().toISOString(), ne
       },
       get: async (id) => (await rowsWhere('where b.id = $1', [id]))[0] ?? null,
       count: async () => (await tx(async (q) => (await q.query('select count(*)::int n from app.bookmarks')).rows[0].n)),
+      /** Who added it (the user id), or null: unknown, or added with no user (an API key, the JSON era). */
+      creatorOf: async (id) => (await tx(async (q) => (await q.query(
+        'select created_by::text as c from app.bookmarks where id = $1', [id])).rows[0]?.c ?? null)),
       add: (input) => addBookmark({ tx, scope, now, newId }, input),
       update: (id, patch) => updateBookmark({ tx, scope, now }, id, patch),
       async remove(id) {

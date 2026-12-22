@@ -21,6 +21,12 @@ export function exportNotesContract(label, factory) {
       assert.deepEqual({ ...(await (await reopen()).read(CLIP)) }, note());
     }));
 
+    test('madeBy: nothing for a user who asked for no save, or a bad id', () => withRepo(factory, async ({ repo }) => {
+      await repo.note(CLIP, note());
+      assert.deepEqual([...await repo.madeBy('00000000-0000-4000-8000-000000000000')], []);
+      assert.deepEqual([...await repo.madeBy('not-a-user')], []);
+    }));
+
     test('a bad clip id or a bad note is refused', () => withRepo(factory, async ({ repo }) => {
       assert.equal(await repo.note('../../etc/passwd', note()), false);
       assert.equal(await repo.note(CLIP, note({ cameraNo: 0 })), false);

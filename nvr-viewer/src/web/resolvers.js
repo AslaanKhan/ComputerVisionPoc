@@ -5,6 +5,7 @@
 import { readParsed } from './http-utils.js';
 import { cameraOfStream, parsedValue } from './body-camera.js';
 import { parseClipId } from '../clips/mp4-jobs.js';
+import { inReadScope } from './request-scope.js';
 
 /** @typedef {import('../policy/tree.js').ResourceRef} ResourceRef */
 /**
@@ -88,8 +89,9 @@ export const clipItemParam = (name) => (arg) => {
  * @param {string} name @param {() => ({ [k: string]: Function }|null)} source  @param {string} method
  * @returns {Resolver}
  */
+// Read in the request's read scope: this runs before the handler's own scope exists (request-scope.js).
 const rowParam = (name, source, method) => async ({ params, context }) => {
-  const row = await source()?.[method]?.(params[name]);
+  const row = await inReadScope(context, () => source()?.[method]?.(params[name]));
   return row ? cameraRef(context, row.nvrId, row.cameraNo) : null;
 };
 

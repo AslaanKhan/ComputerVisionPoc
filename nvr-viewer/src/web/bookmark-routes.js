@@ -8,10 +8,12 @@ import {
 import { ORG, bookmarkParam, cameraFromBody } from './resolvers.js';
 import { BODY_CAMERA } from './body-camera.js';
 import { filterItems } from './list-filter.js';
+import { inReadScope } from './request-scope.js';
+
+/** The signed-in user behind a request, or null (an API key, a guest, the legacy principal). */
+const userOf = (context) => (context.principal?.kind === 'user' && context.principal.userId) || null;
 
 const ID = '(?<bid>[a-f0-9]{12})';
-/** Who may change a bookmark: its author, or whoever manages every bookmark (spec §9.3). */
-const OWN_OR_MANAGE = Object.freeze({ orPerm: 'bookmarks.manage' });
 const NO_BOOKMARKS = 'Bookmarks are not set up on this server.';
 const STATUS = Object.freeze({ NOT_FOUND: 404, LIMIT: 409, VALIDATION: 400 });
 const CHECK = 'Please check the bookmark.';
@@ -22,6 +24,14 @@ const CHECK = 'Please check the bookmark.';
  * @returns {import('./http-utils.js').Route[]}
  */
 export function bookmarkRoutes({ store, bookmarks }) {
+  /** Who may change a bookmark: its author, or whoever manages every bookmark (spec §9.3). */
+  const OWN_OR_MANAGE = Object.freeze({
+    orPerm: 'bookmarks.manage',
+    isOwner: async ({ params, context }) => {
+      const me = userOf(context);
+      return Boolean(me && bookmarks) && (await inReadScope(context, () => bookmarks.creatorOf(params.bid))) === me;
+    },
+  });
   const guarded = (handler) => async (ctx) => {
     if (!bookmarks) return fail(ctx.res, 503, NO_BOOKMARKS, { code: 'UNAVAILABLE' });
     try {
