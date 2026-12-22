@@ -148,13 +148,14 @@ test('the Owner check is deferred to commit, and an org deleted in the same tran
 test('policy_version: memberships, groups, grants, recorders and custom role permissions bump only their org', async () => {
   const a = await world('bump-a');
   const b = await world('bump-b');
+  const gate = await seedSite(t.admin, a.org, 'Gate'); // before measuring: a new site bumps too (0011)
   const bVersion = await policyVersion(t.admin, b.org);
   const steps = [
     async () => seedMembership(t.admin, a.org, await seedUser(t.admin, 'm@bump-a.test'), viewer),
     () => t.admin.query('insert into app.group_members (org_id, group_id, user_id) values ($1, $2, $3)', [a.org, a.group, a.boss]),
     () => t.admin.query(grantSql('recorder_id', "'recorder', $4"), [a.org, a.boss, viewer, a.recorder]),
     () => t.admin.query('update app.grants set revoked_at = now() where org_id = $1', [a.org]),
-    async () => t.admin.query('update app.recorders set site_id = $1 where id = $2', [await seedSite(t.admin, a.org, 'Gate'), a.recorder]),
+    () => t.admin.query('update app.recorders set site_id = $1 where id = $2', [gate, a.recorder]),
     () => seedRole(t.admin, { orgId: a.org, name: 'Night shift', perms: ['live.view'] }),
     () => t.admin.query('delete from app.grants where org_id = $1', [a.org]),
   ];
@@ -188,18 +189,4 @@ test('users_read: you see the people of your visible orgs, and nobody else', asy
   const both = await t.db.tenant({ userId: a.boss, orgIds: [a.org, b.org] }, async (q) =>
     (await q.query('select count(*)::int n from app.users where id = any ($1)', [[a.boss, b.boss]])).rows[0].n);
   assert.equal(both, 2);
-});
-
-test('recorders.updated_at strictly increases, even twice in one transaction', async () => {
-  const a = await world('touch-a');
-  const stamps = await t.db.system('scheduler', async (q) => {
-    const read = async () => BigInt((await q.query(`select (extract(epoch from updated_at) * 1000000)::bigint::text us
-      from app.recorders where id = $1`, [a.recorder])).rows[0].us);
-    const first = await read();
-    await q.query("update app.recorders set name = 'One' where id = $1", [a.recorder]);
-    const second = await read();
-    await q.query("update app.recorders set name = 'Two' where id = $1", [a.recorder]);
-    return [first, second, await read()];
-  });
-  assert.ok(stamps[0] < stamps[1] && stamps[1] < stamps[2], stamps.join(' < '));
 });

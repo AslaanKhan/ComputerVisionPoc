@@ -44,10 +44,10 @@ async function seedResources(admin, org, owner, { recorder, camera }, publicId) 
   await admin.query(`insert into app.bookmarks (id, org_id, recorder_id, camera_no, start_at)
     values ($1, $2, $3, 1, now())`, [`bm-${publicId}`, org, recorder]);
   const clip = `clip-${publicId}`;
-  await admin.query(`insert into app.clips (id, org_id, recorder_id, recorder_public_id, camera_no, kind, state)
-    values ($1, $2, $3, $4, 1, 'live', 'done')`, [clip, org, recorder, publicId]);
+  await admin.query(`insert into app.clips (id, org_id, recorder_id, recorder_public_id, camera_no, kind, state, started_at)
+    values ($1, $2, $3, $4, 1, 'live', 'done', now())`, [clip, org, recorder, publicId]);
   await admin.query(`insert into app.evidence_packs (id, org_id, clip_id, recorder_public_id, camera_no, state, watermark,
-    exported_by_name) values ($1, $2, $3, $4, 1, 'done', true, 'Owner')`, [`ev_${publicId}`, org, clip, publicId]);
+    exported_by_name, detail) values ($1, $2, $3, $4, 1, 'done', true, 'Owner', '{"stamp":"fixture"}')`, [`ev_${publicId}`, org, clip, publicId]);
   for (const [table, column] of [['settings_changes', 'record_ciphertext'], ['settings_snapshots', 'document_ciphertext']]) {
     const extra = table === 'settings_changes' ? ', part_key, state' : '';
     const values = table === 'settings_changes' ? ", 'network', 'done'" : '';
