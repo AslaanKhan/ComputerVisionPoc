@@ -1,0 +1,30 @@
+# PROPOSED, not applied (M2, spec §15.2 step 6). Sign-in required in the app. Added to COMPOSE_FILE in
+# /opt/nvr-platform/.env after the switch to Postgres (compose.postgres-app.yaml) and with the proxy
+# secret (compose.proxy-secret.yaml): the app refuses NVR_APP_AUTH=required without both.
+#   COMPOSE_FILE=compose.yaml:compose.postgres.yaml:compose.proxy-secret.yaml:compose.postgres-app.yaml:compose.auth.yaml
+# Undo: take it out of COMPOSE_FILE and "sudo docker compose up -d nvr-viewer" (sign-in off again, still
+# Postgres, still behind Caddy's Basic Auth and the proxy secret).
+#
+# Run scripts/bootstrap.js BEFORE adding this file (the app refuses auth without the platform org it
+# makes): investigation/vm-footprint.md section 15, stage S3.
+name: nvr-platform
+
+services:
+  nvr-viewer:
+    environment:
+      NVR_APP_AUTH: required
+      # The address people open; links in emails and on the "copy link" screens start with it. Follows
+      # DOMAIN / PUBLIC_ADDRESS in .env, like Caddy's site address; the app is served under /nvr.
+      NVR_APP_PUBLIC_URL: https://${DOMAIN:-${PUBLIC_ADDRESS}}/nvr
+      # The dev mailer (no email provider yet) appends every message to this file, mode 0600, in the
+      # data volume: /var/lib/docker/volumes/nvr-viewer-data/_data/mail-outbox.log on the VM.
+      NVR_APP_MAIL: dev
+      NVR_APP_MAIL_DEV_FILE: /data/mail-outbox.log
+    # /api/status needs a signed-in user once sign-in is on; /api/auth/methods is public (and only
+    # exists with NVR_APP_AUTH=required). Check at deploy time that it answers 200 from 127.0.0.1.
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:8787/nvr/api/auth/methods').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"]
+      interval: 60s
+      timeout: 10s
+      retries: 3
+      start_period: 30s

@@ -60,11 +60,11 @@ compose() {
   docker compose -p "$PROJECT" --project-directory "$STAGE_HOST" \
     -f "$STAGE_HOST/compose.yaml" -f "$STAGE_HOST/compose.postgres.yaml" -f "$STAGE_HOST/compose.selftest.yaml" "$@"
 }
-# After the switch (step 4) and step P: every overlay. Used only to check the merge.
+# The end state (S3 of vm-footprint.md section 15): every overlay. Used only to check the merge.
 compose_all() {
   docker compose -p "$PROJECT" --project-directory "$STAGE_HOST" \
     -f "$STAGE_HOST/compose.yaml" -f "$STAGE_HOST/compose.postgres.yaml" -f "$STAGE_HOST/compose.postgres-app.yaml" \
-    -f "$STAGE_HOST/compose.proxy-secret.yaml" -f "$STAGE_HOST/compose.selftest.yaml" "$@"
+    -f "$STAGE_HOST/compose.proxy-secret.yaml" -f "$STAGE_HOST/compose.auth.yaml" -f "$STAGE_HOST/compose.selftest.yaml" "$@"
 }
 cleanup() {
   status=$?
@@ -85,7 +85,7 @@ trap 'exit 130' INT TERM
 
 # --- stage /opt/nvr-platform -------------------------------------------------------------------
 mkdir -p "$STAGE/postgres" "$STAGE/secrets"
-cp "$REPO/deploy/nvr-platform/compose.yaml" "$REPO/deploy/nvr-platform/compose.postgres.yaml" "$REPO/deploy/nvr-platform/compose.postgres-app.yaml" \
+cp "$REPO/deploy/nvr-platform/compose.yaml" "$REPO/deploy/nvr-platform/compose.postgres.yaml" "$REPO/deploy/nvr-platform/compose.postgres-app.yaml" "$REPO/deploy/nvr-platform/compose.auth.yaml" \
    "$REPO/deploy/nvr-platform/compose.proxy-secret.yaml" "$REPO/deploy/nvr-platform/Caddyfile" "$STAGE/"
 cp "$REPO/deploy/postgres/init.sql" "$REPO/deploy/postgres/pg_hba.conf" "$REPO/deploy/postgres/backup.sh" "$STAGE/postgres/"
 hex() { head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n'; }
@@ -122,7 +122,10 @@ before="$(viewer compose)"
 after="$(viewer compose_all)"
 [ "$after" = "isup-gateway,postgres | db_app_url,db_system_url,nvr_master_key,proxy_secret | postgres" ] \
   || fail "after the switch and step P nvr-viewer should be wired, got: $after"
-grep -q 'NVR_APP_TRUST_PROXY: "1"' <<< "$(compose_all config)" || fail "the proxy overlay did not merge"
+all_config="$(compose_all config)"
+for want in 'NVR_APP_TRUST_PROXY: "1"' 'NVR_APP_AUTH: required' 'NVR_APP_PUBLIC_URL: https://127.0.0.1/nvr' 'api/auth/methods'; do
+  grep -q "$want" <<< "$all_config" || fail "the end-state merge lacks: $want"
+done
 say "   before the switch: $before"
 say "   after the switch:  $after"
 

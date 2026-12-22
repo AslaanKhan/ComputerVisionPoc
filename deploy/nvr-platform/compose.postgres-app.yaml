@@ -1,7 +1,7 @@
 # PROPOSED, not applied (T1.14). THE SWITCH (spec §15.2 step 4): the app moves from JSON files to
 # Postgres. Added to COMPOSE_FILE in /opt/nvr-platform/.env only at that step, after compose.postgres.yaml
 # has run Postgres and proven a backup and a restore (steps 1–3 and 5):
-#   COMPOSE_FILE=compose.yaml:compose.postgres.yaml:compose.postgres-app.yaml
+#   COMPOSE_FILE=compose.yaml:compose.postgres.yaml:compose.proxy-secret.yaml:compose.postgres-app.yaml
 # Until then nvr-viewer has no database settings and no dependency on Postgres, so a broken
 # database cannot stop the working site. Undo the switch: take this file out of COMPOSE_FILE and
 # "sudo docker compose up -d nvr-viewer" (JSON mode again; spec §15.4).
