@@ -3,6 +3,7 @@
 // within the caller's own rights at its resource (§7.3), as if the caller gave it directly.
 
 import { z } from 'zod';
+import { plainName } from '../identity/names.js';
 import { audited, authorize, checkDeps, notFound, orgIdOf, runInOrg } from './actor.js';
 import { assertCanGive, readRole } from './delegation.js';
 import { parseInput } from './errors.js';
@@ -10,7 +11,7 @@ import { grantResourceRef } from './grant-shape.js';
 import { uuid } from './validate.js';
 
 const MAX_GROUP_MEMBERS = 1000;
-const name = z.string().trim().min(1).max(60);
+const name = plainName(60);
 const description = z.string().trim().max(300);
 const createSchema = z.strictObject({ name, description: description.optional() });
 const patchSchema = z.strictObject({ name: name.optional(), description: description.optional() })

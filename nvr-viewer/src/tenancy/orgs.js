@@ -3,6 +3,7 @@
 // actions (nvr_app cannot write them).
 
 import { z } from 'zod';
+import { plainName } from '../identity/names.js';
 import { ipInList } from '../policy/cidr.js';
 import { checkFeature } from '../policy/can.js';
 import { audited, authorize, checkDeps, heldAt, notFound, orgIdOf, runInOrg } from './actor.js';
@@ -28,7 +29,7 @@ const securitySchema = z.strictObject({
   supportEmails: z.boolean().nullable().optional(),
 });
 const patchSchema = z.strictObject({
-  name: z.string().trim().min(1).max(100).optional(),
+  name: plainName(100).optional(),
   security: securitySchema.optional(),
 }).refine((v) => v.name !== undefined || (v.security && Object.keys(v.security).length > 0),
   { message: 'Nothing to change.' });

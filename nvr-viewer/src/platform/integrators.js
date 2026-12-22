@@ -12,6 +12,7 @@
 // re-read on every request (support-sessions.readSupport), minus ownership and billing (policy/rights.js).
 
 import { z } from 'zod';
+import { plainName } from '../identity/names.js';
 import { FEATURES } from '../features/catalogue.js';
 import { isFreshAuth } from '../policy/platform.js';
 import { authorize, orgIdOf } from '../tenancy/actor.js';
@@ -28,7 +29,7 @@ const PERM = 'customers.manage';
 const MIN = 60e3;
 
 const childSchema = z.strictObject({
-  name: z.string().trim().min(1).max(100),
+  name: plainName(100),
   slug: orgSlug,
   kind: z.enum(['business', 'personal']), plan: z.string().min(1).max(40), ownerEmail: z.email().max(254),
 });

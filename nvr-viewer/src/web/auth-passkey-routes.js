@@ -10,6 +10,7 @@
 //   DELETE /api/me/passkeys/:id                -> 204; the user's other sessions end              (step-up)
 // Without a domain: 409 PASSKEYS_UNAVAILABLE on options, verify and register.
 import { z } from 'zod';
+import { plainName } from '../identity/names.js';
 import { fail, ok } from './http-utils.js';
 import { PUBLIC, SIGNED_IN_SELF } from './access-constants.js';
 import { noContent, parseBody, rateLimitedFor, requireOrigin, userAgentOf } from './auth-http.js';
@@ -27,7 +28,7 @@ const WebAuthnJSON = z.looseObject({
 const Empty = z.object({}).strict();
 const Verify = z.object({ webauthn: WebAuthnJSON }).strict();
 const Register = z.object({ webauthn: WebAuthnJSON, name: z.string().max(NAME_MAX * 2).optional() }).strict();
-const Rename = z.object({ name: z.string().trim().min(1).max(NAME_MAX) }).strict();
+const Rename = z.object({ name: plainName(NAME_MAX) }).strict();
 const ID = /^\/api\/me\/passkeys\/(?<id>[^/]+)$/;
 
 const STATUS = Object.freeze({ PASSKEYS_UNAVAILABLE: 409, PASSKEY_FAILED: 401, PASSKEY_EXISTS: 409, PASSKEY_LIMIT: 409 });

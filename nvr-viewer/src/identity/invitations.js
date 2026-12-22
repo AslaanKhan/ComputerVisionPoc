@@ -36,7 +36,7 @@ import { ipSubject } from './throttle.js';
 import { tokenLink } from './email/links.js';
 import { stableMailId } from './email/outbox.js';
 import { NO_AUDIT } from './sign-in.js';
-import { DISPLAY_NAME_MAX } from './names.js';
+import { DISPLAY_NAME_MAX, withoutControl } from './names.js';
 import {
   INVITE_DAYS, assertGroups, assertNotMember, assertNotSelf, findLive, giveableRole, hasTotp, hashOf, insertInvitation,
   invitationError, isToken, joinOrg, listPending, lockOutranked, mailNames, newToken, readPending,
@@ -60,7 +60,7 @@ const createSchema = z.strictObject({
 });
 // The account's display name column holds 1-DISPLAY_NAME_MAX characters (names.js).
 const newAccountSchema = z.strictObject({
-  displayName: z.string().trim().min(1, { message: 'Type your name.' }).max(DISPLAY_NAME_MAX, { message: `Use at most ${DISPLAY_NAME_MAX} characters.` }),
+  displayName: withoutControl(z.string().trim().min(1, { message: 'Type your name.' }).max(DISPLAY_NAME_MAX, { message: `Use at most ${DISPLAY_NAME_MAX} characters.` })),
   password: z.string().min(1).max(1024),
 });
 

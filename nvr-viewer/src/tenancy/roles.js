@@ -4,6 +4,7 @@
 // A role still given to someone (a member, an active grant, a pending invitation) is not deleted.
 
 import { z } from 'zod';
+import { plainName } from '../identity/names.js';
 import { ORG_PERMISSION_KEYS } from '../policy/permissions.js';
 import { LIST_PEOPLE_PERMS, audited, authorize, authorizeAny, checkDeps, notFound, orgIdOf, runInOrg } from './actor.js';
 import { UPDATED_AT_SQL, assertCanGive, assertEntitled, readRole, toRoleView } from './delegation.js';
@@ -13,7 +14,7 @@ import { uuid } from './validate.js';
 const ORG_PERMS = new Set(ORG_PERMISSION_KEYS);
 const permissions = z.array(z.string().refine((p) => ORG_PERMS.has(p), { message: 'Not an org permission.' }))
   .max(ORG_PERMISSION_KEYS.length).transform((list) => [...new Set(list)].sort());
-const name = z.string().trim().min(1).max(60);
+const name = plainName(60);
 const description = z.string().trim().max(300);
 
 const createSchema = z.strictObject({ name, description: description.optional(), permissions });

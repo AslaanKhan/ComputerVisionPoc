@@ -10,10 +10,10 @@ import { PUBLIC } from './access-constants.js';
 import { parseBody, requireOrigin, userAgentOf } from './auth-http.js';
 import { answering } from './tenancy-route-kit.js';
 import { setSessionToken } from './platform-route-kit.js';
-import { DISPLAY_NAME_MAX } from '../identity/names.js';
+import { DISPLAY_NAME_MAX, withoutControl } from '../identity/names.js';
 
 const PATH = /^\/api\/setup\/(?<token>[A-Za-z0-9_-]{1,64})$/;
-const Complete = z.strictObject({ password: z.string().min(1).max(1024), displayName: z.string().trim().max(DISPLAY_NAME_MAX).optional() });
+const Complete = z.strictObject({ password: z.string().min(1).max(1024), displayName: withoutControl(z.string().trim().max(DISPLAY_NAME_MAX)).optional() });
 const NOT_LIVE = 'This setup link is not valid any more. Run the bootstrap script again.';
 
 /**

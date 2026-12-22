@@ -7,6 +7,7 @@
 // Deleting an org (platform.orgs.delete, the 30-day grace) is a separate task.
 
 import { z } from 'zod';
+import { plainName } from '../identity/names.js';
 import { readSnapshot } from '../policy/snapshot.js';
 import { checkLimit, limitOf } from '../tenancy/limits.js';
 import { parseInput, rethrowDb } from '../tenancy/errors.js';
@@ -30,7 +31,7 @@ const listSchema = z.strictObject({
   cursor: uuid.optional(),
 });
 const createSchema = z.strictObject({
-  name: z.string().trim().min(1).max(100),
+  name: plainName(100),
   slug: orgSlug,
   kind: z.enum(['personal', 'business', 'integrator']),
   plan: z.string().min(1).max(40),

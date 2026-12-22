@@ -2,6 +2,7 @@
 // gives { subject, text, html }. Every parameter is HTML-escaped in the HTML part. Links carry tokens,
 // so a rendered message is only ever stored encrypted (outbox.js) and never logged.
 import { z } from 'zod';
+import { oneLine } from '../names.js';
 
 const APP = 'NVR Viewer';
 const link = z.url({ protocol: /^https?$/ }).max(2000);
@@ -26,7 +27,7 @@ function message(subject, parts) {
     ? `<p>${escapeHtml(p)}</p>`
     : `<p><a href="${escapeHtml(p.link)}">${escapeHtml(p.label)}</a></p><p style="font-size:12px;color:#555">Or paste this link into your browser: ${escapeHtml(p.link)}</p>`)).join('\n');
   const html = `<!doctype html><html><body style="font-family:sans-serif;line-height:1.5">\n${body}\n<p>${escapeHtml(APP)}</p></body></html>`;
-  return Object.freeze({ subject, text, html });
+  return Object.freeze({ subject: oneLine(subject), text, html });
 }
 
 const when = (p) => (p.when ? ` on ${p.when}` : '');

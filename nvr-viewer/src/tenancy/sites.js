@@ -3,12 +3,13 @@
 // with recorders.manage on both: the one it leaves and the one it joins.
 
 import { z } from 'zod';
+import { plainName } from '../identity/names.js';
 import { can } from '../policy/can.js';
 import { audited, authorize, checkDeps, notFound, orgIdOf, runInOrg } from './actor.js';
 import { TenancyError, parseInput } from './errors.js';
 import { timeZone, uuid } from './validate.js';
 
-const name = z.string().trim().min(1).max(80);
+const name = plainName(80);
 const address = z.string().trim().max(300);
 const createSchema = z.strictObject({ name, timezone: timeZone, address: address.optional() });
 const patchSchema = z.strictObject({ name: name.optional(), timezone: timeZone.optional(),

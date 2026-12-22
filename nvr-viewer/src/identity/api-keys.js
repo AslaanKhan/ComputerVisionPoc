@@ -16,6 +16,7 @@
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import { isIP } from 'node:net';
 import { z } from 'zod';
+import { plainName } from './names.js';
 import { audited, authorize, checkDeps, notFound, orgIdOf, runInOrg, userIdOf } from '../tenancy/actor.js';
 import { assertCanGive } from '../tenancy/delegation.js';
 import { TenancyError, parseInput } from '../tenancy/errors.js';
@@ -31,7 +32,7 @@ const MAX_SCOPES = 64;
 const MAX_SITES = 100;
 
 const createSchema = z.strictObject({
-  name: z.string().trim().min(1).max(60),
+  name: plainName(60),
   scopes: z.array(z.string().min(1).max(64)).min(1).max(MAX_SCOPES).transform((s) => [...new Set(s)]),
   siteIds: z.array(uuid).max(MAX_SITES).optional().transform((s) => (s?.length ? [...new Set(s)] : null)),
   expiresAt: z.iso.datetime({ offset: true }).nullable().optional(),
