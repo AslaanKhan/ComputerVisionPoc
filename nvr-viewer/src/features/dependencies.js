@@ -73,7 +73,8 @@ export function ceilingFor({ orgKind, switchedOff = [], parent = null }) {
 }
 
 function readState(current) {
-  const get = current instanceof Map ? (k) => current.get(k) : (k) => current?.[k];
+  // A Map or a read-only map facade (entitlements), or a plain record.
+  const get = typeof current?.get === 'function' ? (k) => current.get(k) : (k) => current?.[k];
   return Object.fromEntries(FEATURE_KEYS.map((k) => {
     const v = get(k);
     return [k, v === true || v?.enabled === true];

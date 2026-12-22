@@ -6,6 +6,8 @@ import { isFreshAuth } from '../src/policy/platform.js';
 import { apiKeyMayHold } from '../src/policy/rights.js';
 import { getPermission } from '../src/policy/permissions.js';
 import { computeEntitlements } from '../src/features/entitlements.js';
+import { frozenMap, frozenSet } from '../src/policy/frozen.js';
+import { ORG_ROLES } from '../src/policy/roles.js';
 import {
   ORG, REF, NOW, DAY, ctx, grant, snapshot, user, staff, support, staffUser,
 } from './helpers/policy-fixture.js';
@@ -201,4 +203,36 @@ test('L8: API keys never hold management or sensitive permissions', () => {
   assert.equal(apiKeyMayHold('platform.orgs.read'), false);
   assert.equal(apiKeyMayHold('constructor'), false);
   assert.equal(outcome(can(key, 'live.view', REF.cam11, ctx(), snap)), 'ALLOW');
+});
+
+test('L6: read-only sets and maps cannot be changed, not even through the prototypes', () => {
+  const role = ORG_ROLES.viewer.perms;
+  const ent = computeEntitlements({ org: ORG, now: NOW });
+  for (const [name, fn] of [
+    ['Set#add', () => Set.prototype.add.call(role, 'org.owner')],
+    ['Set#delete', () => Set.prototype.delete.call(role, 'live.view')],
+    ['Set#clear', () => Set.prototype.clear.call(frozenSet([1]))],
+    ['Map#set', () => Map.prototype.set.call(ent, 'live.view', { enabled: false })],
+    ['Map#delete', () => Map.prototype.delete.call(frozenMap([['a', 1]]), 'a')],
+    ['add', () => role.add('org.owner')],
+    ['set', () => ent.set('live.view', {})],
+  ]) assert.throws(fn, TypeError, name);
+  assert.equal(role.has('org.owner'), false);
+  assert.equal(ent.get('live.view').enabled, true);
+
+  const s = frozenSet(['a', 'b']);
+  assert.deepEqual([s.size, s.has('a'), s.has('z'), [...s], [...s.values()], [...s.keys()]],
+    [2, true, false, ['a', 'b'], ['a', 'b'], ['a', 'b']]);
+  assert.deepEqual([...s.entries()], [['a', 'a'], ['b', 'b']]);
+  const seen = [];
+  s.forEach((v) => seen.push(v));
+  assert.deepEqual(seen, ['a', 'b']);
+  assert.deepEqual([...new Set(s)], ['a', 'b'], 'copies into a real Set');
+  const m = frozenMap([['k', 1]]);
+  assert.deepEqual([m.size, m.get('k'), m.has('k'), m.get('z'), [...m], [...m.keys()], [...m.values()]],
+    [1, 1, true, undefined, [['k', 1]], ['k'], [1]]);
+  const mSeen = [];
+  m.forEach((v, k) => mSeen.push([k, v]));
+  assert.deepEqual(mSeen, [['k', 1]]);
+  assert.ok(Object.isFrozen(s) && Object.isFrozen(m));
 });

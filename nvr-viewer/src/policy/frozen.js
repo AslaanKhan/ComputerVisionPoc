@@ -1,9 +1,13 @@
-// Read-only collections for the policy catalogues and decisions. Object.freeze does not stop
-// Set#add or Map#set, so the mutators are shadowed on the instance before it is frozen.
+// Read-only collections for the policy catalogues, snapshots and decisions. A frozen Set or Map can still
+// be changed through Set.prototype.add.call(...), so these are facades over a private Set or Map: they
+// offer the reading half of the API (has, get, size, iteration, forEach) and nothing that writes. The
+// mutator names are present and throw, so a caller that tries gets a clear error instead of a silent no-op.
 
 function refuse() {
   throw new TypeError('read-only collection');
 }
+
+const MUTATORS = Object.freeze({ add: refuse, set: refuse, delete: refuse, clear: refuse });
 
 /**
  * @template T
@@ -12,10 +16,18 @@ function refuse() {
  */
 export function frozenSet(items) {
   const set = new Set(items);
-  set.add = refuse;
-  set.delete = refuse;
-  set.clear = refuse;
-  return Object.freeze(set);
+  const facade = {
+    ...MUTATORS,
+    has: (value) => set.has(value),
+    get size() { return set.size; },
+    values: () => set.values(),
+    keys: () => set.values(),
+    entries: () => set.entries(),
+    forEach(fn, thisArg) { set.forEach((value) => fn.call(thisArg, value, value, facade)); },
+    [Symbol.iterator]: () => set.values(),
+    [Symbol.toStringTag]: 'ReadOnlySet',
+  };
+  return Object.freeze(facade);
 }
 
 /**
@@ -25,10 +37,19 @@ export function frozenSet(items) {
  */
 export function frozenMap(entries) {
   const map = new Map(entries);
-  map.set = refuse;
-  map.delete = refuse;
-  map.clear = refuse;
-  return Object.freeze(map);
+  const facade = {
+    ...MUTATORS,
+    get: (key) => map.get(key),
+    has: (key) => map.has(key),
+    get size() { return map.size; },
+    keys: () => map.keys(),
+    values: () => map.values(),
+    entries: () => map.entries(),
+    forEach(fn, thisArg) { map.forEach((value, key) => fn.call(thisArg, value, key, facade)); },
+    [Symbol.iterator]: () => map.entries(),
+    [Symbol.toStringTag]: 'ReadOnlyMap',
+  };
+  return Object.freeze(facade);
 }
 
 /**

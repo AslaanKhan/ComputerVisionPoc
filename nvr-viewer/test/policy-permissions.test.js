@@ -83,7 +83,7 @@ test('roles: org templates use only known org permissions; keys are unique and w
     assert.match(key, ROLE_KEY_RE);
     assert.equal(role.key, key);
     assert.equal(role.scope, 'org');
-    assert.ok(role.perms instanceof Set || Array.isArray(role.perms));
+    assert.equal(typeof role.perms.has, 'function');
     for (const perm of role.perms) {
       assert.ok(PERMISSIONS[perm], `${key}: ${perm} not in the catalogue`);
       assert.equal(PERMISSIONS[perm].scope, 'org', `${key}: platform permission ${perm} in an org role`);
