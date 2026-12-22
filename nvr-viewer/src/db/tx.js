@@ -40,6 +40,7 @@ export const SYSTEM_CALLERS = Object.freeze({
   'src/identity/recovery.js': Object.freeze(['auth']), // reset and email-change tokens, setting a reset password
   'src/identity/webauthn.js': Object.freeze(['auth']), // passkey credentials and their challenges
   'src/identity/mfa-summary.js': Object.freeze(['auth']), // members page: 2FA yes/no and passkey counts, members only
+  'src/identity/invitations.js': Object.freeze(['auth']), // show and accept by token; the invitation email
   'src/crypto/org-keys.js': Object.freeze(['crypto']),
   'src/policy/snapshot.js': Object.freeze(['policy-load']),
   'src/repos/recorders.pg.js': Object.freeze(['device-lookup', 'scheduler']),

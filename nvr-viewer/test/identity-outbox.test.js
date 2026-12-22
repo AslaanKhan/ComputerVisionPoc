@@ -7,7 +7,7 @@ import { randomBytes, createSecretKey } from 'node:crypto';
 import { openTestDb } from './helpers/test-db.js';
 import { seedCatalogue, seedOrg } from './helpers/db-seed.js';
 import { createOrgKeys } from '../src/crypto/org-keys.js';
-import { createOutbox, createOrgSealer } from '../src/identity/email/outbox.js';
+import { createOutbox, createOrgSealer, stableMailId } from '../src/identity/email/outbox.js';
 import { createOutboxWorker, RETRY_DELAYS_MS } from '../src/identity/email/worker.js';
 
 const MIN = 60_000;
@@ -80,6 +80,21 @@ test('enqueue also takes a plain message, and refuses bad ones', async () => {
   await assert.rejects(outbox.compose({ to: 'not an address', template: 'reset_password', params: {} }), TypeError);
   await assert.rejects(outbox.compose({ to: 'a@example.com', template: 'nope', params: {} }), TypeError);
   await assert.rejects(outbox.compose({ ...reset(), params: { link: LINK } }), /bad parameters/);
+});
+
+test('a mail with a stable id is queued once, however often it is enqueued', async () => {
+  const id = stableMailId('invitation:0190f0c0-0000-7000-8000-00000000000a:abc');
+  assert.equal(id, stableMailId('invitation:0190f0c0-0000-7000-8000-00000000000a:abc'));
+  assert.notEqual(id, stableMailId('invitation:0190f0c0-0000-7000-8000-00000000000a:abd'));
+  assert.match(id, /^[0-9a-f]{8}-[0-9a-f]{4}-8[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
+  const first = await outbox.compose(reset(), { id });
+  const again = await outbox.compose(reset(), { id });
+  assert.equal(first.id, id);
+  await t.db.system('auth', (q) => outbox.enqueue(q, first));
+  await t.db.system('auth', (q) => outbox.enqueue(q, again));
+  assert.equal((await rows()).filter((r) => r.id === id).length, 1);
+  await assert.rejects(outbox.compose(reset(), { id: 'not-a-uuid' }), TypeError);
+  await t.admin.query('delete from app.email_outbox where id = $1', [id]);
 });
 
 test('a tenant transaction cannot write the outbox (nvr_system only)', async () => {

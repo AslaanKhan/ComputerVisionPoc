@@ -13,7 +13,11 @@
 //
 // enqueue only INSERTs into app.email_outbox, which only nvr_system may write: the caller's q must be
 // a system transaction (identity modules use db.system('auth')).
-import { randomBytes } from 'node:crypto';
+//
+// Idempotency: compose(message, { id: stableMailId(key) }) gives a mail an id derived from a key (for an
+// invitation: its id and token hash). enqueue ignores a row whose id is already queued, so enqueueing the
+// same mail twice (a retry after the caller's own commit) never sends it twice.
+import { createHash, randomBytes } from 'node:crypto';
 import { z } from 'zod';
 import { renderTemplate, TEMPLATE_NAMES } from './templates.js';
 
@@ -47,6 +51,21 @@ export function uuidv7(ms = Date.now()) {
   return `${h.slice(0, 8)}-${h.slice(8, 12)}-${h.slice(12, 16)}-${h.slice(16, 20)}-${h.slice(20)}`;
 }
 
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/**
+ * A UUID (version 8, RFC 9562) derived from a key: the same key always gives the same id.
+ * @param {string} key @returns {string}
+ */
+export function stableMailId(key) {
+  if (typeof key !== 'string' || key.length === 0) throw new TypeError('stableMailId needs a key');
+  const b = createHash('sha256').update(`nvr:mail:${key}`, 'utf8').digest().subarray(0, 16);
+  b[6] = (b[6] & 0x0f) | 0x80;
+  b[8] = (b[8] & 0x3f) | 0x80;
+  const h = b.toString('hex');
+  return `${h.slice(0, 8)}-${h.slice(8, 12)}-${h.slice(12, 16)}-${h.slice(16, 20)}-${h.slice(20)}`;
+}
+
 /**
  * Encrypts outbox bodies with one org's data key (the platform org's).
  * @param {{ keys: import('../../crypto/org-keys.js').OrgKeys, orgId: string }} options
@@ -72,16 +91,19 @@ export function createOutbox({ sealer, now = Date.now }) {
 
   /**
    * Renders and encrypts one message. Throws a TemplateError or a validation error for bad input.
-   * @param {MailMessage} message @returns {Promise<ComposedMail>}
+   * @param {MailMessage} message
+   * @param {{ id?: string }} [options]  id: a fixed row id (stableMailId) so a repeat enqueue is ignored
+   * @returns {Promise<ComposedMail>}
    */
-  const compose = async (message) => {
+  const compose = async (message, { id: fixedId } = {}) => {
+    if (fixedId !== undefined && (typeof fixedId !== 'string' || !UUID.test(fixedId))) throw new TypeError('a mail id is a uuid');
     const parsed = messageSchema.safeParse(message);
     if (!parsed.success) throw new TypeError(`bad email message: ${[...new Set(parsed.error.issues.map((i) => i.path[0] ?? '(message)'))].join(', ')}`);
     const { to, template, params } = parsed.data;
     const rendered = renderTemplate(template, params);
     const text = JSON.stringify(rendered);
     if (text.length > MAX_BODY_CHARS) throw new RangeError('email body too long');
-    const id = uuidv7(now());
+    const id = fixedId ?? uuidv7(now());
     const mail = Object.freeze({ id, to, template, body: await sealer.seal(id, text) });
     composed.add(mail);
     return mail;
@@ -97,7 +119,7 @@ export function createOutbox({ sealer, now = Date.now }) {
     if (!q || typeof q.query !== 'function') throw new TypeError('enqueue needs the caller\'s transaction');
     const mail = composed.has(/** @type {object} */ (mailOrMessage)) ? /** @type {ComposedMail} */ (mailOrMessage) : await compose(/** @type {MailMessage} */ (mailOrMessage));
     await q.query(`insert into app.email_outbox (id, to_email, template, body_ciphertext, next_attempt_at)
-      values ($1, $2, $3, $4, $5::timestamptz)`, [mail.id, mail.to, mail.template, mail.body, new Date(now()).toISOString()]);
+      values ($1, $2, $3, $4, $5::timestamptz) on conflict (id) do nothing`, [mail.id, mail.to, mail.template, mail.body, new Date(now()).toISOString()]);
     return { id: mail.id };
   };
 
