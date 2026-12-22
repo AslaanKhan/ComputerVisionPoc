@@ -172,7 +172,7 @@ test('bookmarks and evidence packs are filtered by camera', async () => {
   assert.deepEqual(p.body.data.packs.map((x) => x.id), ['p2']);
 });
 
-test('the alert stream sends each listener only the alerts it may see', async () => {
+test('the alert stream sends each listener only the alerts it may see', async (t) => {
   let deliver = null;
   const alerts = {
     status: async () => ({ events: true, talk: false }), isIsup: () => true,
@@ -180,11 +180,11 @@ test('the alert stream sends each listener only the alerts it may see', async ()
   };
   const routes = guardRoutes(alertRoutes({ store, alerts }), { contexts: userContexts() });
   const res = await call(routes, 'GET', '/api/alerts/stream');
+  t.after(() => res.req.emit('close'));
   assert.equal(res.statusCode, 200);
   deliver({ id: 1, nvrId: SHOP, cameraNo: 1 });
   deliver({ id: 2, nvrId: SHOP, cameraNo: 2 });
   deliver({ id: 3, nvrId: DEPOT, cameraNo: 1 });
-  res.req.emit('close');
   const sent = res.written.filter((w) => w.startsWith('event: alert'));
   assert.equal(sent.length, 1);
   assert.match(sent[0], /"id":1/);
@@ -256,6 +256,7 @@ test('the alert stream judges its listener again every 30 s and ends once they a
   };
   const routes = guardRoutes(alertRoutes({ store, alerts }), { contexts });
   const res = await call(routes, 'GET', '/api/alerts/stream');
+  t.after(() => res.req.emit('close'));
   assert.equal(res.statusCode, 200);
   signedIn = false;
   t.mock.timers.tick(30_000);
