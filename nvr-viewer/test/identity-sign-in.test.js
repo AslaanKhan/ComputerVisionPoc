@@ -115,6 +115,10 @@ test('PATCH /api/me changes the profile; unknown fields are refused', async () =
   assert.equal(res.body.data.timezone, 'Asia/Kolkata');
   assert.equal((await c.call('PATCH', '/api/me', { email: 'x@y.z' })).status, 400);
   assert.equal((await c.call('PATCH', '/api/me', { timezone: 'Mars/Olympus' })).status, 400);
+  assert.equal((await c.call('PATCH', '/api/me', { displayName: 'N'.repeat(100) })).body.data.displayName, 'N'.repeat(100));
+  const long = await c.call('PATCH', '/api/me', { displayName: 'N'.repeat(101) });
+  assert.equal(long.status, 400);
+  assert.equal(long.body.code, 'VALIDATION');
 });
 
 test('changing the password needs the current one, follows the rules, and ends other sessions', async () => {

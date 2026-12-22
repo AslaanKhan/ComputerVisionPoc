@@ -222,7 +222,9 @@ test('accept, new account in an org that requires 2FA: a setup session, next is 
   await t.admin.query(`update app.orgs set security = '{"require2fa": true}' where id = $1`, [strict.org]);
   const made = await invites.create(await ownerOf(strict), { email: 'strict@example.com', roleId: await roleId(t.admin, 'viewer') });
   assert.equal((await invites.show({ token: tokenIn(made.link) })).requireMfa, true);
-  const done = await invites.accept({ token: tokenIn(made.link), displayName: 'Strict', password: PASSWORD });
+  const tooLong = await refused(() => invites.accept({ token: tokenIn(made.link), displayName: 'S'.repeat(101), password: PASSWORD }));
+  assert.equal(tooLong.code, 'VALIDATION');
+  const done = await invites.accept({ token: tokenIn(made.link), displayName: 'S'.repeat(100), password: PASSWORD });
   assert.equal(done.next, 'mfa_setup');
   assert.equal(done.made.session.kind, 'setup');
 });

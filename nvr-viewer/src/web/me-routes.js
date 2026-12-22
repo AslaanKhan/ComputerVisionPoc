@@ -15,6 +15,7 @@ import { PasswordChangeError } from '../identity/account.js';
 import { sendWeakPassword } from './auth-route-kit.js';
 import { busyAware, noContent, parseBody, userOnly } from './auth-http.js';
 import { capabilityRoutes, documentFor } from './capability-routes.js';
+import { DISPLAY_NAME_MAX } from '../identity/names.js';
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const isTimeZone = (tz) => {
@@ -22,7 +23,7 @@ const isTimeZone = (tz) => {
 };
 
 const ProfilePatch = z.object({
-  displayName: z.string().trim().min(1).max(80).optional(),
+  displayName: z.string().trim().min(1).max(DISPLAY_NAME_MAX).optional(),
   locale: z.string().regex(/^[a-z]{2,3}(-[A-Za-z0-9]{2,8})*$/).max(35).optional(),
   timezone: z.string().max(64).refine(isTimeZone).nullable().optional(),
 }).strict();

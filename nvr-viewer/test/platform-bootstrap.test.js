@@ -43,7 +43,8 @@ test('prepare: the platform org requiring 2FA, a pending user and a 30-minute se
   assert.equal(await code(bootstrap.prepare({ email: 'taken@x.test', name: 'Taken' })), 'EMAIL_TAKEN');
   assert.equal(await code(bootstrap.prepare({ email: 'not an email', name: 'X' })), 'VALIDATION');
 
-  const first = await bootstrap.prepare({ email: 'founder@x.test', name: 'Founder' });
+  assert.equal(await code(bootstrap.prepare({ email: 'founder@x.test', name: 'N'.repeat(101) })), 'VALIDATION');
+  const first = await bootstrap.prepare({ email: 'founder@x.test', name: 'N'.repeat(100) });
   assert.ok(tokenOf(first.link), first.link);
   assert.equal(Date.parse(first.expiresAt), clock + SETUP_MS);
   const org = await one(`select slug, plan_key, security from app.orgs where kind = 'platform'`);

@@ -22,13 +22,14 @@ import { hashPassword } from '../identity/passwords.js';
 import { parseInput } from '../tenancy/errors.js';
 import { ownerIfNone, TARGET_ORG } from '../migrate-json/org.js';
 import { NO_AUDIT, refuse } from './common.js';
+import { DISPLAY_NAME_MAX } from '../identity/names.js';
 
 export const SETUP_MS = 30 * 60e3;
 /** pg_advisory_xact_lock id for the one-time rule (the migrations use 4242). */
 export const BOOTSTRAP_LOCK_ID = 4243;
 const TOKEN = /^[A-Za-z0-9_-]{43}$/;
 
-const prepareSchema = z.strictObject({ email: z.email().max(254), name: z.string().trim().min(1).max(80) });
+const prepareSchema = z.strictObject({ email: z.email().max(254), name: z.string().trim().min(1).max(DISPLAY_NAME_MAX) });
 const completeSchema = z.strictObject({ token: z.string(), password: z.string().max(1024),
   ip: z.string().max(64).optional(), userAgent: z.string().max(300).optional() });
 
