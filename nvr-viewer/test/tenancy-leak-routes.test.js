@@ -6,7 +6,8 @@
 //     that does not exist (no existence leak), never 2xx, and never carries a foreign id;
 //   - each list (GET without a path id) carries no foreign id or name;
 //   - X-Nvr-Org naming Beta or Solo is 404 on every route.
-// No recorder is ever reached: the NVR service and media are stand-ins that refuse every call.
+// No recorder is ever reached: the NVR service and media are stand-ins that refuse every call. Points 3, 5 and 6
+// are in tenancy-leak-alerts, tenancy-leak-media and tenancy-leak-staff.test.js.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { randomBytes, createHash } from 'node:crypto';
@@ -276,11 +277,6 @@ test('point 8: a guest link reaches its one camera, in its own org, and nothing 
   }
   assert.deepEqual(problems, []);
 });
-
-test('point 3: media WebSocket upgrades check the org and the camera', {
-  todo: 'the media upgrade (go2rtc proxy) is not judged per org and camera yet (lane A, T3.9/T3.10). SSE alerts: '
-    + 'tenancy-leak-alerts.test.js; staff: tenancy-leak-staff.test.js',
-}, () => { assert.fail('not wired'); });
 
 /** acme-contractor holds only A2 (installer, from 192.0.2.0/24): which lists carry Acme's A1 rows. */
 async function contractorSeesA1(urls) {

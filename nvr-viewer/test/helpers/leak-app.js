@@ -55,6 +55,8 @@ function makeClient(base) {
     return { status: res.status, body: json, text, location: res.headers.get('location') };
   };
   /** A GET whose body is left unread (an event stream): the caller reads and aborts it. */
+  /** The Cookie header this client sends (for a raw WebSocket upgrade). */
+  call.cookie = cookie;
   call.open = (url, headers = {}, signal = undefined) => fetch(base + url, { headers: { ...FROM_OFFICE, ...headers, Cookie: cookie() }, signal });
   return call;
 }
