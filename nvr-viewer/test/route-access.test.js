@@ -112,7 +112,8 @@ test('routes declare the permissions of the spec route table', () => {
     ['POST', '/api/nvrs/ab12cd34/rpc', 'platform.diagnostics'],
     ['GET', '/api/nvrs/ab12cd34/snapshot/101', 'live.view'],
     ['POST', '/api/nvrs/ab12cd34/exports', 'exports.create'],
-    ['GET', '/api/clips/live_ab12cd34_101_20261221T100000_abc123/file', 'exports.read'],
+    // exports.download, or (anyOf) exports.read to play it inline; judged on the clip itself.
+    ['GET', '/api/clips/live_ab12cd34_101_20261221T100000_abc123/file', 'exports.download'],
     ['DELETE', '/api/evidence/ev_20261221T100000_ab12cd34', 'evidence.manage'],
     ['PUT', '/api/bookmarks/0123456789ab', 'bookmarks.write'],
     ['POST', '/api/nvrs/ab12cd34/certificate', 'recorders.approveCertificate'],
