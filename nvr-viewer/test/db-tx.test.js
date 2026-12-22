@@ -118,8 +118,13 @@ test('db has no system(); only a capability from systemFor(caller) has it, limit
     u: (await q.query('select current_user u')).rows[0].u, names: await names(q),
   }));
   assert.deepEqual(seen, { u: 'nvr_system', names: ['a1', 'b1'] });
-  assert.deepEqual(allowedReasons('src/platform/orgs.js'), SYSTEM_CALLERS['src/platform/']);
+  assert.deepEqual(allowedReasons('src/platform/orgs.js'), ['platform-console']);
   assert.equal(allowedReasons('src/web/routes.js'), null);
+  // Review L5: one file each, so a folder name or a file beside a listed one gets nothing.
+  assert.equal(allowedReasons('src/platform/'), null);
+  assert.equal(allowedReasons('src/platform/new-thing.js'), null);
+  assert.equal(allowedReasons('toString'), null, 'only the list\'s own entries');
+  await assert.rejects(systemFor('src/platform/orgs.js').system('bootstrap', names), /not allowed/);
 });
 
 test('system() reports its reason to the debug logger only', async () => {

@@ -2,7 +2,7 @@
 // only with its own reasons, and only src/db may import pg or PGlite.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readdirSync, readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { SYSTEM_CALLERS, SYSTEM_REASONS, allowedReasons } from '../src/db/tx.js';
@@ -60,6 +60,30 @@ function violations(files) {
 test('every SYSTEM_CALLERS reason is a known SYSTEM_REASON', () => {
   for (const [file, reasons] of Object.entries(SYSTEM_CALLERS)) {
     for (const reason of reasons) assert.ok(SYSTEM_REASONS.includes(reason), `${file}: ${reason}`);
+  }
+});
+
+/** The reasons a file passes to system() in its own text. */
+const reasonsIn = (text) => new Set([...stripComments(text).matchAll(/\.\s*system\s*\(\s*(['"])([a-z-]+)\1/g)].map((m) => m[2]));
+
+/** The reasons a file uses: its own calls and those of the modules it imports by a relative path. */
+function reasonsUsed(file) {
+  const text = readFileSync(path.join(root, file), 'utf8');
+  const used = reasonsIn(text);
+  for (const m of text.matchAll(/from\s+['"](\.{1,2}\/[^'"]+)['"]/g)) {
+    const dep = path.join(root, path.dirname(file), m[1]);
+    for (const r of reasonsIn(readFileSync(dep, 'utf8'))) used.add(r);
+  }
+  return used;
+}
+
+// Review L5: one file per line, each with only the reasons it uses.
+test('SYSTEM_CALLERS lists files, never folders, and gives each only the reasons it uses', () => {
+  for (const [file, reasons] of Object.entries(SYSTEM_CALLERS)) {
+    assert.ok(!file.endsWith('/'), `${file}: a folder`);
+    assert.ok(existsSync(path.join(root, file)), `${file}: no such file`);
+    const used = reasonsUsed(file);
+    for (const reason of reasons) assert.ok(used.has(reason), `${file}: given "${reason}" but never uses it`);
   }
 });
 

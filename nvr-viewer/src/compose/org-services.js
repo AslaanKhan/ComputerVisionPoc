@@ -47,7 +47,7 @@ import { setupRoutes } from '../web/setup-routes.js';
 /** The modules that hold a system() capability here; src/server.js makes one for each. */
 export const ORG_SERVICE_MODULES = Object.freeze([
   'src/platform/orgs.js', 'src/platform/features.js', 'src/platform/staff.js', 'src/platform/platform-audit.js',
-  'src/platform/integrators.js', 'src/platform/fleet.js', 'src/platform/break-glass.js', 'src/platform/org-support.js',
+  'src/platform/integrators.js', 'src/platform/fleet.js', 'src/platform/org-support.js',
   'src/identity/mfa-summary.js', 'src/identity/invitations.js', 'src/identity/api-keys.js', 'src/identity/share-email.js',
 ]);
 
@@ -58,7 +58,8 @@ export const ORG_SERVICE_MODULES = Object.freeze([
  */
 export function createPlatformCore({ caps, audit, outbox, orgKeys, publicUrl }) {
   const deps = (file) => ({ sys: caps[`src/platform/${file}`], audit, notify: outbox });
-  const breakGlass = createBreakGlassCheck(deps('break-glass.js'));
+  // No capability: the check runs in the transaction of the gate that calls it.
+  const breakGlass = createBreakGlassCheck({ audit, notify: outbox });
   const gate = createSupportGate({ ...deps('approvals.js'), publicUrl, breakGlass });
   return Object.freeze({
     deps,

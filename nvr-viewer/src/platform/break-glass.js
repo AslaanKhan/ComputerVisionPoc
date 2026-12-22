@@ -28,7 +28,7 @@ async function recipients(q, orgId, staffUserId) {
 
 /**
  * The break-glass check that approvals.js's gate calls (in the session's transaction).
- * @param {import('./common.js').PlatformDeps} deps
+ * @param {{ audit: object, notify?: object }} deps  no capability: it runs in the gate's transaction
  */
 export function createBreakGlassCheck(deps) {
   return async function breakGlass(q, { actor, org, body }) {

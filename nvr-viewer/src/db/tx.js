@@ -25,9 +25,10 @@ export const SYSTEM_REASONS = Object.freeze([
 ]);
 
 /**
- * The only modules that may use system(), each with the reasons it may give (paths relative to the app
- * root; a trailing '/' allows a whole folder). systemFor(caller) enforces this at run time, and
- * test/db-system-callers.test.js greps the source as well. Add a line here only after a review.
+ * The only modules that may use system(), each with only the reasons it uses (paths relative to the app
+ * root, one file each: no folders). systemFor(caller) enforces this at run time, and
+ * test/db-system-callers.test.js greps the source as well: every file listed calls system() with each of its
+ * reasons, itself or through a module it imports. Add a line here only after a review.
  */
 export const SYSTEM_CALLERS = Object.freeze({
   'src/identity/sessions.js': Object.freeze(['auth']),
@@ -51,12 +52,22 @@ export const SYSTEM_CALLERS = Object.freeze({
   'src/repos/live-alerts.pg.js': Object.freeze(['device-lookup']), // enabledAcrossOrgs: the alert hub, no request
   'src/repos/cameras.pg.js': Object.freeze(['device-lookup']), // seenForDevice: cameras a recorder listed, no request
   'src/repos/recorder-transfer.js': Object.freeze(['platform-console']), // a recorder moved to another org (T7.7)
-  'src/alerts/alert-hub.js': Object.freeze(['device-lookup']),
   'src/tenancy/share-links.js': Object.freeze(['share-link']),
   'src/identity/email/worker.js': Object.freeze(['outbox']), // the outbox worker: claims, marks and erases rows
   'src/server.js': Object.freeze(['policy-load']), // the startup catalogue sync (src/features/sync.js, src/policy/sync.js)
-  'src/platform/': Object.freeze(['platform-console', 'bootstrap']),
-  'src/jobs/': Object.freeze(['outbox', 'retention', 'scheduler']),
+  // The platform console (§7): each service has its own capability. break-glass.js needs none (its check runs
+  // in the transaction approvals.js's gate gives it).
+  'src/platform/approvals.js': Object.freeze(['platform-console']),
+  'src/platform/features.js': Object.freeze(['platform-console']),
+  'src/platform/fleet.js': Object.freeze(['platform-console']),
+  'src/platform/integrators.js': Object.freeze(['platform-console']),
+  'src/platform/org-deletion.js': Object.freeze(['platform-console']),
+  'src/platform/org-support.js': Object.freeze(['platform-console']),
+  'src/platform/orgs.js': Object.freeze(['platform-console']),
+  'src/platform/platform-audit.js': Object.freeze(['platform-console']),
+  'src/platform/staff.js': Object.freeze(['platform-console']),
+  'src/platform/support-sessions.js': Object.freeze(['platform-console']),
+  'src/platform/bootstrap.js': Object.freeze(['bootstrap']), // the first platform admin, once (§7.1)
   'scripts/migrate-json-to-pg.js': Object.freeze(['migrate-json']),
 });
 
@@ -99,10 +110,7 @@ function checkRoles(roles) {
  */
 export function allowedReasons(caller) {
   if (typeof caller !== 'string') return null;
-  for (const [key, reasons] of Object.entries(SYSTEM_CALLERS)) {
-    if (key.endsWith('/') ? caller.startsWith(key) && !caller.slice(key.length).includes('..') : caller === key) return reasons;
-  }
-  return null;
+  return Object.hasOwn(SYSTEM_CALLERS, caller) ? SYSTEM_CALLERS[caller] : null;
 }
 
 /** Only query() reaches the callback, and every statement passes the guard first. */

@@ -117,7 +117,7 @@ export async function openBlankPglite() {
 function testSystem(systemFor) {
   const byReason = new Map();
   for (const [caller, reasons] of Object.entries(SYSTEM_CALLERS)) {
-    const capability = systemFor(caller.endsWith('/') ? `${caller}test.js` : caller);
+    const capability = systemFor(caller);
     for (const reason of reasons) if (!byReason.has(reason)) byReason.set(reason, capability);
   }
   return (reason, fn) => (byReason.has(reason)

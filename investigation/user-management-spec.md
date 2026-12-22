@@ -80,7 +80,9 @@ Rules:
 - `db.system()` may be called only from: `identity/sessions.js`, `identity/throttle.js`, `identity/*-signin` paths,
   `policy/snapshot.js`, `cpplus/autoconnect.js` and `isup/key-sync.js` (through `repos/recorders.pg.js#byDevice`),
   `alerts/alert-hub.js` (device → recorder), `platform/*` (after a `can()` on a platform permission), `jobs`
-  (retention, outbox), `db/migrate.js`, `scripts/migrate-json-to-pg.js`. Enforced by a test that greps the source.
+  (retention, outbox), `db/migrate.js`, `scripts/migrate-json-to-pg.js`. The list itself is `SYSTEM_CALLERS` in
+  `src/db/tx.js`: one file per line (no folders), each with only the reasons it uses. Enforced by a test that greps
+  the source, and at run time by `systemFor(caller)`.
 
 ### 2.2 Storage modes and auth modes
 

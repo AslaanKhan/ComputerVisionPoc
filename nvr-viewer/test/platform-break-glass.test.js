@@ -47,7 +47,7 @@ const staff = async (name, { totp = true } = {}) => ({
 const code = async (promise) => promise.then(() => 'OK', (err) => err.code ?? err.message);
 const REASON = 'Recorder A1 is recording over evidence, owner unreachable by phone';
 const glass = (extra = {}) => ({ orgId: world.ids.orgs.acme, mode: 'enter', reason: REASON, breakGlass: true, ...extra });
-const banner = (orgKey) => t.systemFor('src/platform/break-glass.js').system('platform-console',
+const banner = (orgKey) => t.systemFor('src/platform/support-sessions.js').system('platform-console',
   (q) => breakGlassBanner(q, world.ids.orgs[orgKey], NOW + 60e3));
 
 test('break-glass: refusals first (step-up, role, reason, length); nothing written', async () => {
@@ -71,7 +71,7 @@ test('break-glass: a session without approval, everyone told, the org\'s red ban
   const shown = await banner('acme');
   assert.deepEqual([shown.at, shown.staffName, shown.endedAt], [new Date(NOW).toISOString(), 'super', null]);
   assert.equal(await banner('moreyeahs'), null);
-  const after31 = await t.systemFor('src/platform/break-glass.js').system('platform-console',
+  const after31 = await t.systemFor('src/platform/support-sessions.js').system('platform-console',
     (q) => breakGlassBanner(q, world.ids.orgs.acme, NOW + 31 * 24 * HOUR));
   assert.equal(after31, null, 'the banner shows for 30 days');
 });
