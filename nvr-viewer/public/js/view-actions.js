@@ -6,6 +6,13 @@ import { confirmDialog, promptDialog, toggleMenu } from './ui-kit.js';
 import { viewMenuItems } from './views.js';
 import { ALL_VIEW_ID } from './wall.js';
 import { withView } from './wall-state.js';
+import { caps } from './caps.js';
+
+/** Why the saved views can't be changed here (the plan, or the role), or null when they can. Sign-in off: null. */
+export function viewsLocked(c = caps) {
+  if (!c.feature('live.views')) return 'Saved views are not in your plan';
+  return c.can('views.manage') ? null : 'Your role can\'t change the saved views';
+}
 
 /**
  * @param {{ viewStore: ReturnType<typeof import('./views.js').createViewStore>, getState: () => object,
@@ -61,7 +68,7 @@ export function createViewActions({ viewStore, getState, setWall, arranged, show
       const items = viewMenuItems({
         viewId: wall.viewId, dirty: wall.dirty, views,
         onPick: (id) => setWall(withView(getState().wall, id, getState().views.views)),
-        onSaveAs: saveViewAs, onSaveChanges: saveViewChanges, onDelete: deleteView, onShare,
+        onSaveAs: saveViewAs, onSaveChanges: saveViewChanges, onDelete: deleteView, onShare, canManage: viewsLocked(),
       });
       const extra = extraItems();
       toggleMenu(anchor, extra.length ? [...items, 'separator', ...extra] : items, { label: 'Views' });

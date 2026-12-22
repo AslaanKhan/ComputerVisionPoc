@@ -93,10 +93,11 @@ export function createViewStore({ onChange }) {
  * Items for the View menu: the built-in view, each saved view, then save/delete actions.
  * @param {{ viewId: string|null, dirty: boolean, views: ViewsState, onPick: (id: string) => void,
  *   onSaveAs: () => void, onSaveChanges: (view: View) => void, onDelete: (view: View) => void,
- *   onShare?: (view: View) => void }} opts  onShare: "Show QR" (open the saved view on a phone)
+ *   onShare?: (view: View) => void, canManage?: string|null }} opts  onShare: "Show QR" (open the saved view on a
+ *   phone); canManage: null when the person may change the saved views, else the reason they can't
  * @returns {object[]} menu items for openMenu
  */
-export function viewMenuItems({ viewId, dirty, views, onPick, onSaveAs, onSaveChanges, onDelete, onShare }) {
+export function viewMenuItems({ viewId, dirty, views, onPick, onSaveAs, onSaveChanges, onDelete, onShare, canManage = null }) {
   const current = views.views.find((v) => v.id === viewId) ?? null;
   const saved = views.views.map((v) => ({
     label: v.name, icon: 'bookmark-simple', checked: v.id === viewId, onSelect: () => onPick(v.id),
@@ -109,10 +110,11 @@ export function viewMenuItems({ viewId, dirty, views, onPick, onSaveAs, onSaveCh
     ...saved,
     ...(note ? [note] : []),
     'separator',
-    { label: 'Save as view…', icon: 'floppy-disk', onSelect: onSaveAs, disabled: views.status !== 'ready' },
-    current && dirty ? { label: `Save changes to “${current.name}”`, icon: 'floppy-disk', onSelect: () => onSaveChanges(current) } : null,
+    canManage ? { label: 'Save as view…', icon: 'floppy-disk', reason: canManage, disabled: true }
+      : { label: 'Save as view…', icon: 'floppy-disk', onSelect: onSaveAs, disabled: views.status !== 'ready' },
+    current && dirty && !canManage ? { label: `Save changes to “${current.name}”`, icon: 'floppy-disk', onSelect: () => onSaveChanges(current) } : null,
     current && onShare ? { label: 'Show QR to open on a phone', icon: 'qr-code', onSelect: () => onShare(current) } : null,
-    current ? { label: `Delete “${current.name}”…`, icon: 'trash', danger: true, onSelect: () => onDelete(current) } : null,
+    current && !canManage ? { label: `Delete “${current.name}”…`, icon: 'trash', danger: true, onSelect: () => onDelete(current) } : null,
   ].filter(Boolean);
 }
 

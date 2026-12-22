@@ -1,6 +1,7 @@
 import { ALL_VIEW_ID, isLayout, sanitizeTiles } from './wall.js';
 import { isCustom, legacyChoice, sameChoice, sanitizeShape, shapeCount } from './shapes.js';
 import { sanitizePaused } from './paused.js';
+import { scopedKey } from './storage-scope.js';
 
 const WALL_KEY = 'nvr-wall';
 const RAIL_KEY = 'nvr-rail';
@@ -28,7 +29,7 @@ const storedShape = (shape, layout, focus) => sanitizeShape(shape) ?? (isLayout(
 
 /** The wall as it was left: view, layout, arrangement and quality. Starts on "All cameras". @returns {WallPrefs} */
 export function loadWallPrefs() {
-  const raw = read(WALL_KEY) ?? {};
+  const raw = read(scopedKey(WALL_KEY)) ?? {};
   const shape = storedShape(raw.shape, raw.layout, raw.focus) ?? '4';
   const layout = shapeCount(shape);
   const known = typeof raw.viewId === 'string' && VIEW_ID.test(raw.viewId);
@@ -46,7 +47,7 @@ export function loadWallPrefs() {
 
 /** @param {WallPrefs} prefs */
 export function saveWallPrefs(prefs) {
-  write(WALL_KEY, prefs);
+  write(scopedKey(WALL_KEY), prefs);
 }
 
 /** Phone-sized screen (matches the CSS breakpoint where the camera list becomes a slide-over panel). */
@@ -54,7 +55,7 @@ const isNarrowScreen = () => typeof matchMedia === 'function' && matchMedia('(ma
 
 /** Whether the camera list is open, and which recorders are folded. @returns {{ open: boolean, collapsed: string[] }} */
 export function loadRailPrefs() {
-  const raw = read(RAIL_KEY) ?? {};
+  const raw = read(scopedKey(RAIL_KEY)) ?? {};
   return {
     // No saved choice yet: open on wider screens, closed on phones so the cameras come first.
     open: typeof raw.open === 'boolean' ? raw.open : !isNarrowScreen(),
@@ -64,17 +65,17 @@ export function loadRailPrefs() {
 
 /** @param {{ open: boolean, collapsed: string[] }} prefs */
 export function saveRailPrefs(prefs) {
-  write(RAIL_KEY, prefs);
+  write(scopedKey(RAIL_KEY), prefs);
 }
 
 /** Cameras paused in this browser (each computer keeps its own). @returns {readonly string[]} */
 export function loadPaused() {
-  return sanitizePaused(read(PAUSED_KEY));
+  return sanitizePaused(read(scopedKey(PAUSED_KEY)));
 }
 
 /** @param {readonly string[]} paused */
 export function savePaused(paused) {
-  write(PAUSED_KEY, paused);
+  write(scopedKey(PAUSED_KEY), paused);
 }
 
 /** Layouts drawn in this browser, newest first. @returns {import('./shapes.js').Shape[]} */

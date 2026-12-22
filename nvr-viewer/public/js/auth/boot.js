@@ -14,8 +14,9 @@ import { readSession, setSession } from './session.js';
  * even for a moment. Sign-in off: nothing is read; everything shows, as before.
  */
 async function startCaps(session) {
-  const { caps } = await import('../caps.js');
+  const [{ caps }, { setStorageScope }] = await Promise.all([import('../caps.js'), import('../storage-scope.js')]);
   await caps.start(session.me?.capabilities);
+  setStorageScope(caps.current()?.org?.id); // the wall this browser remembers is kept per organisation
   caps.observe(document.body);
   return caps;
 }

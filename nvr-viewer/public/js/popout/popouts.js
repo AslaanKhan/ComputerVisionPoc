@@ -5,6 +5,7 @@
 import {
   MAX_POPOUTS, POPOUT_CHANNEL, cleanLayout, cleanRect, cleanTarget, popoutId, popoutUrl, showsCamera, windowFeatures,
 } from './popout-model.js';
+import { scopedKey } from '../storage-scope.js';
 
 const LAYOUT_KEY = 'nvr-popout-layout';
 /** A window not heard from for this long is taken as closed (it says it is there every 4 s). */
@@ -13,8 +14,8 @@ const CHECK_MS = 1000;
 /** A window that said it is closing but says "here" again within this time only reloaded. */
 const RELOAD_GRACE_MS = 2500;
 
-const readLayout = () => { try { return cleanLayout(JSON.parse(localStorage.getItem(LAYOUT_KEY) ?? '[]')); } catch { return []; } };
-const writeLayout = (list) => { try { localStorage.setItem(LAYOUT_KEY, JSON.stringify(list)); } catch { /* private mode: not remembered */ } };
+const readLayout = () => { try { return cleanLayout(JSON.parse(localStorage.getItem(scopedKey(LAYOUT_KEY)) ?? '[]')); } catch { return []; } };
+const writeLayout = (list) => { try { localStorage.setItem(scopedKey(LAYOUT_KEY), JSON.stringify(list)); } catch { /* private mode: not remembered */ } };
 
 /**
  * Where to put a new window when nothing is remembered: on another screen, if the browser lets this

@@ -8,6 +8,7 @@ import { createTourBar } from './tour-bar.js';
 import { createTourRunner } from './tour-runner.js';
 import { openTourEditor } from './tour-editor.js';
 import { cleanTours, tourFromSearch, tourPages } from './tour-model.js';
+import { caps } from '../caps.js';
 
 const TICK_MS = 500;
 
@@ -167,7 +168,8 @@ export function createTours({ host, getState, setWall, context, fullScreen, goLi
         { heading: 'Tours' },
         ...items,
         running ? { label: 'Stop the tour', icon: 'stop', onSelect: () => stop() } : null,
-        status === 'ready' ? { label: tours.length ? 'New tour or change one…' : 'New tour…', icon: 'pencil-simple', onSelect: () => editor(running?.tour.id ?? '') } : null,
+        status === 'ready' && caps.can('tours.manage') && caps.feature('live.tours')
+          ? { label: tours.length ? 'New tour or change one…' : 'New tour…', icon: 'pencil-simple', onSelect: () => editor(running?.tour.id ?? '') } : null,
       ].filter(Boolean);
     },
   });
