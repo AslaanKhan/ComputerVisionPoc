@@ -53,6 +53,19 @@ test('the org\'s own people see the latest break-glass entry; other orgs see not
   assert.equal(Object.hasOwn((await beta('GET', '/api/me/capabilities')).body.data, 'breakGlass'), false);
 });
 
+test('people an org shares with are not its own people: no break-glass notice for them (review fix)', LIMIT, async () => {
+  await breakGlass('beta', 3600e3);
+  // acme-viewer holds a grant on Beta's B1 camera 1 (the fixture's): live for this test.
+  await app.t.admin.query(`update app.grants set valid_until = now() + interval '1 hour', revoked_at = null
+    where org_id = $1 and subject_user_id = $2`, [ids.orgs.beta, ids.users['acme-viewer']]);
+  const viewer = await app.signIn('acme-viewer');
+  const shared = await viewer('GET', `/api/me/capabilities?org=${ids.orgs.beta}`);
+  assert.equal(shared.status, 200, shared.text);
+  assert.equal(Object.hasOwn(shared.body.data, 'breakGlass'), false, 'not a member of Beta');
+  const betaOwner = await app.signIn('beta-owner');
+  assert.ok((await betaOwner('GET', '/api/me/capabilities')).body.data.breakGlass, 'Beta\'s own people are told');
+});
+
 test('a running break-glass session has no end yet; NOTICE_DAYS bounds the notice', LIMIT, async () => {
   await breakGlass('beta', 60e3, { ended: false });
   const notice = await app.t.db.system('bootstrap', (q) => readBreakGlassNotice(q, ids.orgs.beta, Date.now()));

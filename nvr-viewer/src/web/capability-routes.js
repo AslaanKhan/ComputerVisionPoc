@@ -11,6 +11,7 @@ import { z } from 'zod';
 import { fail, ok } from './http-utils.js';
 import { SIGNED_IN } from './access-constants.js';
 import { buildCapabilities } from '../policy/capabilities.js';
+import { validityState } from '../policy/constraints.js';
 import { LEGACY_PRINCIPAL } from './context.js';
 import { parseBody, userOnly } from './auth-http.js';
 import { sendGuestCapabilities } from './guest-routes.js';
@@ -25,7 +26,22 @@ const ActiveOrg = z.object({ orgId: z.string().regex(UUID_RE) }).strict();
  *   policy?: import('./context.js').PolicyDeps|null }} CapabilityRouteDeps
  */
 
-/** The capability document of `orgId` for the request's user, or null when it is not an org they reach. */
+/** An active member of the snapshot's org (support staff are not; their session is judged on its own). */
+const activeMemberOf = (snapshot, userId) => snapshot.membership?.status === 'active' && snapshot.membership.userId === userId;
+
+/**
+ * A grant of theirs here that holds now. The snapshot already drops revoked grants and keeps only the
+ * user's own (to them, their groups, their orgs); ended and not-yet-started ones are dropped here, as
+ * PUT /api/me/active-org does (sessions.js SHARES_WITH_USER).
+ */
+const liveGrantHere = (snapshot, now) => (snapshot.grants ?? [])
+  .some((g) => g.orgId === snapshot.org.id && !g.revokedAt && validityState(g, now).ok);
+
+/**
+ * The capability document of `orgId` for the request's user, or null when it is not an org they reach: a
+ * member, someone with a grant there that holds now, or staff in a support session there (review fix: an
+ * ended grant, or one withdrawn after switching in, told the org's name, plan and switches).
+ */
 export async function documentFor({ account, policy }, context, orgId) {
   const me = orgId ? await account.me(context.principal.userId, orgId) : null;
   if (!me) return null;
@@ -37,10 +53,12 @@ export async function documentFor({ account, policy }, context, orgId) {
     ? { snapshot: context.snap, versions: context.versions }
     : await policy.cache.getBuilt({ principalKey: `user:${me.user.id}`, orgId, userId: me.user.id })
       .catch((err) => { if (err?.code === 'NOT_FOUND') return { snapshot: null }; throw err; });
-  // Not a member: only an org that shares something with them (a grant of theirs is in the snapshot).
-  if (!snapshot || (!current && !org && !(snapshot.grants?.length > 0))) return null;
-  // The org's own people are told of a break-glass entry (§11.6); staff in a support session are not.
-  const member = context.principal.kind === 'user' && !context.principal.support;
+  if (!snapshot) return null;
+  const inSupport = current && Boolean(context.principal.support);
+  const member = !context.principal.support && activeMemberOf(snapshot, me.user.id);
+  if (!inSupport && !member && !liveGrantHere(snapshot, context.policyCtx.now)) return null;
+  // The org's own active members are told of a break-glass entry (§11.6); people it shares with and staff
+  // in a support session are not.
   const breakGlassNotice = member && account.breakGlassOf ? await account.breakGlassOf(orgId, context.policyCtx.now) : null;
   return buildCapabilities({ principal: context.principal, snap: snapshot, ctx: context.policyCtx, versions, user,
     orgName: org?.name ?? null, breakGlassNotice });

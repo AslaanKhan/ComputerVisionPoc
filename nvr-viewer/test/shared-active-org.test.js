@@ -55,3 +55,25 @@ test('no live grant, no switch: an ended or withdrawn grant, or an org that shar
   const asked = await viewer('GET', `/api/me/capabilities?org=${ids.orgs.solo}`);
   assert.equal(asked.status, 404);
 });
+
+test('the capability document of a sharing org needs a grant that holds now (review fix)', LIMIT, async () => {
+  const viewer = await app.signIn('acme-viewer');
+  await grantEnd("now() + interval '1 hour'");
+  assert.equal((await viewer('GET', `/api/me/capabilities?org=${ids.orgs.beta}`)).status, 200, 'a live grant');
+  await grantEnd("now() - interval '40 days'");
+  const ended = await viewer('GET', `/api/me/capabilities?org=${ids.orgs.beta}`);
+  assert.equal(ended.status, 404, 'a long-ended grant tells nothing about the org (name, plan, switches)');
+  await grantEnd("now() - interval '1 minute'");
+  assert.equal((await viewer('GET', `/api/me/capabilities?org=${ids.orgs.beta}`)).status, 404, 'just ended');
+});
+
+test('switched in, then the grant is withdrawn: the current org\'s document is gone too', LIMIT, async () => {
+  const viewer = await app.signIn('acme-viewer');
+  await grantEnd("now() + interval '1 hour'");
+  assert.equal((await viewer('PUT', '/api/me/active-org', { orgId: ids.orgs.beta })).status, 200);
+  await app.t.admin.query('update app.grants set revoked_at = now() where org_id = $1 and subject_user_id = $2',
+    [ids.orgs.beta, ids.users['acme-viewer']]);
+  const after = await viewer('GET', '/api/me/capabilities');
+  assert.equal(after.status, 404, after.text);
+  assert.equal((await viewer('PUT', '/api/me/active-org', { orgId: ids.orgs.acme })).status, 200, 'back home still works');
+});
