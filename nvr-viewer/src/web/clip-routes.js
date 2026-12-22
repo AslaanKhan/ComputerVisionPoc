@@ -4,7 +4,7 @@
 import { fail, ok, readParsed } from './http-utils.js';
 import { sendFile } from './send-file.js';
 import { streamName } from '../nvr-service.js';
-import { formatClock } from '../recordings/clock.js';
+import { clockSecondsAt, formatClock } from '../recordings/clock.js';
 import { ClipError, parseClipId } from '../clips/mp4-jobs.js';
 import {
   DEFAULT_CLIP_MAX_SECS, MAX_EXPORT_SECS, exportInput, exportWallLimitMs, isExportSource, liveInputArgs, liveWallLimitMs, localStamp,
@@ -12,8 +12,10 @@ import {
 import { SAVE_LEAD_SECS } from '../cpplus/start-trim.js';
 import { playbackStreamName } from '../recordings/playback-streams.js';
 import { ORG, cameraFromBody, clipItemParam, clipParam } from './resolvers.js';
-import { BODY_CAMERA } from './body-camera.js';
-import { cameraObligations, clipCamera, createSessionOwners, filterItems, playbackWindowOf } from './list-filter.js';
+import { BODY_CAMERA, cameraOfStream } from './body-camera.js';
+import {
+  cameraObligations, clipCamera, createSessionOwners, filterItems, playbackWindowOf, recorderTimeZone,
+} from './list-filter.js';
 import { inReadScope } from './request-scope.js';
 import { TenancyError } from '../tenancy/errors.js';
 import { sendTenancyError } from './tenancy-route-kit.js';
@@ -163,23 +165,53 @@ export function clipRoutes({
     return ok(res, { ...ffmpeg, maxClipSecs: clipMaxSecs, maxExportSecs: MAX_EXPORT_SECS, clips: shown });
   }
 
-  async function launchLive(nvr, streamId) {
+  /**
+   * What a live clip is noted with (its row in app.clips, Postgres): the camera it is taken from, and its
+   * times on the recorder's clock, ending when it would at the longest; `ended(secs)` once it is kept.
+   */
+  function liveNoteOf(nvr, streamId, context) {
+    const from = Math.floor(clockSecondsAt(now(), recorderTimeZone(context, nvr.id)));
+    const asked = { cameraNo: cameraOfStream(streamId), start: formatClock(from), end: formatClock(from + clipMaxSecs), recorderName: nvr.name ?? '' };
+    return Object.freeze({ asked, ended: (secs) => ({ ...asked, end: formatClock(from + secs), containedSecs: secs }) });
+  }
+
+  /** Seconds a live clip that ended holds, from when it started and ended (null when either is unknown). */
+  const liveSecsOf = (clip) => (Number.isFinite(clip?.startedAt) && Number.isFinite(clip?.endedAt)
+    ? Math.max(0, Math.round((clip.endedAt - clip.startedAt) / 1000)) : null);
+
+  async function launchLive(nvr, streamId, context) {
     const ffmpeg = await clips.available();
     if (!ffmpeg.available) throw new ClipError('UNAVAILABLE', ffmpeg.reason);
     // The clip's place in the plan's storage, held until it ends (its size is known only then).
     const place = (await meter?.bind()?.reserve({ bytes: estimatedVideoBytes(clipMaxSecs) })) ?? null;
+    const live = liveNoteOf(nvr, streamId, context);
+    const createdBy = userOf(context);
+    // Kept: its row says how long it is; its place counts what it holds (or is given back).
+    const onEnd = async (clip) => {
+      try {
+        const secs = liveSecsOf(clip);
+        if (clip?.state === 'done' && secs !== null) await notes?.note(clip.id, live.ended(secs), { createdBy });
+      } finally {
+        await settleSaved(place, clip);
+      }
+    };
+    let clip;
     try {
       const name = streamName(nvr.id, streamId);
       if (!(await ensureStream(name))) throw new ClipError('NOT_LIVE', NOT_LIVE);
-      return await clips.start({
+      clip = await clips.start({
         kind: 'live', nvrId: nvr.id, source: streamId, stamp: localStamp(new Date(now())),
         inputArgs: liveInputArgs(name), maxSecs: clipMaxSecs, wallLimitMs: liveWallLimitMs(clipMaxSecs), meta: { streamId },
-        onEnd: place ? (clip) => settleSaved(place, clip) : undefined,
+        onEnd: place || notes ? onEnd : undefined,
       });
     } catch (err) {
       place?.release();
       throw err;
     }
+    // Its row (Postgres): a guest link to it names its camera, and its maker outlives a restart. Once the
+    // clip runs, its place is its onEnd's to settle, so this is outside the try above.
+    await notes?.note(clip.id, live.asked, { onlyNew: true, createdBy });
+    return clip;
   }
 
   async function startLive({ req, res, params, context }) {
@@ -195,7 +227,7 @@ export function clipRoutes({
     let pending = startingLive.get(key);
     const first = !pending;
     if (first) {
-      pending = launchLive(nvr, streamId).finally(() => startingLive.delete(key));
+      pending = launchLive(nvr, streamId, context).finally(() => startingLive.delete(key));
       startingLive.set(key, pending);
     }
     return ok(res, noteMaker(await pending, context), first ? 201 : 200);

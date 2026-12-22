@@ -877,6 +877,8 @@ create table app.clips (                -- live clips and recording exports; the
   start_at           timestamptz,
   end_at             timestamptz,
   contained_secs     int,               -- was export-notes/<id>.json
+                                        -- a live clip's row is made when it starts (camera from its stream,
+                                        -- end_at its longest), then end_at/contained_secs once it is kept
   partial            boolean,
   recorder_name      text,
   bytes              bigint,
