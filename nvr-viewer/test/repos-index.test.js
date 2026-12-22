@@ -80,3 +80,16 @@ test('repositories opened on demand still offer their documented methods', async
     for (const m of REPOSITORY_METHODS.liveAlerts) assert.equal(typeof liveAlerts[m], 'function', m);
   });
 });
+
+test('every repository has a contract suite in test/contracts', async () => {
+  // Arrange
+  const { readdir } = await import('node:fs/promises');
+  const files = new Set(await readdir(new URL('./contracts/', import.meta.url)));
+  const kebab = (name) => name.replace(/[A-Z]/g, (c) => `-${c.toLowerCase()}`);
+
+  // Act
+  const missing = Object.keys(REPOSITORY_METHODS).filter((name) => !files.has(`${kebab(name)}.contract.js`));
+
+  // Assert
+  assert.deepEqual(missing, []);
+});
