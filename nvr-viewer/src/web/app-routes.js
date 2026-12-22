@@ -34,7 +34,7 @@ export function appRoutes({
   rpcConsole = false, lab = false, phoneLinks = () => [], settingsChanges = null, alerts = null,
   allowLocalRecorders = allowLoopbackRecorders(), clips = null, clipMaxSecs, exportNotes = null,
   evidence = null, bookmarks = null, tours = null, previews = null, live, warmSecs = 0, playbackOwners = undefined, meter = null,
-  reachability = createReachabilityLog({ logger }), whoIs = null,
+  reachability = createReachabilityLog({ logger }), whoIs = null, blockPrivateTargets = undefined,
 }) {
   const findNvr = async (res, id) => {
     const nvr = await store.get(id);
@@ -44,7 +44,7 @@ export function appRoutes({
   return [
     ...buildRoutes({
       store, service, media, views, autoConnectPort, isupPort, reachability, playback, rpcConsole, lab, phoneLinks,
-      lifecycle: createRecorderLifecycle({ settingsChanges, alerts }), allowLocalRecorders, playbackOwners,
+      lifecycle: createRecorderLifecycle({ settingsChanges, alerts }), allowLocalRecorders, playbackOwners, blockPrivateTargets,
     }),
     ...clipRoutes({ store, service, clips, ensureStream, playback, clipMaxSecs, notes: exportNotes, meter }),
     ...evidenceRoutes({ store, packs: evidence, whoIs }),

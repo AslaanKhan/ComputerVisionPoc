@@ -116,6 +116,7 @@ safe.
 | `NVR_APP_PROXY_SECRET_FILE` | the shared secret Caddy adds | – |
 | `NVR_APP_MAIL` | `dev` or `ses` | `dev` |
 | `NVR_APP_MAIL_FROM` | sender address | – |
+| `NVR_APP_BLOCK_PRIVATE_TARGETS` | `1`: adding, editing or testing a recorder refuses an address on a private network (10/8, 172.16/12, 192.168/16, 100.64/10, fc00::/7) or back into the server, judged on every address its name resolves to (a name that does not resolve is refused), for every org but the platform org. Recorders that dial in (ISUP, Auto Connect) have no address and are never refused. Recorders already saved are not re-checked. The name is resolved when it is saved, not on each connection (go2rtc and the recorder clients resolve it again), so a name whose DNS later changes is not caught. Whether to turn it on for a deployment is the operator's decision | off |
 
 Secrets come only from `*_FILE` variables (Docker secrets), never from plain env values, so `docker inspect` shows
 none.

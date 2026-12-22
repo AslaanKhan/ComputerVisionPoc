@@ -7,7 +7,11 @@
 // LAN ranges (10/8, 172.16/12, 192.168/16, fc00::/7) stay allowed: recorders live there.
 // Loopback is still allowed while the server itself only listens on this computer (local use
 // with scripts/mock-nvr.js), unless NVR_APP_ALLOW_LOCAL_RECORDERS says otherwise.
+// NVR_APP_BLOCK_PRIVATE_TARGETS=1 (off by default) also refuses private networks (10/8, 172.16/12,
+// 192.168/16, 100.64/10, fc00::/7) after DNS resolution, for every org but the platform org: on a shared
+// server, one customer must not reach the server's own network. Recorders that dial in have no address.
 import { BlockList, isIP } from 'node:net';
+import { lookup as dnsLookup } from 'node:dns/promises';
 import { CONFIG } from './config.js';
 
 /** The platform's own container names (deploy/nvr-platform/compose.yaml). */
@@ -22,6 +26,8 @@ const LINK_LOCAL_TEXT = "a recorder can't be at a link-local or cloud metadata a
 const UNSPECIFIED_TEXT = "a recorder can't be at 0.0.0.0 or ::";
 const SERVICE_TEXT = "that name belongs to this server's own services, not a recorder";
 const ODD_IPV4_TEXT = 'write an IP address as four numbers, for example 192.168.1.64';
+export const PRIVATE_TEXT = "this server does not connect to recorders on a private network (10.x, 172.16-31.x, 192.168.x, 100.64-127.x, fc00::/7): use the recorder's internet address, or let it dial in (ISUP or Auto Connect)";
+const NOT_FOUND_TEXT = 'that address could not be found; check the name, or use the IP address';
 
 /** @param {[string, number, 'ipv4'|'ipv6'][]} subnets */
 const blockList = (subnets) => {
@@ -34,6 +40,9 @@ const LOOPBACK = blockList([['127.0.0.0', 8, 'ipv4'], ['::1', 128, 'ipv6']]);
 const LINK_LOCAL = blockList([['169.254.0.0', 16, 'ipv4'], ['fe80::', 10, 'ipv6']]);
 // 0.0.0.0/8 and the old IPv4-compatible IPv6 block (::/96, which holds :: and ::a.b.c.d).
 const UNSPECIFIED = blockList([['0.0.0.0', 8, 'ipv4'], ['::', 96, 'ipv6']]);
+// RFC 1918, carrier-grade NAT (RFC 6598) and unique-local IPv6 (RFC 4193).
+const PRIVATE = blockList([['10.0.0.0', 8, 'ipv4'], ['172.16.0.0', 12, 'ipv4'], ['192.168.0.0', 16, 'ipv4'],
+  ['100.64.0.0', 10, 'ipv4'], ['fc00::', 7, 'ipv6']]);
 
 /**
  * @param {string} ip  a valid IPv4 or IPv6 address
@@ -81,6 +90,37 @@ export function forbiddenRecorderHost(host, { allowLoopback = false } = {}) {
   if (kind === 'link-local') return LINK_LOCAL_TEXT;
   if (kind === 'unspecified') return UNSPECIFIED_TEXT;
   return '';
+}
+
+/** NVR_APP_BLOCK_PRIVATE_TARGETS: "1" turns the private-network refusal on. @param {NodeJS.ProcessEnv} [env] */
+export function blockPrivateRecorders(env = process.env) {
+  return env.NVR_APP_BLOCK_PRIVATE_TARGETS === '1';
+}
+
+/** Why one resolved address may not be connected to ('' when it may). @param {string} ip */
+function resolvedProblem(ip, allowLoopback) {
+  const kind = classifyIp(ip);
+  if (kind === 'loopback') return allowLoopback ? '' : LOOPBACK_TEXT;
+  if (kind === 'link-local') return LINK_LOCAL_TEXT;
+  if (kind === 'unspecified') return UNSPECIFIED_TEXT;
+  return PRIVATE.check(ip.split('%')[0], isIP(ip) === 4 ? 'ipv4' : 'ipv6') ? PRIVATE_TEXT : '';
+}
+
+/**
+ * With NVR_APP_BLOCK_PRIVATE_TARGETS on: why the server must not connect to this recorder address, judged on
+ * every address the name resolves to ('' when it may; '' for no address). A name that does not resolve is
+ * refused, since what it would resolve to later cannot be judged.
+ * @param {string} host @param {{ allowLoopback?: boolean, lookup?: typeof dnsLookup }} [opts]
+ * @returns {Promise<string>}
+ */
+export async function privateTargetProblem(host, { allowLoopback = false, lookup = dnsLookup } = {}) {
+  const name = String(host ?? '').trim().replace(/^\[|\]$/g, '').replace(/\.$/, '').toLowerCase();
+  if (name === '') return '';
+  const addresses = isIP(name) !== 0
+    ? [name]
+    : await lookup(name, { all: true, verbatim: true }).then((found) => found.map((a) => a.address), () => []);
+  if (addresses.length === 0) return NOT_FOUND_TEXT;
+  return addresses.map((ip) => resolvedProblem(ip, allowLoopback)).find(Boolean) ?? '';
 }
 
 /**

@@ -2,7 +2,8 @@ import { IsapiError } from '../isapi/client.js';
 import { toPublic } from '../store.js';
 import { validateNvrInput } from '../validation.js';
 import {
-  allowLoopbackRecorders, connectionTarget, forbiddenRecorderHost, PASSWORD_AGAIN_TEXT,
+  allowLoopbackRecorders, blockPrivateRecorders, connectionTarget, forbiddenRecorderHost, PASSWORD_AGAIN_TEXT,
+  privateTargetProblem,
 } from '../recorder-address.js';
 import { streamName } from '../nvr-service.js';
 import { healthFromError } from '../health.js';
@@ -92,10 +93,11 @@ function validateSettings(body) {
  * password or ISUP key keeps the stored one, because the page can never read them back; a
  * missing deviceKind keeps the stored one too. A stored password is only kept while the
  * recorder's address (or Registration ID) stays the same, so an edit can't send it elsewhere.
- * Addresses that point back into this server (loopback, link-local, metadata) are refused.
- * @param {{ allowLoopback?: boolean }} [opts]
+ * Addresses that point back into this server (loopback, link-local, metadata) are refused; with
+ * blockPrivate (NVR_APP_BLOCK_PRIVATE_TARGETS, not for the platform org) private networks too, after DNS.
+ * @param {{ allowLoopback?: boolean, blockPrivate?: boolean, lookup?: Function }} [opts]
  */
-async function readValidNvr(req, res, existing = null, { allowLoopback = false } = {}) {
+async function readValidNvr(req, res, existing = null, { allowLoopback = false, blockPrivate = false, lookup } = {}) {
   const body = await readJson(req);
   const isEmpty = (v) => v === undefined || v === null || v === '';
   const keepPassword = existing && isEmpty(body?.password);
@@ -110,7 +112,9 @@ async function readValidNvr(req, res, existing = null, { allowLoopback = false }
     ...(keepKind ? { deviceKind: existing.deviceKind } : {}),
   });
   const details = result.ok ? [] : [...result.errors];
-  const hostProblem = result.ok ? forbiddenRecorderHost(result.value.host, { allowLoopback }) : '';
+  const literalProblem = result.ok ? forbiddenRecorderHost(result.value.host, { allowLoopback }) : '';
+  const hostProblem = literalProblem || (result.ok && blockPrivate
+    ? await privateTargetProblem(result.value.host, { allowLoopback, ...(lookup ? { lookup } : {}) }) : '');
   if (hostProblem) details.push(`host: ${hostProblem}`);
   if (result.ok && keepPassword && existing.password && connectionTarget(existing) !== connectionTarget(result.value)) {
     details.push(`password: ${PASSWORD_AGAIN_TEXT}`);
@@ -324,8 +328,13 @@ export function buildRoutes({
   reachability = createReachabilityLog(), cameraTally = createCameraTally(), ptz = createPtzControl({ service }),
   playback = createPlaybackStreams({ media }), rpcConsole = false, lab = false, phoneLinks = () => [],
   lifecycle = createRecorderLifecycle(), allowLocalRecorders = allowLoopbackRecorders(), playbackOwners = undefined,
+  blockPrivateTargets = blockPrivateRecorders(), lookupHost = undefined,
 }) {
-  const recorderOpts = { allowLoopback: allowLocalRecorders };
+  /** The recorder address rules for this request: private networks are refused for all but the platform org. */
+  const recorderOpts = (context) => ({
+    allowLoopback: allowLocalRecorders, lookup: lookupHost,
+    blockPrivate: blockPrivateTargets && context?.snap?.org?.kind !== 'platform',
+  });
   // Recorders at another site are logged by the Auto Connect listener (connect/disconnect) instead.
   const noteReachable = (nvr, answering) => { if (!nvr.registrationId) reachability.record(nvr, answering); };
 
@@ -386,8 +395,8 @@ export function buildRoutes({
     {
       method: 'POST', pattern: /^\/api\/nvrs\/test$/,
       access: { perm: 'recorders.manage', resource: ORG }, // the site's, once the handler places the recorder on one (M3)
-      handler: async ({ req, res }) => {
-        const input = await readValidNvr(req, res, null, recorderOpts);
+      handler: async ({ req, res, context }) => {
+        const input = await readValidNvr(req, res, null, recorderOpts(context));
         if (!input) return;
         try {
           ok(res, await service.testConnection(input));
@@ -400,7 +409,7 @@ export function buildRoutes({
       method: 'POST', pattern: /^\/api\/nvrs$/,
       access: { perm: 'recorders.manage', resource: ORG }, // the site's, once the handler places the recorder on one (M3)
       handler: async ({ req, res, context }) => {
-        const input = await readValidNvr(req, res, null, recorderOpts);
+        const input = await readValidNvr(req, res, null, recorderOpts(context));
         if (!input || registrationIdTaken(res, input, await store.list())) return;
         // The plan's recorder limit is checked against the request's entitlements (legacy: unlimited).
         const added = await store.add(input, { entitlements: context?.snap?.entitlements }).catch((err) => {
@@ -414,10 +423,10 @@ export function buildRoutes({
       // Edit a saved recorder; drops its cached connection so the next request uses the new settings.
       method: 'PUT', pattern: /^\/api\/nvrs\/(?<id>[a-f0-9]{8})$/,
       access: { perm: 'recorders.manage', resource: recorderParam('id') },
-      handler: async ({ req, res, params }) => {
+      handler: async ({ req, res, params, context }) => {
         const existing = await findNvr(res, params.id);
         if (!existing) return;
-        const input = await readValidNvr(req, res, existing, recorderOpts);
+        const input = await readValidNvr(req, res, existing, recorderOpts(context));
         if (!input || registrationIdTaken(res, input, await store.list(), params.id)) return;
         const moved = identityChanged(existing, input);
         const blocked = moved ? await lifecycle.blockReason(params.id) : '';
