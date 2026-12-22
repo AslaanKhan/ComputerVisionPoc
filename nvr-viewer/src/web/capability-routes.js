@@ -1,8 +1,9 @@
 // "What can I use here" (user-management spec §8.5, §12.1; T3.14 wiring, built with T2.4):
 //   GET /api/me/capabilities?org=<id>  -> the capability document (§8.5) for the active org, or another of
 //                                         the user's own orgs
-//   PUT /api/me/active-org {orgId}     -> {capabilities}; switches this session's org (a member only, for now;
-//                                         orgs reached through grants and support sessions come later)
+//   PUT /api/me/active-org {orgId}     -> {capabilities}; switches this session's org: one they are a member of,
+//                                         or one that shares something with them now ("Shared with me", §12.9:
+//                                         they act there with the grant's rights only)
 // The document is built from can() (src/policy/capabilities.js) on the request's own snapshot when it asks
 // about the request's org (so a support session gets the org it is in), else on the user's snapshot of one
 // of their own orgs. Without an org there is no document (404).
@@ -31,10 +32,12 @@ export async function documentFor({ account, policy }, context, orgId) {
   if (!policy) return buildCapabilities({ principal: LEGACY_PRINCIPAL, snap: context.snap, ctx: context.policyCtx, user });
   const org = me.orgs.find((o) => o.id === orgId);
   const current = Boolean(context.snap && context.versions) && context.snap.org.id === orgId;
-  if (!current && !org) return null;
   const { snapshot, versions } = current
     ? { snapshot: context.snap, versions: context.versions }
-    : await policy.cache.getBuilt({ principalKey: `user:${me.user.id}`, orgId, userId: me.user.id });
+    : await policy.cache.getBuilt({ principalKey: `user:${me.user.id}`, orgId, userId: me.user.id })
+      .catch((err) => { if (err?.code === 'NOT_FOUND') return { snapshot: null }; throw err; });
+  // Not a member: only an org that shares something with them (a grant of theirs is in the snapshot).
+  if (!snapshot || (!current && !org && !(snapshot.grants?.length > 0))) return null;
   // The org's own people are told of a break-glass entry (§11.6); staff in a support session are not.
   const member = context.principal.kind === 'user' && !context.principal.support;
   const breakGlassNotice = member && account.breakGlassOf ? await account.breakGlassOf(orgId, context.policyCtx.now) : null;

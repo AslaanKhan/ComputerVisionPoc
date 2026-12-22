@@ -191,17 +191,27 @@ export function createSessions({ sys, now = Date.now, idleMs = IDLE_MS, absolute
     return rowCount ? at : null;
   });
 
+  // An org the user is not a member of, where something is shared with them now ("Shared with me", §12.9):
+  // a live grant to them, or to an org they are an active member of (as app.shared_with_me() lists them).
+  // Acting there, can() gives them that grant's rights only. $2: the user, $3: the org, $4: now.
+  const SHARES_WITH_USER = `exists (select 1 from app.grants g join app.orgs o on o.id = g.org_id
+      where g.org_id = $3 and o.status = 'active' and g.revoked_at is null
+        and (g.valid_from is null or g.valid_from <= $4) and (g.valid_until is null or g.valid_until > $4)
+        and (g.subject_user_id = $2 or g.subject_org_id in (select m.org_id from app.memberships m
+                                                             where m.user_id = $2 and m.status = 'active')))`;
+
   /**
    * Switches a live session's active org, only to an active org where the user is an active member.
-   * (Orgs reached only through grants, and support sessions, come with T3.14 / M5.)
+   * Also an org that shares something with them now (SHARES_WITH_USER): they act there with the grant's rights.
    * @param {string} sessionId @param {string} userId @param {string} orgId
    * @returns {Promise<boolean>} false when the org is not one of theirs or the session is not live
    */
   const setActiveOrg = (sessionId, userId, orgId) => auth(async (q) => {
     const { rowCount } = await q.query(`update app.sessions s set active_org_id = $3
       where s.id = $1 and s.user_id = $2 and s.revoked_at is null and s.idle_expires_at > $4 and s.absolute_expires_at > $4
-        and exists (select 1 from app.memberships m join app.orgs o on o.id = m.org_id
-                    where m.user_id = $2 and m.org_id = $3 and m.status = 'active' and o.status = 'active')`,
+        and (exists (select 1 from app.memberships m join app.orgs o on o.id = m.org_id
+                     where m.user_id = $2 and m.org_id = $3 and m.status = 'active' and o.status = 'active')
+          or ${SHARES_WITH_USER})`,
     [sessionId, userId, orgId, new Date(now())]);
     return rowCount > 0;
   });

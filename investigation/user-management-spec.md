@@ -2407,7 +2407,7 @@ an optional field; `→` is the `data` of a `{success: true}` envelope.
 |---|---|---|---|
 | `GET /api/me` | – | `{user: {id, email, displayName, timezone?, mfa: {totp: boolean, passkeys: number}}, orgs: [{id, name, kind, role, isActive}], staff?: {role}, capabilities?}` | `capabilities` (§8.5) saves one request at start; without it the UI calls the next route |
 | `GET /api/me/capabilities` | – | §8.5 as built, plus `support.id` (the support session's id) | |
-| `PUT /api/me/active-org` | `{orgId}` | `{capabilities}` | the UI reloads at `#/home` afterwards |
+| `PUT /api/me/active-org` | `{orgId}`: an org they are a member of, or one that shares something with them now (a live grant to them, or to an org they belong to; "Shared with me") | `{capabilities}`; in a sharing org the session acts with the grant's rights only (`visible` lists the shared recorders); `404` when there is nothing live there | the UI reloads at `#/home` afterwards |
 | `GET /api/me/shared` | – | `[{org: {id, name}, recorders: [{id, name, cameras: number[]}]}]` | only `org` is read today |
 | `PATCH /api/me` | `{displayName?, timezone?}` | the new `user` | |
 | `POST /api/me/password` | `{current, next}` | `{}` | `INVALID_CREDENTIALS` (wrong current), `VALIDATION` |
@@ -2674,23 +2674,26 @@ later step checks every UI call against the real routes.)
 1. `POST /api/orgs/:org/share-email {email, resource, roleId, …conditions}` → `201 {grant}` (an existing account)
    or `201 {invitation: {id, email, link, expiresAt}}` (no account yet).
 2. `GET /api/guest/link` (a guest only) → `{kind, label?, expiresAt?, clip?: {name, url}}`.
-3. `GET /api/platform/orgs/:id/members` (`platform.impersonate`) → `[{user: {id, name?, email}, role?}]`, staff
-   left out.
+3. **Done:** `GET /api/platform/orgs/:id/members?q&limit` → `{items: [{userId, name, email, roleKey, roleName, status}],
+   truncated}`, staff left out (`platform.orgs.read` in scope).
 4. `PUT /api/nvrs/:id/site {siteId}` → `{id, siteId}` (the service is `tenancy/sites.js` `moveRecorder`).
 5. `uuid` (the id grants and links use) on `GET /api/nvrs` items and on `GET /api/nvrs/:id/cameras` items, and
    `siteId` on `GET /api/nvrs` items, when sign-in is on.
-6. `staffName`, and for View as `targetName`, on the support session lists (`GET /api/platform/support-sessions`
+6. **Done:** `staffName`, and for View as `targetName`, on the support session lists (`GET /api/platform/support-sessions`
    and `GET /api/orgs/:org/support-sessions`).
 7. `resource.name` on share-link items (the camera's, view's, video's or pack's name).
 8. `GET /api/me/capabilities` for a guest principal (today `userOnly()` answers 403, so every guest link shows
    "This link has ended").
-9. `support.breakGlass` on the capability document in a break-glass session, and `breakGlass: {at, staffName,
+9. **Done:** `support.breakGlass` on the capability document in a break-glass session, and `breakGlass: {at, staffName,
    endedAt}` for the org's own people after one.
-10. The OIDC callback redirects to `#/sign-in?sso=<reason>` (the UI also takes `#/signin`).
-11. A way for someone in no org to open what was shared with them: `PUT /api/me/active-org` to a grant's org, or a
-   shared-only capability document. The switcher's "Shared with me" entries call active-org, which is members-only.
-12. `expiresAt` on the `202` approval answer (the UI shows it when present).
-13. `GET /api/auth/methods` doesn't list OIDC; the UI reads `GET /api/auth/oidc` instead.
+10. **Done:** the OIDC callback redirects to `#/sign-in?sso=<reason>` for every refusal (`mfa`, `mfa_setup`,
+   `not_linked`, `failed`, `rate_limited`, `not_set_up`).
+11. **Done:** `PUT /api/me/active-org` also takes an org that shares something with the person now (a live grant to
+   them, or to an org they are an active member of). The session then acts there with the grant's rights only:
+   can() is unchanged, the capability document lists just the shared cameras, and nothing about the org's members
+   or settings is reachable. A grant that ended or was withdrawn makes the switch `404`.
+12. **Done:** `expiresAt` on the `202` approval answer.
+13. **Done:** `GET /api/auth/methods` → `{passkeys, oidc: [providers]}`; `GET /api/auth/oidc` `{providers}` stays.
 
 **Support session (the banner)**
 
