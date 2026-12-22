@@ -20,6 +20,10 @@ import { phoneLinks } from './web/phone-links.js';
 import { createPreviews } from './previews/index.js';
 import { createSettingsChangeService } from './settings-change/index.js';
 import { createAlerts } from './alerts/index.js';
+import { createBookmarkStore } from './bookmarks/store.js';
+import { createExportNotes } from './clips/export-notes.js';
+import { createEvidencePacks } from './evidence/packs.js';
+import { findFont } from './evidence/watermark.js';
 
 /** Docker or Podman: the network addresses seen inside are the container's own. */
 const IN_CONTAINER = existsSync('/.dockerenv') || existsSync('/run/.containerenv');
@@ -84,6 +88,14 @@ async function main() {
   const clips = createMp4Jobs({
     dir: CONFIG.clipsDir, ffmpegBin: CONFIG.ffmpegBin, maxBytes: CONFIG.clipsMaxBytes, logger,
   });
+  // Evidence packs from saved recordings, and what each saved recording asked for (src/evidence).
+  const exportNotes = createExportNotes({ dir: CONFIG.exportNotesDir, logger });
+  await exportNotes.prune((id) => clips.file(id));
+  const evidence = await createEvidencePacks({
+    dir: CONFIG.evidenceDir, clips, notes: exportNotes, ffmpegBin: CONFIG.ffmpegBin,
+    fontFile: findFont(CONFIG.watermarkFont), appVersion: CONFIG.appVersion, logger,
+  });
+  const bookmarks = await createBookmarkStore(CONFIG.bookmarksFile, { logger });
   // Timeline preview pictures, off unless NVR_APP_PREVIEWS=1 (see src/previews).
   const previews = await createPreviews({ settings: CONFIG.previews, store, service, media, ffmpegBin: CONFIG.ffmpegBin, logger });
   if (previews) {
@@ -95,6 +107,7 @@ async function main() {
     isupPort: isup.enabled ? CONFIG.isupPort : 0,
     allowedHosts: CONFIG.allowedHosts, basePath: CONFIG.basePath,
     clips, clipMaxSecs: CONFIG.clipMaxSecs, rpcConsole: CONFIG.rpcConsole, warmSecs: CONFIG.warmSecs, previews, settingsChanges, alerts,
+    bookmarks, evidence, exportNotes,
     // For "Show QR" on a page opened at localhost: addresses a phone on this network could open,
     // worked out per request (adapters come and go). Off unless NVR_APP_PHONE_LINKS=1.
     phoneLinks: () => phoneLinks({

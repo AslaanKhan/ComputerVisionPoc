@@ -14,6 +14,8 @@ import { liveRoutes } from './web/live-routes.js';
 import { previewRoutes } from './web/preview-routes.js';
 import { settingsChangeRoutes } from './web/settings-change-routes.js';
 import { alertRoutes } from './web/alert-routes.js';
+import { bookmarkRoutes } from './web/bookmark-routes.js';
+import { evidenceRoutes } from './web/evidence-routes.js';
 import { createLiveStats } from './media/live-stats.js';
 import { createWarmKeeper } from './media/warm-keeper.js';
 import { createRecorderLifecycle } from './recorder-lifecycle.js';
@@ -64,12 +66,14 @@ function stripBase(url, basePath) {
  *   the timeline pictures; without it those routes say they are off. `settingsChanges`
  *   (src/settings-change) changes recorder settings with backup and undo; without it those routes say so.
  *   `alerts` (src/alerts): live alerts and two-way talk for ISUP recorders; off without it.
+ *   `bookmarks` (src/bookmarks) and `evidence` (src/evidence packs) serve those routes; each says it is
+ *   not set up without it. `exportNotes` (clips/export-notes.js) keeps what each saved recording asked for.
  * @returns {import('node:http').Server}
  */
 export function createApp({
   store, service, media, views, autoConnectPort = 0, isupPort = 0, publicDir, allowedHosts = [], basePath = '', logger = defaultLogger,
   clips = null, clipMaxSecs, rpcConsole = false, phoneLinks = () => [], liveStats = null, warmSecs = 0, previews = null,
-  settingsChanges = null, alerts = null,
+  settingsChanges = null, alerts = null, bookmarks = null, evidence = null, exportNotes = null,
 }) {
   const findNvr = (res, id) => {
     const nvr = store.get(id);
@@ -85,7 +89,9 @@ export function createApp({
       store, service, media, views, autoConnectPort, isupPort, reachability: createReachabilityLog({ logger }), playback, rpcConsole, phoneLinks,
       lifecycle: createRecorderLifecycle({ settingsChanges, alerts }),
     }),
-    ...clipRoutes({ store, service, clips, ensureStream, playback, clipMaxSecs }),
+    ...clipRoutes({ store, service, clips, ensureStream, playback, clipMaxSecs, notes: exportNotes }),
+    ...evidenceRoutes({ store, packs: evidence }),
+    ...bookmarkRoutes({ store, bookmarks }),
     ...liveRoutes({ store, stats: live.stats, keeper: live.keeper, warmSecs: live.keeper ? warmSecs : 0 }),
     ...previewRoutes({ findNvr, previews }),
     ...alertRoutes({ store, alerts }),

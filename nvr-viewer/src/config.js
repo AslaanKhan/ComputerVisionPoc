@@ -1,5 +1,6 @@
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { readFileSync } from 'node:fs';
 import { readClipMaxSecs, readClipsMaxGb } from './clips/clip-sources.js';
 
 export const ROOT_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -119,6 +120,16 @@ export function readBasePath(raw) {
 
 const dataDir = process.env.NVR_APP_DATA || path.join(ROOT_DIR, 'data');
 
+/** This app's version, from package.json (for export certificates); '' when it cannot be read. */
+export function readAppVersion(file = path.join(ROOT_DIR, 'package.json')) {
+  try {
+    const version = JSON.parse(readFileSync(file, 'utf8'))?.version;
+    return typeof version === 'string' && /^[\w.+-]{1,40}$/.test(version) ? version : '';
+  } catch {
+    return '';
+  }
+}
+
 /** A ws:// or wss:// address, or '' (off) for anything else. @param {string|undefined} value */
 export function readWsUrl(value) {
   const text = String(value ?? '').trim();
@@ -214,6 +225,15 @@ export const CONFIG = Object.freeze({
   warmSecs: readWarmSecs(process.env.NVR_APP_WARM_SECS),
   /** Shorter ffmpeg probing for ISUP and CP Plus live video (NVR_APP_FAST_PROBE=1); off by default. */
   fastProbe: readFastProbe(process.env.NVR_APP_FAST_PROBE),
+  /** Bookmarks on recordings, with notes. */
+  bookmarksFile: path.join(dataDir, 'bookmarks.json'),
+  /** Evidence packs (zip with the video, SHA-256 and an export certificate). */
+  evidenceDir: path.join(dataDir, 'evidence'),
+  /** What each saved recording asked for (camera, times), for its evidence pack. */
+  exportNotesDir: path.join(dataDir, 'evidence', 'export-notes'),
+  /** Font for the evidence watermark (NVR_APP_WATERMARK_FONT); a common system font is looked for otherwise. */
+  watermarkFont: (process.env.NVR_APP_WATERMARK_FONT || '').trim(),
+  appVersion: readAppVersion(),
   /** Timeline preview pictures (NVR_APP_PREVIEWS=1 and its limits); off by default. */
   previews: Object.freeze(readPreviewSettings(process.env, dataDir)),
 });

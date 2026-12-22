@@ -1,0 +1,62 @@
+// Bookmarks on recordings (src/bookmarks): list, add, change and delete. Stored on this server,
+// so they survive restarts and every browser sees the same ones.
+import { fail, ok, readJson } from './http-utils.js';
+import { BookmarkError } from '../bookmarks/store.js';
+import {
+  BOOKMARK_ID_RE, validateBookmarkPatch, validateBookmarkQuery, validateNewBookmark,
+} from '../bookmarks/validate.js';
+
+const ID = '(?<bid>[a-f0-9]{12})';
+const NO_BOOKMARKS = 'Bookmarks are not set up on this server.';
+const STATUS = Object.freeze({ NOT_FOUND: 404, LIMIT: 409, VALIDATION: 400 });
+const CHECK = 'Please check the bookmark.';
+
+/**
+ * @param {{ store: { get: (id: string) => object|null },
+ *   bookmarks: Awaited<ReturnType<typeof import('../bookmarks/store.js').createBookmarkStore>>|null }} deps
+ * @returns {import('./http-utils.js').Route[]}
+ */
+export function bookmarkRoutes({ store, bookmarks }) {
+  const guarded = (handler) => async (ctx) => {
+    if (!bookmarks) return fail(ctx.res, 503, NO_BOOKMARKS, { code: 'UNAVAILABLE' });
+    try {
+      return await handler(ctx);
+    } catch (err) {
+      if (err instanceof BookmarkError) return fail(ctx.res, STATUS[err.code] ?? 409, err.message, { code: err.code });
+      throw err;
+    }
+  };
+
+  async function list({ res, url }) {
+    const query = validateBookmarkQuery(url.searchParams);
+    if (query.error) return fail(res, 400, query.error, { code: 'VALIDATION' });
+    return ok(res, { bookmarks: bookmarks.list(query.value) });
+  }
+
+  async function create({ req, res }) {
+    const input = validateNewBookmark(await readJson(req));
+    if (!input.ok) return fail(res, 400, CHECK, { code: 'VALIDATION', details: input.errors });
+    if (!store.get(input.value.nvrId)) return fail(res, 404, 'Recorder not found.', { code: 'NOT_FOUND' });
+    return ok(res, await bookmarks.add(input.value), 201);
+  }
+
+  async function update({ req, res, params }) {
+    const patch = validateBookmarkPatch(await readJson(req));
+    if (!patch.ok) return fail(res, 400, CHECK, { code: 'VALIDATION', details: patch.errors });
+    return ok(res, await bookmarks.update(params.bid, patch.value));
+  }
+
+  async function remove({ res, params }) {
+    if (!BOOKMARK_ID_RE.test(params.bid) || !(await bookmarks.remove(params.bid))) {
+      return fail(res, 404, 'That bookmark does not exist.', { code: 'NOT_FOUND' });
+    }
+    return ok(res, { id: params.bid, deleted: true });
+  }
+
+  return [
+    { method: 'GET', pattern: /^\/api\/bookmarks$/, handler: guarded(list) },
+    { method: 'POST', pattern: /^\/api\/bookmarks$/, handler: guarded(create) },
+    { method: 'PUT', pattern: new RegExp(`^/api/bookmarks/${ID}$`), handler: guarded(update) },
+    { method: 'DELETE', pattern: new RegExp(`^/api/bookmarks/${ID}$`), handler: guarded(remove) },
+  ];
+}

@@ -3,6 +3,7 @@
 import { fail, ok } from './http-utils.js';
 import { formatClock } from '../recordings/clock.js';
 import { validateEventsQuery } from '../events/validate.js';
+import { createEventCache } from '../events/event-cache.js';
 
 const ID = '(?<id>[a-f0-9]{8})';
 
@@ -20,17 +21,19 @@ const toPublicEvent = (e) => ({
 
 /**
  * @param {{ findNvr: (res: object, id: string) => object|null, service: object,
- *   sendIsapiError: (res: object, err: unknown) => void }} deps
+ *   sendIsapiError: (res: object, err: unknown) => void, cache?: ReturnType<typeof createEventCache> }} deps
+ *   cache: recent answers, shared by the events list and the timeline's event marks
  * @returns {import('./http-utils.js').Route[]}
  */
-export function eventRoutes({ findNvr, service, sendIsapiError }) {
+export function eventRoutes({ findNvr, service, sendIsapiError, cache = createEventCache() }) {
   async function search({ res, params, url }) {
     const nvr = findNvr(res, params.id);
     if (!nvr) return undefined;
     const query = validateEventsQuery(url.searchParams);
     if (query.error) return fail(res, 400, query.error, { code: 'VALIDATION' });
     try {
-      const found = await service.searchEvents(nvr, { ...query.value, signal: abortOnDisconnect(res) });
+      const signal = abortOnDisconnect(res);
+      const { value: found, cached } = await cache.get(nvr, query.value, () => service.searchEvents(nvr, { ...query.value, signal }));
       const support = await service.recordingSupport(nvr).catch(() => ({ playback: false }));
       return ok(res, {
         from: formatClock(query.value.from),
@@ -38,6 +41,7 @@ export function eventRoutes({ findNvr, service, sendIsapiError }) {
         type: query.value.filter,
         playback: Boolean(support.playback),
         truncated: found.truncated,
+        cached,
         notes: found.notes,
         events: found.events.map(toPublicEvent),
       });
