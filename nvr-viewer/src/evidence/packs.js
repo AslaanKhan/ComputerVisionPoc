@@ -60,22 +60,26 @@ function failureText(err) {
  *   ffmpegBin: string, fontFile: string|null, appVersion: string, logger?: { warn: Function, info?: Function },
  *   now?: () => number, statfsFn?: typeof fs.statfs, spawnFn?: Function, setPriority?: Function, maxKept?: number,
  *   records?: ReturnType<typeof createEvidenceRecordsJson>, bindRecords?: () => ReturnType<typeof createEvidenceRecordsJson>,
- *   eachOrg?: (fn: () => Promise<void>) => Promise<void> }} deps
+ *   eachOrg?: (fn: () => Promise<void>) => Promise<void>, meter?: import('../tenancy/usage-meter.js').UsageMeter|null }} deps
  *   `records`: where pack records are kept (the JSON evidence repository on `dir` by default).
  *   `bindRecords`: the records bound to the org this code runs for now (Postgres: the request's or startup
  *   org's scope). Each pack keeps the binding it was made or loaded with, so the queue, which runs on after
  *   its first request, saves every pack in its own org. Default: `records`.
  *   `eachOrg`: runs the start-up load once per org, each in that org's scope (Postgres); default: once.
+ *   `meter` (Postgres): a pack must fit the plan's storage before it is queued (TenancyError LIMIT_REACHED);
+ *   a finished pack's bytes are counted, and given back when it is deleted. Without it: unlimited.
  */
 export async function createEvidencePacks({
   dir, clips, notes, ffmpegBin, fontFile, appVersion, logger = { warn() {} }, now = Date.now, statfsFn = fs.statfs,
   spawnFn, setPriority, maxKept = MAX_KEPT_PACKS, records = createEvidenceRecordsJson({ dir, logger }),
-  bindRecords = () => records, eachOrg = (fn) => fn(),
+  bindRecords = () => records, eachOrg = (fn) => fn(), meter = null,
 }) {
   /** id -> pack record (all of them: waiting, building, done, failed) */
   const packs = new Map();
   /** id -> the records bound to the pack's own org (see bindRecords) */
   const stores = new Map();
+  /** id -> the usage meter bound to the org that asked for the pack, until it is built */
+  const meters = new Map();
   const queue = [];
   let running = null;
   let idle = Promise.resolve();
@@ -162,6 +166,11 @@ export async function createEvidencePacks({
       logger.warn(`Evidence pack ${pack.id} failed: ${err?.message ?? err}`);
       Object.assign(pack, { state: 'failed', step: '', error: failureText(err) });
     }
+    if (pack.state === 'done') {
+      await meters.get(pack.id)?.stored(pack.size ?? 0)
+        .catch((err) => logger.warn(`Evidence pack ${pack.id}: its size was not counted: ${err?.code ?? err?.message}`));
+    }
+    meters.delete(pack.id);
     pack.finishedAt = now();
     await save(pack).catch((err) => logger.warn(`Evidence pack ${pack.id} record not saved: ${err.message}`));
     running = null;
@@ -179,6 +188,8 @@ export async function createEvidencePacks({
     if (!clip || clip.state !== 'done') throw new EvidenceError('NOT_FOUND', 'That saved video is not ready, or does not exist.');
     if (clip.kind !== 'rec') throw new EvidenceError('VALIDATION', 'Evidence packs are made from saved recordings (Save as MP4).');
     await checkRoom({ watermark }, clip.size ?? 0);
+    const metered = meter?.bind() ?? null;
+    await metered?.beforeStore((clip.size ?? 0) * (watermark ? 2 : 1));
     const facts = await clipFacts(clip);
     const createdAt = now();
     const pack = {
@@ -188,6 +199,7 @@ export async function createEvidencePacks({
     };
     packs.set(pack.id, pack);
     stores.set(pack.id, bindRecords());
+    if (metered) meters.set(pack.id, metered);
     queue.push(pack);
     await save(pack);
     kick();
@@ -215,6 +227,8 @@ export async function createEvidencePacks({
     if (waiting >= 0) queue.splice(waiting, 1);
     packs.delete(id);
     stores.delete(id);
+    meters.delete(id);
+    if (pack.state === 'done') await meter?.bind()?.freed(pack.size ?? 0);
     await Promise.all([fs.rm(zipPath(id), { force: true }).catch(() => undefined), records.remove(id)]);
     return true;
   }

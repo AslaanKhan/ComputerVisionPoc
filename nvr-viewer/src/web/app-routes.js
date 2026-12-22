@@ -23,14 +23,15 @@ import { allowLoopbackRecorders } from '../recorder-address.js';
  *   lab?: boolean, phoneLinks?: () => unknown[], settingsChanges?: object|null, alerts?: object|null,
  *   allowLocalRecorders?: boolean, clips?: object|null, clipMaxSecs?: number, exportNotes?: object|null,
  *   evidence?: object|null, bookmarks?: object|null, tours?: object|null, previews?: object|null,
- *   live: { stats: object, keeper: object|null }, warmSecs?: number }} deps
+ *   live: { stats: object, keeper: object|null }, warmSecs?: number, meter?: object|null }} deps
+ *   meter: the plan's export minutes and storage for saved video (Postgres; src/tenancy/usage-meter.js)
  * @returns {import('./http-utils.js').Route[]}
  */
 export function appRoutes({
   store, service, media, views, autoConnectPort = 0, isupPort = 0, logger, playback, ensureStream,
   rpcConsole = false, lab = false, phoneLinks = () => [], settingsChanges = null, alerts = null,
   allowLocalRecorders = allowLoopbackRecorders(), clips = null, clipMaxSecs, exportNotes = null,
-  evidence = null, bookmarks = null, tours = null, previews = null, live, warmSecs = 0, playbackOwners = undefined,
+  evidence = null, bookmarks = null, tours = null, previews = null, live, warmSecs = 0, playbackOwners = undefined, meter = null,
 }) {
   const findNvr = async (res, id) => {
     const nvr = await store.get(id);
@@ -42,7 +43,7 @@ export function appRoutes({
       store, service, media, views, autoConnectPort, isupPort, reachability: createReachabilityLog({ logger }), playback, rpcConsole, lab, phoneLinks,
       lifecycle: createRecorderLifecycle({ settingsChanges, alerts }), allowLocalRecorders, playbackOwners,
     }),
-    ...clipRoutes({ store, service, clips, ensureStream, playback, clipMaxSecs, notes: exportNotes }),
+    ...clipRoutes({ store, service, clips, ensureStream, playback, clipMaxSecs, notes: exportNotes, meter }),
     ...evidenceRoutes({ store, packs: evidence }),
     ...bookmarkRoutes({ store, bookmarks }),
     ...certificateRoutes({ store, service }),

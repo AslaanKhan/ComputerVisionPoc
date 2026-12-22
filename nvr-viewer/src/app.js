@@ -82,6 +82,8 @@ function stripBase(url, basePath) {
  *   each request's principal from its session cookie. Without it every request is the legacy principal.
  *   `legacyOrgId` (Postgres mode, sign-in off): the org the legacy principal's rows live in (its database scope).
  *   `audit` (Postgres mode): where access.js writes each audited request's row (§9.1); none in JSON mode.
+ *   `meter` (Postgres mode, src/tenancy/usage-meter.js): the plan's export minutes and storage for saved video;
+ *   none in JSON mode (unlimited).
  * @returns {import('node:http').Server}
  */
 export function createApp({
@@ -89,6 +91,7 @@ export function createApp({
   clips = null, clipMaxSecs, rpcConsole = false, cpplusWrites = false, lab = false, phoneLinks = () => [], liveStats = null, warmSecs = 0, previews = null,
   settingsChanges = null, alerts = null, bookmarks = null, evidence = null, exportNotes = null, tours = null,
   allowLocalRecorders = allowLoopbackRecorders(), proxyTrust = { trustProxy: false, secret: '' }, identity = null, legacyOrgId = null, audit = null,
+  meter = null,
 }) {
   const proxyGuard = createProxyGuard(proxyTrust);
   const live = createLiveTools({ store, service, media, logger, liveStats, warmSecs });
@@ -107,7 +110,7 @@ export function createApp({
   const route = createRouter(guardRoutes([...(identity ? identityRoutes(identity) : []), ...appRoutes({
     store, service, media, views, autoConnectPort, isupPort, logger, playback, ensureStream, rpcConsole, lab, phoneLinks,
     settingsChanges, alerts, allowLocalRecorders, clips, clipMaxSecs, exportNotes, evidence, bookmarks, tours, previews,
-    live, warmSecs, playbackOwners,
+    live, warmSecs, playbackOwners, meter,
   })], { contexts, audit, logger }));
   // Media and talk upgrades are judged like routes (spec §9.4); play sessions are known by who opened them.
   const mediaAccess = createMediaAccess({ contexts, owners: playbackOwners, audit, logger });

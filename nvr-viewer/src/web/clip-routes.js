@@ -14,6 +14,8 @@ import { playbackStreamName } from '../recordings/playback-streams.js';
 import { ORG, cameraFromBody, clipItemParam, clipParam } from './resolvers.js';
 import { BODY_CAMERA } from './body-camera.js';
 import { clipCamera, filterItems } from './list-filter.js';
+import { TenancyError } from '../tenancy/errors.js';
+import { sendTenancyError } from './tenancy-route-kit.js';
 
 const NVR = '(?<id>[a-f0-9]{8})';
 const CLIP = '(?<clip>(?:live|rec)_[a-f0-9]{8}_\\d{1,5}_\\d{8}T\\d{6}_[a-f0-9]{6})';
@@ -28,8 +30,9 @@ const NO_PLAY_STREAM = 'The recording could not be opened for saving. Try again 
 const CLIP_STATUS = Object.freeze({ UNAVAILABLE: 503, BUSY: 409, LIMIT: 409, NOT_FOUND: 404, VALIDATION: 400, NOT_LIVE: 409 });
 const RECORDER_STATUS = Object.freeze({ UNREACHABLE: 504, TIMEOUT: 504, NOT_SUPPORTED: 409, CANCELLED: 499 });
 
-/** Answers a refusal from the clip store or the recorder; anything else is a bug and is rethrown. */
+/** Answers a refusal from the clip store, the plan's limits or the recorder; anything else is a bug and is rethrown. */
 function sendError(res, err) {
+  if (err instanceof TenancyError) return sendTenancyError(res, err);
   if (err instanceof ClipError) return fail(res, CLIP_STATUS[err.code] ?? 409, err.message, { code: err.code });
   if (err?.name === 'IsapiError') return fail(res, RECORDER_STATUS[err.code] ?? 502, err.message, { code: err.code });
   throw err;
@@ -42,18 +45,31 @@ export function downloadName(clip) {
 }
 
 /**
+ * Counts a saved video once it is kept (spec §6.3): its bytes, and for an export the minutes it holds.
+ * @param {import('../tenancy/usage-meter.js').BoundMeter|null} meter @param {object} clip @param {number|null} exportSecs
+ */
+async function countSaved(meter, clip, exportSecs = null) {
+  if (!meter || clip?.state !== 'done') return;
+  if (exportSecs !== null) await meter.exportDone(clip.receivedSecs ?? exportSecs);
+  await meter.stored(clip.size ?? 0);
+}
+
+/**
  * @param {{ store: { get: (id: string) => object|null }, service: object,
  *   clips: ReturnType<typeof import('../clips/mp4-jobs.js').createMp4Jobs>|null,
  *   ensureStream: (name: string) => Promise<boolean>, clipMaxSecs?: number, now?: () => number,
  *   playback?: ReturnType<typeof import('../recordings/playback-streams.js').createPlaybackStreams>,
- *   notes?: ReturnType<typeof import('../clips/export-notes.js').createExportNotes>|null }} deps
+ *   notes?: ReturnType<typeof import('../clips/export-notes.js').createExportNotes>|null,
+ *   meter?: import('../tenancy/usage-meter.js').UsageMeter|null }} deps
  *   without `clips` every route answers that saving video is not set up; exports need `playback`
  *   (the recording is registered with go2rtc as a play stream and read back from the loopback);
- *   `notes` keeps what each export asked for, for its evidence pack (src/evidence)
+ *   `notes` keeps what each export asked for, for its evidence pack (src/evidence); `meter` (Postgres) checks
+ *   the plan's export minutes and storage before a save starts and counts what was kept and deleted
+ *   (409 LIMIT_REACHED when it does not fit); without it saving is unlimited
  * @returns {import('./http-utils.js').Route[]}
  */
 export function clipRoutes({
-  store, service, clips, ensureStream, playback = null, clipMaxSecs = DEFAULT_CLIP_MAX_SECS, now = Date.now, notes = null,
+  store, service, clips, ensureStream, playback = null, clipMaxSecs = DEFAULT_CLIP_MAX_SECS, now = Date.now, notes = null, meter = null,
 }) {
   /** "nvrId:streamId" -> the live clip being started, so presses that arrive together share it. */
   const startingLive = new Map();
@@ -92,11 +108,14 @@ export function clipRoutes({
   async function launchLive(nvr, streamId) {
     const ffmpeg = await clips.available();
     if (!ffmpeg.available) throw new ClipError('UNAVAILABLE', ffmpeg.reason);
+    const metered = meter?.bind() ?? null;
+    await metered?.beforeStore(0);
     const name = streamName(nvr.id, streamId);
     if (!(await ensureStream(name))) throw new ClipError('NOT_LIVE', NOT_LIVE);
     return clips.start({
       kind: 'live', nvrId: nvr.id, source: streamId, stamp: localStamp(new Date(now())),
       inputArgs: liveInputArgs(name), maxSecs: clipMaxSecs, wallLimitMs: liveWallLimitMs(clipMaxSecs), meta: { streamId },
+      onEnd: metered ? (clip) => countSaved(metered, clip) : undefined,
     });
   }
 
@@ -150,6 +169,9 @@ export function clipRoutes({
     const ffmpeg = await clips.available();
     if (!ffmpeg.available) return fail(res, 503, ffmpeg.reason, { code: 'UNAVAILABLE' });
     const { cameraNo, start, end, stamp } = request.value;
+    const metered = meter?.bind() ?? null;
+    await metered?.beforeExport(end - start);
+    await metered?.beforeStore(0);
     let current = await openRecording(nvr, cameraNo, start, end);
     if (!current.close) return fail(res, current.status, current.message, { code: current.code });
     const asked = { cameraNo, start: formatClock(start), end: formatClock(end), recorderName: nvr.name ?? '' };
@@ -177,6 +199,7 @@ export function clipRoutes({
       if (clip?.state === 'done') {
         await notes?.note(clip.id, { ...asked, containedSecs: clip.receivedSecs, partial: clip.partial, ...(startedAt ? { startedAt } : {}) });
       }
+      await countSaved(metered, clip, end - start);
     };
     try {
       const clip = await clips.start({
@@ -214,7 +237,9 @@ export function clipRoutes({
   }
 
   async function remove({ res, params }) {
+    const kept = await clips.status(params.clip);
     const removed = await clips.remove(params.clip);
+    if (removed && kept?.state === 'done') await meter?.bind()?.freed(kept.size ?? 0);
     await notes?.forget(params.clip);
     if (!removed) return fail(res, 404, 'That video does not exist.', { code: 'NOT_FOUND' });
     return ok(res, { id: params.clip, deleted: true });

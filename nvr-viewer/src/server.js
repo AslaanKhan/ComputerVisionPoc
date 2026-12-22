@@ -34,6 +34,7 @@ import { createBootstrap } from './platform/bootstrap.js';
 import { createSessions } from './identity/sessions.js';
 import { runInScope, currentScope } from './web/request-scope.js';
 import { withCameraBook } from './compose/camera-book.js';
+import { createUsageMeter } from './tenancy/usage-meter.js';
 import { legacySnapshot } from './web/legacy-snapshot.js';
 import { createPostgresStack } from './compose/postgres-stack.js';
 import { ORG_SERVICE_MODULES } from './compose/org-services.js';
@@ -213,9 +214,11 @@ async function main() {
     for (const s of pg.startupOrgs) await runInScope(s, fn);
   };
   const bindRecords = () => (pg && currentScope() ? pg.stack.roots.evidence.forScope(currentScope().scope) : repos.evidence);
+  // Postgres: saved video counts against the plan's export minutes and storage (JSON mode: unlimited).
+  const meter = pg ? createUsageMeter({ db: pg.database.db, current: currentScope }) : null;
   await eachOrg(() => exportNotes.prune((id) => clips.file(id)));
   const evidence = await createEvidencePacks({
-    dir: CONFIG.evidenceDir, records: repos.evidence, bindRecords, eachOrg, clips, notes: exportNotes, ffmpegBin: CONFIG.ffmpegBin,
+    dir: CONFIG.evidenceDir, records: repos.evidence, bindRecords, eachOrg, meter, clips, notes: exportNotes, ffmpegBin: CONFIG.ffmpegBin,
     fontFile: findFont(CONFIG.watermarkFont), appVersion: CONFIG.appVersion, logger,
   });
   // Timeline preview pictures, off unless NVR_APP_PREVIEWS=1 (see src/previews).
@@ -229,7 +232,7 @@ async function main() {
     isupPort: isup.enabled ? CONFIG.isupPort : 0,
     allowedHosts: CONFIG.allowedHosts, basePath: CONFIG.basePath,
     clips, clipMaxSecs: CONFIG.clipMaxSecs, rpcConsole: CONFIG.rpcConsole, cpplusWrites: CONFIG.cpplusWrites, lab: CONFIG.lab, warmSecs: CONFIG.warmSecs, previews, settingsChanges, alerts,
-    bookmarks, evidence, exportNotes, tours, proxyTrust, identity: pg?.stack.identity ?? null, legacyOrgId: pg?.legacyOrgId ?? null, audit: pg?.stack.audit ?? null,
+    bookmarks, evidence, exportNotes, tours, proxyTrust, identity: pg?.stack.identity ?? null, legacyOrgId: pg?.legacyOrgId ?? null, audit: pg?.stack.audit ?? null, meter,
     // For "Show QR" on a page opened at localhost: addresses a phone on this network could open,
     // worked out per request (adapters come and go). Off unless NVR_APP_PHONE_LINKS=1.
     phoneLinks: () => phoneLinks({

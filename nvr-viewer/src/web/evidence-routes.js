@@ -6,6 +6,8 @@ import { sendFile } from './send-file.js';
 import { EvidenceError } from '../evidence/packs.js';
 import { ORG, clipParam, evidenceParam } from './resolvers.js';
 import { filterItems } from './list-filter.js';
+import { TenancyError } from '../tenancy/errors.js';
+import { sendTenancyError } from './tenancy-route-kit.js';
 
 const CLIP = '(?<clip>rec_[a-f0-9]{8}_\\d{1,5}_\\d{8}T\\d{6}_[a-f0-9]{6})';
 const PACK = '(?<pack>ev_\\d{8}T\\d{6}_[a-f0-9]{8})';
@@ -52,6 +54,7 @@ export function evidenceRoutes({ store, packs }) {
       return await handler(ctx);
     } catch (err) {
       if (err instanceof EvidenceError) return fail(ctx.res, STATUS[err.code] ?? 409, err.message, { code: err.code });
+      if (err instanceof TenancyError) return sendTenancyError(ctx.res, err); // the plan's storage (409 LIMIT_REACHED)
       throw err;
     }
   };
