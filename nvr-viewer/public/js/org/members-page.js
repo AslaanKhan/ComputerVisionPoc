@@ -8,6 +8,7 @@ import { el } from '../dom.js';
 import { icon } from '../icons.js';
 import { confirmDialog, toggleMenu } from '../ui-kit.js';
 import { field, messageLine } from '../auth/form-kit.js';
+import { checklist } from './checklist.js';
 import { formDialog, linkDialog } from './org-dialog.js';
 import {
   assignableRoles, invitationMessage, lastActiveText, resetLinkMessage, shortDate,
@@ -22,18 +23,20 @@ const nameOf = (m) => m.user?.name || m.user?.email || 'This member';
  */
 export function createMembersPage(root, { api, caps, meId, now = Date.now, onLeft = () => location.reload() }) {
   const message = messageLine();
-  let data = { members: [], invitations: [], roles: [] };
+  let data = { members: [], invitations: [], roles: [], groups: [] };
 
   const orgId = () => caps.current()?.org?.id;
   const canManage = () => caps.can('members.manage');
   const giveable = () => assignableRoles(data.roles, caps.current()?.orgPerms ?? null);
+  const canPickGroups = () => canManage() && caps.can('groups.manage') && caps.feature('members.groups');
 
   async function load() {
     const id = orgId();
-    const [members, roles, invitations] = await Promise.all([
+    const [members, roles, invitations, groups] = await Promise.all([
       api.members(id), api.roles(id), canManage() ? api.invitations(id) : Promise.resolve([]),
+      canPickGroups() ? api.groups(id).catch(() => []) : Promise.resolve([]),
     ]);
-    data = { members, roles, invitations };
+    data = { members, roles, invitations, groups };
   }
 
   async function enter() {
@@ -119,7 +122,7 @@ export function createMembersPage(root, { api, caps, meId, now = Date.now, onLef
       icon('envelope-simple', { size: 20 }),
       el('div', { className: 'settings-item-text' }, [
         el('strong', { text: inv.email }),
-        el('span', { className: 'muted', text: [inv.role?.name, inv.expiresAt ? `expires ${shortDate(inv.expiresAt)}` : ''].filter(Boolean).join(' · ') }),
+        el('span', { className: 'muted', text: [inv.role?.name, (inv.groups ?? []).map((g) => g.name).join(', '), inv.expiresAt ? `expires ${shortDate(inv.expiresAt)}` : ''].filter(Boolean).join(' · ') }),
       ]),
       actionsButton(label, [
         { label: 'Send again', icon: 'envelope-simple', onSelect: () => resend(inv) },
@@ -158,15 +161,19 @@ export function createMembersPage(root, { api, caps, meId, now = Date.now, onLef
     const role = el('select', { attrs: { id: roleId } }, roles.map((r) => el('option', { text: r.name, attrs: { value: r.id } })));
     const viewer = roles.find((r) => r.key === 'viewer') ?? roles.at(-1);
     if (viewer) role.value = viewer.id;
+    const groups = data.groups.length
+      ? checklist({ legend: 'Groups (optional)', items: data.groups.map((g) => ({ value: g.id, label: g.name })) })
+      : null;
     const answer = await formDialog({
       title: 'Invite someone',
       intro: 'They get a link to join this organisation with the role you choose.',
-      fields: [email.node, el('div', { className: 'field' }, [el('label', { text: 'Role', attrs: { for: roleId } }), role])],
+      fields: [email.node, el('div', { className: 'field' }, [el('label', { text: 'Role', attrs: { for: roleId } }), role]), groups ? groups.node : null],
       submitLabel: 'Send invitation', busyText: 'Sending…',
       submit: () => {
         const value = email.input.value.trim();
         if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(value)) return Promise.reject(new Error('Type the person\'s email address, like name@example.com.'));
-        return api.invite(orgId(), { email: value, roleId: role.value });
+        const groupIds = groups?.values() ?? [];
+        return api.invite(orgId(), { email: value, roleId: role.value, ...(groupIds.length ? { groupIds } : {}) });
       },
     });
     if (!answer) return;

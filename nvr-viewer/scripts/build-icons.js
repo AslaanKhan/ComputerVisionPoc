@@ -27,6 +27,9 @@ const ICONS = [
   'user-circle', 'sign-out', 'key', 'shield-check', 'fingerprint', 'devices',
   // Organisations: switcher, members, roles, audit
   'buildings', 'users', 'user-plus', 'identification-badge', 'scroll', 'check', 'envelope-simple',
+  // Sites, groups, sharing, guest links, the platform console and support
+  'map-pin', 'users-three', 'share-network', 'link-simple', 'globe-simple', 'lock-simple', 'headset', 'toggle-right',
+  'calendar-blank', 'chart-bar', 'tree-structure', 'eye-slash', 'prohibit',
 ];
 
 const assets = path.join(ROOT_DIR, 'node_modules', '@phosphor-icons', 'core', 'assets', 'regular');

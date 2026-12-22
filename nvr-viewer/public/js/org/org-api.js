@@ -42,6 +42,20 @@ export function createOrgApi(request) {
     deleteRole: (orgId, id) => request('DELETE', `${org(orgId)}/roles/${enc(id)}`),
     permissions: async () => itemsOf(await request('GET', 'api/permissions')),
 
+    sites: async (orgId) => itemsOf(await request('GET', `${org(orgId)}/sites`)),
+    createSite: (orgId, input) => request('POST', `${org(orgId)}/sites`, input),
+    updateSite: (orgId, id, input) => request('PATCH', `${org(orgId)}/sites/${enc(id)}`, input),
+    deleteSite: (orgId, id) => request('DELETE', `${org(orgId)}/sites/${enc(id)}`),
+    /** Moves a recorder to another site of the same org. */
+    moveRecorder: (nvrId, siteId) => request('PUT', `api/nvrs/${enc(nvrId)}/site`, { siteId }),
+    recorders: async () => itemsOf(await request('GET', 'api/nvrs')),
+
+    groups: async (orgId) => itemsOf(await request('GET', `${org(orgId)}/groups`)),
+    createGroup: (orgId, input) => request('POST', `${org(orgId)}/groups`, input),
+    updateGroup: (orgId, id, input) => request('PATCH', `${org(orgId)}/groups/${enc(id)}`, input),
+    deleteGroup: (orgId, id) => request('DELETE', `${org(orgId)}/groups/${enc(id)}`),
+    setGroupMembers: (orgId, id, userIds) => request('PUT', `${org(orgId)}/groups/${enc(id)}/members`, { userIds }),
+
     /** @param {{ from?: string, to?: string, actor?: string, action?: string, resource?: string, cursor?: string }} q */
     audit: (orgId, q = {}) => {
       const params = new URLSearchParams(Object.entries(q).filter(([, v]) => v));

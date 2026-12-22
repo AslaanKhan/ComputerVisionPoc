@@ -1,7 +1,6 @@
 /**
  * For a signed-in person only: the Settings section's pages (spec §13) — Recorders (the page that
- * was always there), Members (#/settings/members), Roles (#/settings/roles) and Audit
- * (#/settings/audit) — with a row of tabs on top. A tab the person can't use is hidden (caps.js);
+ * was always there), Sites, Members, Groups, Roles and the Audit log (#/settings/<page>) — with a row of tabs on top. A tab the person can't use is hidden (caps.js);
  * opening its address anyway says so. With sign-in off this file is never loaded and Settings is
  * exactly as before.
  */
@@ -14,7 +13,9 @@ import { parseRoute } from '../router.js';
 /** The tabs, in order. `perm`: any of; `cap`: features needed. */
 export const SETTINGS_PAGES = Object.freeze([
   { sub: '', label: 'Recorders', icon: 'hard-drives', perm: 'recorders.read' },
+  { sub: 'sites', label: 'Sites', icon: 'map-pin', perm: 'recorders.read' },
   { sub: 'members', label: 'Members', icon: 'users', perm: 'members.read' },
+  { sub: 'groups', label: 'Groups', icon: 'users-three', perm: 'groups.manage', cap: 'members.groups' },
   { sub: 'roles', label: 'Roles', icon: 'identification-badge', perm: 'members.read' },
   { sub: 'audit', label: 'Audit log', icon: 'scroll', perm: 'audit.read', cap: 'audit.log' },
 ]);
@@ -68,7 +69,11 @@ export function startSettingsPages({ caps, makePage, doc = document }) {
   function show() {
     const sub = settingsPageOf(location.hash);
     if (sub === null) return;
-    links.forEach((a) => { if (a.getAttribute('data-sub') === sub) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current'); });
+    links.forEach((a) => {
+      if (a.getAttribute('data-sub') !== sub) { a.removeAttribute('aria-current'); return; }
+      a.setAttribute('aria-current', 'page');
+      a.scrollIntoView?.({ block: 'nearest', inline: 'nearest' }); // the tab row scrolls on a phone
+    });
     if (recorders) recorders.hidden = sub !== '';
     pages.forEach((entry, key) => { entry.node.hidden = key !== sub; });
     if (sub === '') return;

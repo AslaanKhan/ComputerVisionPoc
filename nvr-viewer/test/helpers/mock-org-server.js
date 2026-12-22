@@ -9,8 +9,8 @@
 // - roles carry updatedAt, sent back in If-Match on PATCH (409 STALE when it moved on);
 // - /api/permissions items carry the server's description.
 
-const ok = (data, status = 200) => ({ status, body: { success: true, data } });
-const fail = (status, code, error, details) => ({ status, body: { success: false, data: null, error, code, ...(details ? { details } : {}) } });
+import { fail, ok } from './mock-envelope.js';
+import { tenancyHandlers, tenancyState } from './mock-org-tenancy.js';
 
 // [key, level, feature, write, sensitive, description] — spec §7.1
 const PERMISSION_ROWS = [
@@ -109,12 +109,13 @@ export function createMockOrgServer({ auth, orgPerms = ALL, support = null, feat
     roles: ROLES.map((r) => ({ ...r })),
     members: [
       member('u-ana@example.com', 'Ana Khan', 'ana@example.com', 'r-owner'),
-      member('u2', 'Ravi Mehta', 'ravi@acme.test', 'r-admin', { mfa: false }),
+      member('u2', 'Ravi Mehta', 'ravi@acme.test', 'r-admin', { mfa: false, groups: [{ id: 'g1', name: 'Managers' }] }),
       member('u3', 'Priya Shah', 'priya.shah.long.address@acme-security-services.test', 'r-viewer', { lastActiveAt: null }),
     ],
     invitations: [{ id: 'i1', email: 'new@acme.test', role: { id: 'r-viewer', name: 'Viewer' }, createdAt: '2026-12-21T08:00:00.000Z', expiresAt: '2026-12-28T08:00:00.000Z' }],
     audit: auditItems(57),
     nextId: 1,
+    ...tenancyState(),
   };
   const log = [];
 
@@ -124,7 +125,8 @@ export function createMockOrgServer({ auth, orgPerms = ALL, support = null, feat
     org: state.orgs[state.activeOrg], support: state.support,
     features: { 'live.view': true, 'live.ptz': true, 'live.audio': true, 'live.clips': true, 'live.replay': true, 'live.popout': true,
       'live.shareQr': true, 'recordings.playback': true, 'recordings.export': true, 'recordings.bookmarks': true, 'recordings.evidence': true,
-      'audit.log': true, 'audit.export': true, 'roles.custom': true, 'members.invite': true, 'live.talk': false, ...features },
+      'audit.log': true, 'audit.export': true, 'roles.custom': true, 'members.invite': true, 'live.talk': false,
+      'org.sites': true, 'members.groups': true, ...features },
     featureWhyOff: { 'live.talk': 'NOT_IN_PLAN' },
     limits: { 'limit.members': { max: 25, used: state.members.length } },
     orgPerms: state.orgPerms, platformPerms: [], recorderPerms: {}, cameraPerms: {}, visible: null,
@@ -157,11 +159,12 @@ export function createMockOrgServer({ auth, orgPerms = ALL, support = null, feat
     ['DELETE', /^api\/orgs\/o\d\/members\/([^/]+)$/, (m) => { state.members = state.members.filter((x) => x.user.id !== decodeURIComponent(m[1])); return { status: 204, body: null }; }],
     ['POST', /^api\/orgs\/o\d\/members\/([^/]+)\/reset-link$/, () => ok({ link: 'http://nvr.test/#/reset?token=reset_token_from_admin_0123456789', expiresAt: Date.parse('2026-12-23T10:00:00Z') })],
     ['GET', /^api\/orgs\/o\d\/invitations$/, () => ok({ items: state.invitations, nextCursor: null })],
-    ['POST', /^api\/orgs\/o\d\/invitations$/, (m, { email, roleId }) => {
+    ['POST', /^api\/orgs\/o\d\/invitations$/, (m, { email, roleId, groupIds = [] }) => {
       if (!/^[^@\s]+@[^@\s]+$/.test(String(email ?? ''))) return fail(400, 'VALIDATION', 'Check the email address.');
       const r = findRole(roleId);
       if (!r) return fail(400, 'VALIDATION', 'Pick a role.');
-      const inv = { id: `i${++state.nextId}`, email, role: { id: r.id, name: r.name }, createdAt: '2026-12-22T10:00:00.000Z', expiresAt: '2026-12-29T10:00:00.000Z' };
+      const groups = groupIds.map((id) => state.groups.find((g) => g.id === id)).filter(Boolean).map((g) => ({ id: g.id, name: g.name }));
+      const inv = { id: `i${++state.nextId}`, email, role: { id: r.id, name: r.name }, groups, createdAt: '2026-12-22T10:00:00.000Z', expiresAt: '2026-12-29T10:00:00.000Z' };
       state.invitations = [...state.invitations, inv];
       return ok(invitationAnswer(inv), 201);
     }],
@@ -196,6 +199,7 @@ export function createMockOrgServer({ auth, orgPerms = ALL, support = null, feat
     }],
     ['POST', /^api\/platform\/support-sessions\/([^/]+)\/elevate$/, () => { state.support = { ...state.support, writeAllowed: true }; state.policy += '+'; return ok({}); }],
     ['POST', /^api\/platform\/support-sessions\/([^/]+)\/end$/, () => { state.support = null; return ok({}); }],
+    ...tenancyHandlers(state),
   ];
 
   async function fetchImpl(url, init = {}) {

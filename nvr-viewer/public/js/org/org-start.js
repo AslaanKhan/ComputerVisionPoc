@@ -1,13 +1,15 @@
 /**
- * For a signed-in person only: the org switcher and the Settings pages for members, roles and the
- * audit log (spec §13). Loaded by auth/boot.js after the app; with sign-in off it never loads.
+ * For a signed-in person only: the org switcher and the Settings pages for sites, members, groups,
+ * roles and the audit log (spec §13). Loaded by auth/boot.js after the app; with sign-in off it never loads.
  */
 import { createOrgApi } from './org-api.js';
 import { startOrgSwitcher } from './org-switcher.js';
 import { startSettingsPages } from './settings-pages.js';
 
 const PAGES = Object.freeze({
+  sites: async () => (await import('./sites-page.js')).createSitesPage,
   members: async () => (await import('./members-page.js')).createMembersPage,
+  groups: async () => (await import('./groups-page.js')).createGroupsPage,
   roles: async () => (await import('./roles-page.js')).createRolesPage,
   audit: async () => (await import('./audit-page.js')).createAuditPage,
 });

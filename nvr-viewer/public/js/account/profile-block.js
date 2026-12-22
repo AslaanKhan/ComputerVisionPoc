@@ -6,29 +6,14 @@ import { el } from '../dom.js';
 import { authErrorMessage } from '../auth/auth-copy.js';
 import { asyncForm, field, messageLine, submitButton } from '../auth/form-kit.js';
 import { accountBlock, factLine } from './block.js';
-
-const zones = () => {
-  try { return Intl.supportedValuesOf('timeZone'); } catch { return []; }
-};
-
-/** A select of time zones (or a text field where the browser can't list them). */
-function timeZoneField(current) {
-  const known = zones();
-  if (!known.length) return field({ label: 'Time zone', name: 'timezone', autocomplete: 'off', attrs: { maxlength: '64' } });
-  // Browsers list some zones by an older name (Asia/Calcutta for Asia/Kolkata): keep the saved one choosable.
-  const list = current && !known.includes(current) ? [current, ...known] : known;
-  const id = 'account-timezone';
-  const input = el('select', { attrs: { id, name: 'timezone' } }, list.map((z) => el('option', { text: z.replace(/_/g, ' '), attrs: { value: z } })));
-  input.value = current;
-  return { node: el('div', { className: 'field' }, [el('label', { text: 'Time zone', attrs: { for: id } }), input]), input };
-}
+import { browserTimeZone, timeZoneField } from '../time-zone-field.js';
 
 /** @param {{ me: object, authApi: object, onChanged: () => void }} deps */
 function profileForm({ me, authApi, onChanged }) {
   const message = messageLine();
   const name = field({ label: 'Your name', name: 'name', autocomplete: 'name', attrs: { maxlength: '100', required: '' } });
   name.input.value = me.user.displayName ?? '';
-  const zone = timeZoneField(me.user.timezone ?? Intl.DateTimeFormat().resolvedOptions().timeZone);
+  const zone = timeZoneField(me.user.timezone ?? browserTimeZone(), 'account-timezone');
   if (!zone.input.value) zone.input.value = me.user.timezone ?? '';
   const submit = submitButton('Save', 'btn btn-primary btn-sm');
   return asyncForm({
