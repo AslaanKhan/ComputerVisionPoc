@@ -1,11 +1,12 @@
 // Metered limits (spec §6.3, T4.2): export minutes per calendar month (UTC) and stored bytes (clips and
 // evidence packs), kept in app.usage_counters. Counts of rows are queried (limits.js); these are summed.
 //
-// Call sites (the clip and evidence code, in the transaction that records the event):
-//   before an export starts:       checkExportMinutes(q, {orgId, entitlements, seconds, now})
+// Call sites (src/tenancy/usage-meter.js, for the clip and evidence code):
+//   before an export starts:       checkExportMinutes(q, {orgId, entitlements, seconds, now, pendingMinutes})
 //   when an export finishes:       recordExportMinutes(q, {orgId, seconds, now})   (the real length)
-//   before a clip is recorded:     checkStorage(q, {orgId, entitlements, bytes})  (the expected size, if known)
+//   before a clip is recorded:     checkStorage(q, {orgId, entitlements, bytes, pendingBytes})  (its expected size)
 //   when a clip or pack completes: addStorage(q, {orgId, bytes});  when one is deleted: removeStorage(…)
+// pending*: what saves still running have reserved (the meter keeps those places), counted as used.
 // Each must be called once per file; the counters do not know which files they have seen.
 
 import { TenancyError } from './errors.js';
@@ -34,23 +35,30 @@ async function addToCounter(q, orgId, metric, period, delta) {
   [orgId, metric, period, delta]);
 }
 
-const toMinutes = (seconds) => Math.ceil(seconds / SECONDS_PER_MINUTE);
+/** Whole minutes, rounded up, as the export minutes are counted. */
+export const toMinutes = (seconds) => Math.ceil(seconds / SECONDS_PER_MINUTE);
 const toGb = (bytes) => Math.round((bytes / GB) * 100) / 100;
+/** LIMIT_REACHED details: what saves still running have reserved, when there are any. */
+const inProgress = (amount) => (amount > 0 ? { inProgress: amount } : {});
 
 /**
- * Before an export: do `seconds` more fit in this month's minutes? Throws LIMIT_REACHED {limit, used}.
+ * Before an export: do `seconds` more fit in this month's minutes, next to the `pendingMinutes` exports still
+ * running have reserved? Throws LIMIT_REACHED {limit, used, inProgress?}.
  * @param {import('../db/tx.js').Queryable} q
  * @param {{ orgId: string, entitlements: import('../features/entitlements.js').Entitlements, seconds: number,
- *   now: number }} input
+ *   now: number, pendingMinutes?: number }} input
  * @returns {Promise<{ limit: number|null, used: number, remaining: number|null }>}
  */
-export async function checkExportMinutes(q, { orgId, entitlements, seconds, now }) {
+export async function checkExportMinutes(q, { orgId, entitlements, seconds, now, pendingMinutes = 0 }) {
   checkAmount('seconds', seconds);
+  checkAmount('pendingMinutes', pendingMinutes);
   const limit = limitOf(entitlements, 'limit.exportMinutesMonth');
   const used = await readCounter(q, orgId, 'export_minutes', monthKey(now));
   if (limit === null) return { limit: null, used, remaining: null };
-  if (used + toMinutes(seconds) > limit) throw new TenancyError('LIMIT_REACHED', { details: { limit, used } });
-  return { limit, used, remaining: limit - used };
+  if (used + pendingMinutes + toMinutes(seconds) > limit) {
+    throw new TenancyError('LIMIT_REACHED', { details: { limit, used, ...inProgress(pendingMinutes) } });
+  }
+  return { limit, used, remaining: limit - used - pendingMinutes };
 }
 
 /** When an export finishes: adds its real length (whole minutes, rounded up) to this month. */
@@ -60,15 +68,17 @@ export async function recordExportMinutes(q, { orgId, seconds, now }) {
 }
 
 /**
- * Before storing a file: does `bytes` more fit in limit.storageGb? Throws LIMIT_REACHED {limit, used} (GB).
+ * Before storing a file: does `bytes` more fit in limit.storageGb, next to the `pendingBytes` saves still running
+ * have reserved? Throws LIMIT_REACHED {limit, used, inProgress?} (GB).
  * @returns {Promise<{ limit: number|null, used: number, usedBytes: number }>}  used in GB (2 decimals)
  */
-export async function checkStorage(q, { orgId, entitlements, bytes }) {
+export async function checkStorage(q, { orgId, entitlements, bytes, pendingBytes = 0 }) {
   checkAmount('bytes', bytes);
+  checkAmount('pendingBytes', pendingBytes);
   const limit = limitOf(entitlements, 'limit.storageGb');
   const usedBytes = await readCounter(q, orgId, 'storage_bytes', 'all');
-  if (limit !== null && usedBytes + bytes > limit * GB) {
-    throw new TenancyError('LIMIT_REACHED', { details: { limit, used: toGb(usedBytes) } });
+  if (limit !== null && usedBytes + pendingBytes + bytes > limit * GB) {
+    throw new TenancyError('LIMIT_REACHED', { details: { limit, used: toGb(usedBytes), ...inProgress(toGb(pendingBytes)) } });
   }
   return { limit, used: toGb(usedBytes), usedBytes };
 }

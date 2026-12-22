@@ -1324,9 +1324,15 @@ depend on them.
   cameras over the limit are marked `present` but **not viewable** (`LIMIT_REACHED` at the media path), and the UI
   shows "4 cameras over your plan".
 - **Concurrent streams:** an in-memory counter per org in the media proxy. Phase 4 moves it to Redis.
-- **Metered limits** (export minutes, storage): the export is checked against the remaining minutes before it
-  starts, and the counter is incremented by the real duration when it finishes (`usage_counters` upsert). Storage
-  is added when a file is completed and subtracted when it is deleted.
+- **Metered limits** (export minutes, storage): a save takes its place up front. The export is checked against
+  the remaining minutes, and every save (live clip, export, evidence pack) against the remaining storage, next to
+  what saves still running have reserved; the place is held until the save ends. A size not known yet is
+  estimated at 4 Mbit/s for the save's length (an evidence pack: its video's size, twice with a watermark). When
+  the save ends, the counter is incremented by the real duration and size (`usage_counters` upsert; minutes in the
+  month the export was checked against), and its place is freed; a failed save only frees it. The places are kept
+  in memory, per org, like the saves themselves, so a restart leaves nothing reserved in the counters
+  (`src/tenancy/usage-meter.js`). Storage is subtracted when a file is deleted. `LIMIT_REACHED` details carry
+  `inProgress` when saves still running hold places.
 - **Lowering a limit** below current use never deletes anything: new additions are refused until use drops below.
 
 ### 6.4 Parents and children (integrators)

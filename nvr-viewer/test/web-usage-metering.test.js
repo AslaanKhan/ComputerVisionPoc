@@ -182,11 +182,34 @@ test('the legacy principal (internal plan) is never limited, and a request with 
   // Act / Assert
   await runInScope(scope(org), async () => {
     const bound = meter.bind();
-    await bound.beforeExport(3600);
-    await bound.beforeStore(1e12);
+    (await bound.reserve({ seconds: 3600, bytes: 1e12 })).release();
   });
   assert.equal(runInScope(scope(null), () => meter.bind()), null);
   assert.equal(meter.bind(), null, 'outside a request');
+  await setCounter('export_minutes', MONTH, keep[0]);
+  await setCounter('storage_bytes', 'all', keep[1]);
+});
+
+// Review M1: a save takes its place when it is checked, so two started at once cannot both use the last minutes.
+test('two exports at once with 15 minutes left: one starts, the other is refused; a failed one gives its minutes back', async () => {
+  // Arrange
+  const keep = [await counter('export_minutes', MONTH), await counter('storage_bytes', 'all')];
+  await setCounter('export_minutes', MONTH, 1185);
+  const before = started.length;
+
+  // Act
+  const both = await Promise.all([1, 2].map(() => ownerC.call('POST', `/api/nvrs/${NVR}/exports`, EXPORT)));
+  const n = started.length - 1;
+  await started[n].opts.onEnd({ ...started[n].clip, state: 'failed', size: 0 });
+  const again = await ownerC.call('POST', `/api/nvrs/${NVR}/exports`, EXPORT);
+  await finish(started.length - 1, { size: 1000, secs: 600 });
+
+  // Assert
+  assert.deepEqual(both.map((r) => r.status).sort(), [201, 409], JSON.stringify(both.map((r) => r.body)));
+  assert.equal(both.find((r) => r.status === 409).body.code, 'LIMIT_REACHED');
+  assert.equal(started.length, before + 2, 'the refused one opened nothing');
+  assert.equal(again.status, 201, 'the failed export gave its 10 minutes back');
+  assert.equal(await counter('export_minutes', MONTH), 1195, 'only the finished export is counted');
   await setCounter('export_minutes', MONTH, keep[0]);
   await setCounter('storage_bytes', 'all', keep[1]);
 });

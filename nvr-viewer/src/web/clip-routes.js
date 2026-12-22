@@ -17,6 +17,7 @@ import { cameraObligations, clipCamera, createSessionOwners, filterItems, playba
 import { inReadScope } from './request-scope.js';
 import { TenancyError } from '../tenancy/errors.js';
 import { sendTenancyError } from './tenancy-route-kit.js';
+import { estimatedVideoBytes } from '../tenancy/usage-meter.js';
 
 const NVR = '(?<id>[a-f0-9]{8})';
 const CLIP = '(?<clip>(?:live|rec)_[a-f0-9]{8}_\\d{1,5}_\\d{8}T\\d{6}_[a-f0-9]{6})';
@@ -72,13 +73,14 @@ export function exportRange(context, recorderId, { cameraNo, start, end }) {
 }
 
 /**
- * Counts a saved video once it is kept (spec §6.3): its bytes, and for an export the minutes it holds.
- * @param {import('../tenancy/usage-meter.js').BoundMeter|null} meter @param {object} clip @param {number|null} exportSecs
+ * Ends a save's reserved place (spec §6.3): a kept video counts its bytes, and an export the minutes it
+ * holds; a video not kept gives the place back.
+ * @param {import('../tenancy/usage-meter.js').Reservation|null} place @param {object} clip @param {number|null} exportSecs
  */
-async function countSaved(meter, clip, exportSecs = null) {
-  if (!meter || clip?.state !== 'done') return;
-  if (exportSecs !== null) await meter.exportDone(clip.receivedSecs ?? exportSecs);
-  await meter.stored(clip.size ?? 0);
+async function settleSaved(place, clip, exportSecs = null) {
+  if (!place) return;
+  if (clip?.state !== 'done') { place.release(); return; }
+  await place.settle({ seconds: exportSecs === null ? 0 : (clip.receivedSecs ?? exportSecs), bytes: clip.size ?? 0 });
 }
 
 /**
@@ -164,15 +166,20 @@ export function clipRoutes({
   async function launchLive(nvr, streamId) {
     const ffmpeg = await clips.available();
     if (!ffmpeg.available) throw new ClipError('UNAVAILABLE', ffmpeg.reason);
-    const metered = meter?.bind() ?? null;
-    await metered?.beforeStore(0);
-    const name = streamName(nvr.id, streamId);
-    if (!(await ensureStream(name))) throw new ClipError('NOT_LIVE', NOT_LIVE);
-    return clips.start({
-      kind: 'live', nvrId: nvr.id, source: streamId, stamp: localStamp(new Date(now())),
-      inputArgs: liveInputArgs(name), maxSecs: clipMaxSecs, wallLimitMs: liveWallLimitMs(clipMaxSecs), meta: { streamId },
-      onEnd: metered ? (clip) => countSaved(metered, clip) : undefined,
-    });
+    // The clip's place in the plan's storage, held until it ends (its size is known only then).
+    const place = (await meter?.bind()?.reserve({ bytes: estimatedVideoBytes(clipMaxSecs) })) ?? null;
+    try {
+      const name = streamName(nvr.id, streamId);
+      if (!(await ensureStream(name))) throw new ClipError('NOT_LIVE', NOT_LIVE);
+      return await clips.start({
+        kind: 'live', nvrId: nvr.id, source: streamId, stamp: localStamp(new Date(now())),
+        inputArgs: liveInputArgs(name), maxSecs: clipMaxSecs, wallLimitMs: liveWallLimitMs(clipMaxSecs), meta: { streamId },
+        onEnd: place ? (clip) => settleSaved(place, clip) : undefined,
+      });
+    } catch (err) {
+      place?.release();
+      throw err;
+    }
   }
 
   async function startLive({ req, res, params, context }) {
@@ -228,9 +235,18 @@ export function clipRoutes({
     if (!ffmpeg.available) return fail(res, 503, ffmpeg.reason, { code: 'UNAVAILABLE' });
     const { cameraNo, stamp } = request.value;
     const { start, end } = range;
-    const metered = meter?.bind() ?? null;
-    await metered?.beforeExport(end - start);
-    await metered?.beforeStore(0);
+    // The export's minutes and expected size, held until it ends; given back if it never starts.
+    const place = (await meter?.bind()?.reserve({ seconds: end - start, bytes: estimatedVideoBytes(end - start) })) ?? null;
+    let launched = false;
+    try {
+      return await launchExport({ res, context, nvr, cameraNo, stamp, start, end, place, onLaunched: () => { launched = true; } });
+    } finally {
+      if (!launched) place?.release();
+    }
+  }
+
+  /** startExport once its place is held: opens the recording and starts ffmpeg on it. */
+  async function launchExport({ res, context, nvr, cameraNo, stamp, start, end, place, onLaunched }) {
     let current = await openRecording(nvr, cameraNo, start, end);
     if (!current.close) return fail(res, current.status, current.message, { code: current.code });
     const asked = { cameraNo, start: formatClock(start), end: formatClock(end), recorderName: nvr.name ?? '' };
@@ -255,13 +271,17 @@ export function clipRoutes({
       return { inputArgs: next.inputArgs };
     };
     const onEnd = async (clip) => {
-      noteStart();
-      await current.close();
-      if (clip?.state === 'done') {
-        await notes?.note(clip.id, { ...asked, containedSecs: clip.receivedSecs, partial: clip.partial, ...(startedAt ? { startedAt } : {}) },
-          { createdBy: userOf(context) });
+      try {
+        noteStart();
+        await current.close();
+        if (clip?.state === 'done') {
+          await notes?.note(clip.id, { ...asked, containedSecs: clip.receivedSecs, partial: clip.partial, ...(startedAt ? { startedAt } : {}) },
+            { createdBy: userOf(context) });
+        }
+      } finally {
+        // Counted (or given back) even when closing the recording or noting it failed.
+        await settleSaved(place, clip, end - start);
       }
-      await countSaved(metered, clip, end - start);
     };
     try {
       const clip = await clips.start({
@@ -271,6 +291,7 @@ export function clipRoutes({
         // go2rtc opens a finished playback again while ffmpeg still reads it: end the file there.
         watchEnd: true,
       });
+      onLaunched();
       noteMaker(clip, context);
       await notes?.note(clip.id, asked, { onlyNew: true, createdBy: userOf(context) });
       return ok(res, clip, 201);

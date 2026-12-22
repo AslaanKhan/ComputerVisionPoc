@@ -66,8 +66,9 @@ function failureText(err) {
  *   org's scope). Each pack keeps the binding it was made or loaded with, so the queue, which runs on after
  *   its first request, saves every pack in its own org. Default: `records`.
  *   `eachOrg`: runs the start-up load once per org, each in that org's scope (Postgres); default: once.
- *   `meter` (Postgres): a pack must fit the plan's storage before it is queued (TenancyError LIMIT_REACHED);
- *   a finished pack's bytes are counted, and given back when it is deleted. Without it: unlimited.
+ *   `meter` (Postgres): a pack must fit the plan's storage before it is queued (TenancyError LIMIT_REACHED),
+ *   and holds its expected size there while it waits and is built; a finished pack's bytes are counted (a
+ *   failed one gives the place back), and given back when it is deleted. Without it: unlimited.
  */
 export async function createEvidencePacks({
   dir, clips, notes, ffmpegBin, fontFile, appVersion, logger = { warn() {} }, now = Date.now, statfsFn = fs.statfs,
@@ -78,8 +79,8 @@ export async function createEvidencePacks({
   const packs = new Map();
   /** id -> the records bound to the pack's own org (see bindRecords) */
   const stores = new Map();
-  /** id -> the usage meter bound to the org that asked for the pack, until it is built */
-  const meters = new Map();
+  /** id -> the pack's place in the storage of the org that asked for it (usage-meter.js), until it is built */
+  const places = new Map();
   const queue = [];
   let running = null;
   let idle = Promise.resolve();
@@ -166,11 +167,14 @@ export async function createEvidencePacks({
       logger.warn(`Evidence pack ${pack.id} failed: ${err?.message ?? err}`);
       Object.assign(pack, { state: 'failed', step: '', error: failureText(err) });
     }
+    const place = places.get(pack.id);
+    places.delete(pack.id);
     if (pack.state === 'done') {
-      await meters.get(pack.id)?.stored(pack.size ?? 0)
+      await place?.settle({ bytes: pack.size ?? 0 })
         .catch((err) => logger.warn(`Evidence pack ${pack.id}: its size was not counted: ${err?.code ?? err?.message}`));
+    } else {
+      place?.release();
     }
-    meters.delete(pack.id);
     pack.finishedAt = now();
     await save(pack).catch((err) => logger.warn(`Evidence pack ${pack.id} record not saved: ${err.message}`));
     running = null;
@@ -189,19 +193,31 @@ export async function createEvidencePacks({
     if (!clip || clip.state !== 'done') throw new EvidenceError('NOT_FOUND', 'That saved video is not ready, or does not exist.');
     if (clip.kind !== 'rec') throw new EvidenceError('VALIDATION', 'Evidence packs are made from saved recordings (Save as MP4).');
     await checkRoom({ watermark }, clip.size ?? 0);
-    const metered = meter?.bind() ?? null;
-    await metered?.beforeStore((clip.size ?? 0) * (watermark ? 2 : 1));
+    // The pack's place in the plan's storage, held until it is built (or given back if it is not).
+    const place = (await meter?.bind()?.reserve({ bytes: (clip.size ?? 0) * (watermark ? 2 : 1) })) ?? null;
+    let queued = false;
+    try {
+      return await queuePack({ clip, watermark, exportedBy, exportedByVerified, cameraName, nvr, place, onQueued: () => { queued = true; } });
+    } finally {
+      // Once queued, the pack's build settles or gives back the place.
+      if (!queued) place?.release();
+    }
+  }
+
+  /** create() once the pack's place is held. */
+  async function queuePack({ clip, watermark, exportedBy, exportedByVerified, cameraName, nvr, place, onQueued }) {
     const facts = await clipFacts(clip);
     const createdAt = now();
     const pack = {
-      id: `ev_${stampOf(createdAt)}_${randomBytes(4).toString('hex')}`, clipId, nvrId: clip.nvrId, cameraNo: facts.cameraNo,
+      id: `ev_${stampOf(createdAt)}_${randomBytes(4).toString('hex')}`, clipId: clip.id, nvrId: clip.nvrId, cameraNo: facts.cameraNo,
       stamp: facts.stamp, state: 'waiting', step: '', watermark, exportedBy, exportedByVerified, cameraName, createdAt,
       facts, recorder: recorderFacts(nvr, facts.recorderName),
     };
     packs.set(pack.id, pack);
     stores.set(pack.id, bindRecords());
-    if (metered) meters.set(pack.id, metered);
+    if (place) places.set(pack.id, place);
     queue.push(pack);
+    onQueued();
     await save(pack);
     kick();
     return view(pack);
@@ -228,7 +244,8 @@ export async function createEvidencePacks({
     if (waiting >= 0) queue.splice(waiting, 1);
     packs.delete(id);
     stores.delete(id);
-    meters.delete(id);
+    places.get(id)?.release();
+    places.delete(id);
     if (pack.state === 'done') await meter?.bind()?.freed(pack.size ?? 0);
     await Promise.all([fs.rm(zipPath(id), { force: true }).catch(() => undefined), records.remove(id)]);
     return true;
