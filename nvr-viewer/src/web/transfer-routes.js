@@ -9,14 +9,19 @@ import { z } from 'zod';
 import { fail, ok, readParsed } from './http-utils.js';
 import { recorderParam } from './resolvers.js';
 import { actorOf, answering } from './tenancy-route-kit.js';
+import { MFA_SETUP_REQUIRED_TEXT, twoFactorGate } from './two-factor-gate.js';
 
 const bodySchema = z.object({ toOrgId: z.string().uuid(), toSiteId: z.string().uuid() }).strict();
 /** The body, checked once per request (readParsed shares it). */
 const parseBody = (body) => bodySchema.safeParse(body);
 
-/** Only a signed-in person, as themselves, moves recorders: their own rights in the target org are judged. */
-const actsAsThemselves = (context) => context?.principal?.kind === 'user'
-  && context.principal.support?.mode !== 'impersonate' && Boolean(context.snap);
+/**
+ * Only a signed-in person, as themselves, moves recorders: their own rights in the target org are judged.
+ * No support session of any kind (staff or an integrator entering bring rights that are not their own).
+ */
+const actsAsThemselves = (context) => context?.principal?.kind === 'user' && !context.principal.support && Boolean(context.snap);
+/** The target org's own require-2FA (two-factor-gate.js) holds for a move into it, as for a request there. */
+const twoFactorRefused = (principal, snap) => twoFactorGate(principal, snap) !== null;
 const refuse = (res) => fail(res, 403, 'You do not have permission to do that.', { code: 'PERMISSION_DENIED' });
 
 /**
@@ -44,6 +49,7 @@ export function transferRoutes({ transfer, targetSnapshot, targets = null }) {
       const { toOrgId, toSiteId } = body.data;
       const target = await targetSnapshot({ orgId: toOrgId, userId: context.principal.userId, now: context.now });
       if (!target) return fail(res, 404, 'Not found.', { code: 'NOT_FOUND' });
+      if (twoFactorRefused(context.principal, target)) return fail(res, 403, MFA_SETUP_REQUIRED_TEXT, { code: 'MFA_SETUP_REQUIRED' });
       const result = await transfer.transferRecorder({
         recorderId: params.id, toOrgId, toSiteId, actor: { ...actorOf(context), targetSnapshot: target },
       });
@@ -60,7 +66,10 @@ function targetsRoute(targets, targetSnapshot) {
     handler: answering(async ({ res, params, context }) => {
       if (!actsAsThemselves(context)) return refuse(res);
       const userId = context.principal.userId;
-      const snapshotOf = (orgId) => targetSnapshot({ orgId, userId, now: context.now });
+      const snapshotOf = async (orgId) => {
+        const snap = await targetSnapshot({ orgId, userId, now: context.now });
+        return snap && !twoFactorRefused(context.principal, snap) ? snap : null;
+      };
       return ok(res, await targets.list({ recorderId: params.id, actor: actorOf(context), snapshotOf }));
     }),
   };

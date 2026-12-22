@@ -6,7 +6,7 @@
 export const FIND_RECORDER = `select id, public_id, org_id, site_id, secret_ciphertext from app.recorders
   where public_id = $1 or id::text = $1`;
 /** Locks it for the move and reads what must not have changed since the secrets were re-encrypted. */
-export const LOCK_RECORDER = 'select org_id, secret_ciphertext from app.recorders where id = $1 for update';
+export const LOCK_RECORDER = 'select org_id, site_id, secret_ciphertext from app.recorders where id = $1 for update';
 /** The encrypted settings rows of the recorder: $1 its uuid. */
 export const SETTINGS_ROWS = Object.freeze({
   changes: 'select id, record_ciphertext as blob from app.settings_changes where recorder_id = $1 order by id',
@@ -17,6 +17,8 @@ export const LOCK_SETTINGS = Object.freeze({
   snapshots: `${SETTINGS_ROWS.snapshots} for update`,
 });
 export const TARGET_ORG = 'select id, parent_org_id, status from app.orgs where id = $1';
+/** The target org as the move decided on it, held for the move: $1 its id. */
+export const LOCK_TARGET_ORG = 'select parent_org_id, status from app.orgs where id = $1 for share';
 export const TARGET_SITE = 'select id from app.sites where org_id = $1 and id = $2';
 
 /** Guest links of the old org to the recorder's cameras, clips and packs: $1 old org, $2 uuid, $3 public id. */

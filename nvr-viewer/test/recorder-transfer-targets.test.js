@@ -116,6 +116,69 @@ test('staff signed in with a password alone are asked to confirm it\'s them for 
   assert.equal((await t.admin.query('select org_id from app.recorders where public_id = $1', [PUB])).rows[0].org_id, A.org);
 });
 
+/** A transfer service whose second system() call (the move's transaction) first runs `meanwhile`. */
+function transferWith(meanwhile) {
+  const orgKeys = createOrgKeys({ db: t.systemFor('src/crypto/org-keys.js'), masterKey: { kekId: 'file:v1', version: 1, key: createSecretKey(randomBytes(32)) } });
+  const real = t.systemFor('src/repos/recorder-transfer.js');
+  let calls = 0;
+  const sys = { system: async (reason, fn) => { calls += 1; if (calls === 2 && meanwhile) await meanwhile(); return real.system(reason, fn); } };
+  return createRecorderTransfer({ sys, orgKeys });
+}
+const ownerTo = async (org, principalExtra = {}) => {
+  const actor = await actorFor(t, A.org, A.owner);
+  return { ...actor, principal: { ...actor.principal, ...principalExtra }, targetSnapshot: (await actorFor(t, org, A.owner)).snapshot };
+};
+const STALE_SIGN_IN = { authAt: Date.UTC(2026, 11, 22, 5, 0, 0) }; // 90 minutes before the fixture's now
+
+test('security check T-1: staff without a second factor, or out of scope, are offered no other org', async () => {
+  const ids = async (extra) => (await listFor(A.owner, extra)).items.map((i) => i.org.id);
+  const passwordOnly = await ids({ amr: ['pwd'], staff: staff('super_admin') });
+  assert.equal(passwordOnly.includes(other), false, 'password only: no platform permission at all');
+  assert.deepEqual(passwordOnly.sort(), [customer, lone].sort(), 'still their own customers, as a member');
+  const outOfScope = await ids({ amr: ['pwd', 'otp'], ...STALE_SIGN_IN, staff: staff('super_admin', { orgScope: 'list', orgs: [] }) });
+  assert.equal(outOfScope.includes(other), false, 'a stale sign-in does not open orgs outside the scope');
+  const inScope = await ids({ amr: ['pwd', 'otp'], ...STALE_SIGN_IN, staff: staff('super_admin', { orgScope: 'list', orgs: [[other, false]] }) });
+  assert.ok(inScope.includes(other), 'an org in the scope is offered (the move then asks to confirm it\'s you)');
+});
+
+test('security check T-1: out-of-scope staff moving to that org are refused, not asked to confirm it\'s them', async () => {
+  const actor = await ownerTo(other, { amr: ['pwd', 'otp'], ...STALE_SIGN_IN, staff: staff('super_admin', { orgScope: 'list', orgs: [] }) });
+  const err = await transferWith().transferRecorder({ recorderId: PUB, toOrgId: other, toSiteId: otherSite, actor }).catch((e) => e);
+  assert.equal(err.code, 'STEP_UP_REQUIRED', 'the source side asks first: the sign-in is stale');
+  const fresh = await ownerTo(other, { amr: ['pwd', 'otp'], staff: staff('super_admin', { orgScope: 'list', orgs: [] }) });
+  const refused = await transferWith().transferRecorder({ recorderId: PUB, toOrgId: other, toSiteId: otherSite, actor: fresh }).catch((e) => e);
+  assert.equal(refused.code, 'PERMISSION_DENIED');
+});
+
+test('security check T-3: rights from a support session never count; neither list nor move', async () => {
+  const session = { support: { id: 'ss-1', orgId: A.org, mode: 'enter', via: 'platform', writeAllowed: true, expiresAt: Date.UTC(2027, 0, 1) } };
+  assert.equal((await listFor(A.owner, session).catch((e) => e)).code, 'PERMISSION_DENIED');
+  const err = await transferWith().transferRecorder({ recorderId: PUB, toOrgId: lone, toSiteId: loneSite, actor: await ownerTo(lone, session) }).catch((e) => e);
+  assert.equal(err.code, 'PERMISSION_DENIED');
+});
+
+test('security check T-4: staff cannot move it into a suspended org either', async () => {
+  const goneSite = (await t.admin.query('select id from app.sites where org_id = $1', [gone])).rows[0].id;
+  const actor = await ownerTo(gone, { amr: ['pwd', 'otp'], staff: staff('super_admin') });
+  const err = await transferWith().transferRecorder({ recorderId: PUB, toOrgId: gone, toSiteId: goneSite, actor }).catch((e) => e);
+  assert.equal(err.code, 'PERMISSION_DENIED');
+});
+
+test('security check T-5: a site or target org changed after the move was allowed refuses it (STALE); nothing moves', async () => {
+  const where = async () => (await t.admin.query('select org_id, site_id from app.recorders where public_id = $1', [PUB])).rows[0];
+  const before = await where();
+  const otherSiteOfA = await seedSite(t.admin, A.org, 'Second site');
+  const siteMoved = await transferWith(() => t.admin.query('update app.recorders set site_id = $2 where public_id = $1', [PUB, otherSiteOfA]))
+    .transferRecorder({ recorderId: PUB, toOrgId: lone, toSiteId: loneSite, actor: await ownerTo(lone) }).catch((e) => e);
+  assert.equal(siteMoved.code, 'STALE');
+  await t.admin.query('update app.recorders set site_id = $2 where public_id = $1', [PUB, before.site_id]);
+  const suspended = await transferWith(() => t.admin.query("update app.orgs set status = 'suspended' where id = $1", [lone]))
+    .transferRecorder({ recorderId: PUB, toOrgId: lone, toSiteId: loneSite, actor: await ownerTo(lone) }).catch((e) => e);
+  await t.admin.query("update app.orgs set status = 'active' where id = $1", [lone]);
+  assert.equal(suspended.code, 'STALE');
+  assert.deepEqual(await where(), before);
+});
+
 test('the move agrees: a suspended customer is refused; the owner hands it to a customer they are not a member of', async () => {
   // Arrange
   const orgKeys = createOrgKeys({ db: t.systemFor('src/crypto/org-keys.js'), masterKey: { kekId: 'file:v1', version: 1, key: createSecretKey(randomBytes(32)) } });

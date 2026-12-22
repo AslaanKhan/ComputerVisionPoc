@@ -22,7 +22,7 @@
 // per-recorder ISUP keys and QR setup.
 import { z } from 'zod';
 import { can } from '../policy/can.js';
-import { isFreshAuth, platformCanForOrg } from '../policy/platform.js';
+import { isFreshAuth, platformCan, staffCoversOrg } from '../policy/platform.js';
 import { deny } from '../policy/decision.js';
 import { featureDenyCode } from '../features/entitlements.js';
 import { readKeyVersion } from '../crypto/envelope.js';
@@ -97,15 +97,16 @@ function authorizeMove(actor, { rec, target }, { toOrgId, toSiteId }) {
   authorizeSource(actor, rec);
   const targetSnap = actor.targetSnapshot;
   if (targetSnap?.org?.id !== toOrgId) throw new TenancyError('NOT_FOUND');
-  const staff = platformCanForOrg(actor.principal, 'platform.orgs.manage', { id: target.id, parentOrgId: target.parent_org_id }, actor.ctx);
+  // Never into a suspended or deleting org, whoever moves it (its purge would take the recorder with it).
+  if (target.status !== 'active') {
+    throw new TenancyError('PERMISSION_DENIED', { message: 'That organisation is suspended or being deleted.' });
+  }
+  const staff = staffDecision(actor.principal, target, actor.ctx);
   if (staff.allow) return;
   if (target.parent_org_id !== rec.org_id) {
-    // Staff who only need to confirm it's them (a second factor, a fresh sign-in) are asked to, not refused.
+    // Staff who look after that org and only need to confirm it's them are asked to, not refused.
     if (staff.code === 'STEP_UP_REQUIRED') throw fromDeny(staff);
     throw new TenancyError('PERMISSION_DENIED', { message: 'A recorder can only be moved to one of your own customer organisations.' });
-  }
-  if (target.status !== 'active') {
-    throw new TenancyError('PERMISSION_DENIED', { message: 'That customer organisation is suspended or being deleted.' });
   }
   const off = featureDenyCode(actor.snapshot.entitlements?.get(TRANSFER_FEATURE));
   if (off) {
@@ -120,6 +121,19 @@ function authorizeMove(actor, { rec, target }, { toOrgId, toSiteId }) {
   // Otherwise their own rights in the customer org: recorders.manage on the target site.
   const inTarget = can(actor.principal, 'recorders.manage', { type: 'site', orgId: toOrgId, siteId: toSiteId }, actor.ctx, targetSnap);
   if (!inTarget.allow) throw fromDeny(inTarget);
+}
+
+/**
+ * Platform staff as the target side: platform.orgs.manage, and only for an org their scope covers (checked
+ * first, so an org they do not look after is "not found", never "confirm it's you").
+ * @param {import('../policy/can.js').Principal} principal
+ * @param {{ id: string, parent_org_id: string|null }} org  a row of app.orgs
+ * @param {{ now: number }} ctx
+ * @returns {import('../policy/decision.js').Decision}
+ */
+export function staffDecision(principal, org, ctx) {
+  if (!staffCoversOrg(principal.staff, { id: org.id, parentOrgId: org.parent_org_id })) return deny('NOT_FOUND');
+  return platformCan(principal, 'platform.orgs.manage', ctx);
 }
 
 /**
@@ -147,6 +161,8 @@ function authorizeSource(actor, rec) {
  * @param {{ org_id: string, site_id: string }} rec
  */
 export function checkSourceRights(actor, rec) {
+  // Only as oneself: rights a support session brings (staff entering, an integrator entering) do not count.
+  if (actor.principal.support) throw new TenancyError('PERMISSION_DENIED');
   const site = { type: 'site', orgId: rec.org_id, siteId: rec.site_id };
   const source = can(actor.principal, 'recorders.manage', site, actor.ctx, actor.snapshot);
   if (!source.allow) throw fromDeny(source);
@@ -184,7 +200,8 @@ const sameBlob = (a, b) => (a === null || b === null ? a === b : Buffer.from(a).
 /** Refuses (STALE) when the recorder or its encrypted rows changed after they were re-encrypted. */
 async function checkUnchanged(q, { rec, settings }) {
   const now = (await q.query(SQL.LOCK_RECORDER, [rec.id])).rows[0];
-  if (!now || now.org_id !== rec.org_id || !sameBlob(now.secret_ciphertext, rec.secret_ciphertext)) {
+  // The site too: the move was allowed for the recorder where it was.
+  if (!now || now.org_id !== rec.org_id || now.site_id !== rec.site_id || !sameBlob(now.secret_ciphertext, rec.secret_ciphertext)) {
     throw new TenancyError('STALE');
   }
   for (const [kind] of SETTINGS) {
@@ -200,6 +217,9 @@ async function checkUnchanged(q, { rec, settings }) {
 async function moveInTx(q, { audit }, { found, sealed, toOrgId, toSiteId, actor }) {
   const { rec } = found;
   await checkUnchanged(q, found);
+  // The target org as it was when the move was allowed: still active, still under the same parent.
+  const org = (await q.query(SQL.LOCK_TARGET_ORG, [toOrgId])).rows[0];
+  if (!org || org.status !== 'active' || org.parent_org_id !== found.target.parent_org_id) throw new TenancyError('STALE');
   if ((await q.query(SQL.TARGET_SITE, [toOrgId, toSiteId])).rows.length === 0) throw new TenancyError('NOT_FOUND');
   await checkLimit(q, { orgId: toOrgId, key: 'limit.recorders', entitlements: actor.targetSnapshot.entitlements });
   const removed = await removeOldOrgLinks(q, rec);

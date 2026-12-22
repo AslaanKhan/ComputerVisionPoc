@@ -82,6 +82,24 @@ test('a viewer may not; a bad body is 400; a recorder it cannot see is 404', asy
   assert.equal((await move(ownerC, 'aaaa0001', { toOrgId: target, toSiteId: targetSite })).status, 404, 'now in the other org');
 });
 
+test('security check T-2: the customer org\'s require-2FA holds: not offered, and the move is 403 MFA_SETUP_REQUIRED', async () => {
+  // Arrange: the owner signed in with a password alone; the customer org requires 2FA
+  await app.t.admin.query(`update app.orgs set security = security || '{"require2fa": true}' where id = $1`, [target]);
+  try {
+    // Act
+    const list = await ownerC.call('GET', '/api/nvrs/aaaa0002/transfer-targets', undefined, { 'X-Nvr-Org': source });
+    const res = await move(ownerC, 'aaaa0002', { toOrgId: target, toSiteId: targetSite });
+
+    // Assert
+    assert.deepEqual(list.body.data.items, []);
+    assert.equal(res.status, 403);
+    assert.equal(res.body.code, 'MFA_SETUP_REQUIRED');
+    assert.equal((await app.t.admin.query("select org_id from app.recorders where public_id = 'aaaa0002'")).rows[0].org_id, source);
+  } finally {
+    await app.t.admin.query(`update app.orgs set security = security - 'require2fa' where id = $1`, [target]);
+  }
+});
+
 test('a source org whose plan has no recorder transfer is answered 403 NOT_IN_PLAN', async () => {
   await app.t.admin.query("update app.orgs set plan_key = 'business' where id = $1", [source]);
   const res = await move(ownerC, 'aaaa0002', { toOrgId: target, toSiteId: targetSite });
