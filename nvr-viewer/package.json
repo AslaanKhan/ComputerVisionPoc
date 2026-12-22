@@ -15,7 +15,8 @@
     "icons": "node scripts/build-icons.js",
     "vision": "node scripts/setup-vision.js",
     "lab": "node tools/lab/dev-server.js",
-    "tunnel": "node tools/lab/tunnel.js"
+    "tunnel": "node tools/lab/tunnel.js",
+    "migrate": "node scripts/migrate.js"
   },
   "dependencies": {
     "fast-xml-parser": "^5.12.1",
