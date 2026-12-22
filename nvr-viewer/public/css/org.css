@@ -139,3 +139,25 @@ body[data-support] { height: calc(100% - var(--support-h)); margin-top: var(--su
 .org-perm-key { font-family: var(--font-mono); font-size: 11px; color: var(--text-3); }
 .org-perm-why { font-size: 11.5px; color: var(--warn); font-weight: 600; white-space: nowrap; }
 .org-role-actions { justify-content: flex-start; }
+
+/* ---------- Audit log ---------- */
+.org-audit-filters {
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px 12px; align-items: end;
+}
+.org-audit-filters .field { min-width: 0; }
+.org-audit-filters input { width: 100%; min-width: 0; }
+.org-audit-buttons { display: flex; gap: 6px; }
+.org-audit-count { font-size: 12px; }
+.org-audit-time { white-space: nowrap; font-size: 12px; }
+.org-audit-action { font-family: var(--font-mono); font-size: 12px; overflow-wrap: anywhere; }
+.org-audit td .org-chip { margin-left: 6px; }
+.org-audit-failed .org-audit-action { color: var(--bad); }
+.org-audit-toggle .icon { transition: transform .12s var(--ease); }
+.org-audit-toggle[aria-expanded="true"] .icon { transform: rotate(90deg); }
+.org-audit-details td { padding: 4px 8px 12px 44px; border-top: 0; background: var(--sunken); }
+.org-audit-details .facts { font-size: 12px; }
+.org-chip-support { background: color-mix(in srgb, var(--support) 16%, transparent); color: var(--support); }
+@media (prefers-reduced-motion: reduce) { .org-audit-toggle .icon { transition: none; } }
+@media (max-width: 720px) {
+  .org-audit-details td { padding: 4px 8px 10px; }
+}
