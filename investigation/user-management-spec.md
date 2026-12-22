@@ -2711,7 +2711,7 @@ integrator service through them. `elevate` answers the session (`{id, writeAllow
 
 | Route | Request | Answer | Codes |
 |---|---|---|---|
-| `GET /api/orgs/:org/support-sessions?live=true&limit` | – | `{items: [{id, staffUserId, orgId, mode, targetUserId, reason, ticketRef, writeAllowed, writeElevatedAt, approvalRequestId, breakGlass, startedAt, expiresAt, endedAt, endedReason, via: 'platform'\|'integrator'}]}` | needs `support.approve`, Owner or `audit.read` |
+| `GET /api/orgs/:org/support-sessions?live=true&limit` | – | `{items: [{id, staffUserId, orgId, mode, targetUserId, reason, ticketRef, writeAllowed, writeElevatedAt, approvalRequestId, breakGlass, startedAt, expiresAt, endedAt, endedReason, via: 'platform'\|'integrator', staffName, targetName}]}` | needs `support.approve`, Owner or `audit.read` |
 | `POST /api/orgs/:org/support-sessions/:id/end` | `{reason?}` | the session (`endedReason: 'revoked_by_org'`) | `NOT_FOUND` (ended, expired or another org's); needs `support.approve` or Owner |
 | `GET /api/orgs/:org/approval-requests?status` | – | `[request]` | `NOT_IN_PLAN` without `support.approvalRequired` |
 | `POST /api/orgs/:org/approval-requests/:id/approve`, `…/deny` | `{note?}` | the request | `NOT_FOUND` (no longer pending) |
@@ -2736,6 +2736,10 @@ What the Support access tab (`public/js/org/support-access-page.js`, T5.8) sends
 
 **An integrator's customers** (`:org` is the integrator; `customers.manage`; not while viewing as someone)
 
+`:org` must be the request's org. Someone whose active org is another one (the org switcher listing an
+integrator's customers) sends `X-Nvr-Org: <the integrator>` with these routes; the header is judged like any
+other (an org they don't reach is `404`, and `customers.manage` is still needed there).
+
 | Route | Request | Answer | Codes |
 |---|---|---|---|
 | `GET /api/orgs/:org/children` | – | `[{org: {id, slug, name, kind, plan, status, parentOrgId, …}, usage: {recorders, cameras, members}}]` | `NOT_IN_PLAN`, `NOT_AN_INTEGRATOR` |
@@ -2752,32 +2756,32 @@ What the Support access tab (`public/js/org/support-access-page.js`, T5.8) sends
 | `GET /api/platform/orgs?q&kind&plan&status&parentId&limit&cursor` | – | `{items, nextCursor}` | `platform.orgs.read` |
 | `POST /api/platform/orgs` | `{name, slug, kind, plan, parentId?, ownerEmail}` | `201 {org, invitation}` | `platform.orgs.manage` |
 | `GET /api/platform/orgs/:id` | – | the org with `usage` | `platform.orgs.read` |
+| `GET /api/platform/orgs/:id/members?q&limit` | – | `{items: [{userId, name, email, roleKey, roleName, status}], truncated}`: the org's people, staff left out ("View as…"); `limit` 1–200, default 100 | `platform.orgs.read`, within the staff scope (else `404`) |
 | `PATCH /api/platform/orgs/:id` | `{plan?, status?: 'active'\|'suspended', parentId?, reason?}` | the org | `platform.orgs.manage` |
 | `DELETE /api/platform/orgs/:id` | `{confirmSlug, reason, confirmProtected?}` | the org, `status: 'pending_deletion'`, `deletionDueAt` (30 days) | `platform.orgs.delete`; `PROTECTED_ORG`, `CONFIRMATION_REQUIRED`, `HAS_CUSTOMERS`, `ALREADY_PENDING` |
 | `POST /api/platform/orgs/:id/restore` | `{reason}` | the org | `platform.orgs.manage`; `NOT_PENDING` |
 | `GET /api/platform/orgs/:id/entitlements` | – | `[{key, plan: {enabled, limit}, override: {enabled, limit, reason, expiresAt}\|null, effective}]` | `platform.orgs.read` |
 | `PUT /api/platform/orgs/:id/overrides/:key`, `DELETE …` | `{on?, limit?, reason, expiresAt?, confirm?}` / – (`204`) | the changes | `platform.features.manage` |
 | `GET /api/platform/features` | – | `{features, plans: [{key, name, values}], killSwitches}` | `platform.orgs.read` |
-| `PUT /api/platform/plans/:plan/features/:key` | `{on, confirm?}` or `{limit}` | `{planKey, featureKey, on, changes}` or the limit | `platform.features.manage` |
+| `PUT /api/platform/plans/:plan/features/:key` | `{on, confirm?}` or `{limit}`; for a limit `{on: false}` sets it back to Off (`{on: true}` is `VALIDATION`: set its number) | `{planKey, featureKey, on, changes}` or the limit | `platform.features.manage` |
 | `PUT /api/platform/switches/:key` | `{enabled, reason}` | the switch | `platform.killSwitch` (passkey, or TOTP while passkeys are off) |
 | `GET /api/platform/staff` | – | `{items, health}` | holding `platform.staff.manage` (no step-up to read) |
 | `POST /api/platform/staff`, `PATCH …/:userId`, `DELETE …/:userId` | `{email, roleKey, orgScope, orgs?: [{orgId, includeChildren}], note?}` / the changed fields / `{reason}` | the staff member | `platform.staff.manage` (passkey) |
-| `GET /api/platform/support-sessions?orgId&live&limit&cursor` | – | `{items: [{…session, orgName}], nextCursor}` | `platform.orgs.read` |
-| `POST /api/platform/support-sessions` | `{orgId, mode, targetUserId?, reason (10–500), ticketRef?, minutes?, write?, approvalRequestId?, breakGlass?}` | `201 {session}` and the new session cookie, or `202 {approvalRequestId, existing}` | §11.2–§11.6 |
+| `GET /api/platform/support-sessions?orgId&live&limit&cursor` | – | `{items: [{…session, orgName, staffName, targetName}], nextCursor}` (`targetName` null for Enter) | `platform.orgs.read` |
+| `POST /api/platform/support-sessions` | `{orgId, mode, targetUserId?, reason (10–500), ticketRef?, minutes?, write?, approvalRequestId?, breakGlass?}` | `201 {session}` and the new session cookie, or `202 {approvalRequestId, existing, expiresAt}`; once the org approves, the same body again with `approvalRequestId` starts the session | §11.2–§11.6 |
 | `GET /api/platform/audit?from&to&actor&action&resource&cursor&limit` | – | as the org audit, with `orgId` on each item | `platform.audit.read`, within the staff scope |
 
 What the support and staff screens (T5.7, `public/js/platform/support-dialogs.js`, `support-page.js`,
 `staff-page.js`) rely on beyond the rows above:
-- **Assumed, not built yet:** `GET /api/platform/orgs/:id/members` (`platform.impersonate`) → `[{user: {id, name?,
-  email}, role?}]` (or `{items}`), the people the "View as…" dialog offers. Platform staff are left out by the server
-  (`TARGET_IS_STAFF` if one is sent anyway); the UI also leaves out the caller.
+- `GET /api/platform/orgs/:id/members` (row above) gives the people the "View as…" dialog offers. Platform staff are
+  left out by the server (`TARGET_IS_STAFF` if one is sent anyway); the UI also leaves out the caller.
 - Enter sends `{orgId, mode: 'enter', reason, ticketRef?, minutes}` with `minutes` one of 15, 30, 60 (default), 120,
   240; View as sends `{orgId, mode: 'impersonate', targetUserId, reason, ticketRef?, minutes}` with 15, 30
   (default), 60, 120. Neither sends `write`: write access is asked for later from the banner. A `202` is read as
   waiting for the org's approval, either `{approvalRequestId, expiresAt?, existing}` or `{pending: {…}}`; the UI
   says so and does not reload. A `201` reloads the page at `#/home`.
-- The sessions list shows `staffName` and, for View as, `targetName` when the server adds them; without them it
-  says "The staff member" / "a member". End (own session, or `platform.orgs.manage`) sends `{}`.
+- The sessions lists (platform and org side) carry `staffName` and, for View as, `targetName`. The org side never
+  gets a staff member's email: a person with no display name reads "Support staff" / "A member". End (own session, or `platform.orgs.manage`) sends `{}`.
 - Staff: each item is read as `{userId, email, displayName?, roleKey, roleName?, orgScope: 'all'|'list', orgs:
   [{orgId, name, includeChildren}], hasPasskey, hasTotp}`; `health` as `{superAdmins, ok, passkeysAvailable,
   warnings: [{code, have?}]}`. Remove is `DELETE` with the body `{reason}` (3–500).
