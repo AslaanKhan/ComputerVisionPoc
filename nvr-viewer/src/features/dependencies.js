@@ -11,7 +11,10 @@ import { FEATURES, FEATURE_KEYS } from './catalogue.js';
 import { reachable } from './graph.js';
 
 /** @typedef {'killswitch'|'platformOnly'|'parent'} BlockReason */
-/** @typedef {Readonly<{ key: string, on: boolean, reason: 'required'|'dependent', cause: string }>} AutoChange */
+/**
+ * @typedef {Readonly<{ key: string, on: boolean, reason: 'required'|'dependent'|'repair', cause: string }>} AutoChange
+ *   repair: the switch was already on without something it needs (cause), so it is turned off.
+ */
 /**
  * @typedef {Readonly<{ ok: true, key: string, on: boolean, next: Readonly<Record<string, boolean>>,
  *   changes: readonly AutoChange[], needsConfirmation: boolean }>
@@ -81,15 +84,37 @@ function readState(current) {
   }));
 }
 
+// Switches already on without something they need (saved before a requires link existed, or edited in
+// the database) are turned off, in catalogue order, until nothing is left unmet.
+function repairUnmet(next) {
+  const repairs = [];
+  let changed = true;
+  while (changed) {
+    changed = false;
+    for (const k of FEATURE_KEYS) {
+      const missing = next[k] ? FEATURES[k].requires.find((r) => !next[r]) : undefined;
+      if (missing === undefined) continue;
+      next[k] = false;
+      repairs.push(Object.freeze({ key: k, on: false, reason: 'repair', cause: missing }));
+      changed = true;
+    }
+  }
+  return repairs;
+}
+
 /**
  * Plan a switch change with its cascade.
  * @param {{ current: ReadonlyMap<string, boolean|{ enabled: boolean }> | Readonly<Record<string, boolean>>,
- *   key: string, on: boolean, ceiling?: ReadonlyMap<string, BlockReason> }} input
+ *   key: string, on: boolean, ceiling: ReadonlyMap<string, BlockReason> }} input  ceiling: from ceilingFor();
+ *   required, so a caller cannot forget the kill switches and the parent by leaving it out.
  * @returns {ToggleResult}
  */
-export function planToggle({ current, key, on, ceiling = new Map() }) {
+export function planToggle({ current, key, on, ceiling }) {
   known(key);
   if (typeof on !== 'boolean') throw new TypeError('planToggle: on must be a boolean');
+  if (typeof ceiling?.has !== 'function' || typeof ceiling.get !== 'function') {
+    throw new TypeError('planToggle: a ceiling is required (see ceilingFor)');
+  }
   const state = readState(current);
   const cascade = on ? requiresClosure(key) : dependentsOf(key);
 
@@ -106,6 +131,7 @@ export function planToggle({ current, key, on, ceiling = new Map() }) {
     .map((k) => Object.freeze({ key: k, on, reason, cause: key }));
   const next = { ...state, [key]: on };
   for (const k of cascade) next[k] = on;
+  changes.push(...repairUnmet(next));
   return Object.freeze({
     ok: true, key, on, next: Object.freeze(next), changes: Object.freeze(changes), needsConfirmation: changes.length > 0,
   });

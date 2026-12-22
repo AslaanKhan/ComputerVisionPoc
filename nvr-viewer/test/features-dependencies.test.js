@@ -55,10 +55,11 @@ test('toggleEffects: what the admin screen says before the click', () => {
     { onAlsoTurnsOn: [], offAlsoTurnsOff: ['sharing.schedules', 'sharing.crossOrg'] });
 });
 
+const NONE = new Map();
 const freePlan = Object.fromEntries([...PLANS.free.features].map(([k, v]) => [k, v.enabled]));
 
 test('planToggle: turning a switch on turns on what it needs', () => {
-  const r = planToggle({ current: freePlan, key: 'sharing.schedules', on: true });
+  const r = planToggle({ current: freePlan, key: 'sharing.schedules', on: true, ceiling: NONE });
   assert.equal(r.ok, true);
   assert.equal(r.next['sharing.schedules'], true);
   assert.equal(r.next['sharing.grants'], true);
@@ -71,7 +72,7 @@ test('planToggle: turning a switch on turns on what it needs', () => {
 
 test('planToggle: turning a switch off turns off everything that needs it, and says so', () => {
   const current = { ...freePlan, 'sharing.grants': true, 'sharing.schedules': true, 'sharing.crossOrg': true };
-  const r = planToggle({ current, key: 'sharing.grants', on: false });
+  const r = planToggle({ current, key: 'sharing.grants', on: false, ceiling: NONE });
   assert.equal(r.ok, true);
   assert.deepEqual([r.next['sharing.grants'], r.next['sharing.schedules'], r.next['sharing.crossOrg']],
     [false, false, false]);
@@ -83,15 +84,15 @@ test('planToggle: turning a switch off turns off everything that needs it, and s
 });
 
 test('planToggle: nothing else to change, no confirmation; Maps and entitlement values are read too', () => {
-  const r = planToggle({ current: freePlan, key: 'live.hd', on: true });
+  const r = planToggle({ current: freePlan, key: 'live.hd', on: true, ceiling: NONE });
   assert.deepEqual([r.ok, r.changes.length, r.needsConfirmation, r.next['live.hd']], [true, 0, false, true]);
   const asMap = new Map(Object.entries(freePlan).map(([k, v]) => [k, { enabled: v }]));
-  const m = planToggle({ current: asMap, key: 'audit.export', on: true });
+  const m = planToggle({ current: asMap, key: 'audit.export', on: true, ceiling: NONE });
   assert.deepEqual(m.changes.map((c) => c.key), ['audit.log']);
-  const off = planToggle({ current: freePlan, key: 'audit.log', on: false });
+  const off = planToggle({ current: freePlan, key: 'audit.log', on: false, ceiling: NONE });
   assert.deepEqual(off.changes, [], 'a dependent that is already off is not a change');
-  assert.throws(() => planToggle({ current: freePlan, key: 'live.teleport', on: true }), /unknown feature/);
-  assert.throws(() => planToggle({ current: freePlan, key: 'live.hd', on: 'yes' }), /on must be a boolean/);
+  assert.throws(() => planToggle({ current: freePlan, key: 'live.teleport', on: true, ceiling: NONE }), /unknown feature/);
+  assert.throws(() => planToggle({ current: freePlan, key: 'live.hd', on: 'yes', ceiling: NONE }), /on must be a boolean/);
 });
 
 test('planToggle: a blocked switch, or a blocked switch it needs, refuses the whole change', () => {
@@ -109,6 +110,25 @@ test('planToggle: a blocked switch, or a blocked switch it needs, refuses the wh
   const off = planToggle({ current: { ...freePlan, 'audit.log': true }, key: 'audit.log', on: false,
     ceiling: new Map([['audit.log', 'killswitch']]) });
   assert.equal(off.ok, true, 'turning off is never blocked');
+});
+
+test('planToggle: the ceiling is required; unmet requirements already there are repaired', () => {
+  assert.throws(() => planToggle({ current: freePlan, key: 'live.hd', on: true }), /ceiling is required/);
+  assert.throws(() => planToggle({ current: freePlan, key: 'live.hd', on: true, ceiling: {} }), /ceiling is required/);
+  const broken = { ...freePlan, 'audit.export': true, 'audit.log': false, 'sharing.schedules': true,
+    'sharing.grants': false };
+  const r = planToggle({ current: broken, key: 'live.hd', on: true, ceiling: NONE });
+  assert.equal(r.ok, true);
+  assert.deepEqual(r.changes, [
+    { key: 'sharing.schedules', on: false, reason: 'repair', cause: 'sharing.grants' },
+    { key: 'audit.export', on: false, reason: 'repair', cause: 'audit.log' },
+  ]);
+  assert.equal(r.needsConfirmation, true);
+  assert.deepEqual(unmetRequires(new Map(Object.entries(r.next)), FEATURES), []);
+  // Turning the requirement on is not a repair: it fixes it the other way.
+  const fixed = planToggle({ current: broken, key: 'audit.log', on: true, ceiling: NONE });
+  assert.deepEqual(fixed.changes.map((c) => [c.key, c.reason]), [['sharing.schedules', 'repair']]);
+  assert.equal(fixed.next['audit.export'], true);
 });
 
 test('ceilingFor: kill switches, platform-only and the parent\'s ceiling, for the planner', () => {
