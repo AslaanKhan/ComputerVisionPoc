@@ -208,3 +208,8 @@ Rollback: `sudo docker tag isup-gateway:vm-20261221 isup-gateway:latest`, restor
 - Removed the build folder and build cache (485 MB). Kept `nvr-viewer:vm-20261221` for rollback. Disk 23 GB free.
 - Not changed: gateway, Caddy, compose.yaml, .env, volumes, recorders. CP Plus writes stay off (`NVR_APP_CPPLUS_WRITES` not set); live alerts off.
 - Rollback: `sudo docker tag nvr-viewer:vm-20261221 nvr-viewer:latest && cd /opt/nvr-platform && sudo docker compose up -d nvr-viewer`; if needed restore the data tgz into the volume.
+
+### 2026-12-22 04:06–04:21 UTC: read-only checks on the new build (user approved)
+- Access: own SSH port-forward from the PC to `nvr-viewer` (172.18.0.3:8787); stopped at the end. On the VM only `docker inspect`, `docker compose ps/logs` (filtered), `df`, `ls`.
+- App API and UI only, all reads: recorder list, health, recorder-health, settings, camera-settings, calendars, day searches, `/alerts`, `/live-stats`. Nothing saved, applied, undone or restored; alerts and talk not turned on. CP Plus playback/export POSTs answered 409 (`NVR_APP_CPPLUS_PLAYBACK` not set), so nothing ran on the CP Plus.
+- 3 Hikvision exports of cam 1 (21 Dec 10:00–10:10, 10:03–10:13, 10:00–10:10), one at a time, each downloaded to the PC (`nvr-lab-testset/deploy-check/`) and deleted through the app. Checked: `/var/lib/docker/volumes/nvr-viewer-data/_data/clips` empty; 23 GB free. No other VM change.
