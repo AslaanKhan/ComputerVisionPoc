@@ -1,0 +1,93 @@
+// T2.10: first run, on the real schema: the one-time setup link, then the first Super Admin with TOTP forced.
+import { test, before, after } from 'node:test';
+import assert from 'node:assert/strict';
+import { openTestDb } from './helpers/test-db.js';
+import { syncCatalogue } from '../src/policy/sync.js';
+import { createBootstrap, SETUP_MS } from '../src/platform/bootstrap.js';
+import { secondFactors } from '../src/identity/sign-in.js';
+import { runBootstrapCli } from '../scripts/bootstrap.js';
+
+const PUBLIC_URL = 'https://nvr.example.test/app/';
+let t;
+let clock = Date.UTC(2026, 11, 22, 9, 0);
+let bootstrap;
+const audit = [];
+const created = [];
+
+before(async () => {
+  t = await openTestDb();
+  await t.systemFor('src/server.js').system('policy-load', (q) => syncCatalogue(q));
+  bootstrap = createBootstrap({ sys: t.systemFor('src/platform/bootstrap.js'), publicUrl: PUBLIC_URL,
+    hasher: { hash: async () => '$argon2id$v=19$m=19456,t=2,p=1$test$test' }, now: () => clock,
+    audit: { write: (e) => { audit.push(e); } },
+    sessions: { create: async (input) => { created.push(input); return { token: 'setup-cookie' }; } } });
+});
+after(async () => { await t?.close(); });
+
+const one = async (sql, params) => (await t.admin.query(sql, params)).rows[0];
+const code = async (promise) => promise.then(() => 'OK', (err) => err.code ?? err.message);
+const tokenOf = (link) => link.match(/^https:\/\/nvr\.example\.test\/app\/#\/setup\?token=([\w-]{43})$/)?.[1];
+const PASSWORD = 'correct horse battery staple 42';
+
+test('prepare: the platform org requiring 2FA, a pending user and a 30-minute setup link; a rerun replaces it', async () => {
+  await t.admin.query(`insert into app.users (email, display_name) values ('taken@x.test', 'Taken')`);
+  assert.equal(await code(bootstrap.prepare({ email: 'taken@x.test', name: 'Taken' })), 'EMAIL_TAKEN');
+  assert.equal(await code(bootstrap.prepare({ email: 'not an email', name: 'X' })), 'VALIDATION');
+
+  const first = await bootstrap.prepare({ email: 'founder@x.test', name: 'Founder' });
+  assert.ok(tokenOf(first.link), first.link);
+  assert.equal(Date.parse(first.expiresAt), clock + SETUP_MS);
+  const org = await one(`select slug, plan_key, security from app.orgs where kind = 'platform'`);
+  assert.deepEqual([org.slug, org.plan_key, org.security.require2fa], ['platform', 'internal', true]);
+  assert.equal((await one('select status from app.users where id = $1', [first.userId])).status, 'pending');
+
+  const second = await bootstrap.prepare({ email: 'founder@x.test', name: 'The Founder' });
+  assert.equal(second.userId, first.userId);
+  assert.equal(await bootstrap.peek(tokenOf(first.link)), null, 'the older link stops working');
+  assert.deepEqual(await bootstrap.peek(tokenOf(second.link)), { email: 'founder@x.test', name: 'The Founder' });
+  assert.equal(await bootstrap.peek('short'), null);
+  assert.equal(await code(bootstrap.complete({ token: tokenOf(first.link), password: PASSWORD })), 'TOKEN_INVALID');
+  clock += SETUP_MS + 1;
+  assert.equal(await code(bootstrap.complete({ token: tokenOf(second.link), password: PASSWORD })), 'TOKEN_INVALID', 'expired');
+});
+
+test('complete: password, active, Owner of the platform org, Super Admin; a setup session that may only enrol TOTP', async () => {
+  const { link, userId } = await bootstrap.prepare({ email: 'founder@x.test', name: 'Founder' });
+  const token = tokenOf(link);
+  assert.equal(await code(bootstrap.complete({ token, password: 'short' })), 'WEAK_PASSWORD');
+  const done = await bootstrap.complete({ token, password: PASSWORD, ip: '203.0.113.7' });
+  assert.deepEqual([done.userId, done.next, done.token], [userId, 'mfa_setup', 'setup-cookie']);
+  assert.deepEqual([created[0].kind, created[0].amr, created[0].activeOrgId], ['setup', ['pwd'], done.orgId]);
+  const u = await one('select status, is_platform_staff, email_verified_at from app.users where id = $1', [userId]);
+  assert.deepEqual([u.status, u.is_platform_staff, u.email_verified_at !== null], ['active', true, true]);
+  const owner = await one(`select r.key from app.memberships m join app.roles r on r.id = m.role_id
+    where m.user_id = $1 and m.org_id = $2`, [userId, done.orgId]);
+  assert.equal(owner.key, 'owner');
+  const staff = await one(`select r.key, ps.org_scope from app.platform_staff ps join app.roles r on r.id = ps.platform_role_id
+    where ps.user_id = $1`, [userId]);
+  assert.deepEqual([staff.key, staff.org_scope], ['super_admin', 'all']);
+  assert.ok((await one('select phc from app.password_credentials where user_id = $1', [userId])).phc.startsWith('$argon2id$'));
+  assert.equal((await secondFactors(t.admin, userId)).required, true, 'TOTP is forced: the platform org requires 2FA');
+  assert.ok(audit.some((e) => e.action === 'platform.bootstrap' && e.actorUserId === userId));
+
+  assert.equal(await code(bootstrap.complete({ token, password: PASSWORD })), 'TOKEN_INVALID', 'spent');
+  assert.equal(await code(bootstrap.prepare({ email: 'second@x.test', name: 'Second' })), 'ALREADY_BOOTSTRAPPED', 'one-time');
+});
+
+test('the script prints the link to its own output only, and explains bad usage', async () => {
+  const out = [];
+  const err = [];
+  const io = { stdout: { write: (s) => out.push(s) }, stderr: { write: (s) => err.push(s) } };
+  const fake = { prepare: async ({ email }) => {
+    if (email === 'x@x.test') throw Object.assign(new Error('The platform already has its first Super Admin.'), { code: 'ALREADY_BOOTSTRAPPED' });
+    return { link: 'https://nvr.example.test/#/setup?token=abc', expiresAt: '2026-12-22T09:30:00.000Z' };
+  } };
+  assert.equal(await runBootstrapCli({ argv: ['--email', 'a@x.test'], bootstrap: fake, ...io }), 2);
+  assert.equal(await runBootstrapCli({ argv: ['--bogus'], bootstrap: fake, ...io }), 2);
+  assert.equal(out.length, 0);
+  assert.equal(await runBootstrapCli({ argv: ['--email', 'a@x.test', '--name', 'A'], bootstrap: fake, ...io }), 0);
+  assert.match(out.join(''), /https:\/\/nvr\.example\.test\/#\/setup\?token=abc/);
+  assert.ok(!err.join('').includes('token='), 'the link never goes to stderr');
+  assert.equal(await runBootstrapCli({ argv: ['--email', 'x@x.test', '--name', 'X'], bootstrap: fake, ...io }), 1);
+  assert.match(err.at(-1), /^ALREADY_BOOTSTRAPPED/);
+});
