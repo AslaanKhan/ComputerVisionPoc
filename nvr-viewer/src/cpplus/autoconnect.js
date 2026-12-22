@@ -104,7 +104,7 @@ export function createAutoConnectServer({
     while (knownAddresses.size > MAX_KNOWN_ADDRESSES) knownAddresses.delete(knownAddresses.keys().next().value);
   };
 
-  const findNvr = (registrationId) => store.list().find(
+  const findNvr = async (registrationId) => (await store.list()).find(
     // "auto": a recorder added "at another site" before we knew it was a CP Plus.
     (n) => (n.vendor === 'cpplus' || n.vendor === 'auto') && n.registrationId && n.registrationId === registrationId,
   );
@@ -145,7 +145,7 @@ export function createAutoConnectServer({
     try {
       await session.open(socket, { awaitRegistration: true, initial });
       const registrationId = session.registrationId;
-      const nvr = findNvr(registrationId);
+      const nvr = await findNvr(registrationId);
       if (!nvr) {
         warnFrom(ip, 'unknown', `Auto Connect from ${from}: unknown device "${shortId(registrationId)}" (add a recorder with this Registration ID).`);
         session.close();

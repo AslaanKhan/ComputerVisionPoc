@@ -16,12 +16,13 @@ const LOGIN_REJECTED = 'AUTH_FAILED';
 const RECORDER_DOWN = new Set(['UNREACHABLE', 'TIMEOUT']);
 
 /**
- * @param {{ store: { list: () => object[], get: (id: string) => object|null },
+ * @param {{ store: { list: () => readonly object[]|Promise<readonly object[]> },
  *   service: { listCameras: Function, getSnapshot: Function },
  *   previews: Awaited<ReturnType<typeof import('./preview-store.js').createPreviewStore>>,
  *   liveFrame?: (nvr: object, camera: object) => Promise<Buffer|null>,
  *   shrink?: (jpeg: Buffer) => Promise<Buffer>, everyMs: number, keepMs: number, maxBytes: number,
  *   tickMs?: number, now?: () => number, logger?: typeof defaultLogger }} deps
+ *   store: the saved recorders (Postgres mode: every org's, allForScheduler)
  */
 export function createPreviewScheduler({
   store, service, previews, liveFrame = async () => null, shrink = async (b) => b,
@@ -112,7 +113,8 @@ export function createPreviewScheduler({
   async function prune() {
     lastPrune = now();
     try {
-      const removed = await previews.prune({ now: now(), maxAgeMs: keepMs, maxBytes, keepRecorder: (id) => Boolean(store.get(id)) });
+      const saved = new Set((await store.list()).map((nvr) => nvr.id));
+      const removed = await previews.prune({ now: now(), maxAgeMs: keepMs, maxBytes, keepRecorder: (id) => saved.has(id) });
       if (removed) logger.info(`Timeline pictures: removed ${removed} old picture${removed === 1 ? '' : 's'}.`);
     } catch (err) {
       logger.warn(`Timeline pictures could not be tidied: ${err.message}`);
@@ -124,13 +126,14 @@ export function createPreviewScheduler({
     if (stopped) return;
     if (now() - lastPrune >= PRUNE_EVERY_MS) await prune();
     const runs = [];
-    for (const nvr of store.list()) {
+    for (const nvr of await store.list()) {
       const s = stateOf(nvr);
       const mode = modeOf(nvr);
       if (mode === 'none' || s.running || s.blockedUntil > now()) continue;
       runs.push(runRecorder(nvr, s, mode));
     }
-    for (const id of [...recorders.keys()]) if (!store.get(id)) recorders.delete(id);
+    const saved = new Set((await store.list()).map((nvr) => nvr.id));
+    for (const id of [...recorders.keys()]) if (!saved.has(id)) recorders.delete(id);
     await Promise.all(runs);
   }
 

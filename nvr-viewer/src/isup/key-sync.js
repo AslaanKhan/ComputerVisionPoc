@@ -8,7 +8,7 @@ const DEFAULT_INTERVAL_MS = 30_000;
 
 /**
  * @param {{ isup: { enabled: boolean, setKeys?: (keys: { deviceId: string, key: string }[]) => Promise<void> },
- *   listRecorders: () => readonly object[], logger?: { info: Function, warn: Function }, intervalMs?: number }} options
+ *   listRecorders: () => readonly object[]|Promise<readonly object[]>, logger?: { info: Function, warn: Function }, intervalMs?: number }} options
  */
 export function createIsupKeySync({ isup, listRecorders, logger = { info() {}, warn() {} }, intervalMs = DEFAULT_INTERVAL_MS }) {
   let timer = null;
@@ -16,14 +16,14 @@ export function createIsupKeySync({ isup, listRecorders, logger = { info() {}, w
   let again = false;
   let failing = false;
 
-  const keys = () => listRecorders()
+  const keys = async () => (await listRecorders())
     // An ID the gateway would refuse would make it reject the whole list; validation keeps them out.
     .filter((nvr) => isIsupRecorder(nvr) && nvr.isupKey && ISUP_DEVICE_ID_RE.test(nvr.registrationId))
     .map((nvr) => ({ deviceId: nvr.registrationId, key: nvr.isupKey }));
 
   async function send() {
     try {
-      const list = keys();
+      const list = await keys();
       await isup.setKeys(list);
       if (failing) logger.info(`ISUP gateway has the recorder keys again (${list.length}).`);
       failing = false;

@@ -100,7 +100,7 @@ async function startClientTls(socket, waitMs) {
 
 /**
  * The `bind` step of an encrypted Auto Connect media link (see media.js MediaLink).
- * @param {{ pinned: () => string, registrationId: string, logger: { warn: (m: string) => void },
+ * @param {{ pinned: () => string|Promise<string>, registrationId: string, logger: { warn: (m: string) => void },
  *   ackWaitMs?: number, tlsWaitMs?: number, limiter?: ReturnType<typeof createLogLimiter> }} opts
  *   pinned: the recorder's stored certificate pin (record field tlsPin), read when the link binds
  * @returns {(args: { session: import('./session.js').CpplusSession, connectionId: string, socket: Duplex })
@@ -126,7 +126,7 @@ export function encryptedBind({
     }
     const secure = await startClientTls(socket, tlsWaitMs);
     const seen = fingerprintOf(secure);
-    const pin = String(pinned() ?? '');
+    const pin = String((await pinned()) ?? '');
     let problem = '';
     if (!pin) problem = 'no certificate is pinned for this recorder yet';
     else if (!seen || seen !== session.peerFingerprint) problem = 'its certificate differs from the signed-in session\'s';

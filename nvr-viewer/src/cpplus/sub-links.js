@@ -90,7 +90,7 @@ const withTimeout = (promise, ms) => new Promise((resolve, reject) => {
  * dial-back; released with DeleteObject after the video is stopped.
  * @param {{ registry: ReturnType<typeof createSubLinkRegistry>, registrationId: string,
  *   logger: { warn: (m: string) => void },
- *   encryption?: { pinned: () => string, ackWaitMs?: number, tlsWaitMs?: number,
+ *   encryption?: { pinned: () => string|Promise<string>, ackWaitMs?: number, tlsWaitMs?: number,
  *     limiter?: ReturnType<typeof import('./log-limit.js').createLogLimiter> } | null }} opts
  *   encryption: encrypt the sub-link (TLS); pinned gives the recorder's stored tlsPin. null = plaintext
  * @returns {import('./media.js').MediaLink}

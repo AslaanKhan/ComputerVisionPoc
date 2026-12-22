@@ -147,7 +147,7 @@ export function createCpplusVideo({
   const linkFor = (nvr, { recorded = false } = {}) => (nvr.registrationId
     ? autoConnectLink({
       registry: subLinks, registrationId: nvr.registrationId, logger,
-      encryption: subLinkTls ? { pinned: () => store.get(nvr.id)?.tlsPin ?? '' } : null,
+      encryption: subLinkTls ? { pinned: async () => (await store.get(nvr.id))?.tlsPin ?? '' } : null,
     })
     : passiveLink(subChannelFor(nvr), { release: recorded }));
   /** Serves recorded video on the loopback (playback-sessions.js attaches it); null = none. */
@@ -211,21 +211,21 @@ export function createCpplusVideo({
     leave = join(nvr, streamId, reader);
   }
 
-  function handleRecorded(req, res, url, match) {
+  async function handleRecorded(req, res, url, match) {
     if (!sameToken(url.searchParams.get('token'), token)) { res.writeHead(403).end(); return; }
-    const nvr = store.get(match[1]);
+    const nvr = await store.get(match[1]);
     if (!recordedHandler || !serves(nvr)) { res.writeHead(404).end(); return; }
     recordedHandler(req, res, nvr, match[2]);
   }
 
-  function handle(req, res) {
+  async function handle(req, res) {
     const url = new URL(req.url ?? '/', 'http://local');
     const recorded = req.method === 'GET' ? RECORDED_PATH_RE.exec(url.pathname) : null;
-    if (recorded) { handleRecorded(req, res, url, recorded); return; }
+    if (recorded) { await handleRecorded(req, res, url, recorded); return; }
     const match = req.method === 'GET' ? PATH_RE.exec(url.pathname) : null;
     if (!match) { res.writeHead(404).end(); return; }
     if (!sameToken(url.searchParams.get('token'), token)) { res.writeHead(403).end(); return; }
-    const nvr = store.get(match[1]);
+    const nvr = await store.get(match[1]);
     if (!serves(nvr)) { res.writeHead(404).end(); return; }
     try {
       serveLive(req, res, nvr, match[2], url.searchParams.get('audio') === '1');
@@ -234,7 +234,10 @@ export function createCpplusVideo({
     }
   }
 
-  const server = http.createServer(handle);
+  // A recorder that could not be read is answered 500, never left hanging.
+  const server = http.createServer((req, res) => handle(req, res).catch(() => {
+    if (!res.headersSent) res.writeHead(500).end();
+  }));
 
   return Object.freeze({
     servesRecorder: serves,
