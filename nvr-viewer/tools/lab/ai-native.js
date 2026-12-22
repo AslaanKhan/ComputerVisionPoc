@@ -15,7 +15,7 @@
 const MAGIC = [0x4e, 0x56, 0x41, 0x31]; // "NVA1"
 const OPEN = 1;
 const RETRY_MIN_MS = 2000;
-const RETRY_MAX_MS = 30000;
+const RETRY_MAX_MS = 10000; // the service is tried again at least this often while it is away (the lab uses WebGPU meanwhile)
 const REQUEST_TIMEOUT_MS = 3000; // longer than any run (four 640 pictures take about 0.1 s)
 const MAX_TIMEOUTS = 2; // this many in a row: the connection is dropped and made again
 const PIPELINE = 2; // batches out at once per model and size: one on the card, the next waiting behind it

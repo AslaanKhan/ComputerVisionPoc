@@ -171,7 +171,10 @@ export function createLabCore({
   }
 
   const facesDue = (now) => settings().layers.faces && faces.due(now);
-  const wants = (now) => vision.state === 'ready' && (room.due(now) || looks.moversDue(now, tracks) || looks.peopleDue(now) || facesDue(now));
+  // While the detection worker is being replaced, nothing is asked of it (the looks would only fail).
+  const detectorOk = () => vision.detector?.health?.().state !== 'restarting';
+  const wants = (now) => vision.state === 'ready' && detectorOk()
+    && (room.due(now) || looks.moversDue(now, tracks) || looks.peopleDue(now) || facesDue(now));
 
   function maybeTurn(now) {
     if (turn.ticket || !wants(now)) return;
@@ -202,12 +205,7 @@ export function createLabCore({
 
   async function tryFaces(now) {
     if (!facesDue(now)) return false;
-    const plan = faces.plan(now, {
-      video, sampler,
-      people: people.list(now).filter((p) => p.confirmed),
-      roomPeople: room.state().items.filter((it) => it.label === 'person'),
-      areas: tracks.filter((t) => t.confirmed && !t.missed),
-    });
+    const plan = faces.plan(now, { video, sampler, people: people.list(now).filter((p) => p.confirmed) });
     if (!plan) return false;
     for (const h of plan.heads ?? []) {
       if (h.personId === null) continue;
@@ -253,7 +251,7 @@ export function createLabCore({
     relist: () => room.relist(),
     /** For the panel's numbers and the runner's stats. */
     info: () => ({
-      vision: { ...vision, note: [vision.note, looks.movers.note].filter(Boolean).join(' ') },
+      vision: { ...vision, note: [vision.note, looks.movers.note].filter(Boolean).join(' '), health: vision.detector?.health?.() ?? null },
       pipeline, frames, tracker, tracks, movers: looks.movers, quick: looks.quick, heads, room, faces: faces.state(), people, lastFrame,
       cost: { ...cost }, sharp: sampler.stats(), pictures: sightings.stats(), everyFrame: everyFrame.status(),
       storing: storing(), store: shared.store.stats(), notes: [...shared.notes],

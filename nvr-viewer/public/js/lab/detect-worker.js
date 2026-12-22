@@ -13,15 +13,18 @@
 //               { type: 'faces', id, minFaceSide, frameWidth, frameHeight, jobs: [{ bitmap, crop: Rect }] }
 //                 (engine-faces.js, loaded on first use)
 // Messages out: { type: 'ready', engine, model, choice, note } | { type: 'failed', message }
-//               { type: 'result', id, detections, ms, lightMs, backend? } | { type: 'error', id, message }
+//               { type: 'result', id, detections, ms, lightMs, backend?, serviceUp } | { type: 'error', id, message }
+//               { type: 'unhealthy', reason } (a model run never finished: the page replaces this worker)
+//               serviceUp: whether the TensorRT service is connected now (null where there is none)
 // On the lab dev server, the detector and the face models run on this PC's TensorRT service when it is up
 // (tools/lab/ai-native.js, served only there); WebGPU here whenever it is not. `backend` says which.
 import { dropLookalikes, mapCropDetections, mergeDetections } from './objects.js';
 import { DEFAULT_CHOICE, loadDetr } from './engine-detr.js';
 import { loadMediaPipe } from './engine-mediapipe.js';
-import { scanPicture } from './room-scan.js';
+import { backendOf, scanPicture } from './room-scan.js';
 import { loadFaces } from './engine-faces.js';
 import { bodyColors } from './appearance.js';
+import { isStuck } from './watchdog.js';
 
 // People's clothing colours are read here, from the very picture the detector saw (people.js uses
 // them to keep people apart): each person's box squeezed to a few pixels, then counted.
@@ -66,6 +69,14 @@ async function load(choice = DEFAULT_CHOICE) {
   return { note };
 }
 
+const serviceUp = () => (native ? Boolean(native.state().connected) : null);
+
+/** A failed request: answered with its error; a stuck model also tells the page to replace this worker. */
+function failed(id, err) {
+  self.postMessage({ type: 'error', id, message: err?.message || String(err) });
+  if (isStuck(err)) self.postMessage({ type: 'unhealthy', reason: err.message });
+}
+
 const readyMessage = (note) => ({ type: 'ready', engine: detector.engine, model: detector.model, choice: detector.choice ?? null, note });
 
 function colorsOf(bitmap, b) {
@@ -106,9 +117,11 @@ async function detect({ id, jobs, evenLight, keepCutPeople = false, size }) {
       const boxes = withColors(all[i], bitmap);
       found.push(...(crop ? mapCropDetections(boxes, crop, { keepCutPeople }) : boxes));
     });
-    self.postMessage({ type: 'result', id, detections: dropLookalikes(mergeDetections(found)), ms: performance.now() - start, lightMs, backend });
+    self.postMessage({
+      type: 'result', id, detections: dropLookalikes(mergeDetections(found)), ms: performance.now() - start, lightMs, backend, serviceUp: serviceUp(),
+    });
   } catch (err) {
-    self.postMessage({ type: 'error', id, message: err?.message || String(err) });
+    failed(id, err);
   } finally {
     for (const { bitmap } of jobs) bitmap.close();
   }
@@ -118,10 +131,16 @@ async function detect({ id, jobs, evenLight, keepCutPeople = false, size }) {
 async function scan({ id, bitmap, evenLight, grid }) {
   const start = performance.now();
   try {
-    const { detections, lightMs } = await scanPicture(bitmap, (picture, even) => detector.look(picture, even), { evenLight, grid });
-    self.postMessage({ type: 'result', id, detections, ms: performance.now() - start, lightMs });
+    const backends = [];
+    const look = async (picture, even) => {
+      const answer = await detector.look(picture, even);
+      backends.push(answer.backend);
+      return answer;
+    };
+    const { detections, lightMs } = await scanPicture(bitmap, look, { evenLight, grid });
+    self.postMessage({ type: 'result', id, detections, ms: performance.now() - start, lightMs, backend: backendOf(backends), serviceUp: serviceUp() });
   } catch (err) {
-    self.postMessage({ type: 'error', id, message: err?.message || String(err) });
+    failed(id, err);
   } finally {
     bitmap.close();
   }
@@ -135,10 +154,10 @@ async function findFaces({ id, jobs, minFaceSide, frameWidth, frameHeight }) {
     const engine = await faces;
     const found = await engine.find(jobs, { minFaceSide, frameWidth, frameHeight });
     const thumbs = found.map((f) => f.thumb).filter(Boolean);
-    self.postMessage({ type: 'result', id, faces: found, engine: engine.engine, ms: performance.now() - start }, thumbs);
+    self.postMessage({ type: 'result', id, faces: found, engine: engine.engine, ms: performance.now() - start, serviceUp: serviceUp() }, thumbs);
   } catch (err) {
     if (faces && !(await faces.then(() => true, () => false))) faces = null; // loading failed: try again next time
-    self.postMessage({ type: 'error', id, message: err?.message || String(err) });
+    failed(id, err);
   } finally {
     for (const { bitmap } of jobs) bitmap.close();
   }

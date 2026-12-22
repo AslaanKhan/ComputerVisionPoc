@@ -12,12 +12,16 @@ import { evenOutLight } from './contrast.js';
 import * as dfine from './dfine.js';
 import * as rfdetr from './rfdetr.js';
 import { DEFAULT_CHOICE, normalChoice } from './detector-choice.js';
+import { StuckError, withDeadline } from './watchdog.js';
 
 const VENDOR = new URL('../../vendor/', import.meta.url);
 // Weak hints are wanted (the lab adds them up over time); below this the guesses are mostly empty.
 const MIN_SCORE = 0.2;
 const QUIET = 3; // ONNX Runtime's "errors only": its notes about which steps run where are not problems
 export const MAX_BATCH = 4; // pictures in one WebGPU run (the service takes up to 8)
+// A WebGPU run normally takes 0.2–0.4 s (1.4 s the first time). One that has not finished after this never
+// will (a lost graphics device): it is abandoned, the model is marked broken, and the worker is replaced.
+export const GPU_RUN_LIMIT_MS = 15000;
 export { DEFAULT_CHOICE };
 
 /**
@@ -55,14 +59,20 @@ async function hasGraphicsCard() {
   }
 }
 
-/** One ONNX Runtime Web session on WebGPU for one model file, with its kind names; runs one at a time. */
-async function webgpuModel(ort, name, size) {
+/**
+ * One ONNX Runtime Web session on WebGPU for one model file, with its kind names; runs one at a time, each
+ * with a time limit. After a run missed it, every later run fails at once with a StuckError (`broken`):
+ * the runs queued behind a stuck one must not wait for it.
+ */
+export async function webgpuModel(ort, name, size, limitMs = GPU_RUN_LIMIT_MS) {
   const spec = MODELS[name];
   const names = await spec.names();
   const session = await ort.InferenceSession.create(new URL(spec.file(size), VENDOR).href,
     { executionProviders: ['webgpu'], logSeverityLevel: QUIET });
   const inputs = new Map(); // "size×batch" → Float32Array
   let queue = Promise.resolve();
+  let broken = '';
+  let lastRunAt = performance.now();
   const inputOf = (s, batch) => {
     const key = `${s}x${batch}`;
     if (!inputs.has(key)) inputs.set(key, new Float32Array(batch * 3 * s * s));
@@ -72,13 +82,23 @@ async function webgpuModel(ort, name, size) {
   /** Boxes per picture (RGBA, s × s each); batches of up to MAX_BATCH, one run on the card at a time. */
   function run(pixels, s) {
     const job = queue.then(async () => {
+      if (broken) throw new StuckError(broken);
       const boxes = [];
       for (let i = 0; i < pixels.length; i += MAX_BATCH) {
         const part = pixels.slice(i, i + MAX_BATCH);
         const plane = 3 * s * s;
         const input = inputOf(s, part.length);
         part.forEach((data, j) => spec.toInput(data, input.subarray(j * plane, (j + 1) * plane), s));
-        const out = await session.run({ [session.inputNames[0]]: new ort.Tensor('float32', input, [part.length, 3, s, s]) });
+        const idleS = Math.round((performance.now() - lastRunAt) / 1000);
+        let out;
+        try {
+          out = await withDeadline(session.run({ [session.inputNames[0]]: new ort.Tensor('float32', input, [part.length, 3, s, s]) }),
+            limitMs, `a WebGPU run did not finish in ${limitMs / 1000} s (idle ${idleS} s before it)`);
+        } catch (err) {
+          if (err?.name === 'StuckError') broken = err.message;
+          throw err;
+        }
+        lastRunAt = performance.now();
         const logits = out[spec.outputs.logits];
         const pred = out[spec.outputs.boxes];
         const [, guesses, kinds] = logits.dims;
@@ -92,7 +112,12 @@ async function webgpuModel(ort, name, size) {
     queue = job.catch(() => {});
     return job;
   }
-  return { name, size, names, run, sizeFixed: name === 'rfdetr', release: () => session.release() };
+  return {
+    name, size, names, run, sizeFixed: name === 'rfdetr',
+    broken: () => broken,
+    idleMs: () => performance.now() - lastRunAt,
+    release: () => { Promise.resolve().then(() => session.release()).catch(() => {}); },
+  };
 }
 
 /**

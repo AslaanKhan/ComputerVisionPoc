@@ -1,6 +1,7 @@
 // The lab without its panel, for unattended watching (tools/lab/watch.html) and for replaying a
 // recording: layers 1–3, people, faces and saving, on any playing <video> (a camera's live player or
-// a plain <video src="…mp4">, same-site so its pixels can be read). Nothing is drawn.
+// a plain <video src="…mp4">, same-site so its pixels can be read). Nothing is drawn here; scene()
+// gives what the panel would draw, for a page that wants to draw it (the replay page).
 // Every runner on a page shares one detection worker and its models, taking turns fairly
 // (lab-shared.js), and one face book, so a person met on one camera is known on the others.
 //
@@ -9,6 +10,7 @@
 import { createLabCore, DEFAULT_SETTINGS } from './lab-core.js';
 import { followFrames } from './follow-frames.js';
 import { joinShared } from './lab-shared.js';
+import { aiStatus } from './ai-status.js';
 
 const NVR_ID = /^[a-f0-9]{8}$/;
 const STATUS_MS = 1000;
@@ -28,6 +30,7 @@ function statsOf(info, camera, now) {
   return {
     camera: camera.key, name: camera.name,
     detector: info.vision.state,
+    ai: aiStatus(info.vision),
     framesPerSecond: round1(info.frames.perSecond(now)),
     movingAreas: info.tracks.filter((t) => t.confirmed).length,
     people: { now: people.filter((p) => p.confirmed).length, numbered: info.people.issued() },
@@ -39,7 +42,7 @@ function statsOf(info, camera, now) {
     everyFrame: { state: e.state, saved: e.saved, dropped: e.dropped, bytes: e.bytes, bytesPerMinute: e.bytesPerMinute, leftMs: e.leftMs, note: e.note || undefined },
     wholePictureLooks: info.movers.crowd,
     roomScans: info.room.state().scans,
-    faces: { looks: f.tally.looks ?? 0, seen: f.tally.seen ?? 0, read: f.tally.read ?? 0, models: f.engine ? 'loaded' : 'not loaded yet', stopped: f.stopped },
+    faces: { looks: f.tally.looks ?? 0, seen: f.tally.seen ?? 0, read: f.tally.read ?? 0, models: f.engine ? 'loaded' : 'not loaded yet', paused: f.pausedUntil > now },
     saving: info.storing, store: info.store,
     notes: [info.vision.note, info.room.state().note, f.note, ...info.notes].filter(Boolean),
   };
@@ -53,8 +56,13 @@ function statusText(s) {
   const e = s.everyFrame;
   const test = e.state === 'on' ? `; keeping every frame (${e.saved} saved, ${Math.ceil(e.leftMs / 60000)} min left)`
     : e.note ? `; ${e.note}` : '';
-  return `${s.name || s.camera}: ${count(s.people.now, 'person', 'people')}, ${count(s.movingAreas, 'moving area', 'moving areas')}, `
+  return `${s.name || s.camera}: ${aiNote(s.ai)}${count(s.people.now, 'person', 'people')}, ${count(s.movingAreas, 'moving area', 'moving areas')}, `
     + `${count(s.faces.read, 'face', 'faces')} read; ${saving}${test}`;
+}
+
+/** The AI's state when it is not as it should be (so a stuck lab does not look busy). */
+function aiNote(ai) {
+  return ai.level === 'down' || ai.level === 'degraded' ? `${ai.text}. ` : '';
 }
 
 /**
@@ -65,7 +73,7 @@ function statusText(s) {
  *   wallClock: the time saved with findings, e.g. a recording's own time when replaying (default Date.now);
  *   settings: lab settings (default: every layer on, as the panel starts); source: "watch", "replay"…
  *   (saved with an every-frame test)
- * @returns {Promise<{ stop: () => void, stats: () => object, setKeepEveryFrame: (on: boolean) => void }>}
+ * @returns {Promise<{ stop: () => void, stats: () => object, scene: () => object, setKeepEveryFrame: (on: boolean) => void }>}
  *   setKeepEveryFrame(on, minutes?): the "keep every frame of each person (test)" switch; a session stops after
  *   `minutes` (15 unless set)
  */
@@ -103,6 +111,13 @@ export async function createLabRunner({
       shared.leave();
     },
     stats: () => statsOf(core.info(), cam, performance.now()),
+    /** What the panel would draw now (boxes in 0..1): people, moving areas, faces, the room, motion regions. */
+    scene() {
+      const now = performance.now();
+      const info = core.info();
+      return { ...core.scene(now), regions: info.lastFrame?.result.regions ?? [], flow: info.lastFrame?.result.flow ?? [],
+        frameWidth: info.lastFrame?.width ?? 0, layers: current.layers };
+    },
     setKeepEveryFrame(on, minutes) {
       const everyFrameMinutes = minutes ?? current.everyFrameMinutes;
       if (Boolean(on) !== Boolean(current.everyFrame) || everyFrameMinutes !== current.everyFrameMinutes) {

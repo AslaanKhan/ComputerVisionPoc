@@ -22,7 +22,7 @@ export function createRoomLayer({ showScore, filtered, link }) {
   const room = {
     still: null, stillMs: 0, stillCount: 0, lastStillAt: 0,
     inventory: createInventory({ showScore: showScore() }), items: [],
-    wanted: false, busy: false, nextAt: 0, scans: 0, lastAt: 0, lastMs: 0, lightMs: 0, raw: [], failures: 0, stopped: false, note: '',
+    wanted: false, busy: false, nextAt: 0, scans: 0, lastAt: 0, lastMs: 0, lightMs: 0, raw: [], failures: 0, backend: '', note: '',
   };
 
   /** The frame worker added a frame to the still picture. */
@@ -45,7 +45,7 @@ export function createRoomLayer({ showScore, filtered, link }) {
     }, () => {});
   }
 
-  const ready = () => !room.stopped && room.stillCount >= FIRST_SCAN_FRAMES;
+  const ready = () => room.stillCount >= FIRST_SCAN_FRAMES;
   const due = (now) => ready() && (room.wanted || now >= room.nextAt);
 
   /** Lists the last scan again with a new cut-off or filter (no new scan needed). */
@@ -54,16 +54,14 @@ export function createRoomLayer({ showScore, filtered, link }) {
     room.items = room.scans ? room.inventory.update(filtered(room.raw)) : [];
   }
 
-  /** One failed scan is tried again at the next turn; several in a row give the inventory up. */
+  /**
+   * A failed scan is tried again at the next scan time (the AI may be away for a while: it carries on by
+   * itself when it is back). After several in a row the list is cleared rather than shown stale.
+   */
   function failed(err) {
     room.failures += 1;
-    if (room.failures < MAX_FAILURES) {
-      room.note = `Room scan failed (${err.message}); trying again in ${SCAN_EVERY_MS / 1000} s.`;
-      return;
-    }
-    room.stopped = true; // only the room scan stops: the motion steps and naming carry on
-    room.items = [];
-    room.note = `Room inventory stopped after ${MAX_FAILURES} failed scans: ${err.message}`;
+    if (room.failures >= MAX_FAILURES) room.items = [];
+    room.note = `Room scan failed${room.failures > 1 ? ` ${room.failures} times in a row` : ''} (${err.message}); trying again in ${SCAN_EVERY_MS / 1000} s.`;
   }
 
   /** Scans the still picture. `isCurrent()` false: the lab stopped meanwhile, and the answer is dropped. */
@@ -75,9 +73,11 @@ export function createRoomLayer({ showScore, filtered, link }) {
       if (!bitmap) throw new Error('no still picture yet');
       if (scanned.width !== bitmap.width || scanned.height !== bitmap.height) { scanned.width = bitmap.width; scanned.height = bitmap.height; }
       scanned.getContext('2d').drawImage(bitmap, 0, 0);
-      const { detections, ms: took, lightMs } = await detector.scan(bitmap, { evenLight, grid: SCAN_GRID });
+      const { detections, ms: took, lightMs, backend } = await detector.scan(bitmap, { evenLight, grid: SCAN_GRID });
       if (!isCurrent()) return;
-      Object.assign(room, { raw: detections, scans: room.scans + 1, lastAt: performance.now(), lastMs: took, lightMs, failures: 0, note: '' });
+      Object.assign(room, {
+        raw: detections, scans: room.scans + 1, lastAt: performance.now(), lastMs: took, lightMs, failures: 0, note: '', backend: backend ?? '',
+      });
       room.items = room.inventory.update(filtered(detections));
     } catch (err) {
       if (isCurrent()) failed(err);

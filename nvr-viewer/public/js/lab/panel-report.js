@@ -6,6 +6,7 @@ import { facesWhy } from './faces.js';
 import { LOOKS_PER_TURN } from './lab-core.js';
 import { SCAN_EVERY_MS, SCAN_GRID } from './core-room.js';
 import { MIN_READ_PX } from './core-faces.js';
+import { aiStatus } from './ai-status.js';
 
 const SHARP_WIDTH = 1280; // below this the stream is too small for phones and cups
 const STILL_EVERY_S = 0.5;
@@ -44,7 +45,7 @@ export function facesNote(info, settings) {
   if (!settings.layers.faces) return 'Face finding is off. Turn on "Find and compare faces" below to read faces.';
   if (info.vision.state === 'loading') return 'Waiting for object identification to load; faces come after it.';
   if (info.vision.state === 'failed') return 'Faces are not available: object identification could not start here.';
-  if (f.stopped) return `Face finding stopped: ${f.note}`;
+  if (f.pausedUntil > performance.now()) return f.note;
   if (!f.engine) return f.note || 'Loading the face models (about 40 MB the first time)…';
   return facesWhy(f.tally);
 }
@@ -55,7 +56,8 @@ export function savingNote(info) {
   return 'Faces stay in this browser\'s memory only, and are forgotten when the lab is turned off.';
 }
 
-const UNREAD = [['turned', 'turned away'], ['small', 'too small'], ['poor', 'not clear'], ['unclear', 'unsure'], ['between', 'like two people'], ['taken', 'one face per person a frame']];
+const UNREAD = [['noPerson', 'not on a followed person'], ['notFace', 'not sure it is a face'], ['blurry', 'too blurry'],
+  ['turned', 'turned away'], ['small', 'too small'], ['poor', 'not clear'], ['unclear', 'unsure'], ['between', 'like two people'], ['taken', 'one face per person a frame']];
 
 /** " (not read: 5 turned away, 3 unsure)" */
 function unreadWhy(tally) {
@@ -66,7 +68,7 @@ function unreadWhy(tally) {
 function facesRow(info, settings) {
   const f = info.faces;
   if (!settings.layers.faces) return 'off';
-  if (f.stopped) return f.note;
+  if (f.pausedUntil > performance.now()) return f.note;
   if (!f.engine) return info.vision.state === 'ready' ? 'loading the face models (about 40 MB the first time)…' : '–';
   return `${ms(f.ms)} per look (${f.engine}); last look: ${f.lastPlan || '—'}, ${plural(f.found.length, 'face')}; `
     + `${f.tally.read ?? 0} of ${f.tally.seen ?? 0} seen read on this camera${unreadWhy(f.tally)}; read from ${MIN_READ_PX} px${f.note ? `. ${f.note}` : ''}`;
@@ -105,7 +107,7 @@ export function statsRows(info, settings, now) {
     ['People', `${people.filter((p) => p.confirmed).length} followed now (${info.people.issued()} numbered on this camera); each keeps their number by place, speed and clothes colours`],
     ['Faces', facesRow(info, settings)],
     ['Quick looks at people', `${info.quick.looks.perSecond(now).toFixed(1)} a second, ${ms(info.quick.ms)} each for up to 4 people (D-FINE at 320 × 320, RF-DETR at 640 × 640)`],
-    ['Detector', `${info.vision.detector?.model ?? 'loading'} on ${info.vision.detector?.engine ?? '…'}`],
+    ['Detector', `${info.vision.detector?.model ?? 'loading'} on ${info.vision.detector?.engine ?? '…'}${aiWords(info)}`],
     ['Analysed a second', `${info.quick.crops.perSecond(now).toFixed(1)} person close-ups and ${info.heads.perSecond(now).toFixed(1)} heads`],
     ['Page time per frame', `${ms(info.cost.frameMs)} (cutting pictures ${ms(info.cost.syncMs)}, layer 1 and the rest ${ms(info.cost.pixelsMs)}); pixels read in a worker in ${ms(info.cost.grabMs)}`],
     ['Sharpest frames', `${info.sharp.scored} person frames scored (${ms(info.sharp.scoreMs)} each, in the worker), ${info.sharp.held} kept for use; `
@@ -130,9 +132,17 @@ export function everyFrameNote(info) {
   return info.storing ? '' : 'Needs the lab server\'s findings database (local lab only).';
 }
 
-/** The line at the top: a fresh notice, what went wrong, or what the lab is doing. */
+/** "; now: AI service unreachable…" when the AI is not answering as it should, else "". */
+function aiWords(info) {
+  const ai = aiStatus(info.vision);
+  return ai.text && ai.level !== 'loading' ? `; now: ${ai.text}` : '';
+}
+
+/** The line at the top: a fresh notice, the AI not answering as it should, what went wrong, or what the lab is doing. */
 export function statusLine(info, notice) {
   if (notice) return notice;
+  const ai = aiStatus(info.vision);
+  if (ai.level === 'down' || ai.level === 'degraded') return `${ai.text[0].toUpperCase()}${ai.text.slice(1)}.`;
   const light = info.lastFrame?.result.lightChanged ? 'Light changed: relearning the scene. ' : '';
   const say = `${light}${info.vision.note}${info.room.state().note ? ` ${info.room.state().note}` : ''}${info.notes.length ? ` ${info.notes.join(' ')}` : ''}`.trim();
   return say || 'Watching for movement; scanning the room every half minute.';

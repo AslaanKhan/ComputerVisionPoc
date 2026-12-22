@@ -7,6 +7,7 @@ import {
   ALIGN_TEMPLATE, decodeYunet, faceToFrame, looksLikeFace, normalise, SFACE_SIZE, sharpness, similarityTransform, suppress,
   toSfaceInput, toYunetInput, YUNET_SIZE,
 } from './faces.js';
+import { StuckError, withDeadline } from './watchdog.js';
 
 const VENDOR = new URL('../../vendor/', import.meta.url);
 const YUNET = new URL('faces/face_detection_yunet_2023mar.onnx', VENDOR).href;
@@ -17,6 +18,7 @@ const YUNET_OUTPUTS = ['cls', 'obj', 'bbox', 'kps'].flatMap((k) => [8, 16, 32].m
 const CELL = YUNET_SIZE / 2; // a quarter of the sheet, for one small close-up
 const MOSAIC_MAX_PX = 480; // close-ups up to this size share a run (shrunk at most to two thirds)
 const CELL_SLACK = 0.15; // a face may stick out of its quarter by this share of its size
+const RUN_LIMIT_MS = 10000; // a local run (about 30 ms) not done by then never will be: the models are marked broken
 
 /** A face found on the sheet, back in its own picture's pixels (drawn at `left`, `top`, `scale`). */
 function toPicture(f, left, top, scale) {
@@ -82,6 +84,18 @@ export async function loadFaces({ native = null } = {}) {
 
   /** YuNet on the sheet as drawn; its faces in sheet pixels. */
   let lastNative = false; // whether the last run went to the TensorRT service (for the engine's name)
+  let broken = ''; // set when a local run never finished: every later one fails at once (the worker is replaced)
+
+  /** One local run with a time limit. */
+  async function runLocal(session, feeds, what) {
+    if (broken) throw new StuckError(broken);
+    try {
+      return await withDeadline(session.run(feeds), RUN_LIMIT_MS, `the ${what} model did not finish a run in ${RUN_LIMIT_MS / 1000} s`);
+    } catch (err) {
+      if (err?.name === 'StuckError') broken = err.message;
+      throw err;
+    }
+  }
 
   async function runFinder() {
     const pixels = sheetCtx.getImageData(0, 0, YUNET_SIZE, YUNET_SIZE).data;
@@ -89,7 +103,7 @@ export async function loadFaces({ native = null } = {}) {
     lastNative = Boolean(fast);
     if (fast) return decodeYunet(fast);
     toYunetInput(pixels, YUNET_SIZE, yunetInput);
-    const out = await finder.run({ [finder.inputNames[0]]: new ort.Tensor('float32', yunetInput, [1, 3, YUNET_SIZE, YUNET_SIZE]) });
+    const out = await runLocal(finder, { [finder.inputNames[0]]: new ort.Tensor('float32', yunetInput, [1, 3, YUNET_SIZE, YUNET_SIZE]) }, 'face finding');
     return decodeYunet(Object.fromEntries(YUNET_OUTPUTS.map((name) => [name, out[name].data])));
   }
 
@@ -144,7 +158,7 @@ export async function loadFaces({ native = null } = {}) {
     let numbers = fast?.fc1;
     if (!numbers) {
       toSfaceInput(pixels, sfaceInput);
-      const out = await reader.run({ [reader.inputNames[0]]: new ort.Tensor('float32', sfaceInput, [1, 3, SFACE_SIZE, SFACE_SIZE]) });
+      const out = await runLocal(reader, { [reader.inputNames[0]]: new ort.Tensor('float32', sfaceInput, [1, 3, SFACE_SIZE, SFACE_SIZE]) }, 'face reading');
       numbers = out[reader.outputNames[0]].data;
     }
     const embedding = normalise(numbers);

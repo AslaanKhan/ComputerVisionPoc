@@ -7,6 +7,7 @@
 // Each look uses the current frame: following people needs where they are now.
 import { containment, expandRect, lookedAt } from './objects.js';
 import { createMoverNames, pickLooks } from './movers.js';
+import { createPause } from './watchdog.js';
 
 export const LOOKS_PER_TURN = 2; // moving areas looked at closely per look
 const CROP_WIDTH = 640; // the longest side of a close-up (the model looks at 640 × 640)
@@ -40,11 +41,13 @@ export function createRate() {
  */
 export function createLooks({ video, settings, filtered, people, room, onSeen, wallClock, isStopped }) {
   const movers = {
-    names: createMoverNames(), lastLook: new Map(), ms: 0, looks: createRate(), failures: 0, stopped: false, crowd: 0, nextAt: 0, note: '',
+    names: createMoverNames(), lastLook: new Map(), ms: 0, looks: createRate(), crowd: 0, nextAt: 0, note: '',
   };
+  // Several failed looks in a row (the AI away, or its worker being replaced): naming rests a while, then tries again.
+  const pause = createPause({ failures: MAX_FAILURES });
   const quick = { lastLook: new Map(), ms: 0, looks: createRate(), crops: createRate() };
 
-  const namesOn = () => settings().layers.names && !movers.stopped;
+  const namesOn = () => settings().layers.names;
   const moversDue = (now, tracks) => namesOn() && tracks.some((t) => t.confirmed && !t.missed) && now >= movers.nextAt;
   const followed = (now) => people.list(now).filter((p) => p.confirmed);
   const peopleDue = (now) => namesOn() && settings().layers.people !== false
@@ -92,17 +95,16 @@ export function createLooks({ video, settings, filtered, people, room, onSeen, w
       movers.looks.tick(at);
       quick.crops.tick(at, plan.crowd ? 1 : plan.picks.length);
       if (plan.crowd) movers.crowd += 1;
-      movers.failures = 0;
+      pause.ok();
+      movers.note = '';
+      movers.nextAt = performance.now();
     } catch (err) {
       if (isStopped()) return true;
-      movers.failures += 1;
-      // Only naming stops: the room scan and the motion steps carry on.
-      if (movers.failures >= MAX_FAILURES) {
-        movers.stopped = true;
-        movers.note = `Naming moving things stopped: ${err.message}`;
-      }
-    } finally {
-      movers.nextAt = performance.now();
+      // Only naming rests: the room scan and the motion steps carry on.
+      const at = performance.now();
+      const restMs = pause.failed(at);
+      if (restMs) movers.note = `Naming moving things paused (${err.message}); trying again in ${Math.round(restMs / 1000)} s.`;
+      movers.nextAt = at + restMs;
     }
     return true;
   }

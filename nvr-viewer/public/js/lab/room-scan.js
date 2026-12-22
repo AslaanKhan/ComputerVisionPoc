@@ -17,6 +17,13 @@ export function scanAreas(grid = 2) {
   return areas;
 }
 
+/** Where the looks of one scan ran: their backend when they agree ('tensorrt', 'webgpu'), else 'mixed'. */
+export function backendOf(backends) {
+  const known = [...new Set(backends.filter(Boolean))];
+  if (!known.length) return undefined;
+  return known.length === 1 ? known[0] : 'mixed';
+}
+
 /** A part of the picture, cut on whole pixels; returns the bitmap and the area actually cut. */
 async function cut(bitmap, area) {
   const sx = Math.round(area.x * bitmap.width);

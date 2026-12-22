@@ -6,7 +6,9 @@ import { badRequest, cameraKey, number, text } from './findings-validate.js';
 
 export const MAX_CAMERAS = 6;
 export const STREAMS = Object.freeze(['main', 'sub']);
-export const STATES = Object.freeze(['starting', 'running', 'no-runner', 'no-video', 'error']);
+// degraded: the lab runs but its AI is not answering as it should (the message says how);
+// stalled: the picture has stood still for a few seconds.
+export const STATES = Object.freeze(['starting', 'running', 'degraded', 'stalled', 'no-runner', 'no-video', 'error']);
 const NVR_ID = /^[a-f0-9]{8}$/;
 const STREAM_ID = /^\d{3,5}$/;
 const MAX_CAMERA_NAME = 80;
