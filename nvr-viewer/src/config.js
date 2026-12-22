@@ -2,6 +2,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { readFileSync } from 'node:fs';
 import { readClipMaxSecs, readClipsMaxGb } from './clips/clip-sources.js';
+import { readWebrtcSettings } from './media/webrtc-config.js';
 
 export const ROOT_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -236,6 +237,8 @@ export const CONFIG = Object.freeze({
   /** Font for the evidence watermark (NVR_APP_WATERMARK_FONT); a common system font is looked for otherwise. */
   watermarkFont: (process.env.NVR_APP_WATERMARK_FONT || '').trim(),
   appVersion: readAppVersion(),
+  /** Low-delay live video over WebRTC (NVR_APP_WEBRTC=1, see src/media/webrtc-config.js); off by default. */
+  webrtc: readWebrtcSettings(process.env),
   /** Timeline preview pictures (NVR_APP_PREVIEWS=1 and its limits); off by default. */
   previews: Object.freeze(readPreviewSettings(process.env, dataDir)),
 });

@@ -7,6 +7,7 @@ import { icon } from './icons.js';
 import { recorderRows } from './home-model.js';
 import { isAdmin, onAdminChange, setAdmin } from './admin.js';
 import { showShortcutsHelp } from './shortcuts.js';
+import { lowDelaySwitch } from './low-delay-switch.js';
 
 const BRANDS = Object.freeze({ hikvision: 'Hikvision', cpplus: 'CP Plus', dahua: 'CP Plus / Dahua' });
 
@@ -54,6 +55,7 @@ export function createSettingsPage(root, { onAdd, onMenu }) {
     el('section', { className: 'home-block', attrs: { 'aria-labelledby': 'settings-browser-title' } }, [
       el('div', { className: 'home-block-head' }, [el('h2', { text: 'This browser', attrs: { id: 'settings-browser-title' } })]),
       adminSwitch(),
+      lowDelaySwitch(),
       el('div', { className: 'settings-row' }, [
         el('button', { className: 'btn btn-sm', attrs: { type: 'button' }, on: { click: showShortcutsHelp } }, [icon('keyboard', { size: 14 }), 'Keyboard shortcuts']),
         el('p', { className: 'muted', text: 'Layouts, pages, full screen and pause, from the keyboard on Live.' }),

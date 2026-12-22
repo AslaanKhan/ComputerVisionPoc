@@ -1,5 +1,6 @@
 import { fail, ok, readJson } from './http-utils.js';
 import { validateLiveReport } from '../media/live-stats.js';
+import { createRtcPresence, validatePresence } from '../media/rtc-presence.js';
 
 const NAME_PARTS_RE = /^nvr_(?<id>[a-f0-9]{8})_(?<cameraNo>\d{1,3})(?<type>\d{2})$/;
 const QUALITY = Object.freeze({ '01': 'main', '02': 'sub' });
@@ -17,12 +18,15 @@ function describe(store, stream) {
 
 /**
  * Live start times (technical tools): GET reads them, POST takes a browser's own numbers.
+ * POST /api/live-presence: a low-delay (WebRTC) tile still watching, for the warm keeper
+ * (media/rtc-presence.js); `presence` is made from the keeper unless given.
  * @param {{ store: { get: (id: string) => object|null },
  *   stats: ReturnType<typeof import('../media/live-stats.js').createLiveStats>,
- *   keeper?: { status: () => { stream: string }[] }|null, warmSecs?: number }} deps
+ *   keeper?: { status: () => { stream: string }[] }|null, warmSecs?: number,
+ *   presence?: ReturnType<typeof createRtcPresence>|null }} deps
  * @returns {import('./http-utils.js').Route[]}
  */
-export function liveRoutes({ store, stats, keeper = null, warmSecs = 0 }) {
+export function liveRoutes({ store, stats, keeper = null, warmSecs = 0, presence = keeper ? createRtcPresence({ keeper }) : null }) {
   return [
     {
       method: 'GET', pattern: /^\/api\/live-stats$/,
@@ -40,6 +44,18 @@ export function liveRoutes({ store, stats, keeper = null, warmSecs = 0 }) {
         if (!id || !store.get(id)) return fail(res, 404, 'Recorder not found.', { code: 'NOT_FOUND' });
         stats.report(result.value.stream, result.value);
         return ok(res, { recorded: true });
+      },
+    },
+    {
+      method: 'POST', pattern: /^\/api\/live-presence$/,
+      handler: async ({ req, res }) => {
+        const result = validatePresence(await readJson(req));
+        if (result.error) return fail(res, 400, result.error, { code: 'VALIDATION' });
+        const { stream, viewer, watching } = result.value;
+        const id = NAME_PARTS_RE.exec(stream)?.groups.id;
+        if (!id || !store.get(id)) return fail(res, 404, 'Recorder not found.', { code: 'NOT_FOUND' });
+        if (presence && !presence.beat(stream, viewer, watching)) return fail(res, 429, 'Too many low-delay viewers.', { code: 'BUSY' });
+        return ok(res, { counted: Boolean(presence) });
       },
     },
   ];

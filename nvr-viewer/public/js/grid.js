@@ -5,6 +5,7 @@ import { onlineState, pad2, streamSummary } from './format.js';
 import { watchLivePlayer } from './live-player.js';
 import { refKey, tileMode, tileQuality } from './wall.js';
 import { createLiveTiming } from './live-timing.js';
+import { isLowDelayWanted, livePlayerUrl, markDelay, onLowDelayChange, watchDelay } from './live-webrtc.js';
 import { isPaused } from './paused.js';
 import { startDrag, currentDrag, endDrag } from './drag.js';
 import { mainSlot, resolveShape } from './shapes.js';
@@ -167,7 +168,11 @@ export function createGrid(container, {
   const SECTION_PAUSE_MS = 5_000;
   /** Live video is stopped because nobody sees the wall: new tiles start stopped too. */
   let away = false;
-  const liveUrl = (media, stream) => `${media.url.replace(/^\//, '')}/stream.html?src=${encodeURIComponent(stream.stream)}&mode=mse`;
+  // Low delay (WebRTC) only when the server offers it and this browser asked for it (Settings).
+  const liveUrl = (media, stream) => livePlayerUrl(media, stream, isLowDelayWanted());
+  /** The last wall drawn: drawn again when the low-delay choice changes (only live tiles change). */
+  let lastWall = null;
+  onLowDelayChange(() => { if (lastWall) render(lastWall); });
 
   /** Shows why a picture failed. Asks the server once for the reason; broken tiles are not retried. */
   async function markFailed(tile, img) {
@@ -244,6 +249,7 @@ export function createGrid(container, {
             replays.tap(tile, e.target); // the player after a pause, or one not seen yet (replays.watch)
             const handlers = liveHandlers(tile, e.target, loaded, { nvrId, streamId: stream.id, name: stream.stream });
             if (!watchLivePlayer(e.target, handlers)) { loaded(); return; }
+            watchDelay(e.target, (state) => markDelay(tile, state));
             setTimeout(() => markSlow(tile), SLOW_START_MS);
           },
         },
@@ -423,7 +429,8 @@ export function createGrid(container, {
     const paused = Boolean(camera) && wall.canPause && isPaused(wall.paused, ref);
     const sound = stream?.audio || ''; // the stream this tile plays: the other one may have no sound
     const key = camera
-      ? [ref.nvrId, stream.id, mode, camera.online, camera.name, isSingle, source.token, source.status, showRecorder && source.nvrName, wall.showSpec, paused, wall.canPause, sound].join('|')
+      ? [ref.nvrId, stream.id, mode, camera.online, camera.name, isSingle, source.token, source.status, showRecorder && source.nvrName, wall.showSpec, paused, wall.canPause, sound,
+        Boolean(wall.media?.lowLatency) && isLowDelayWanted()].join('|')
       : ['empty', ref?.nvrId ?? '', source.status, source.nvrName, source.token, hint].join('|');
     return {
       key, camera, stream, mode, nvrId: ref?.nvrId ?? '', media: wall.media, isSingle,
@@ -442,6 +449,7 @@ export function createGrid(container, {
    *   canPause: false while one camera is enlarged; it then plays even if it is paused on the grid.
    */
   function render(wall) {
+    lastWall = wall;
     const sources = wall.tiles.map((ref) => wall.resolve(ref));
     const firstEmpty = sources.findIndex((s) => s.status === 'missing');
     const shape = resolveShape(wall.shape);

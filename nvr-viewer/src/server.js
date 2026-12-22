@@ -80,11 +80,13 @@ async function main() {
     apiUrl: CONFIG.go2rtcApi,
     configPath: CONFIG.go2rtcConfigFile,
     fastProbe: CONFIG.fastProbe,
+    webrtc: CONFIG.webrtc,
   });
 
   const mediaStatus = await media.start();
   if (mediaStatus.running) logger.info(`Live video: go2rtc at ${CONFIG.go2rtcApi} (password protected, proxied at ${mediaStatus.url})`);
   else logger.warn(mediaStatus.reason);
+  if (mediaStatus.lowLatency) logger.info(`Low-delay live video (WebRTC) on ${CONFIG.webrtc.listen}, candidates: ${CONFIG.webrtc.candidates.join(', ') || 'none (local addresses only)'}.`);
 
   // Live clips and recording exports saved as MP4 (needs ffmpeg; says so when it is missing).
   const clips = createMp4Jobs({

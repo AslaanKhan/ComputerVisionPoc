@@ -5,6 +5,7 @@ import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { httpRequest } from '../http/request.js';
 import { logger as defaultLogger } from '../logger.js';
+import { webrtcYaml } from './webrtc-config.js';
 
 const START_POLL_MS = 250;
 const START_ATTEMPTS = 24;
@@ -16,7 +17,7 @@ const FRAME_TIMEOUT_MS = 8000;
 /** Where the browser reaches go2rtc: through this app's /media proxy, never directly. */
 export const MEDIA_PUBLIC_PATH = '/media';
 
-/** @typedef {{ running: boolean, reason: string, url: string }} MediaStatus */
+/** @typedef {{ running: boolean, reason: string, url: string, lowLatency: boolean }} MediaStatus */
 /** @typedef {{ username: string, password: string }} Credentials */
 
 /** @returns {Credentials} fresh random API credentials (base64url, safe inside YAML quotes) */
@@ -73,15 +74,17 @@ export const CPPLUS_INPUT_FAST = '-fflags nobuffer -flags low_delay -f dhav -pro
 
 /**
  * go2rtc config: API on localhost only and password protected (also for localhost
- * callers: local_auth), WebRTC off. RTSP listens on the container's loopback only: the
- * H.264 fallback (for browsers that cannot play H.265) reads the stream back from it.
- * Browsers play streams over the API's WebSocket (MSE), proxied by this app.
+ * callers: local_auth), WebRTC off unless `webrtc.enabled` (NVR_APP_WEBRTC, webrtc-config.js).
+ * RTSP listens on the container's loopback only: the H.264 fallback (for browsers that cannot
+ * play H.265) reads the stream back from it. Browsers play streams over the API's WebSocket
+ * (MSE, and WebRTC's signalling when it is on), proxied by this app.
  * @param {string} listen  host:port
  * @param {Credentials} credentials
- * @param {{ fastProbe?: boolean }} [opts]  fastProbe: NVR_APP_FAST_PROBE
+ * @param {{ fastProbe?: boolean, webrtc?: import('./webrtc-config.js').WebrtcSettings|null }} [opts]
+ *   fastProbe: NVR_APP_FAST_PROBE; webrtc: low-delay live video (off when missing)
  * @returns {string}
  */
-export function buildGo2rtcConfig(listen, { username, password }, { fastProbe = false } = {}) {
+export function buildGo2rtcConfig(listen, { username, password }, { fastProbe = false, webrtc = null } = {}) {
   return [
     'api:',
     `  listen: "${listen}"`,
@@ -90,8 +93,7 @@ export function buildGo2rtcConfig(listen, { username, password }, { fastProbe = 
     '  local_auth: true',
     'rtsp:',
     '  listen: "127.0.0.1:8554"',
-    'webrtc:',
-    '  listen: ""',
+    ...webrtcYaml(webrtc),
     'ffmpeg:',
     `  isup: "${fastProbe ? ISUP_INPUT_FAST : ISUP_INPUT}"`,
     `  isuppb: "${ISUP_PLAYBACK_INPUT}"`,
@@ -106,11 +108,13 @@ export function buildGo2rtcConfig(listen, { username, password }, { fastProbe = 
 /**
  * Starts (or attaches to) a local go2rtc and registers camera streams with it.
  * @param {{ binPath: string, apiUrl: string, configPath: string, credentials?: Credentials,
- *           request?: typeof httpRequest, spawnFn?: typeof spawn, logger?: typeof defaultLogger, fastProbe?: boolean }} options
+ *           request?: typeof httpRequest, spawnFn?: typeof spawn, logger?: typeof defaultLogger, fastProbe?: boolean,
+ *           webrtc?: import('./webrtc-config.js').WebrtcSettings|null }} options
+ *   webrtc: low-delay live video; status() then says `lowLatency: true` while go2rtc runs
  */
 export function createMediaServer({
   binPath, apiUrl, configPath, credentials = randomCredentials(),
-  request = httpRequest, spawnFn = spawn, logger = defaultLogger, fastProbe = false,
+  request = httpRequest, spawnFn = spawn, logger = defaultLogger, fastProbe = false, webrtc = null,
 }) {
   let child = null;
   let running = false;
@@ -118,8 +122,11 @@ export function createMediaServer({
   const authorization = `Basic ${Buffer.from(`${credentials.username}:${credentials.password}`).toString('base64')}`;
   const headers = Object.freeze({ Authorization: authorization });
 
+  // Only a go2rtc this app started, with the config it wrote, has WebRTC set up as asked; one
+  // that was already running (attached to) keeps whatever config it was started with.
+  let lowLatencyOn = false;
   /** @returns {MediaStatus} */
-  const status = () => Object.freeze({ running, reason, url: MEDIA_PUBLIC_PATH });
+  const status = () => Object.freeze({ running, reason, url: MEDIA_PUBLIC_PATH, lowLatency: running && lowLatencyOn });
 
   const stopped = (why) => {
     running = false;
@@ -162,7 +169,7 @@ export function createMediaServer({
         return status();
       }
       await fs.mkdir(path.dirname(configPath), { recursive: true });
-      await fs.writeFile(configPath, buildGo2rtcConfig(new URL(apiUrl).host, credentials, { fastProbe }), { mode: 0o600 });
+      await fs.writeFile(configPath, buildGo2rtcConfig(new URL(apiUrl).host, credentials, { fastProbe, webrtc }), { mode: 0o600 });
       child = spawnFn(binPath, ['-config', configPath], { stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
       child.stdout?.on('data', (d) => logger.info(`[go2rtc] ${redactUrls(String(d).trim())}`));
       child.stderr?.on('data', (d) => logger.warn(`[go2rtc] ${redactUrls(String(d).trim())}`));
@@ -174,6 +181,7 @@ export function createMediaServer({
       const up = await waitUntilUp();
       if (!child) return status(); // failed or exited while starting; reason already set
       running = up;
+      lowLatencyOn = up && Boolean(webrtc?.enabled);
       reason = up ? '' : `go2rtc did not start. Check that ${new URL(apiUrl).host} is free.`;
       return status();
     },
