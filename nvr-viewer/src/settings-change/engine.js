@@ -2,7 +2,10 @@
 //  1. read the setting's document and keep it (backup-store.js), with the recorder's serial
 //     number, before anything is written;
 //  2. change one field and write the whole document back (adapters);
-//  3. read it back: if the recorder did not take the value, put the old document back. When the
+//  3. read it back: if the recorder did not take the value, put the old document back. Some
+//     recorders show a new value only after a few seconds (a CP Plus passes picture settings on
+//     to the camera), so the read-back is repeated for a while before the value counts as not
+//     kept (readUntil). When the
 //     link breaks after the write was sent, the outcome is unknown: the value is read again a few
 //     times and the old document put back on a mismatch; every change ends in a final status;
 //  4. Undo is a change of its own (`undoOf`); the original is marked undone only once the
@@ -21,6 +24,9 @@ const RECONNECT_WAIT_MS = 120_000;
 const POLL_MS = 5_000;
 const READ_TRIES = 3;
 const READ_RETRY_MS = 2_000;
+/** Read-backs after a write before the recorder counts as not having kept it (up to ~14 s). */
+const SETTLE_TRIES = 8;
+const SETTLE_MS = 2_000;
 /** The recorder's own refusals: anything else while writing means the link went. */
 const REFUSALS = new Set(['REJECTED', 'BAD_RESPONSE', 'NOT_FOUND', 'FORBIDDEN', 'AUTH_FAILED', 'HTTP_ERROR', 'NOT_SUPPORTED', 'NOT_APPLIED']);
 const RUNNING = new Set(['writing', 'reconnecting']);
@@ -38,6 +44,7 @@ export const STATUS_TEXT = Object.freeze({
   unknown: 'The link to the recorder broke after the change was sent, so it is not known whether the recorder kept it. Check this setting on the recorder.',
 });
 const STALE_TEXT = 'The app stopped while this change was running, so how it ended is not known. Check this setting on the recorder.';
+const KEPT_LATE = 'The recorder showed the new value only after a while; it has it now.';
 const LINK_KEPT_OLD = 'The link broke during the change; the recorder still has the previous value.';
 
 export const isLinkError = (err) => !REFUSALS.has(err?.code);
@@ -51,11 +58,12 @@ const summary = (r) => Object.freeze({
  * @param {{ connect: (nvr: object) => Promise<{ adapter: object, backupItems: (cameraNos: number[]) => object, serial: () => Promise<string> }>,
  *   brandOf: (nvr: object) => 'cpplus'|'hikvision'|null, backups: ReturnType<typeof import('./backup-store.js').createBackupStore>,
  *   now?: () => number, sleep?: (ms: number) => Promise<void>, reconnectWaitMs?: number, pollMs?: number,
- *   readRetryMs?: number, logger?: object }} deps
+ *   readRetryMs?: number, settleTries?: number, settleMs?: number, logger?: object }} deps
  */
 export function createSettingsChanges({
   connect, brandOf, backups, now = Date.now, sleep = (ms) => new Promise((r) => setTimeout(r, ms)),
-  reconnectWaitMs = RECONNECT_WAIT_MS, pollMs = POLL_MS, readRetryMs = READ_RETRY_MS, logger = null,
+  reconnectWaitMs = RECONNECT_WAIT_MS, pollMs = POLL_MS, readRetryMs = READ_RETRY_MS,
+  settleTries = SETTLE_TRIES, settleMs = SETTLE_MS, logger = null,
 }) {
   const busy = new Set();
   const settling = new Set();
@@ -91,12 +99,35 @@ export function createSettingsChanges({
     return saved;
   }
 
-  /** Writes the document from before the change again and reads it back. */
-  async function revert({ adapter, field, cameraNo, current }) {
+  /**
+   * Reads the document until `done(doc)` holds or the tries run out; the recorder may show a
+   * written value only after a few seconds. @returns {Promise<boolean>} whether it held
+   */
+  async function readUntil(adapter, field, cameraNo, done) {
+    for (let i = 0; i < settleTries; i += 1) {
+      if (i) await sleep(settleMs);
+      if (done(await adapter.read(field, cameraNo))) return true;
+    }
+    return false;
+  }
+
+  /**
+   * Writes the document from before the change again. A recorder that shows values late may
+   * still be showing the old one while the new one is on its way (and may drop this write), so
+   * the last of all the read-backs decides: the old document is reverted, the new value means
+   * the recorder kept the change after all (applied, undoable).
+   */
+  async function revert({ adapter, field, cameraNo, current, target }) {
     try {
       await adapter.write(field, cameraNo, current);
-      const again = await adapter.read(field, cameraNo);
-      return { status: adapter.same(again, current) ? 'reverted' : 'revert-failed' };
+      let doc;
+      for (let i = 0; i < settleTries; i += 1) {
+        if (i) await sleep(settleMs);
+        doc = await adapter.read(field, cameraNo);
+      }
+      if (adapter.same(doc, current)) return { status: 'reverted' };
+      if (adapter.valueOf(field, cameraNo, doc) === target) return { status: 'applied', message: KEPT_LATE };
+      return { status: 'revert-failed' };
     } catch (err) {
       return { status: 'revert-failed', message: `${STATUS_TEXT['revert-failed']} (${err.message})` };
     }
@@ -104,8 +135,8 @@ export function createSettingsChanges({
 
   /** Reads back and compares; on a mismatch writes the old document again. */
   async function verify(job) {
-    const after = await job.adapter.read(job.field, job.cameraNo);
-    if (job.adapter.valueOf(job.field, job.cameraNo, after) === job.target) return { status: 'applied' };
+    const { adapter, field, cameraNo, target } = job;
+    if (await readUntil(adapter, field, cameraNo, (doc) => adapter.valueOf(field, cameraNo, doc) === target)) return { status: 'applied' };
     return revert(job);
   }
 
@@ -221,7 +252,9 @@ export function createSettingsChanges({
     });
   }
 
-  const whole = createWholeBackups({ connect, brandOf, backups, now, isLinkError });
+  const whole = createWholeBackups({
+    connect, brandOf, backups, now, isLinkError, sleep, settleTries, settleMs,
+  });
 
   return Object.freeze({
     /** The settings this recorder may change (none for brands without an adapter). */

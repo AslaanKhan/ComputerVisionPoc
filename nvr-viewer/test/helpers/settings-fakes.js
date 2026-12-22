@@ -9,8 +9,13 @@ import { IsapiError } from '../../src/isapi/client.js';
 
 export const NVR = Object.freeze({ id: 'c0ffee01', name: 'Office' });
 
-/** A CP Plus recorder in memory. `keepOld`: tables it accepts but does not change; `drop`: tables whose write cuts the link. */
-export function fakeCpplus({ keepOld = new Set(), drop = new Set(), refuse = new Set(), serial = 'CP-SERIAL-1' } = {}) {
+/**
+ * A CP Plus recorder in memory. `keepOld`: tables it accepts but does not change; `drop`: tables
+ * whose write cuts the link; `lag`: { table: n } tables that, like the real recorder's picture
+ * settings, still read as before for n reads after a write, and drop a write of that old
+ * document meanwhile (the real one kept the new value when the app tried to put the old one back).
+ */
+export function fakeCpplus({ keepOld = new Set(), drop = new Set(), refuse = new Set(), serial = 'CP-SERIAL-1', lag = {} } = {}) {
   const tables = {
     General: { MachineName: 'Office NVR', LocalNo: 8 },
     StorageGroup: [{ FileHoldTime: 0, Name: 'ReadWrite', OverWrite: true }],
@@ -30,18 +35,26 @@ export function fakeCpplus({ keepOld = new Set(), drop = new Set(), refuse = new
     VideoInOptions: [{ DayNightColor: 1 }, { DayNightColor: 1 }],
     Encode: [{ MainFormat: [{ Video: { FPS: 15, BitRate: 1024 } }], ExtraFormat: [{ Video: { FPS: 25, BitRate: 512 } }] }, { MainFormat: [{ Video: { FPS: 15, BitRate: 1024 } }], ExtraFormat: [{ Video: { FPS: 25, BitRate: 512 } }] }],
   };
-  const state = { calls: [], down: 0, serial };
+  const state = { calls: [], down: 0, serial, stale: new Map() };
+  const staleKey = (name, params) => `${name}:${params.channel ?? ''}`;
   const session = {
     rpc: async (method, params) => {
       state.calls.push([method, structuredClone(params)]);
       if (state.down > 0) { state.down -= 1; throw new IsapiError('UNREACHABLE', 'Session is closed.'); }
       if (method === 'magicBox.getSerialNo') return { result: true, params: { sn: state.serial } };
       const { name } = params;
+      const stale = state.stale.get(staleKey(name, params));
       if (method === 'configManager.getConfig') {
+        if (stale?.reads > 0) { stale.reads -= 1; return { result: true, params: { table: structuredClone(stale.table) } }; }
         const table = name in perChannel ? perChannel[name][params.channel] : tables[name];
         return { result: true, params: { table: structuredClone(table) } };
       }
       if (refuse.has(name)) return { result: false, error: { code: 268959743, message: 'refused' } };
+      if (stale?.reads > 0 && JSON.stringify(params.table) === JSON.stringify(stale.table)) return { result: true, params: { options: null } };
+      if (lag[name] && method === 'configManager.setConfig') {
+        const before = name in perChannel ? perChannel[name][params.channel] : tables[name];
+        state.stale.set(staleKey(name, params), { reads: lag[name], table: structuredClone(before) });
+      }
       if (method === 'configManager.setConfig' && !keepOld.has(name)) {
         if (name in perChannel) perChannel[name][params.channel] = structuredClone(params.table);
         else tables[name] = structuredClone(params.table);
@@ -79,7 +92,7 @@ export function fakeHikvision() {
 export async function serviceFor(brand, client, { cpplusWrites = true, engine = {} } = {}) {
   const dir = await mkdtemp(path.join(tmpdir(), 'nvr-settings-'));
   const service = { settingsBrand: () => brand, settingsClient: async () => ({ brand, client }) };
-  const changes = createSettingsChangeService({ service, dir, cpplusWrites, engine: { sleep: (ms) => new Promise((r) => setTimeout(r, ms)), pollMs: 5, ...engine } });
+  const changes = createSettingsChangeService({ service, dir, cpplusWrites, engine: { sleep: (ms) => new Promise((r) => setTimeout(r, ms)), pollMs: 5, settleMs: 1, ...engine } });
   return { changes, dir };
 }
 
