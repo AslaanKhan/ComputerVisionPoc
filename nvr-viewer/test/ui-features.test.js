@@ -153,7 +153,9 @@ test('kill switch: asks for a reason, names what goes off with it', async () => 
     await settle();
     const dialog = lastDialog(dom);
     assert.match(dom.texts(dialog), /Turning this off also turns off Evidence packs/);
-    dialog.querySelectorAll('input').find((i) => i.getAttribute('name') === 'reason').value = 'Export bug in 2.3';
+    const reason = dialog.querySelectorAll('input').find((i) => i.getAttribute('name') === 'reason');
+    assert.equal(reason.getAttribute('maxlength'), '500', 'as the server allows (review item 16)');
+    reason.value = 'Export bug in 2.3';
     dialog.querySelector('form').dispatch('submit');
     await settle(10);
     assert.deepEqual(org.log.find((l) => l.method === 'PUT').body, { enabled: false, reason: 'Export bug in 2.3' });

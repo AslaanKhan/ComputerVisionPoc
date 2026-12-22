@@ -112,7 +112,9 @@ test('update and revoke: scope changes, the two-Super-Admin floor, ending live s
 
   const live = `select count(*)::int as n from app.support_sessions where staff_user_id = $1 and ended_at is null`;
   assert.ok((await one(live, [user('support')])).n > 0);
-  await service.revoke(sup, user('support'), { reason: 'left the company' });
+  // Review item 16: the reason is 3–500 characters (spec §12.4), as the staff page asks for.
+  assert.equal(await code(service.revoke(sup, user('support'), { reason: 'x'.repeat(501) })), 'VALIDATION');
+  await service.revoke(sup, user('support'), { reason: `left the company ${'.'.repeat(400)}` });
   assert.equal((await one(live, [user('support')])).n, 0);
   assert.equal((await one(`select count(*)::int as n from app.support_sessions where staff_user_id = $1
     and ended_reason = 'revoked_by_platform'`, [user('support')])).n > 0, true);
@@ -121,5 +123,5 @@ test('update and revoke: scope changes, the two-Super-Admin floor, ending live s
   assert.equal(await code(service.revoke(sup, user('support'), { reason: 'again' })), 'NOT_FOUND');
   const back = await service.grant(sup, { email: 'support@x.test', roleKey: 'auditor', orgScope: 'all' });
   assert.equal(back.roleKey, 'auditor', 'a former staff member can be granted again');
-  assert.ok(audit.some((e) => e.action === 'platform.staff.revoke' && e.details.reason === 'left the company'));
+  assert.ok(audit.some((e) => e.action === 'platform.staff.revoke' && e.details.reason.startsWith('left the company')));
 });

@@ -9,9 +9,13 @@ import { uniqueId } from '../dialog-helpers.js';
 const REASON_MIN = 3;
 const LIMIT_MAX = 1_000_000_000;
 
-/** @returns {{ node: HTMLElement, input: HTMLInputElement }} */
-export function reasonField() {
-  return field({ label: 'Reason (kept in the audit log)', name: 'reason', autocomplete: 'off', attrs: { required: '', minlength: String(REASON_MIN), maxlength: '300' } });
+/** The longest reason each route takes: 300 for most, 500 for the kill switch and removing staff (spec §12.4). */
+export const REASON_MAX = 300;
+export const LONG_REASON_MAX = 500;
+
+/** @param {number} [max] the route's longest reason @returns {{ node: HTMLElement, input: HTMLInputElement }} */
+export function reasonField(max = REASON_MAX) {
+  return field({ label: 'Reason (kept in the audit log)', name: 'reason', autocomplete: 'off', attrs: { required: '', minlength: String(REASON_MIN), maxlength: String(max) } });
 }
 
 /** The reason's text, or an error to show in the dialog. */

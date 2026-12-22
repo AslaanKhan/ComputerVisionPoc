@@ -11,7 +11,7 @@ import { field, messageLine } from '../auth/form-kit.js';
 import { uniqueId } from '../dialog-helpers.js';
 import { formDialog } from '../org/org-dialog.js';
 import { scopePicker } from './staff-scope.js';
-import { reasonField, readReason } from './feature-fields.js';
+import { LONG_REASON_MAX, readReason, reasonField } from './feature-fields.js';
 
 /** The platform roles (src/policy/roles.js PLATFORM_ROLES), in the order offered. */
 export const PLATFORM_ROLES = Object.freeze([
@@ -148,7 +148,7 @@ export function createStaffPage(root, { api }) {
   }
 
   async function remove(s) {
-    const reason = reasonField();
+    const reason = reasonField(LONG_REASON_MAX);
     const answer = await formDialog({
       title: `Remove ${s.displayName || s.email} from staff`,
       intro: 'They keep their own account and organisations, but lose the console and any support session.',

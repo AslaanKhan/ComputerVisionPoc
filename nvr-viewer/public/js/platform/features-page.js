@@ -12,7 +12,7 @@ import { formDialog } from '../org/org-dialog.js';
 import {
   CATEGORY_NAMES, alsoChanges, catalogueMap, effectSentence, featureErrorMessage, limitText, listWords, nameOf, needsSentence, reachable,
 } from './feature-effects.js';
-import { limitChoice, reasonField, readReason } from './feature-fields.js';
+import { LONG_REASON_MAX, limitChoice, reasonField, readReason } from './feature-fields.js';
 import { saveWithConfirm } from './confirm-changes.js';
 
 const INTERNAL = 'internal';
@@ -177,7 +177,7 @@ export function createFeaturesPage(root, { api, caps }) {
   async function setKill(feature, isOff) {
     const enabled = isOff; // turning back on when it is off
     const dependents = reachable(byKey, feature.key, 'requiredBy');
-    const reason = reasonField();
+    const reason = reasonField(LONG_REASON_MAX);
     const effect = !enabled && dependents.length ? ` ${effectSentence(byKey, dependents, false)}` : '';
     const answer = await formDialog({
       title: enabled ? `Turn ${feature.name} back on?` : `Switch off ${feature.name} for everyone?`,

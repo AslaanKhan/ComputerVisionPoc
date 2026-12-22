@@ -31,7 +31,8 @@ const grantSchema = z.strictObject({ email: z.email().max(254), roleKey, orgScop
   orgs: scopeOrgs, note: z.string().trim().max(300).optional() }).superRefine(scopeRule);
 const updateSchema = z.strictObject({ roleKey: roleKey.optional(), orgScope: z.enum(['all', 'list']).optional(),
   orgs: scopeOrgs, note: z.string().trim().max(300).optional() });
-const revokeSchema = z.strictObject({ reason: z.string().trim().min(3).max(300) });
+// 3–500, as spec §12.4 and the staff page have it.
+const revokeSchema = z.strictObject({ reason: z.string().trim().min(3).max(500) });
 
 const STAFF_SQL = `select ps.user_id, u.email::text as email, u.display_name, r.key as role_key, r.name as role_name,
     ps.org_scope, ps.granted_by, ps.granted_at, ps.note,
