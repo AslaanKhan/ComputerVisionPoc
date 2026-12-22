@@ -130,6 +130,10 @@ export function createMockOrgServer({ auth, orgPerms = ALL, support = null, feat
     orgPerms: state.orgPerms, platformPerms: [], recorderPerms: {}, cameraPerms: {}, visible: null,
     constraints: { playbackMaxDays: null, until: null },
   });
+  const myOrgs = () => [
+    { id: 'o1', name: 'Acme', kind: 'business', role: 'Owner', isActive: state.activeOrg === 'o1' },
+    { id: 'o2', name: 'SecureCo', kind: 'integrator', role: 'Admin', isActive: state.activeOrg === 'o2' },
+  ];
   const findRole = (id) => state.roles.find((r) => r.id === id);
   const invitationAnswer = (inv) => ({ ...inv, emailed, ...(emailed ? {} : { link: `http://nvr.test/#/invite?token=invite_token_${inv.id}_0123456789` }) });
 
@@ -204,7 +208,7 @@ export function createMockOrgServer({ auth, orgPerms = ALL, support = null, feat
       const res = await auth.fetch(url, init);
       if (path !== 'api/me' || !res.ok) return withPolicy(res);
       const json = await res.json();
-      return withPolicy(new Response(JSON.stringify({ ...json, data: { ...json.data, capabilities: capabilities() } }), { status: 200, headers: { 'Content-Type': 'application/json' } }));
+      return withPolicy(new Response(JSON.stringify({ ...json, data: { ...json.data, orgs: myOrgs(), capabilities: capabilities() } }), { status: 200, headers: { 'Content-Type': 'application/json' } }));
     }
     log.push({ method, path, body, ifMatch: init.headers?.['If-Match'] });
     const answer = hit[2](hit[1].exec(path), body, init, searchParams);

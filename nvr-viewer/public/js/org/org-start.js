@@ -1,0 +1,34 @@
+/**
+ * For a signed-in person only: the org switcher and the Settings pages for members, roles and the
+ * audit log (spec §13). Loaded by auth/boot.js after the app; with sign-in off it never loads.
+ */
+import { createOrgApi } from './org-api.js';
+import { startOrgSwitcher } from './org-switcher.js';
+import { startSettingsPages } from './settings-pages.js';
+
+const PAGES = Object.freeze({
+  members: async () => (await import('./members-page.js')).createMembersPage,
+  roles: async () => (await import('./roles-page.js')).createRolesPage,
+  audit: async () => (await import('./audit-page.js')).createAuditPage,
+});
+
+/** A page whose code loads the first time it is opened. */
+function lazyPage(sub, root, deps) {
+  let page = null;
+  return {
+    enter: async () => {
+      if (!page) page = (await PAGES[sub]())(root, deps);
+      page.enter();
+    },
+  };
+}
+
+/**
+ * @param {{ caps: object, request: Function, session: { me: object } }} deps
+ */
+export function startOrg({ caps, request, session }) {
+  const api = createOrgApi(request);
+  const deps = { api, caps, meId: session.me?.user?.id };
+  startOrgSwitcher({ api, caps, me: session.me });
+  startSettingsPages({ caps, makePage: (sub, root) => lazyPage(sub, root, deps) });
+}

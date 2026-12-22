@@ -25,6 +25,8 @@ const ICONS = [
   'slideshow', 'app-window',
   // Sign-in and the account page
   'user-circle', 'sign-out', 'key', 'shield-check', 'fingerprint', 'devices',
+  // Organisations: switcher, members, roles, audit
+  'buildings', 'users', 'user-plus', 'identification-badge', 'scroll', 'check', 'envelope-simple',
 ];
 
 const assets = path.join(ROOT_DIR, 'node_modules', '@phosphor-icons', 'core', 'assets', 'regular');

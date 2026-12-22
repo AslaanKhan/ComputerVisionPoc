@@ -35,6 +35,8 @@ async function startApp(session) {
   if (!caps) return;
   const { startAccount } = await import('../account/account-start.js');
   startAccount({ authApi, session });
+  const [{ startOrg }, { request }] = await Promise.all([import('../org/org-start.js'), import('../api.js')]);
+  startOrg({ caps, request, session });
   await startBanner(caps);
 }
 

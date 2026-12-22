@@ -34,3 +34,92 @@ body[data-support] { height: calc(100% - var(--support-h)); margin-top: var(--su
 @keyframes support-pulse { 50% { filter: brightness(1.25); } }
 @media (prefers-reduced-motion: reduce) { .support-banner-pulse { animation: none; } }
 @media (max-width: 640px) { .support-banner-note { display: none; } }
+
+/* ---------- Org switcher: top of the section rail, above Home ---------- */
+.org-switch {
+  display: grid; justify-items: center; gap: 2px; width: 100%; min-width: 0;
+  padding: 6px 2px 7px; border: 1px solid var(--line); border-radius: var(--radius);
+  background: var(--raised); color: var(--text); cursor: pointer; text-align: center;
+}
+.org-switch:hover { border-color: var(--line-2); background: var(--sunken); }
+.org-switch:focus-visible { outline-offset: -2px; }
+.org-switch[aria-expanded="true"] { border-color: var(--accent-line); }
+.org-switch-badge {
+  display: grid; place-items: center; width: 26px; height: 26px; border-radius: var(--radius-chip);
+  background: var(--sunken); color: var(--text-2); border: 1px solid var(--line-2);
+  font-size: 10.5px; font-weight: 700; letter-spacing: .02em;
+}
+.org-switch-name {
+  max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  font-size: 11px; font-weight: 650; line-height: 1.2;
+}
+.org-switch-plan { font-size: 10px; color: var(--text-3); line-height: 1.1; }
+.org-switch-plan:empty { display: none; }
+@media (max-width: 720px) {
+  /* The rail is a bar along the bottom: the switcher is one more entry in it, with no plan line. */
+  .org-switch { flex: 0 0 72px; width: 72px; margin-right: 4px; padding: 4px 2px; }
+  .org-switch-plan { display: none; }
+}
+
+/* ---------- Settings tabs ---------- */
+.org-tabs {
+  display: flex; gap: 4px; padding: 14px 24px 0; overflow-x: auto; scrollbar-width: none;
+  max-width: calc(920px + 48px);
+}
+.org-tab {
+  display: inline-flex; align-items: center; gap: 6px; flex: none;
+  height: 32px; padding: 0 12px; border-radius: var(--radius);
+  color: var(--text-2); text-decoration: none; font-weight: 600; font-size: 12.5px;
+}
+.org-tab:hover { background: var(--sunken); color: var(--text); }
+.org-tab[aria-current="page"] { background: var(--accent-soft); color: var(--accent); }
+.org-tab:focus-visible { outline-offset: -2px; }
+.org-tabs + .page { padding-top: 14px; }
+.org-page-host > .page, .org-page { padding-top: 14px; }
+.org-page { display: grid; gap: 16px; max-width: 920px; }
+.org-denied-title { font-size: 13.5px; font-weight: 650; }
+
+/* ---------- Tables (members, audit): rows become cards on a narrow screen ---------- */
+.org-table-wrap { min-width: 0; }
+.org-table { width: 100%; border-collapse: collapse; table-layout: auto; }
+.org-table th {
+  padding: 6px 8px; text-align: left; font-size: 12px; font-weight: 600; color: var(--text-3);
+  border-bottom: 1px solid var(--line); white-space: nowrap;
+}
+.org-table td { padding: 8px; border-top: 1px solid var(--line); vertical-align: middle; min-width: 0; }
+.org-table tbody tr:first-child td { border-top: 0; }
+.org-who { display: grid; gap: 1px; min-width: 0; }
+.org-who > * { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 32ch; }
+.org-email { font-size: 12px; }
+.org-cell-actions { width: 1%; text-align: right; }
+.org-select {
+  height: 30px; max-width: 100%; padding: 0 6px; border: 1px solid var(--line-2); border-radius: var(--radius);
+  background: var(--raised); color: var(--text); font: inherit;
+}
+.org-chip {
+  justify-self: start; padding: 1px 6px; border-radius: var(--radius-chip);
+  background: var(--warn-soft); color: var(--warn); font-size: 11px; font-weight: 600;
+}
+.org-invite { grid-template-columns: 24px minmax(0, 1fr) auto; }
+@media (max-width: 720px) {
+  .org-table thead { display: none; }
+  .org-table, .org-table tbody, .org-table tr, .org-table td { display: block; width: 100%; }
+  .org-table tr {
+    display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px 8px;
+    padding: 10px 2px; border-top: 1px solid var(--line);
+  }
+  .org-table tbody tr:first-child { border-top: 0; }
+  .org-table td { padding: 0; border: 0; grid-column: 1; }
+  .org-table td[data-label]:not(.org-cell-who)::before {
+    content: attr(data-label) ": "; color: var(--text-3); font-size: 12px;
+  }
+  .org-table td.org-cell-actions { grid-column: 2; grid-row: 1; width: auto; }
+  .org-who > * { max-width: none; }
+  .org-tabs { padding: 12px 16px 0; }
+}
+
+/* ---------- A link to copy (invitations and reset links, no email service yet) ---------- */
+.org-link-row { display: flex; gap: 6px; min-width: 0; }
+.org-link-input { flex: 1; min-width: 0; font-size: 12px; }
+.org-link-status { min-height: 1.2em; color: var(--text-3); font-size: 12px; }
+.org-dialog { width: min(520px, calc(100vw - 32px)); }
