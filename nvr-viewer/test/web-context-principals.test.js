@@ -86,6 +86,12 @@ test('a live support session pins the org, and an enter session is read-only', a
   const write = await c.call('POST', '/api/probe/sensitive', {});
   assert.equal(write.status, 403);
   assert.equal(write.body.code, 'SUPPORT_READ_ONLY');
+  // Security review finding 14: X-Nvr-Org cannot move a support session to another org, not even one the staff
+  // member belongs to themselves.
+  await seedMembership(w.t.admin, beta, sid.user_id, await ownerRole(w.t.admin));
+  const moved = await c.call('GET', '/api/probe/signed-in', undefined, { 'X-Nvr-Org': beta });
+  assert.equal(moved.status, 404, 'the support session stays in its own org');
+  assert.equal((await c.call('GET', '/api/probe/read', undefined, { 'X-Nvr-Org': acme })).status, 200, 'its own org by name is fine');
   await w.t.admin.query('update app.support_sessions set ended_at = now() where id = $1', [support]);
   assert.equal((await c.call('GET', '/api/probe/read')).status, 404, 'an ended support session gives nothing');
 });

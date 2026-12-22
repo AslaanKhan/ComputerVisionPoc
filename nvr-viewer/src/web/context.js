@@ -22,6 +22,7 @@ import { snapshotUserOf, supportSessionFor } from '../policy/rights.js';
 import { legacyPolicyVersion, policyVersion } from '../policy/capabilities.js';
 import { legacySnapshot } from './legacy-snapshot.js';
 import { clientIp } from './client-ip.js';
+import { twoFactorGate } from './two-factor-gate.js';
 
 /** @type {Readonly<import('../policy/can.js').Principal>} The local admin of JSON mode and auth off. */
 export const LEGACY_PRINCIPAL = Object.freeze({ kind: 'legacy' });
@@ -78,7 +79,9 @@ async function userFound(session, policy, at) {
 function reaches(found, snap, ctx) {
   const { principal } = found;
   if (principal.kind !== 'user') return snap.org.id === found.orgId;
-  if (supportSessionFor(principal, ctx, snap)) return true;
+  // A support session stays in its own org: X-Nvr-Org never moves it, not even to an org the staff member (or,
+  // impersonating, the target) belongs to.
+  if (principal.support) return snap.org.id === principal.support.orgId && Boolean(supportSessionFor(principal, ctx, snap));
   return snap.membership?.status === 'active' || (snap.grants?.length ?? 0) > 0;
 }
 
@@ -94,6 +97,9 @@ function judgeFor(principal, snap, policyCtx) {
     return can(/** @type {any} */ (principal), perm, res, policyCtx, platform && !res ? null : snap);
   };
 }
+
+/** can() while the org is refused for want of a second factor: its permissions say so; platform ones stand. */
+const mfaRefusing = (judge) => (perm, res) => (getPermission(perm).scope === 'platform' ? judge(perm, res) : deny('MFA_SETUP_REQUIRED'));
 
 /**
  * @param {{ features?: import('./legacy-snapshot.js').LegacyFlags, now?: () => number,
@@ -151,13 +157,19 @@ export function createRequestContexts({ features = {}, now = Date.now, newReques
   const signedInFor = async (req) => {
     const b = base(req);
     const found = await findPrincipal(req, b.now);
-    const principal = Object.freeze(found.principal);
-    const { built, refused } = await orgSnapshot(req, found, b);
+    const { built: asBuilt, refused } = await orgSnapshot(req, found, b);
+    // The org requires 2FA and this session has no second factor (two-factor-gate.js): a member is a setup
+    // session here; anyone else gets no org to act in, and the org's permissions answer MFA_SETUP_REQUIRED.
+    const gate = twoFactorGate(found.principal, asBuilt?.snapshot ?? null);
+    const built = gate ? null : asBuilt;
+    const { userId, sessionId, authAt, amr } = found.principal;
+    const principal = Object.freeze(gate === 'setup' ? { kind: 'setup', userId, sessionId, authAt, amr } : found.principal);
     const snap = built?.snapshot ?? null;
+    const judge = judgeFor(principal, snap, b.policyCtx);
     return Object.freeze({
       principal, session: found.session ?? null, snap, versions: built?.versions ?? null, ...b,
       policyVersion: built ? policyVersion(built.versions) : NO_ORG_POLICY, orgRefused: refused,
-      can: judgeFor(principal, snap, b.policyCtx),
+      can: gate === 'refuse' ? mfaRefusing(judge) : judge,
     });
   };
   return Object.freeze({ snapshot, authRequired: Boolean(auth), forRequest: auth ? signedInFor : legacyFor });
