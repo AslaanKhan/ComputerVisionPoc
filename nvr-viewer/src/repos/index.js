@@ -1,6 +1,11 @@
-// The repositories: one interface per kind of saved data (user-management spec §5.2). Today each is
-// the JSON implementation; Postgres ones (`*.pg.js`) plug in behind the same method names later.
-// Callers take their repositories from here, not from the stores' own modules.
+// The repositories: one interface per kind of saved data (user-management spec §5.2), in two
+// implementations: JSON files (`*.json.js`) and Postgres (`*.pg.js`). Callers take their repositories
+// from here, not from the stores' own modules.
+//
+// A Postgres repository is a root with forScope(scope): the methods a request uses, bound to what that
+// request may see and change (spec §4.2). Its reads answer with promises, so callers await them; the
+// JSON ones answer at once, and awaiting that is harmless. bindScope() gives every repository of a set
+// for one scope (in M1, the legacy principal's org).
 import { logger as defaultLogger } from '../logger.js';
 import { createRecordersJson } from './recorders.json.js';
 import { createViewsJson } from './views.json.js';
@@ -11,9 +16,21 @@ import { createEvidenceRecordsJson } from './evidence.json.js';
 import { createSettingsBackupsJson } from './settings-backups.json.js';
 import { createLiveAlertsJson } from './live-alerts.json.js';
 
+import { createRecordersPg } from './recorders.pg.js';
+import { createCamerasPg } from './cameras.pg.js';
+import { createViewsPg } from './views.pg.js';
+import { createToursPg } from './tours.pg.js';
+import { createBookmarksPg } from './bookmarks.pg.js';
+import { createClipsPg } from './clips.pg.js';
+import { createEvidencePg } from './evidence.pg.js';
+import { createSettingsBackupsPg } from './settings-backups.pg.js';
+import { createLiveAlertsPg } from './live-alerts.pg.js';
+
 export {
   createRecordersJson, createViewsJson, createToursJson, createBookmarksJson, createExportNotesJson,
   createEvidenceRecordsJson, createSettingsBackupsJson, createLiveAlertsJson,
+  createRecordersPg, createCamerasPg, createViewsPg, createToursPg, createBookmarksPg, createClipsPg,
+  createEvidencePg, createSettingsBackupsPg, createLiveAlertsPg,
 };
 
 /**
@@ -25,8 +42,8 @@ export const REPOSITORY_METHODS = Object.freeze({
     'list', 'get', 'add', 'update', 'pinTls', 'noteWaitingCertificate', 'forgetCertificate', 'remove',
     'byDevice', 'allForKeySync', 'allForScheduler', 'forScope',
   ]),
-  views: Object.freeze(['list', 'replace']),
-  tours: Object.freeze(['list', 'replace']),
+  views: Object.freeze(['list', 'version', 'replace', 'forScope']),
+  tours: Object.freeze(['list', 'version', 'replace', 'forScope']),
   bookmarks: Object.freeze(['list', 'get', 'count', 'add', 'update', 'remove']),
   exportNotes: Object.freeze(['note', 'read', 'forget', 'prune']),
   evidence: Object.freeze(['loadAll', 'save', 'remove']),
@@ -77,4 +94,38 @@ export async function createJsonRepositories({ files, logger = defaultLogger }) 
     evidence: createEvidenceRecordsJson({ dir: files.evidenceDir, logger }),
     settingsBackups: createSettingsBackupsJson(files.settingsBackupsDir),
   });
+}
+
+/**
+ * Builds the Postgres repositories (NVR_APP_STORAGE=postgres). Each is a root: forScope(scope) gives
+ * the request-bound methods; the recorders root also has the system methods (byDevice, allForKeySync,
+ * allForScheduler).
+ * @param {{ db: import('../db/tx.js').Db, system: import('../db/tx.js').SystemDb,
+ *   orgKeys: import('../crypto/org-keys.js').OrgKeys, logger?: typeof defaultLogger }} deps
+ *   system: systemFor('src/repos/recorders.pg.js'), from the composition root
+ */
+export function createPgRepositories({ db, system, orgKeys, logger = defaultLogger }) {
+  return Object.freeze({
+    recorders: createRecordersPg({ db, system, orgKeys }),
+    cameras: createCamerasPg({ db }),
+    views: createViewsPg({ db }),
+    tours: createToursPg({ db }),
+    bookmarks: createBookmarksPg({ db }),
+    exportNotes: createClipsPg({ db, logger }),
+    evidence: createEvidencePg({ db }),
+    settingsBackups: createSettingsBackupsPg({ db, orgKeys }),
+    liveAlerts: createLiveAlertsPg({ db }),
+  });
+}
+
+/**
+ * Every repository of a set, bound to one scope: a repository with forScope is bound; one without (a
+ * JSON repository with a single org) is used as it is.
+ * @template {Record<string, any>} R
+ * @param {R} repos @param {import('./pg-common.js').Scope} scope
+ * @returns {R}
+ */
+export function bindScope(repos, scope) {
+  return /** @type {R} */ (Object.freeze(Object.fromEntries(Object.entries(repos)
+    .map(([name, repo]) => [name, typeof repo?.forScope === 'function' ? repo.forScope(scope) : repo]))));
 }

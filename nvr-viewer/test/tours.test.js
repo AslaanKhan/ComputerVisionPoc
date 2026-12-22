@@ -90,7 +90,7 @@ const send = async (method, url, body) => {
 };
 
 test('GET /api/tours starts empty; PUT saves and stamps', async () => {
-  assert.deepEqual((await send('GET', '/api/tours')).body.data, { tours: [] });
+  assert.deepEqual((await send('GET', '/api/tours')).body.data, { tours: [], version: 1 });
   const saved = await send('PUT', '/api/tours', { tours: [{ ...TOUR, steps: [{ kind: 'view', id: 'shop' }, { kind: 'view', id: 'all' }] }] });
   assert.equal(saved.status, 200);
   assert.ok(saved.body.data.tours[0].updatedAt);
@@ -105,6 +105,18 @@ test('PUT /api/tours refuses a malformed body and steps that point at nothing', 
   assert.equal(missing.status, 400);
   assert.match(missing.body.details[0], /recorder is not in this app/);
   assert.equal((await send('PUT', '/api/tours', { nope: true })).status, 400);
+});
+
+test('PUT /api/tours with an old If-Match is 409 STALE and changes nothing', async () => {
+  const { version } = (await send('GET', '/api/tours')).body.data;
+  const put = (tours, v) => fetch(`${base}/api/tours`, {
+    method: 'PUT', headers: { 'Content-Type': 'application/json', 'If-Match': `"${v}"` }, body: JSON.stringify({ tours }),
+  });
+  assert.equal((await put([{ ...TOUR, id: 'first' }], version)).status, 200);
+  const stale = await put([], version);
+  assert.equal(stale.status, 409);
+  assert.equal((await stale.json()).code, 'STALE');
+  assert.deepEqual((await send('GET', '/api/tours')).body.data.tours.map((t) => t.id), ['first']);
 });
 
 test('/api/tours says when tours are not set up', async () => {

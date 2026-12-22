@@ -42,7 +42,7 @@ const VIEW = Object.freeze({ id: 'shop', name: 'Shop floor', layout: 4, tiles: [
 test('GET /api/views starts empty', async () => {
   const { status, body } = await send('GET', '/api/views');
   assert.equal(status, 200);
-  assert.deepEqual(body, { success: true, data: { views: [] }, error: null });
+  assert.deepEqual(body, { success: true, data: { views: [], version: 1 }, error: null });
 });
 
 test('PUT /api/views replaces the list, sets updatedAt and persists it', async () => {
@@ -77,6 +77,29 @@ test('PUT /api/views follows the same request guard as other writes', async () =
   assert.equal(cross.status, 403);
   assert.equal(cross.body.code, 'CROSS_ORIGIN');
   assert.equal((await putViews([VIEW], { 'Content-Type': 'application/json', Origin: base })).status, 200);
+});
+
+test('PUT /api/views with If-Match saves only on the current version; an older one is 409 STALE', async () => {
+  // Arrange
+  const json = { 'Content-Type': 'application/json' };
+  const res = await fetch(`${base}/api/views`);
+  const { version } = (await res.json()).data;
+  assert.equal(res.headers.get('etag'), `"${version}"`);
+
+  // Act
+  const first = await putViews([VIEW], { ...json, 'If-Match': `"${version}"` });
+  const second = await putViews([], { ...json, 'If-Match': `"${version}"` });
+  const garbled = await putViews([], { ...json, 'If-Match': 'yesterday' });
+
+  // Assert
+  assert.equal(first.status, 200);
+  assert.equal(first.body.data.version, version + 1);
+  assert.equal(second.status, 409);
+  assert.equal(second.body.code, 'STALE');
+  assert.equal(second.body.version, version + 1);
+  assert.match(second.body.error, /Someone else changed the views/);
+  assert.equal(garbled.status, 400);
+  assert.equal((await send('GET', '/api/views')).body.data.views.length, 1, 'the stale save changed nothing');
 });
 
 test('GET /api/status reports Auto Connect alongside the media server', async () => {

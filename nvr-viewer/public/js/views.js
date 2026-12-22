@@ -1,4 +1,4 @@
-import { api } from './api.js';
+import { createListSaver } from './list-save.js';
 import { ALL_VIEW_ID, isLayout, sanitizeTiles, viewIdFor } from './wall.js';
 import { isCustom, legacyChoice, sanitizeShape, shapeCount } from './shapes.js';
 
@@ -41,12 +41,19 @@ const toServer = ({ id, name, shape, layout, tiles }) => ({
  */
 export function createViewStore({ onChange }) {
   let views = [];
+  const server = createListSaver({ path: 'api/views', key: 'views' });
 
   const publish = (status, error = '') => onChange(Object.freeze({ status, views, error }));
 
   async function write(next) {
-    const saved = await api.saveViews(next.map(toServer));
-    views = cleanViews(saved?.views ?? next);
+    try {
+      views = cleanViews((await server.save(next.map(toServer))).items ?? next);
+    } catch (err) {
+      // Someone else saved first: show their views; the caller says this change wasn't saved.
+      if (err?.latest?.items) views = cleanViews(err.latest.items);
+      publish('ready');
+      throw err;
+    }
     publish('ready');
   }
 
@@ -55,8 +62,7 @@ export function createViewStore({ onChange }) {
     async load() {
       publish('loading');
       try {
-        const data = await api.listViews();
-        views = cleanViews(data?.views);
+        views = cleanViews((await server.read()).items);
         publish('ready');
       } catch (err) {
         publish('error', err.message);

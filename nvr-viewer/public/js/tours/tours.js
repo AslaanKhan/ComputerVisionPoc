@@ -2,7 +2,7 @@
 // arrangement; Stop puts back the wall as it was. Changing the wall by hand (a camera dropped on a
 // tile, another view or layout) ends the tour and keeps that change. The tiles of the screen before
 // are replaced, so their video stops: a tour never plays more cameras than the screen shows.
-import { api } from '../api.js';
+import { createListSaver } from '../list-save.js';
 import { shapeCount } from '../shapes.js';
 import { createTourBar } from './tour-bar.js';
 import { createTourRunner } from './tour-runner.js';
@@ -36,6 +36,7 @@ export function wallForPage(wall, page) {
  */
 export function createTours({ host, getState, setWall, context, fullScreen, goLive, showMessage, onChange }) {
   let tours = [];
+  const server = createListSaver({ path: 'api/tours', key: 'tours' });
   let status = 'loading';
   /** { tour, runner, before, set, timer } while a tour runs */
   let running = null;
@@ -111,8 +112,16 @@ export function createTours({ host, getState, setWall, context, fullScreen, goLi
   }
 
   async function save(next) {
-    const saved = await api.saveTours(next);
-    tours = cleanTours(saved?.tours ?? next);
+    try {
+      tours = cleanTours((await server.save(next)).items ?? next);
+    } catch (err) {
+      // Someone else saved first: show their tours; the editor says this change wasn't saved.
+      if (err?.latest?.items) {
+        tours = cleanTours(err.latest.items);
+        onChange();
+      }
+      throw err;
+    }
     if (running && !tours.some((t) => t.id === running.tour.id)) stop();
     else if (running) running.tour = tours.find((t) => t.id === running.tour.id);
     onChange();
@@ -126,7 +135,7 @@ export function createTours({ host, getState, setWall, context, fullScreen, goLi
   return Object.freeze({
     async load() {
       try {
-        tours = cleanTours((await api.listTours())?.tours);
+        tours = cleanTours((await server.read()).items);
         status = 'ready';
       } catch {
         status = 'error';

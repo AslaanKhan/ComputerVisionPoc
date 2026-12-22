@@ -9,6 +9,7 @@ import { healthFromError } from '../health.js';
 import { logStore } from '../logger.js';
 import { validateCameraPatch } from './validate-camera.js';
 import { validateViews } from '../views.js';
+import { saveList, sendList } from './list-precondition.js';
 import { createReachabilityLog } from '../reachability.js';
 import { createCameraTally } from '../camera-tally.js';
 import { fail, ok, readJson } from './http-utils.js';
@@ -240,7 +241,8 @@ function ptzRoutes(findNvr, ptz) {
 }
 
 /**
- * Saved-views routes: GET reads the list, PUT replaces it as a whole.
+ * Saved-views routes: GET reads the list and its version, PUT replaces it as a whole, based on the
+ * version in If-Match (list-precondition.js).
  * @param {Awaited<ReturnType<typeof import('../views.js').createViewStore>>} views
  * @returns {import('./http-utils.js').Route[]}
  */
@@ -249,17 +251,17 @@ function viewRoutes(views) {
     {
       method: 'GET', pattern: /^\/api\/views$/,
       access: { perm: 'views.read', resource: ORG },
-      handler: async ({ res }) => ok(res, { views: views.list() }),
+      handler: async ({ res }) => sendList(res, views, 'views'),
     },
     {
       method: 'PUT', pattern: /^\/api\/views$/,
       access: { perm: 'views.manage', resource: ORG },
-      handler: async ({ req, res }) => {
+      handler: async ({ req, res, context }) => {
         const result = validateViews(await readJson(req));
         if (!result.ok) {
           return fail(res, 400, "These views couldn't be saved. Please check them and try again.", { code: 'VALIDATION', details: result.errors });
         }
-        return ok(res, { views: await views.replace(result.value) });
+        return saveList({ req, res, context, repo: views, items: result.value, key: 'views', noun: 'views' });
       },
     },
   ];

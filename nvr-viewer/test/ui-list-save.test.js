@@ -1,0 +1,56 @@
+// The page's side of the list versions (public/js/list-save.js), used by saved views and wall tours:
+// a save names the version last read (If-Match); a STALE answer reads the latest list for the page.
+import { test, beforeEach, afterEach } from 'node:test';
+import assert from 'node:assert/strict';
+import { installFakeDom } from './helpers/fake-dom.js';
+import { createListSaver } from '../public/js/list-save.js';
+
+let uninstall;
+let calls;
+/** A server whose list is at `version`; a PUT naming another version is refused as STALE. */
+function fakeServer(start) {
+  let version = start;
+  let items = [{ id: 'theirs' }];
+  calls = [];
+  globalThis.fetch = async (url, opts = {}) => {
+    calls.push({ method: opts.method, ifMatch: opts.headers?.['If-Match'] });
+    const answer = (status, json) => ({ status, json: async () => json });
+    if (opts.method !== 'PUT') return answer(200, { success: true, data: { views: items, version } });
+    const asked = opts.headers?.['If-Match'];
+    if (asked && asked !== `"${version}"`) return answer(409, { success: false, error: 'Someone else changed the views.', code: 'STALE', version });
+    items = JSON.parse(opts.body).views;
+    version += 1;
+    return answer(200, { success: true, data: { views: items, version } });
+  };
+  return { bump: () => { version += 1; } };
+}
+
+beforeEach(() => { uninstall = installFakeDom(); });
+afterEach(() => { uninstall(); delete globalThis.fetch; });
+
+test('a save names the version it read, and the next save the version it got back', async () => {
+  fakeServer(4);
+  const saver = createListSaver({ path: 'api/views', key: 'views' });
+  assert.deepEqual((await saver.read()).items, [{ id: 'theirs' }]);
+  await saver.save([{ id: 'a' }]);
+  await saver.save([{ id: 'b' }]);
+  assert.deepEqual(calls.filter((c) => c.method === 'PUT').map((c) => c.ifMatch), ['"4"', '"5"']);
+});
+
+test('a STALE answer is thrown, with the latest list read again for the page', async () => {
+  const server = fakeServer(1);
+  const saver = createListSaver({ path: 'api/views', key: 'views' });
+  await saver.read();
+  server.bump();
+  const err = await saver.save([{ id: 'mine' }]).catch((e) => e);
+  assert.equal(err.code, 'STALE');
+  assert.deepEqual(err.latest.items, [{ id: 'theirs' }]);
+  await saver.save([{ id: 'mine' }]);
+  assert.equal(calls.at(-1).ifMatch, '"2"', 'the next save is based on the list read after the refusal');
+});
+
+test('before anything is read, a save sends no If-Match', async () => {
+  fakeServer(1);
+  await createListSaver({ path: 'api/views', key: 'views' }).save([]);
+  assert.equal(calls[0].ifMatch, undefined);
+});
