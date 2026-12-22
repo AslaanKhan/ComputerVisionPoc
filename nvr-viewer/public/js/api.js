@@ -38,6 +38,10 @@ export const api = Object.freeze({
   listNvrs: () => call('GET', 'api/nvrs'),
   testNvr: (input) => call('POST', 'api/nvrs/test', input),
   addNvr: (input) => call('POST', 'api/nvrs', input),
+  /** CP Plus Auto Connect: the approved certificate and the ones waiting for approval. @param {string} id */
+  certificate: (id) => call('GET', `api/nvrs/${encodeURIComponent(id)}/certificate`),
+  approveCertificate: (id, fingerprint) => call('POST', `api/nvrs/${encodeURIComponent(id)}/certificate`, { fingerprint }),
+  forgetCertificate: (id) => call('DELETE', `api/nvrs/${encodeURIComponent(id)}/certificate`),
   /** @param {string} id @param {boolean} [force] remove even while Live alerts still have its settings changed */
   removeNvr: (id, force = false) => call('DELETE', `api/nvrs/${encodeURIComponent(id)}${force ? '?force=1' : ''}`),
   cameras: (id) => call('GET', `api/nvrs/${encodeURIComponent(id)}/cameras`),

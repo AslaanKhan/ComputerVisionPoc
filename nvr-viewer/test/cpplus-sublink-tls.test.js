@@ -109,8 +109,9 @@ test('a sub-link whose certificate matches the session but not the stored pin is
   await assertRefused(env, encryptedLink(env, { pin: pinOf(OTHER_IDENTITY.cert) }), /certificate/);
 });
 
-test('with no stored pin the encrypted sub-link is refused', async (t) => {
-  const env = await setup(t, { record: { ...REMOTE, tlsPin: '' } });
+test('with the stored pin forgotten, the encrypted sub-link is refused', async (t) => {
+  // The main session signed in with the approved certificate; then the admin forgot it.
+  const env = await setup(t);
   await assertRefused(env, encryptedLink(env, { pin: '' }), /certificate/);
 });
 

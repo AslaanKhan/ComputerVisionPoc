@@ -904,3 +904,9 @@ dialog.content-dialog { width: min(820px, calc(100vw - 32px)); }
 .live-alerts-body .actions { display: flex; gap: 8px; }
 .talk-body { display: flex; flex-direction: column; gap: 10px; align-items: flex-start; }
 .talk-hold { min-width: 180px; min-height: 48px; touch-action: none; user-select: none; }
+
+/* CP Plus Auto Connect certificate approval (inspector, certificate-approval.js) */
+.certificate-block { display: grid; gap: 8px; }
+.certificate-candidate { display: grid; gap: 6px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; }
+.certificate-warning { color: var(--warn); }
+.certificate-error { color: var(--bad); }

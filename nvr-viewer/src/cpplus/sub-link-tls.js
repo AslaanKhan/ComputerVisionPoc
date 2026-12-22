@@ -112,7 +112,7 @@ export function encryptedBind({
   const refuse = (why) => {
     limiter(`sub-link-cert\u0000${registrationId}`, () => logger.warn(
       `CP Plus video: the encrypted video connection of "${shortId(registrationId)}" was refused: ${why}. `
-      + 'If this recorder was replaced or reset, clear its pinned certificate (save it with "tlsPin": "").',
+      + 'If this recorder was replaced or reset, use "Forget certificate" on its page and approve the new one.',
     ));
     return new Error("The recorder's video connection presented an unexpected certificate; it was refused.");
   };

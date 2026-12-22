@@ -136,7 +136,8 @@ with the same settings.
 | `NVR_APP_ALLOWED_HOSTS` | (none) | Comma-separated host names the UI may be opened by, besides IP addresses and `localhost` |
 | `NVR_APP_DATA` | `./data` | Where saved recorders, views and the go2rtc config are written |
 | `NVR_APP_TIMEOUT_MS` | `15000` | How long to wait for each recorder answer (2000 to 60000) |
-| `NVR_APP_AUTOCONNECT_PORT` | `7000` | CP Plus Auto Connect listener (recorders dial in here). `0` turns it off. |
+| `NVR_APP_AUTOCONNECT_PORT` | `7000` | CP Plus Auto Connect listener (recorders dial in here). `0` turns it off. A recorder only gets the login once its certificate is approved on its page (Certificate › Approve); until then its dials are noted, not trusted. |
+| `NVR_APP_ALLOW_LOCAL_RECORDERS` | (auto) | Whether a recorder may be at this computer's own address (127.x, localhost). By default only while `NVR_APP_HOST` is a local address (mock recorders); `1` or `0` overrides. Link-local and cloud metadata addresses are always refused. |
 | `NVR_APP_CPPLUS_VIDEO` | off | `1` plays CP Plus cameras over the recorder's private protocol instead of RTSP (also recorders at other sites over Auto Connect) |
 | `NVR_APP_CPPLUS_MAX_STREAMS` | `2` | Most CP Plus videos at once from one recorder (1 to 16) |
 | `NVR_APP_CPPLUS_PLAYBACK` | off | `1` plays and saves CP Plus recordings over the private protocol (needs `NVR_APP_CPPLUS_VIDEO`). Searching recordings works without it. **Not yet tried on a real recorder: the first real test needs the owner's approval** (see "CP Plus recordings") |

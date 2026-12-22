@@ -12,6 +12,7 @@ import { openLiveStream } from '../src/cpplus/media.js';
 import { createCpplusVideo } from '../src/cpplus/live-video.js';
 import { createLogLimiter, shortId } from '../src/cpplus/log-limit.js';
 import { createDialInRecorder, OBSERVED } from './helpers/cpplus-dialin-mock.js';
+import { MOCK_PIN } from './helpers/cpplus-mock.js';
 
 const quiet = { info() {}, warn() {}, error() {} };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -105,7 +106,9 @@ test('L3: a stream replaced by a newer one with the same ConnectID does not rele
 
 /** Listener + manager + registry + a dial-in recorder, as in the Auto Connect video tests. */
 async function autoConnect(t, { logger = quiet, store } = {}) {
-  const REMOTE = { id: 'c0ffee02', updatedAt: 't1', vendor: 'cpplus', host: '', registrationId: 'NVR001', username: 'u', password: 'not-a-real-password' };
+  const REMOTE = {
+    id: 'c0ffee02', updatedAt: 't1', vendor: 'cpplus', host: '', registrationId: 'NVR001', username: 'u', password: 'not-a-real-password', tlsPin: MOCK_PIN,
+  };
   const sessions = createCpplusManager({ timeoutMs: 3000, logger: quiet });
   const subLinks = createSubLinkRegistry({ waitMs: 2000 });
   const listener = createAutoConnectServer({

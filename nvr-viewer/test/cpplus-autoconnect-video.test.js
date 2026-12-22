@@ -9,11 +9,12 @@ import { createCpplusManager } from '../src/cpplus/manager.js';
 import { openLiveStream } from '../src/cpplus/media.js';
 import { autoConnectLink, createSubLinkRegistry } from '../src/cpplus/sub-links.js';
 import { createCpplusVideo } from '../src/cpplus/live-video.js';
-import { bcPieces, cpavPacket, SESSION_ID } from './helpers/cpplus-mock.js';
+import { bcPieces, cpavPacket, MOCK_PIN, SESSION_ID } from './helpers/cpplus-mock.js';
 import { createDialInRecorder, OBSERVED } from './helpers/cpplus-dialin-mock.js';
 
 const REMOTE = Object.freeze({
   id: 'c0ffee02', updatedAt: 't1', vendor: 'cpplus', host: '', registrationId: 'NVR001', username: 'u', password: 'not-a-real-password',
+  tlsPin: MOCK_PIN, // approved by the admin: only then does the listener sign in
 });
 const quiet = { info() {}, warn() {}, error() {} };
 const REG_SUB_LINK = 'Dahua.Device.Network.RegSubLink.Port';

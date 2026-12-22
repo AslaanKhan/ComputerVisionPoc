@@ -20,6 +20,7 @@ import { tourRoutes } from './web/tour-routes.js';
 import { createLiveStats } from './media/live-stats.js';
 import { createWarmKeeper } from './media/warm-keeper.js';
 import { allowLoopbackRecorders } from './recorder-address.js';
+import { certificateRoutes } from './web/certificate-routes.js';
 import { createRecorderLifecycle } from './recorder-lifecycle.js';
 
 const LIVE_NAME_RE = /^nvr_(?<id>[a-f0-9]{8})_\d{3,5}$/;
@@ -98,6 +99,7 @@ export function createApp({
     ...clipRoutes({ store, service, clips, ensureStream, playback, clipMaxSecs, notes: exportNotes }),
     ...evidenceRoutes({ store, packs: evidence }),
     ...bookmarkRoutes({ store, bookmarks }),
+    ...certificateRoutes({ store, service }),
     ...tourRoutes({ tours, views, store }),
     ...liveRoutes({ store, stats: live.stats, keeper: live.keeper, warmSecs: live.keeper ? warmSecs : 0 }),
     ...previewRoutes({ findNvr, previews }),

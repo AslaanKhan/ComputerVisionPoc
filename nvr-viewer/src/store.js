@@ -4,6 +4,11 @@ import { randomBytes } from 'node:crypto';
 
 /** @typedef {import('./validation.js').NvrInput & { id: string, createdAt: string, updatedAt: string }} NvrRecord */
 /** @typedef {Omit<NvrRecord, 'password'|'isupKey'> & { hasIsupKey: boolean }} PublicNvr */
+/**
+ * A CP Plus Auto Connect certificate seen at sign-in but not approved yet (record field
+ * `tlsWaiting`): no login is sent until an admin approves it (src/cpplus/autoconnect.js).
+ * @typedef {{ fingerprint: string, ip: string, firstSeenAt: number, lastSeenAt: number, attempts: number }} WaitingCertificate
+ */
 
 async function load(filePath) {
   try {
@@ -34,6 +39,33 @@ export function toPublic(nvr) {
 const keptPin = (old, value) => (value.tlsPin === undefined && old.tlsPin && old.registrationId === value.registrationId
   ? { tlsPin: old.tlsPin } : {});
 
+/** Certificates waiting for approval stay through an edit while the Registration ID and pin do. */
+const keptWaiting = (old, value) => (old.tlsWaiting?.length && old.registrationId === value.registrationId && !value.tlsPin
+  ? { tlsWaiting: old.tlsWaiting } : {});
+
+/** Different certificates kept per recorder while it waits for approval (the latest ones). */
+export const MAX_WAITING_CERTIFICATES = 3;
+/** A repeat dial with the same certificate and address is written at most this often. */
+const WAITING_WRITE_MS = 60_000;
+
+/**
+ * The record's waiting list with one more sign-in attempt, or null when nothing worth writing
+ * changed (the same certificate from the same address within WAITING_WRITE_MS).
+ * @param {readonly WaitingCertificate[]} list
+ * @param {{ fingerprint: string, ip: string, at: number }} seen
+ * @returns {WaitingCertificate[]|null}
+ */
+function withAttempt(list, { fingerprint, ip, at }) {
+  const old = list.find((w) => w.fingerprint === fingerprint);
+  if (old && old.ip === ip && at - old.lastSeenAt < WAITING_WRITE_MS) return null;
+  const entry = old
+    ? { ...old, ip, lastSeenAt: at, attempts: old.attempts + 1 }
+    : { fingerprint, ip, firstSeenAt: at, lastSeenAt: at, attempts: 1 };
+  return [...list.filter((w) => w.fingerprint !== fingerprint), entry]
+    .sort((a, b) => a.lastSeenAt - b.lastSeenAt)
+    .slice(-MAX_WAITING_CERTIFICATES);
+}
+
 /**
  * File-backed list of saved recorders. Credentials are stored in plain JSON on this
  * machine only (file mode 600 where the OS supports it); the API never returns them.
@@ -42,6 +74,8 @@ const keptPin = (old, value) => (value.tlsPin === undefined && old.tlsPin && old
  *   add: (value: import('./validation.js').NvrInput) => Promise<NvrRecord>,
  *   update: (id: string, value: import('./validation.js').NvrInput) => Promise<NvrRecord|null>,
  *   pinTls: (id: string, fingerprint: string) => Promise<NvrRecord|null>,
+ *   noteWaitingCertificate: (id: string, seen: { fingerprint: string, ip: string, at: number }) => Promise<NvrRecord|null>,
+ *   forgetCertificate: (id: string) => Promise<NvrRecord|null>,
  *   remove: (id: string) => Promise<boolean> }>}
  */
 export async function createStore(filePath) {
@@ -88,14 +122,17 @@ export async function createStore(filePath) {
         if (!old) return null;
         // updatedAt must change even within the same millisecond: it versions cached sessions.
         const stamp = new Date(Math.max(Date.now(), Date.parse(old.updatedAt) + 1 || 0)).toISOString();
-        updated = Object.freeze({ ...value, ...keptPin(old, value), id, createdAt: old.createdAt, updatedAt: stamp });
+        updated = Object.freeze({
+          ...value, ...keptPin(old, value), ...keptWaiting(old, value), id, createdAt: old.createdAt, updatedAt: stamp,
+        });
         return Object.freeze(current.map((n) => (n.id === id ? updated : n)));
       });
       return updated;
     },
     /**
-     * Pins a recorder's TLS certificate fingerprint (CP Plus Auto Connect, first sign-in). Not
-     * an edit: updatedAt stays, so cached sessions and running streams are kept.
+     * Pins a recorder's TLS certificate fingerprint (CP Plus Auto Connect, approved by the admin)
+     * and drops its waiting list. Not an edit: updatedAt stays, so cached sessions and running
+     * streams are kept.
      * @param {string} id @param {string} fingerprint
      * @returns {Promise<NvrRecord|null>} the new record, or null for an unknown id
      */
@@ -104,7 +141,44 @@ export async function createStore(filePath) {
       await persist((current) => {
         const old = current.find((n) => n.id === id);
         if (!old) return null;
-        updated = Object.freeze({ ...old, tlsPin: fingerprint });
+        const { tlsWaiting: _approvedOrDropped, ...rest } = old;
+        updated = Object.freeze({ ...rest, tlsPin: fingerprint });
+        return Object.freeze(current.map((n) => (n.id === id ? updated : n)));
+      });
+      return updated;
+    },
+    /**
+     * Notes a certificate that signed in under a recorder with no approved certificate, for the
+     * admin to approve. Not an edit (updatedAt stays). Only for a recorder with no pin.
+     * @param {string} id @param {{ fingerprint: string, ip: string, at: number }} seen
+     * @returns {Promise<NvrRecord|null>} the record (unchanged when nothing new), or null
+     */
+    async noteWaitingCertificate(id, seen) {
+      let result = null;
+      await persist((current) => {
+        const old = current.find((n) => n.id === id);
+        result = old ?? null;
+        if (!old || old.tlsPin) return null;
+        const tlsWaiting = withAttempt(old.tlsWaiting ?? [], seen);
+        if (!tlsWaiting) return null;
+        result = Object.freeze({ ...old, tlsWaiting });
+        return Object.freeze(current.map((n) => (n.id === id ? result : n)));
+      });
+      return result;
+    },
+    /**
+     * Forgets the approved certificate and the waiting list: the recorder's next sign-in waits
+     * for approval again (a replaced or reset recorder). Not an edit (updatedAt stays).
+     * @param {string} id
+     * @returns {Promise<NvrRecord|null>}
+     */
+    async forgetCertificate(id) {
+      let updated = null;
+      await persist((current) => {
+        const old = current.find((n) => n.id === id);
+        if (!old) return null;
+        const { tlsPin: _pin, tlsWaiting: _waiting, ...rest } = old;
+        updated = Object.freeze({ ...rest, tlsPin: '' });
         return Object.freeze(current.map((n) => (n.id === id ? updated : n)));
       });
       return updated;

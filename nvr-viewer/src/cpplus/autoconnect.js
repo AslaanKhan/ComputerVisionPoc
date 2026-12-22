@@ -20,10 +20,15 @@
 //    frame and a HANDSHAKE_MS deadline from dial to login (session.js, frame-reader.js). Addresses a
 //    recorder signed in from lately have their own, larger budget, so a crowd of slow dials from
 //    elsewhere can't keep a known recorder from redialling or opening its video links;
-//  - the recorder's TLS certificate is pinned on its first sign-in (record field `tlsPin`,
-//    SHA-256 hex). A later dial with another certificate gets no login at all. To trust a
-//    replaced or reset recorder, save it with "tlsPin": "" (PUT /api/nvrs/:id); it is pinned
-//    again on its next sign-in;
+//  - a recorder is only trusted once an admin approved its TLS certificate (record field
+//    `tlsPin`, SHA-256 hex). Until then a dial under its Registration ID gets no login at all:
+//    the certificate and the address it came from are noted on the record (`tlsWaiting`) for
+//    the admin to compare and approve on the recorder's page (security review HIGH-1: trusting
+//    the first dialler let anyone who knew the ID take the login hash and the pin). A dial with
+//    another certificate than the approved one gets no login either. A replaced or reset
+//    recorder: "Forget certificate" on its page, then approve the new one;
+//  - unknown IDs, unapproved certificates and wrong certificates are all closed the same way,
+//    right after TLS and before any login, so a dialler can't tell which IDs are saved;
 //  - a new registration never evicts a session that still answers a keepAlive; one that
 //    doesn't (the recorder redialled after a dead path) is replaced;
 //  - warnings are written at most once a minute per address and kind, with ids shortened.
@@ -59,7 +64,7 @@ export const plainAddress = (address) => String(address ?? 'an unknown address')
 
 /**
  * @param {{ port?: number, host?: string, store: { list: () => readonly object[],
- *     pinTls?: (id: string, fingerprint: string) => Promise<unknown> },
+ *     noteWaitingCertificate?: (id: string, seen: { fingerprint: string, ip: string, at: number }) => Promise<unknown> },
  *   sessions: ReturnType<typeof import('./manager.js').createCpplusManager>,
  *   subLinks?: ReturnType<typeof import('./sub-links.js').createSubLinkRegistry> | null,
  *   firstFrameWaitMs?: number, timeoutMs?: number, handshakeMs?: number, probeMs?: number,
@@ -67,7 +72,7 @@ export const plainAddress = (address) => String(address ?? 'an unknown address')
  *   maxHandshakesPerKnownIp?: number, now?: () => number, logger?: typeof defaultLogger }} deps
  *   handshakeMs: dial to login, at most HANDSHAKE_MS (and 3 step timeouts) unless given.
  *   subLinks: given only with live video on; then connections are classified (see above).
- *   store.pinTls: saves the recorder's certificate fingerprint on its first login (see below).
+ *   store.noteWaitingCertificate: notes a certificate waiting for the admin's approval (see above).
  */
 export function createAutoConnectServer({
   port = DEFAULT_PORT, host = '0.0.0.0', store, sessions, subLinks = null,
@@ -105,26 +110,32 @@ export function createAutoConnectServer({
   );
 
   /**
-   * Trust on first use: the first recorder to sign in under a Registration ID has its TLS
-   * certificate pinned to the record; later dials with another certificate get no login at all.
-   * @returns {boolean} whether the login may be sent
+   * Only a certificate the admin approved gets the login. An unapproved one is noted on the
+   * record for approval; another certificate than the approved one is refused.
+   * @returns {Promise<boolean>} whether the login may be sent
    */
-  const certificateTrusted = (session, nvr, ip) => {
-    if (!nvr.tlsPin) return true;
-    if (session.peerFingerprint === nvr.tlsPin) return true;
-    warnFrom(ip, 'pin', `Auto Connect from ${ip}: "${shortId(nvr.registrationId)}" presented a different TLS certificate `
-      + `than the one pinned for ${nvr.name || nvr.id}; refused without signing in. If this recorder was replaced or reset, `
-      + 'clear its pinned certificate (save the recorder with "tlsPin": "") and it is pinned again on its next sign-in.');
+  const certificateTrusted = async (session, nvr, ip) => {
+    const fingerprint = session.peerFingerprint;
+    if (nvr.tlsPin && fingerprint === nvr.tlsPin) return true;
+    if (nvr.tlsPin) {
+      warnFrom(ip, 'pin', `Auto Connect from ${ip}: "${shortId(nvr.registrationId)}" presented a different TLS certificate `
+        + `than the one approved for ${nvr.name || nvr.id}; refused without signing in. If this recorder was replaced or `
+        + 'reset, use "Forget certificate" on its page and approve the new one.');
+      return false;
+    }
+    if (fingerprint) await noteWaiting(nvr, fingerprint, ip);
     return false;
   };
 
-  const pinFirstUse = async (session, nvr) => {
-    if (nvr.tlsPin || !session.peerFingerprint || typeof store.pinTls !== 'function') return;
+  /** Notes an unapproved certificate on the record, for the admin to approve. */
+  const noteWaiting = async (nvr, fingerprint, ip) => {
+    warnFrom(ip, 'approve', `Auto Connect from ${ip}: "${shortId(nvr.registrationId)}" (${nvr.name || nvr.id}) is waiting for `
+      + `its certificate to be approved (SHA-256 ${fingerprint.slice(0, 16)}…); no login was sent. Approve it on the recorder's page.`);
+    if (typeof store.noteWaitingCertificate !== 'function') return;
     try {
-      await store.pinTls(nvr.id, session.peerFingerprint);
-      logger.info(`Auto Connect: pinned the TLS certificate of ${nvr.name || nvr.id} (first sign-in).`);
+      await store.noteWaitingCertificate(nvr.id, { fingerprint, ip, at: now() });
     } catch (err) {
-      logger.warn(`Auto Connect: could not save the pinned certificate of ${nvr.name || nvr.id}: ${err.message}`);
+      logger.warn(`Auto Connect: could not note the certificate waiting for ${nvr.name || nvr.id}: ${err.message}`);
     }
   };
 
@@ -140,7 +151,7 @@ export function createAutoConnectServer({
         session.close();
         return;
       }
-      if (!certificateTrusted(session, nvr, ip)) { session.close(); return; }
+      if (!(await certificateTrusted(session, nvr, ip))) { session.close(); return; }
       if (!(await sessions.makeRoom(registrationId, { probeMs }))) {
         warnFrom(ip, 'busy', `Auto Connect from ${from}: "${shortId(registrationId)}" is already connected and answering; the new connection was refused.`);
         session.close();
@@ -156,7 +167,6 @@ export function createAutoConnectServer({
       rememberAddress(ip);
       logger.info(`Auto Connect: "${shortId(registrationId)}" from ${from} registered and logged in.`);
       logRemoteSession(session, nvr, ip, { logger });
-      await pinFirstUse(session, nvr);
     } catch (err) {
       // A first dial that drops right after the preamble is normal (a stale retry); it redials.
       warnFrom(ip, 'failed', `Auto Connect from ${from} failed: ${err.message}`);

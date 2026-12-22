@@ -4,6 +4,7 @@ import { bitrate, bytes, clockDrift, nvrLocalTime, onlineState, pad2, resolution
 import { healthView } from './health.js';
 import { downloadSnapshot, openSnapshot } from './grid.js';
 import { abilityFacts } from './abilities.js';
+import { certificateBlock } from './certificate-approval.js';
 
 const NEAR_FULL = 0.98;
 const VENDOR_NAMES = Object.freeze({ hikvision: 'Hikvision / Prama', dahua: 'CP Plus / Dahua' });
@@ -107,13 +108,15 @@ function recorderActions({ canConfigure, onSettings, onCameras, onReload, onShar
  * @param {{ nvr: object|null, health: { status: string, message?: string, checkedAt?: number }|null,
  *   lastSeenAt: number|null, overview: object|null, overviewState: string, overviewError: string,
  *   counts: { total: number, online: number, offline: number }, isAdmin?: boolean, canConfigure?: boolean,
- *   onSettings?: () => void, onCameras?: () => void, onReload?: () => void, onShare?: () => void, isStandalone?: boolean }} view
+ *   onSettings?: () => void, onCameras?: () => void, onReload?: () => void, onShare?: () => void, isStandalone?: boolean,
+ *   onCertificateChanged?: () => void }} view
  *   isStandalone: a single camera added on its own, worded as a camera and without disks
  *   onShare: "Show QR", to open this recorder on a phone
+ *   onCertificateChanged: after a CP Plus Auto Connect certificate was approved or forgotten
  */
 export function renderRecorder(body, meta, {
   nvr, health, lastSeenAt, overview, overviewState, overviewError, counts, isAdmin = false, canConfigure = false, onSettings, onCameras, onReload,
-  onShare, isStandalone: isStandaloneIn = false,
+  onShare, isStandalone: isStandaloneIn = false, onCertificateChanged,
 }) {
   meta.textContent = '';
   if (!nvr) { body.replaceChildren(placeholder('This entry was removed.')); return; }
@@ -135,19 +138,27 @@ export function renderRecorder(body, meta, {
     ] : []),
   ]));
   const actions = recorderActions({ canConfigure, onSettings, onCameras, onReload, onShare, isStandalone });
+  // CP Plus at another site: the certificate the admin approves (or still has to), first when waiting.
+  const block = certificateBlock(nvr, { onChanged: onCertificateChanged });
+  const certificate = block ? [block] : [];
+  const waitingApproval = block && !nvr.tlsPin ? certificate : [];
   const down = health?.status === 'offline' || health?.status === 'auth';
   if (down) {
     meta.textContent = status.label;
-    body.replaceChildren(unreachableBlock(isAdmin ? health : { status: health.status }, lastSeenAt, isAdmin ? overviewError : '', noun), connection, actions);
+    body.replaceChildren(
+      ...waitingApproval,
+      unreachableBlock(isAdmin ? health : { status: health.status }, lastSeenAt, isAdmin ? overviewError : '', noun),
+      connection, actions, ...(waitingApproval.length ? [] : certificate),
+    );
     return;
   }
-  if (overviewState === 'loading' || overviewState === 'idle') { body.replaceChildren(skeleton(), connection, actions); return; }
+  if (overviewState === 'loading' || overviewState === 'idle') { body.replaceChildren(skeleton(), connection, ...certificate, actions); return; }
   if (overviewState === 'error') {
     meta.textContent = 'Details unavailable';
     body.replaceChildren(el('div', { className: 'notice error' }, [
       icon('warning'),
       el('span', { className: 'notice-text', text: `The ${noun} answered, but would not give its details: ${overviewError}` }),
-    ]), connection, actions);
+    ]), connection, ...certificate, actions);
     return;
   }
   const device = overview?.device;
@@ -165,6 +176,7 @@ export function renderRecorder(body, meta, {
     ]),
     actions,
     connection,
+    ...certificate,
     clockBlock(overview?.time ?? null, overview?.checkedAt ?? Date.now(), noun),
     // A camera has no recording disks of its own: leave the section out rather than say "none".
     ...(isStandalone ? [] : [disksBlock(overview?.disks ?? null)]),

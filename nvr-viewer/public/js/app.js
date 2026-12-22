@@ -360,6 +360,8 @@ function renderRecorderDrawer(d, nvr) {
     onCameras: nvr ? () => camerasDialog.open(nvr, namesOf(nvr.id), { editReason: cameraEditReason(nvr) }) : undefined,
     onReload: nvr ? () => fleet.reload(nvr.id) : undefined, onShare: nvr ? () => shareRecorder(nvr) : undefined,
     isStandalone: isStandaloneCamera(d.nvrId),
+    // An approved or forgotten Auto Connect certificate changes the saved recorder: read it again.
+    onCertificateChanged: nvr ? () => { fleet.refresh(); } : undefined,
   });
 }
 

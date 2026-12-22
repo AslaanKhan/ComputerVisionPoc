@@ -575,7 +575,9 @@ The app cannot reach the recorder.
 2. Check its network cable and the internet at that site.
 3. For a recorder at another site: the site's internet must be working, because the recorder
    connects to the server by itself.
-4. Wait a minute. The app checks again every 15 seconds, and the picture comes back by itself.
+4. For a CP Plus recorder at another site: click it and look under **Certificate**. If it says
+   **Waiting for your approval**, approve it (see "Adding a recorder" in the administrator section).
+5. Wait a minute. The app checks again every 15 seconds, and the picture comes back by itself.
 
 ### A recorder says "Wrong password"
 
@@ -673,7 +675,21 @@ internet address.
    - Server address: `your-server-address` (the server's public address);
    - Port: **7000**;
    - Device ID / Registration ID: the same Recorder ID as in the app.
-6. Save. Within a minute the recorder shows up in the app with its cameras.
+6. Save. Within a minute the recorder dials in to the app.
+7. **Approve the recorder.** The first time, the app does not trust it yet and sends it no
+   password. Click the recorder in the app. Under **Certificate** it says **Waiting for your
+   approval** and shows where the call came **From** (an internet address) and a long
+   **Fingerprint**.
+   - Check that the **From** address is the internet address of the site where the recorder is.
+     If your installer can read the recorder's certificate fingerprint, compare that too.
+   - Press **Approve**. The recorder signs in the next time it dials, usually within a minute,
+     and its cameras appear.
+   - If it lists more than one certificate, someone else may be using the same Recorder ID.
+     Approve only the one you are sure of, and ask your installer if in doubt.
+
+If the recorder is later replaced or reset, it gets a new certificate and the app refuses it.
+Click the recorder, press **Forget certificate…** under **Certificate**, and approve the new one
+the same way.
 
 **A Hikvision recorder at another site (ISUP)**
 
