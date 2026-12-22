@@ -49,6 +49,10 @@ export class FakeElement {
   replaceChildren(...nodes) { this.children = []; this.append(...nodes); }
   remove() { if (this.parent) this.parent.children = this.parent.children.filter((c) => c !== this); this.parent = null; }
   get isConnected() { return true; }
+  /** A select's options, each with its value attribute and text. */
+  get options() {
+    return this.children.filter((c) => c.tagName === 'OPTION').map((o) => ({ value: o.getAttribute('value') ?? '', textContent: o.textContent }));
+  }
   getBoundingClientRect() { return { ...this.rect, right: this.rect.left + this.rect.width, bottom: this.rect.top + this.rect.height }; }
   setPointerCapture() {}
   closest() { return null; }

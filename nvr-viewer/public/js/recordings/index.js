@@ -3,7 +3,7 @@
 // demand. Mounted by the app shell:  mountRecordings(container, { api, nvrs, onClose })
 import { el } from '../dom.js';
 import { createRecordingsApi } from './rec-api.js';
-import { createTimeline, playableFrom, TYPE_LABELS } from './timeline.js';
+import { createTimeline, playableFrom } from './timeline.js';
 import { createPlayer } from './player.js';
 import { createOverview } from './overview.js';
 import { attachPictureZoom } from '../tile-tools.js';
@@ -12,8 +12,14 @@ import { createPreviewSource } from './previews.js';
 import { createEventsPanel } from './events.js';
 import { createSyncView } from './sync-view.js';
 import { createMonthCalendar } from './month-calendar.js';
-import { SPEEDS, speedLabel } from './clip-viewer.js';
-import { DAY_SECS, dateOf, dayStart, formatClock, longDate, timeOfDay, today } from './clock.js';
+import { buildControls, createTabs, legend } from './controls.js';
+import { createDayMarks } from './day-marks.js';
+import { createBookmarksPanel } from './bookmarks.js';
+import { createEvidencePanel } from './evidence.js';
+import { confirmDialog } from '../ui-kit.js';
+import {
+  DAY_SECS, dateOf, dayStart, formatClock, longDate, parseClock, timeOfDay, today,
+} from './clock.js';
 
 const ALL = 'all';
 const NOT_AVAILABLE = "Recordings for this recorder aren't available yet.";
@@ -29,68 +35,24 @@ const STATE_TEXT = Object.freeze({
 });
 /** An event is played from a little before it, so its start is seen. */
 const EVENT_LEAD_SECS = 5;
-const JUMPS = Object.freeze([[-300, '−5 min'], [-30, '−30 s'], [30, '+30 s'], [300, '+5 min']]);
+const LINK_GONE = Object.freeze({
+  recorder: 'The linked recorder is not in this app any more.',
+  camera: 'The linked camera is not on this recorder any more.',
+});
 
 const option = (value, label) => el('option', { text: label, attrs: { value: String(value) } });
 const cameraLabel = (c) => `${c.name || `Camera ${c.cameraNo}`}${c.online === false ? ' (offline)' : ''}`;
 
 /** The pictures inside the stage that zoom: the live-style player, or a downloaded clip. */
 export const ZOOM_MEDIA = '.rec-frame, .rec-video';
-const ZOOM_STEP = 1.25;
-
-/** The speed picker of recordings the recorder plays at any speed (CP Plus); hidden otherwise. */
-function buildSpeed(onSpeed) {
-  const select = el('select', {
-    className: 'rec-select rec-speed', attrs: { 'aria-label': 'Playback speed', title: 'Playback speed (the recorder sends at this speed)', hidden: '' },
-    on: { change: (e) => onSpeed(Number(e.target.value)) },
-  }, SPEEDS.map((s) => el('option', { text: speedLabel(s), attrs: { value: String(s) } })));
-  select.value = '1';
-  return select;
-}
-
-/** The controls row: play/pause, jumps, speed, zoom and the clock. */
-function buildControls(onToggle, onJump, onZoom, onSpeed) {
-  const toggle = el('button', { className: 'rec-btn rec-btn-main', text: 'Play', attrs: { type: 'button' }, on: { click: onToggle } });
-  const jumps = JUMPS.map(([secs, label]) => el('button', {
-    className: 'rec-btn', text: label, attrs: { type: 'button', title: `Jump ${label}` }, on: { click: () => onJump(secs) },
-  }));
-  const zoomButton = (factor, label, title) => el('button', {
-    className: 'rec-btn rec-btn-zoom', text: label, attrs: { type: 'button', title, 'aria-label': title }, on: { click: () => onZoom(factor) },
-  });
-  const zoom = el('div', { className: 'rec-zoom', attrs: { role: 'group', 'aria-label': 'Zoom into the picture' } }, [
-    zoomButton(1 / ZOOM_STEP, '−', 'Zoom out'), zoomButton(ZOOM_STEP, '+', 'Zoom in (or scroll on the picture)'),
-  ]);
-  const clock = el('div', { className: 'rec-clock', attrs: { 'aria-live': 'off' } });
-  const speed = buildSpeed(onSpeed);
-  const row = el('div', { className: 'rec-controls' }, [jumps[0], jumps[1], toggle, jumps[2], jumps[3], speed, zoom, clock]);
-  return { row, toggle, jumps, clock, speed };
-}
-
-/** The legend under the day bar. */
-const legend = () => el('div', { className: 'rec-legend' }, ['continuous', 'motion', 'event', 'alarm'].map((t) => (
-  el('span', {}, [el('i', { className: `rec-swatch rec-type-${t}` }), TYPE_LABELS[t]]))));
-
-/**
- * The views of the section: the day timeline, the events list and several cameras together.
- * @param {(view: 'timeline'|'events'|'sync') => void} onPick
- */
-function createTabs(onPick) {
-  const tab = (view, label) => el('button', {
-    className: 'rec-tab', text: label, attrs: { type: 'button', role: 'tab', 'aria-selected': String(view === 'timeline') },
-    on: { click: () => onPick(view) },
-  });
-  const buttons = { timeline: tab('timeline', 'Timeline'), events: tab('events', 'Events'), sync: tab('sync', 'Several cameras') };
-  const element = el('div', { className: 'rec-tabs', attrs: { role: 'tablist', 'aria-label': 'Recordings view' } }, Object.values(buttons));
-  const select = (view) => Object.entries(buttons).forEach(([v, b]) => b.setAttribute('aria-selected', String(v === view)));
-  return { element, select };
-}
 
 /**
  * @param {HTMLElement} container
- * @param {{ api?: object, nvrs?: { id: string, name?: string }[], onClose?: () => void }} [options]
- * @returns {{ destroy: () => void }}
+ * @param {{ api?: object, nvrs?: { id: string, name?: string }[], onClose?: () => void,
+ *   link?: import('../recordings-link.js').RecordingsLink|null }} [options]  link: a moment to open (a copied bookmark link)
+ * @returns {{ destroy: () => void, openLink: (link: import('../recordings-link.js').RecordingsLink) => void }}
  */
-export function mountRecordings(container, { api: appApi = {}, nvrs = [], onClose } = {}) {
+export function mountRecordings(container, { api: appApi = {}, nvrs = [], onClose, link = null } = {}) {
   const api = createRecordingsApi(appApi);
   const state = {
     nvrId: nvrs[0]?.id ?? '', cameras: [], cameraNo: null, date: today(), support: null, overview: null, load: 0, view: 'timeline',
@@ -120,14 +82,31 @@ export function mountRecordings(container, { api: appApi = {}, nvrs = [], onClos
     previewSource = createPreviewSource({ recentMs: Number(p.maxGapMs) || undefined });
     timeline.setPreview(previewSource.forCamera(() => state.nvrId, () => state.cameraNo));
   }).catch(() => {});
+  const recorderName = (id) => [...recorderSelect.options].find((o) => o.value === id)?.textContent ?? '';
+  const cameraName = (c) => state.cameras.find((x) => x.cameraNo === c)?.name ?? '';
+  // Evidence packs (video, SHA-256, certificate) made from saved recordings.
+  const evidence = createEvidencePanel({
+    confirm: confirmDialog, recorderName, cameraName: (nvrId, n) => (nvrId === state.nvrId ? cameraName(n) : ''),
+  });
   // Saving part of a recording as MP4, and every video saved on the server (live clips too).
   const saved = createSavedVideos({
+    evidence,
     getContext: () => ({
       nvrId: state.nvrId, cameraNo: state.cameraNo, date: state.date, position: player.position(), playback: Boolean(state.support?.playback),
     }),
-    recorderName: (id) => [...recorderSelect.options].find((o) => o.value === id)?.textContent ?? '',
+    recorderName,
   });
-  const single = el('section', { className: 'rec-single' }, [stage, controls.row, timeline.element, legend(), saved.exportRow]);
+  // The recorder's events and the camera's bookmarks, as marks on the day bar.
+  const dayMarks = createDayMarks({
+    getContext: () => ({
+      nvrId: state.nvrId, cameraNo: state.cameraNo, date: state.date, dayStart: dayStart(state.date), position: player.position(),
+    }),
+    onSeek: (secs, kind) => pick(Math.max(dayStart(state.date), secs - (kind === 'event' ? EVENT_LEAD_SECS : 0)), timeline.spans()),
+    onChanged: () => { if (state.view === 'bookmarks') bookmarks.load(); },
+  });
+  const single = el('section', { className: 'rec-single' }, [
+    stage, controls.row, dayMarks.strip, timeline.element, legend(), dayMarks.panel, saved.exportRow,
+  ]);
   const many = el('section', { className: 'rec-many', attrs: { hidden: '' } });
   const body = el('div', { className: 'rec-body' }, [single, many]);
   // Which days of the month the chosen camera recorded; a day click opens that day.
@@ -144,6 +123,14 @@ export function mountRecordings(container, { api: appApi = {}, nvrs = [], onClos
     onJump: (cameraNo, secs) => jumpTo(cameraNo, secs),
   });
   events.element.hidden = true;
+  // Bookmarks: the marked moments of the chosen recorder, with their notes.
+  const bookmarks = createBookmarksPanel({
+    getContext: () => ({ nvrId: state.nvrId, cameras: state.cameras }),
+    onJump: (cameraNo, secs) => jumpTo(cameraNo, secs, 0),
+    confirm: confirmDialog,
+    onChanged: () => dayMarks.refreshBookmarks(),
+  });
+  bookmarks.element.hidden = true;
   // Several cameras on one clock (Hikvision playback): sync-view.js.
   const sync = createSyncView({
     api,
@@ -163,7 +150,7 @@ export function mountRecordings(container, { api: appApi = {}, nvrs = [], onClos
     onClose ? el('button', { className: 'rec-btn rec-close', text: 'Close', attrs: { type: 'button' }, on: { click: () => onClose() } }) : null,
   ]);
   const recordingsView = el('div', { className: 'rec-view' }, [notice, main, saved.savedSection]);
-  const root = el('div', { className: 'rec-root' }, [header, recordingsView, events.element, sync.element]);
+  const root = el('div', { className: 'rec-root' }, [header, recordingsView, events.element, bookmarks.element, sync.element]);
   container.append(root);
 
   const player = createPlayer(stage, {
@@ -228,35 +215,38 @@ export function mountRecordings(container, { api: appApi = {}, nvrs = [], onClos
     player.play(from);
   }
 
-  /** Shows the timeline, the events list or several cameras. @param {'timeline'|'events'|'sync'} view */
+  /** Shows the timeline, the events list, bookmarks or several cameras. @param {'timeline'|'events'|'bookmarks'|'sync'} view */
   function showView(view) {
     const was = state.view;
     state.view = view;
     recordingsView.hidden = view !== 'timeline';
     events.element.hidden = view !== 'events';
+    bookmarks.element.hidden = view !== 'bookmarks';
     sync.element.hidden = view !== 'sync';
     tabs.select(view);
     if (view !== 'timeline') player.stop();
     if (was === 'sync' && view !== 'sync') sync.leave();
     if (view === 'events') events.load();
+    if (view === 'bookmarks') bookmarks.load();
     if (view === 'sync') sync.enter();
   }
 
-  /** From an event: the timeline of its camera and day, playing from just before it. */
-  function jumpTo(cameraNo, secs) {
+  /** From an event or a bookmark: the timeline of its camera and day, playing from (just before) it. */
+  function jumpTo(cameraNo, secs, lead = EVENT_LEAD_SECS) {
     showView('timeline');
     state.cameraNo = cameraNo;
     cameraSelect.value = String(cameraNo);
     state.date = dateOf(secs);
     dateInput.value = state.date;
     refreshCalendar();
-    const from = Math.max(dayStart(state.date), secs - EVENT_LEAD_SECS);
+    const from = Math.max(dayStart(state.date), secs - lead);
     loadDay().then((current) => { if (current) pick(from, timeline.spans()); });
   }
 
   /** What the page shows changed (recorder, camera or day): the events list follows. */
   function refreshEvents() {
     if (state.view === 'events') events.load();
+    if (state.view === 'bookmarks') bookmarks.load();
     if (state.view === 'sync') sync.enter();
   }
 
@@ -289,11 +279,15 @@ export function mountRecordings(container, { api: appApi = {}, nvrs = [], onClos
     refreshEvents();
   }
 
-  /** Loads the chosen day; resolves true when it is still what the page shows. */
+  /**
+   * Loads the chosen day; resolves true when it loaded and is still what the page shows (a failed
+   * search resolves false, so a caller does not play over the error).
+   */
   async function loadDay() {
     const mine = ++state.load;
     player.stop();
     timeline.setPlayhead(null);
+    dayMarks.clear();
     state.overview?.cancel();
     const start = dayStart(state.date);
     if (start === null || !state.nvrId || !state.support?.search) return false;
@@ -315,8 +309,10 @@ export function mountRecordings(container, { api: appApi = {}, nvrs = [], onClos
       showState('idle');
       if (!segments.length) status.textContent = `Nothing was recorded on ${longDate(state.date)}.`;
       setPlayable(Boolean(segments.length && state.support.playback));
+      dayMarks.load();
     } catch (err) {
       if (mine === state.load) showState('error', err.message);
+      return false;
     }
     return mine === state.load;
   }
@@ -341,7 +337,11 @@ export function mountRecordings(container, { api: appApi = {}, nvrs = [], onClos
     overview.load();
   }
 
-  async function loadRecorder() {
+  /**
+   * Loads the chosen recorder; with `target` (a copied link), opens that camera and moment.
+   * @param {{ cameraNo: number, at: string }|null} [target]
+   */
+  async function loadRecorder(target = null) {
     const mine = ++state.load;
     player.stop();
     showNotice('');
@@ -359,22 +359,40 @@ export function mountRecordings(container, { api: appApi = {}, nvrs = [], onClos
       if (mine !== state.load) return;
       cameraSelect.replaceChildren(option(ALL, 'All cameras'), ...state.cameras.map((c) => option(c.cameraNo, cameraLabel(c))));
       const first = state.cameras.find((c) => c.online !== false) ?? state.cameras[0];
-      state.cameraNo = support.search && first ? first.cameraNo : ALL;
+      const wanted = target && state.cameras.some((c) => c.cameraNo === target.cameraNo) ? target.cameraNo : null;
+      state.cameraNo = support.search && (wanted ?? first) ? wanted ?? first.cameraNo : ALL;
+      // A linked camera that is gone is said first, with whatever the recorder itself cannot do.
+      const gone = target && wanted === null ? LINK_GONE.camera : '';
+      const say = (text) => showNotice([gone, text].filter(Boolean).join(' '));
+      if (wanted !== null) { state.date = target.at.slice(0, 10); dateInput.value = state.date; }
       cameraSelect.value = String(state.cameraNo);
       refreshEvents();
-      if (!support.search) { showNotice(`${support.message || NOT_AVAILABLE} Its events are under Events.`); return; }
-      if (!support.playback) showNotice(support.message);
+      if (!support.search) { say(`${support.message || NOT_AVAILABLE} Its events are under Events.`); return; }
+      say(support.playback ? '' : support.message);
       body.hidden = false;
       setPlayable(false);
-      loadDay();
+      const loaded = loadDay();
       refreshCalendar();
+      if (wanted !== null) loaded.then((current) => { if (current) pick(parseClock(target.at), timeline.spans()); });
     } catch (err) {
       if (mine === state.load) showNotice(err.message);
     }
   }
 
+  /**
+   * Opens a moment of one camera's recordings (a copied bookmark link), on the Timeline.
+   * @param {import('../recordings-link.js').RecordingsLink} target
+   */
+  function openLink(target) {
+    if (state.view !== 'timeline') showView('timeline');
+    if (![...recorderSelect.options].some((o) => o.value === target.nvrId)) { showNotice(LINK_GONE.recorder); return; }
+    recorderSelect.value = target.nvrId;
+    state.nvrId = target.nvrId;
+    loadRecorder(target);
+  }
+
   /** Without a recorder list from the shell, asks the server for it. */
-  async function loadRecorderList() {
+  async function loadRecorderList(target = null) {
     try {
       const list = await api.recorders();
       recorderSelect.replaceChildren(...list.map((n) => option(n.id, n.name || n.id)));
@@ -383,7 +401,8 @@ export function mountRecordings(container, { api: appApi = {}, nvrs = [], onClos
       showNotice(err.message);
       return;
     }
-    loadRecorder();
+    if (target) openLink(target);
+    else loadRecorder();
   }
 
   recorderSelect.addEventListener('change', () => { state.nvrId = recorderSelect.value; loadRecorder(); });
@@ -405,13 +424,16 @@ export function mountRecordings(container, { api: appApi = {}, nvrs = [], onClos
 
   showState('idle');
   controls.clock.textContent = '--:--:--';
-  if (nvrs.length) loadRecorder();
-  else loadRecorderList();
+  if (!nvrs.length) loadRecorderList(link);
+  else if (link) openLink(link);
+  else loadRecorder();
   saved.refresh();
 
   return Object.freeze({
+    openLink,
     destroy() {
       state.load += 1;
+      dayMarks.clear();
       state.overview?.cancel();
       player.stop();
       sync.leave();

@@ -270,3 +270,66 @@
   .rec-main { grid-template-columns: minmax(0, 1fr); }
   .rec-cal { max-width: 320px; }
 }
+
+/* Events and bookmarks as marks above the day bar (marks.js, day-marks.js). */
+.rec-marks { display: flex; flex-direction: column; gap: 2px; }
+.rec-marks-lane { position: relative; height: 14px; }
+.rec-mark {
+  position: absolute;
+  top: 1px;
+  bottom: 1px;
+  min-width: 6px;
+  margin-left: -3px;
+  padding: 0;
+  border: 0;
+  border-radius: 2px;
+  background: var(--rec-event);
+  cursor: pointer;
+}
+.rec-mark:hover { filter: brightness(1.15); }
+.rec-mark:focus-visible { outline: 2px solid var(--text, #1d1e20); outline-offset: 1px; z-index: 1; }
+.rec-mark-motion { background: var(--rec-motion); }
+.rec-mark-alarm, .rec-mark-smart { background: var(--rec-alarm); }
+.rec-mark-video-loss, .rec-mark-network, .rec-mark-disk, .rec-mark-temperature { background: var(--bad, #b4342a); opacity: 0.7; }
+.rec-mark-system, .rec-mark-login, .rec-mark-config, .rec-mark-other { background: var(--text-3, #686b70); }
+.rec-mark-bookmark { width: 6px; background: var(--accent, #c2410c); border-radius: 3px 3px 0 0; }
+.rec-mark-bookmark.rec-mark-range { margin-left: 0; border-radius: 2px; background: var(--accent-line, #e9b597); box-shadow: inset 3px 0 0 var(--accent, #c2410c); }
+.rec-marks-panel { display: flex; flex-direction: column; gap: 8px; }
+.rec-marks-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+.rec-marks-status { color: var(--text-2, #4d5055); font-size: 12px; }
+
+/* A bookmark's form (bookmark-form.js) and the Bookmarks list (bookmarks.js). */
+.rec-bm-form {
+  display: flex; flex-direction: column; gap: 8px; padding: 10px;
+  border: 1px solid var(--line, #d9dad5); border-radius: var(--radius, 6px); background: var(--raised, #fff);
+}
+.rec-bm-times, .rec-bm-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+.rec-bm-note-field { max-width: 640px; }
+.rec-bm-note {
+  width: 100%; min-height: 48px; padding: 6px 8px; resize: vertical;
+  border: 1px solid var(--line-2, #c4c6c0); border-radius: var(--radius, 6px);
+  background: var(--raised, #fff); color: inherit; font: inherit;
+}
+.rec-bm-note:focus-visible { outline: 2px solid var(--accent, #c2410c); outline-offset: 1px; }
+.rec-bookmarks { display: flex; flex-direction: column; gap: 12px; min-height: 0; }
+.rec-bm-list { display: flex; flex-direction: column; gap: 6px; margin: 0; padding: 0; list-style: none; }
+.rec-bm-item {
+  display: flex; flex-direction: column; gap: 6px; padding: 8px 10px;
+  border: 1px solid var(--line, #d9dad5); border-radius: var(--radius, 6px); background: var(--raised, #fff);
+}
+.rec-bm-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; }
+.rec-bm-buttons { display: flex; flex-wrap: wrap; gap: 6px; margin-left: auto; }
+.rec-bm-text { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.rec-bm-text-empty { color: var(--text-3, #686b70); }
+
+/* Evidence packs (evidence.js), inside the saved videos. */
+.rec-evidence { display: flex; flex-direction: column; gap: 8px; padding-top: 8px; border-top: 1px solid var(--line, #d9dad5); }
+.rec-ev-form {
+  display: flex; flex-direction: column; gap: 8px; padding: 10px;
+  border: 1px solid var(--line, #d9dad5); border-radius: var(--radius, 6px); background: var(--raised, #fff);
+}
+.rec-ev-form-title { margin: 0; font-weight: 600; }
+.rec-ev-by { min-width: 200px; }
+.rec-ev-check { display: flex; align-items: center; gap: 8px; }
+.rec-ev-check input { accent-color: var(--accent, #c2410c); }
+.rec-ev-hint { color: var(--text-2, #4d5055); font-size: 12px; }

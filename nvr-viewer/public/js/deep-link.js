@@ -44,7 +44,7 @@ export function deepLinkHash(link) {
  * The app's address without any login, query or hash: scheme, host, port and path only.
  * @param {string} base @returns {string} '' when it is not an http(s) address
  */
-function cleanBase(base) {
+export function cleanBase(base) {
   let url;
   try { url = new URL(base); } catch { return ''; }
   if (url.protocol !== 'https:' && url.protocol !== 'http:') return '';

@@ -55,19 +55,45 @@ export function savedLabel(clip, recorderName) {
   return `${where ? `${where} · ` : ''}${what}${when}`;
 }
 
-const stateText = (clip) => ({
-  recording: clip.kind === 'rec' ? 'Saving…' : 'Recording…',
-  stopping: 'Finishing…',
-  failed: clip.error || 'Not saved',
-  done: clip.size ? bytes(clip.size) : 'Saved',
-}[clip.state] ?? clip.state);
+/** How long a saved recording was asked to be, in seconds (null when not known). */
+const askedSecs = (clip) => {
+  const start = parseClock(clip.meta?.start);
+  const end = parseClock(clip.meta?.end);
+  return start !== null && end !== null ? end - start : clip.maxSecs ?? null;
+};
+
+/**
+ * How far an export has got, or how much of the time asked for a saved one holds.
+ * @param {{ kind: string, state: string, receivedSecs?: number|null, parts?: number, partial?: boolean, maxSecs?: number|null, meta?: object }} clip
+ * @returns {string} '' when there is nothing to add
+ */
+export function exportProgressText(clip) {
+  if (clip.kind !== 'rec' || typeof clip.receivedSecs !== 'number') return '';
+  const asked = askedSecs(clip);
+  const of = asked ? ` of ${clipDuration(asked)}` : '';
+  if (clip.state === 'recording' || clip.state === 'stopping') {
+    return `${clipDuration(clip.receivedSecs)}${of}${clip.parts > 1 ? ` (part ${clip.parts}: the recorder sends it in pieces)` : ''}`;
+  }
+  return clip.state === 'done' && clip.partial ? `Only ${clipDuration(clip.receivedSecs)}${of} arrived: the recorder sent no more` : '';
+}
+
+const stateText = (clip) => {
+  const extra = exportProgressText(clip);
+  return ({
+    recording: clip.kind === 'rec' ? `Saving…${extra ? ` ${extra}` : ''}` : 'Recording…',
+    stopping: 'Finishing…',
+    failed: clip.error || 'Not saved',
+    done: `${clip.size ? bytes(clip.size) : 'Saved'}${extra ? ` · ${extra}` : ''}`,
+  }[clip.state] ?? clip.state);
+};
 
 /**
  * @param {{ getContext: () => { nvrId: string, cameraNo: number|string|null, date: string, position: number|null, playback: boolean },
- *   recorderName: (nvrId: string) => string }} deps
+ *   recorderName: (nvrId: string) => string, evidence?: { element: HTMLElement, openFor: Function, refresh: Function, destroy: Function } }} deps
+ *   evidence: the evidence packs panel (evidence.js), offered for each saved recording
  * @returns {{ exportRow: HTMLElement, savedSection: HTMLElement, refresh: () => Promise<void>, update: () => void, destroy: () => void }}
  */
-export function createSavedVideos({ getContext, recorderName }) {
+export function createSavedVideos({ getContext, recorderName, evidence = null }) {
   const from = el('input', { className: 'rec-date rec-time', attrs: { type: 'time', step: '1', 'aria-label': 'Save from' } });
   const to = el('input', { className: 'rec-date rec-time', attrs: { type: 'time', step: '1', 'aria-label': 'Save until' } });
   const note = el('span', { className: 'rec-export-note', attrs: { role: 'status' } });
@@ -87,7 +113,7 @@ export function createSavedVideos({ getContext, recorderName }) {
   const empty = el('p', { className: 'rec-saved-empty', text: 'Nothing saved yet. Use Record on a live camera, or Save as MP4 above.' });
   const savedSection = el('section', { className: 'rec-saved', attrs: { 'aria-labelledby': 'rec-saved-title' } }, [
     el('h3', { className: 'rec-saved-title', text: 'Saved videos', attrs: { id: 'rec-saved-title' } }),
-    viewer.element, empty, list,
+    viewer.element, empty, list, evidence?.element ?? null,
   ]);
   let maxExportSecs = 1800;
   let available = true;
@@ -134,6 +160,7 @@ export function createSavedVideos({ getContext, recorderName }) {
       el('span', { className: 'rec-saved-state', text: stateText(clip) }),
       clip.state === 'done' ? action('Play', label, () => viewer.open(clipsApi.fileUrl(clip.id), label)) : null,
       clip.state === 'done' ? action('Download', label, () => downloadClip(clip.id)) : null,
+      clip.state === 'done' && clip.kind === 'rec' && evidence ? action('Evidence pack', label, () => evidence.openFor(clip, label)) : null,
       busy ? action('Stop', label, () => clipsApi.stop(clip.id).then(refresh, (err) => say(err.message, true))) : null,
       busy ? null : action('Delete', label, () => clipsApi.remove(clip.id).then(refresh, (err) => say(err.message, true))),
     ]);
@@ -145,6 +172,7 @@ export function createSavedVideos({ getContext, recorderName }) {
   }
 
   async function refresh() {
+    evidence?.refresh();
     try {
       const data = await clipsApi.list();
       if (!alive) return;
@@ -172,6 +200,7 @@ export function createSavedVideos({ getContext, recorderName }) {
     alive = false;
     clearTimeout(poll);
     viewer.close();
+    evidence?.destroy();
   }
 
   return Object.freeze({ exportRow, savedSection, refresh, update, destroy });

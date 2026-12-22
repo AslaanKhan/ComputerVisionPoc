@@ -36,6 +36,7 @@ export function createRecordingsSection(root, { api, getNvrs, isReady, onClose }
   let loading = null;
   let wanted = false; // the section is on screen
   let opened = false; // mounted, or found missing, since the section was last opened
+  let pendingLink = null; // a moment to open (recordings-link.js), until the module is mounted
 
   async function mount() {
     root.replaceChildren(el('p', { className: 'page muted', text: 'Opening recordings…' }));
@@ -52,7 +53,8 @@ export function createRecordingsSection(root, { api, getNvrs, isReady, onClose }
     const host = el('div', { className: 'recordings-host' });
     root.replaceChildren(host);
     try {
-      mounted = mod.mountRecordings(host, { api, nvrs: getNvrs(), onClose });
+      mounted = mod.mountRecordings(host, { api, nvrs: getNvrs(), onClose, link: pendingLink });
+      pendingLink = null;
     } catch (err) {
       root.replaceChildren(el('div', { className: 'page' }, [
         el('p', { className: 'notice error' }, [icon('warning'), el('span', { className: 'notice-text', text: `Recordings could not open: ${err.message}` })]),
@@ -61,6 +63,11 @@ export function createRecordingsSection(root, { api, getNvrs, isReady, onClose }
   }
 
   return Object.freeze({
+    /** Opens a moment of a recording: now when the page is up, else once it is mounted. */
+    openLink(link) {
+      if (mounted?.openLink) { mounted.openLink(link); return; }
+      pendingLink = link;
+    },
     /** Mounts the module when the section opens (once the recorders are known). */
     enter() {
       wanted = true;

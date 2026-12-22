@@ -7,17 +7,20 @@ import {
   SECTION_TITLES, allowedRoute, parseRoute, routeHash, sameRoute,
 } from './router.js';
 import { parseDeepLink } from './deep-link.js';
+import { parseRecordingsLink } from './recordings-link.js';
 
 const APP_NAME = 'NVR Viewer';
 
 /**
  * @param {{ sections: Record<string, { enter?: (sub: string) => void, leave?: () => void }>,
- *   onLink?: (link: import('./deep-link.js').DeepLink) => void }} options  onLink: a deep link was opened (#/live?…)
+ *   onLink?: (link: import('./deep-link.js').DeepLink) => void,
+ *   onRecordingsLink?: (link: import('./recordings-link.js').RecordingsLink) => void }} options
+ *   onLink: a deep link was opened (#/live?…); onRecordingsLink: a moment of a recording (#/recordings?…)
  * @returns {{ go: (section: string, sub?: string) => void, current: () => import('./router.js').Route,
  *   setLab: (presence: import('./router.js').LabPresence) => void, labPresence: () => import('./router.js').LabPresence,
  *   onChange: (fn: (route: import('./router.js').Route) => void) => void }}
  */
-export function createShell({ sections, onLink = () => undefined }) {
+export function createShell({ sections, onLink = () => undefined, onRecordingsLink = () => undefined }) {
   let lab = /** @type {import('./router.js').LabPresence} */ ('checking');
   let route = null;
   let focusOnNext = false;
@@ -46,6 +49,8 @@ export function createShell({ sections, onLink = () => undefined }) {
     // A deep link is read before the address is tidied (that drops its "?…"), so a reload does not repeat it.
     const link = parseDeepLink(location.hash);
     if (link) onLink(link);
+    const moment = parseRecordingsLink(location.hash);
+    if (moment) onRecordingsLink(moment);
     const wanted = parseRoute(location.hash);
     const next = allowedRoute(wanted, lab);
     if (!sameRoute(wanted, next) || location.hash !== routeHash(next)) {

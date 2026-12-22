@@ -77,6 +77,8 @@ export function createSections(deps) {
 
   shell = createShell({
     onLink: deps.onLink,
+    // A copied bookmark link: the Recordings section opens that moment once it is mounted.
+    onRecordingsLink: (link) => recordings.openLink(link),
     sections: {
       home: { enter: () => { home.render(getState()); askOverviews(getState()); }, leave: () => undefined },
       live: { enter: () => grid.setShown(true), leave: () => { deps.onLeaveLive(); grid.setShown(false); } },
