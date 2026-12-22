@@ -227,8 +227,11 @@ export function createOidc({ sys, config, sessions, throttle, audit = NO_AUDIT, 
     return rowCount > 0;
   };
 
-  /** security.sso for this person: { required: true, providers } when an org of theirs enforces it. */
-  const ssoRequiredFor = (userId) => auth(async (q) => {
+  /**
+   * security.sso for this person: { required: true, providers } when an org of theirs enforces it. Never
+   * while no provider is set up: a password is then the only way in, so requiring SSO would lock them out.
+   */
+  const ssoRequiredFor = async (userId) => (config.enabled.length === 0 ? Object.freeze({ required: false }) : auth(async (q) => {
     const { rows: [row] } = await q.query(`select exists (
         select 1 from app.memberships m join app.orgs o on o.id = m.org_id
         where m.user_id = $1 and m.status = 'active' and o.status = 'active' and (o.security->>'sso') = 'true'
@@ -239,7 +242,7 @@ export function createOidc({ sys, config, sessions, throttle, audit = NO_AUDIT, 
             (select pf.enabled from app.plan_features pf where pf.plan_key = o.plan_key and pf.feature_key = 'security.sso'),
             false)) as required`, [userId]);
     return row.required ? Object.freeze({ required: true, providers: config.enabled }) : Object.freeze({ required: false });
-  });
+  }));
 
   return Object.freeze({ enabled: config.enabled, start, finish, identities, unlink, ssoRequiredFor });
 }

@@ -154,3 +154,11 @@ test('security.sso: required only where the org turned it on and its plan includ
   await t.admin.query(`update app.orgs set security = security || '{"sso": true}' where id = $1`, [biz.org]);
   assert.deepEqual(await oidc.ssoRequiredFor(biz.viewer), { required: false });
 });
+
+test('security.sso: never required while no provider is set up (nobody is locked out)', async () => {
+  await t.admin.query(`update app.orgs set security = security || '{"sso": true}' where id = $1`, [acme.org]);
+  const off = createOidc({ sys: t.systemFor('src/identity/oidc/oidc.js'), config: readOidcConfig({}, PUBLIC_URL),
+    sessions: w.sessions, throttle: w.throttle });
+  assert.deepEqual(await off.ssoRequiredFor(acme.viewer), { required: false });
+  assert.deepEqual(await oidc.ssoRequiredFor(acme.viewer), { required: true, providers: ['google'] });
+});
