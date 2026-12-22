@@ -44,7 +44,17 @@ test('catalogue: `requires` keys exist and there are no cycles', () => {
     state.set(key, 'done');
   };
   for (const key of FEATURE_KEYS) visit(key, []);
-  assert.deepEqual(FEATURES['settings.writeCpplus'].requires, ['settings.write']);
+  const links = {
+    'settings.writeCpplus': ['settings.write'],
+    'audit.export': ['audit.log'],
+    'sharing.schedules': ['sharing.grants'],
+    'sharing.crossOrg': ['sharing.grants'],
+    'recordings.evidence': ['recordings.export'],
+    'live.customLayouts': ['live.views'],
+  };
+  for (const [key, requires] of Object.entries(links)) assert.deepEqual(FEATURES[key].requires, requires, key);
+  const withRequires = FEATURE_KEYS.filter((k) => FEATURES[k].requires.length > 0).sort();
+  assert.deepEqual(withRequires, Object.keys(links).sort(), 'no other requires links');
 });
 
 test('catalogue: every permission feature is a catalogue key (or null)', () => {
