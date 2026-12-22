@@ -183,6 +183,14 @@ test('clip and view links resolve to their cameras (by recorder id and camera nu
   const guest = await links.guestFor((await links.open({ token: tokenOf(clip.url), ip: freshIp() })).token);
   assert.equal(guest.principal.shareLink.kind, 'clip');
   assert.deepEqual(guest.principal.shareLink.resources, [{ type: 'camera', orgId: acme.org, recorderId: rec.pid.trim(), cameraNo: 2 }]);
+  // The clip link holds its download on that clip alone (policy-link-items.test.js), not on its camera.
+  assert.deepEqual(guest.principal.shareLink.item, { type: 'clip', id: 'clip-1' });
+  const { snapshot: snap } = await t.db.system('policy-load', (q) => readSnapshot(q, { orgId: acme.org, userId: null, now: at }));
+  const onClip = (clipId) => ({ type: 'clip', orgId: acme.org, clipId, recorderId: rec.pid.trim(), cameraNo: 2 });
+  const asks = (perm, ref) => can(guest.principal, perm, ref, { now: at, ip: '198.51.100.9' }, snap).allow;
+  assert.equal(asks('exports.download', onClip('clip-1')), true);
+  assert.equal(asks('exports.download', onClip('clip-2')), false);
+  assert.equal(asks('exports.download', { type: 'camera', orgId: acme.org, recorderId: rec.pid.trim(), cameraNo: 2 }), false);
   const { rows: [view] } = await t.admin.query(`insert into app.views (org_id, slug, name, layout, tiles)
     values ($1, 'lobby', 'Lobby', 4, $2) returning id`, [acme.org, JSON.stringify([{ nvrId: rec.pid.trim(), cameraNo: 1 }, null, { nvrId: rec.pid.trim(), cameraNo: 1 }])]);
   const v = await links.create(admin, { resource: { type: 'view', id: view.id }, permissions: ['live.view'], validUntil: inDays(1) });

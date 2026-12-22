@@ -36,9 +36,11 @@ const PRINCIPAL_FEATURE = Object.freeze({ apiKey: 'api.keys', guest: 'sharing.gu
  *   shareLink?: { id: string, orgId: string, kind: 'camera'|'view'|'clip'|'evidence',
  *                 resource?: import('./tree.js').ResourceRef,
  *                 resources?: import('./tree.js').ResourceRef[], perms: ReadonlySet<string>,
+ *                 item?: { type: 'clip'|'evidence', id: string },
  *                 validFrom?: number, validUntil?: number, ipAllow?: string[]|null,
  *                 playbackFrom?: number, playbackTo?: number },
  * }} Principal  support.orgId: the org the support session is for (it gives nothing anywhere else).
+ *   shareLink.item: a clip or evidence link's own item, the only resource its download holds on.
  */
 /**
  * @typedef {{ now: number, ip?: string, requestId?: string, totpForPasskey?: boolean }} PolicyContext

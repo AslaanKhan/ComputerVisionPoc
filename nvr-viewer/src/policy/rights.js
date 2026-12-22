@@ -30,8 +30,9 @@ export const SHARE_LINK_PERMS = frozenSet(['live.view', 'playback.view', 'export
   'evidence.download']);
 
 /**
- * What each kind of link may carry (share_links.resource_type). Every kind resolves to one camera: a view
- * link to its cameras, a clip or evidence link to the camera it was taken from.
+ * What each kind of link may carry (share_links.resource_type). A camera or view link holds its permissions
+ * on its camera(s); a clip or evidence link holds its one permission on its own item only (the leaf under
+ * the camera it was taken from, tree.js), never on the camera, nor on its other clips or packs.
  */
 const LINK_KIND_PERMS = Object.freeze({
   camera: frozenSet(['live.view', 'playback.view']),
@@ -200,17 +201,30 @@ function apiKeySources(key, path, snap) {
   return [{ source: 'apiKey', perms, grant: { validUntil: key.expiresAt } }];
 }
 
+/** The link kinds that share one item, and so hold their permission on that item alone. */
+const ITEM_LINK_KINDS = frozenSet(['clip', 'evidence']);
+
 function shareLinkSources(link, path, snap) {
   if (!link || link.orgId !== snap.org.id) return [];
   const kindPerms = ownValue(LINK_KIND_PERMS, link.kind);
   if (!kindPerms) return [];
   // Each ref must resolve to a camera: a link on an org, site or recorder gives nothing.
   const refs = link.resources ?? [link.resource];
-  const covered = refs.some((ref) => {
+  const camera = refs.some((ref) => {
     const last = snap.tree.pathOf(ref)?.at(-1);
     return last?.type === 'camera' && isOnPath(path, last);
   });
-  if (!covered) return [];
+  if (!camera || !itemCovered(link, path)) return [];
   const grant = { validFrom: link.validFrom, validUntil: link.validUntil, ipAllow: link.ipAllow };
   return [{ source: 'shareLink', perms: intersect(link.perms ?? [], kindPerms), grant }];
+}
+
+// A clip or evidence link reaches only the resource that is its own item (the leaf itself, under the
+// link's camera); camera and view links have no item.
+function itemCovered(link, path) {
+  if (!ITEM_LINK_KINDS.has(link.kind)) return true;
+  const item = link.item;
+  const leaf = path.at(-1);
+  return Boolean(item) && item.type === link.kind && typeof item.id === 'string' && item.id !== ''
+    && leaf.type === item.type && leaf.id === item.id;
 }

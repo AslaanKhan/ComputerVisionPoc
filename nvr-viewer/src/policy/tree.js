@@ -1,12 +1,17 @@
 // The resource tree of one org (org -> site -> recorder -> camera), as held in a policy snapshot. It turns
 // a ResourceRef into the path of nodes from the org down, so that a grant on any node of the path applies
 // (inheritance is "the grant's node is an ancestor-or-self of the resource"). Pure; built once per snapshot.
+//
+// A saved clip or an evidence pack is a leaf under the camera it was taken from: the snapshot does not
+// list them, so the ref names that camera (recorderId + cameraNo, or cameraId) and the item's id. Rights on
+// the camera or above reach the item; a clip or evidence guest link reaches that one item only.
 
-/** @typedef {'org'|'site'|'recorder'|'camera'} NodeType */
+/** @typedef {'org'|'site'|'recorder'|'camera'|'clip'|'evidence'} NodeType */
 /** @typedef {Readonly<{ type: NodeType, id: string }>} TreeNode */
 /**
  * @typedef {{ type: NodeType, orgId: string, siteId?: string, recorderId?: string, cameraId?: string,
- *   cameraNo?: number }} ResourceRef  recorderId may be the recorder's uuid or its 8-hex public id.
+ *   cameraNo?: number, clipId?: string, evidenceId?: string }} ResourceRef  recorderId may be the recorder's
+ *   uuid or its 8-hex public id. clip: clipId + its camera; evidence: evidenceId + its camera.
  */
 /**
  * @typedef {{ orgId: string, sites?: { id: string, timeZone?: string|null }[],
@@ -23,6 +28,14 @@
  */
 
 const node = (type, id) => Object.freeze({ type, id });
+
+/** The id field of each item kind (a leaf under its camera). */
+const ITEM_ID = Object.freeze({ clip: 'clipId', evidence: 'evidenceId' });
+const MAX_ITEM_ID = 200;
+const itemIdOf = (ref) => {
+  const id = ref[ITEM_ID[ref.type]];
+  return typeof id === 'string' && id !== '' && id.length <= MAX_ITEM_ID ? id : null;
+};
 
 // Each recorder's path, under its site; and its public id -> uuid.
 function indexRecorders(sitePaths, recorders) {
@@ -71,12 +84,21 @@ export function buildTree({ orgId, sites = [], recorders = [], cameras = [] }) {
     return recId && path[path.length - 2].id !== recId ? null : path;
   }
 
+  // An item: its camera's path, then the item itself.
+  function itemPath(ref) {
+    const id = itemIdOf(ref);
+    const camera = id === null ? null : cameraPath(ref);
+    return camera ? Object.freeze([...camera, node(ref.type, id)]) : null;
+  }
+
   function lookup(ref) {
     switch (ref.type) {
       case 'org': return orgPath;
       case 'site': return sitePaths.get(ref.siteId) ?? null;
       case 'recorder': return recs.paths.get(recorderUuid(ref.recorderId)) ?? null;
       case 'camera': return cameraPath(ref);
+      case 'clip':
+      case 'evidence': return itemPath(ref);
       default: return null;
     }
   }

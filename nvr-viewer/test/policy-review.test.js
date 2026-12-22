@@ -188,7 +188,9 @@ test('L4: grants stop working when the org loses the sharing feature behind them
 test('L5: a share link works only on a camera, with the permissions of its kind', () => {
   const link = (kind, resource, perms = ['live.view', 'playback.view', 'exports.download', 'evidence.download']) => ({
     kind: 'guest', shareLink: { id: 'l-1', orgId: ORG.id, kind, resource, perms: new Set(perms),
-      validUntil: NOW + DAY } });
+      item: { type: kind, id: 'item-1' }, validUntil: NOW + DAY } });
+  // A clip or evidence link is judged on its own item, under its camera (policy-link-items.test.js).
+  const item = (type) => ({ ...REF.cam11, type, [type === 'clip' ? 'clipId' : 'evidenceId']: 'item-1' });
   const snap = snapshot();
   const cases = [
     ['a camera link: live', link('camera', REF.cam11), 'live.view', 'ALLOW'],
@@ -196,14 +198,21 @@ test('L5: a share link works only on a camera, with the permissions of its kind'
     ['an org ref gets nothing', link('camera', REF.org), 'live.view', 'NOT_FOUND'],
     ['a site ref gets nothing', link('camera', REF.north), 'live.view', 'NOT_FOUND'],
     ['a recorder ref gets nothing', link('camera', REF.rec1), 'live.view', 'NOT_FOUND'],
-    ['a clip link: only its download', link('clip', REF.cam11), 'exports.download', 'ALLOW'],
-    ['a clip link: no live', link('clip', REF.cam11), 'live.view', 'PERMISSION_DENIED'],
-    ['an evidence link: only its download', link('evidence', REF.cam11), 'evidence.download', 'ALLOW'],
-    ['an evidence link: no playback', link('evidence', REF.cam11), 'playback.view', 'PERMISSION_DENIED'],
+    ['a clip link: not on its camera', link('clip', REF.cam11), 'exports.download', 'NOT_FOUND'],
+    ['a clip link: no live', link('clip', REF.cam11), 'live.view', 'NOT_FOUND'],
+    ['an evidence link: not on its camera', link('evidence', REF.cam11), 'evidence.download', 'NOT_FOUND'],
+    ['an evidence link: no playback', link('evidence', REF.cam11), 'playback.view', 'NOT_FOUND'],
     ['an unknown kind gets nothing', link('folder', REF.cam11), 'live.view', 'NOT_FOUND'],
     ['no kind gets nothing', link(undefined, REF.cam11), 'live.view', 'NOT_FOUND'],
   ];
   for (const [name, p, perm, want] of cases) assert.equal(outcome(can(p, perm, REF.cam11, ctx(), snap)), want, name);
+  const onItem = [
+    ['a clip link: only its download', link('clip', REF.cam11), 'exports.download', item('clip'), 'ALLOW'],
+    ['a clip link: no live on its clip', link('clip', REF.cam11), 'live.view', item('clip'), 'PERMISSION_DENIED'],
+    ['an evidence link: only its download', link('evidence', REF.cam11), 'evidence.download', item('evidence'), 'ALLOW'],
+    ['an evidence link: no playback on its pack', link('evidence', REF.cam11), 'playback.view', item('evidence'), 'PERMISSION_DENIED'],
+  ];
+  for (const [name, p, perm, ref, want] of onItem) assert.equal(outcome(can(p, perm, ref, ctx(), snap)), want, name);
 });
 
 test('L8: API keys never hold management or sensitive permissions', () => {

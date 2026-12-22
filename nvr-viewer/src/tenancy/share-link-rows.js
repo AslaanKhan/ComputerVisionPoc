@@ -84,6 +84,8 @@ export function requireRefs(refs) {
   return refs;
 }
 
+/** The link kinds that share one item (a clip or an evidence pack), not cameras. */
+const ITEM_KINDS = new Set(['clip', 'evidence']);
 const ms = (d) => (d === null || d === undefined ? null : new Date(d).getTime());
 const iso = (d) => (d === null || d === undefined ? null : new Date(d).toISOString());
 
@@ -132,12 +134,14 @@ export function toLinkView(row, now) {
 
 /**
  * The guest principal of a live link (spec §8.1): its kind (from resource_type: rights.js needs it), the
- * cameras it reaches, its permissions, and its window, address list and stretch of recordings.
+ * cameras it reaches, for a clip or evidence link its one item (rights.js holds the download on that item
+ * alone), its permissions, and its window, address list and stretch of recordings.
  * @returns {import('../policy/can.js').Principal}
  */
 export function guestPrincipal(row, refs, sessionId) {
   const shareLink = {
     id: row.id, orgId: row.org_id, kind: row.resource_type, resources: Object.freeze(refs.map((r) => Object.freeze(r))),
+    ...(ITEM_KINDS.has(row.resource_type) ? { item: Object.freeze({ type: row.resource_type, id: row.resource_id }) } : {}),
     perms: new Set(row.permissions), validFrom: ms(row.valid_from), validUntil: ms(row.valid_until),
     ipAllow: row.ip_allow ? [...row.ip_allow] : null,
     ...(row.playback_from ? { playbackFrom: ms(row.playback_from) } : {}),
