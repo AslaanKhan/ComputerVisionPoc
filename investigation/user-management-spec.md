@@ -2574,9 +2574,8 @@ Also recorded from the M0 build (the code is safer than or more precise than the
 8. Shapes: the `platformOnly` entitlement source; a limit that is off is 0; platform permissions at level `org`;
    `playbackTo` on guest-link decisions; `LIMIT_REACHED` is 409 and `STEP_UP_REQUIRED` 401 (§6.1, §7.2, §8.1).
 
-Still open:
-- **Customer orgs under the platform org.** The org depth rule (§3.4, `check_org_parent`) lets only a top-level
-  integrator have children, so `customers.manage` in the platform org can't create child orgs as written.
-  Recommendation: orgs the platform creates are top-level orgs (staff already reach every org through §11), and
-  `customers.manage` there covers creating and managing them; the alternative is to let the platform org be a
-  parent in the trigger. To decide before T7.1.
+Decided later the same day (user, 2026-12-22):
+- **Customer orgs created from the platform org are top-level orgs.** The org depth rule (§3.4,
+  `check_org_parent`) stays as it is: only a top-level integrator has children. Staff already reach every org
+  through §11, so `customers.manage` in the platform org covers creating and managing top-level customer orgs; the
+  platform org is never their parent.
