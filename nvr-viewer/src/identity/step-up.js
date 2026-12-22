@@ -26,9 +26,10 @@ export class StepUpError extends Error {
  *   throttle: ReturnType<typeof import('./throttle.js').createThrottle>,
  *   hasher: { verify: (phc: string, pw: string) => Promise<boolean> },
  *   mfa: { verifyTotp: (userId: string, code: string) => Promise<boolean> }|null,
- *   audit?: import('./sign-in.js').AuditSink }} deps  sys: the capability of 'src/identity/step-up.js'
+ *   audit?: import('./sign-in.js').AuditSink,
+ *   notify?: (event: { kind: 'sign_in_failures', userId: string }) => Promise<void>|void }} deps  sys: the capability of 'src/identity/step-up.js'
  */
-export function createStepUp({ sys, sessions, throttle, hasher, mfa, audit = NO_AUDIT }) {
+export function createStepUp({ sys, sessions, throttle, hasher, mfa, audit = NO_AUDIT, notify = () => {} }) {
   if (!sys || typeof sys.system !== 'function') throw new TypeError('step-up needs the system capability');
 
   const readAccount = (userId) => sys.system('auth', async (q) => {
@@ -36,9 +37,10 @@ export function createStepUp({ sys, sessions, throttle, hasher, mfa, audit = NO_
     return { phc, factors: await secondFactors(q, userId) };
   });
 
-  /** Records the failure and throws the one generic refusal. */
+  /** Records the failure (telling the owner at the 10th, as sign-in does) and throws the one generic refusal. */
   async function refuse(userId, ip) {
-    await throttle.recordFailure({ ip, userId });
+    const { notifyOwner } = await throttle.recordFailure({ ip, userId });
+    if (notifyOwner) await notify({ kind: 'sign_in_failures', userId });
     await audit.write({ action: 'auth.step_up', outcome: 'denied', userId, ip: ip ?? null });
     throw new StepUpError('INVALID_CREDENTIALS');
   }

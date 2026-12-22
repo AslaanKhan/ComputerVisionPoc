@@ -92,6 +92,18 @@ describe('with TOTP standing in for passkeys (the default)', () => {
     assert.ok(Number(held.headers.get('retry-after')) > 0);
   });
 
+  test('the owner is told once, at the 10th failed step-up in a row, as for sign-in', async () => {
+    const { c } = await signedIn(w, setClock, 'nia@example.com');
+    const userId = (await c.call('GET', '/api/me')).body.data.user.id;
+    const mine = () => w.notified.filter((e) => e.userId === userId);
+    for (let i = 0; i < 12; i += 1) {
+      await c.call('POST', '/api/auth/step-up', { password: 'wrong' });
+      clock += 16 * 60_000; // past each backoff, so every attempt is checked and counted
+      if (i === 8) assert.equal(mine().length, 0, 'not before the 10th');
+    }
+    assert.deepEqual(mine(), [{ kind: 'sign_in_failures', userId }]);
+  });
+
   test('a passkey step-up goes through the lane B hook; without one it is refused', async () => {
     const { c } = await signedIn(w, setClock, 'wes@example.com');
     const res = await c.call('POST', '/api/auth/step-up', { webauthn: { id: 'x' } });

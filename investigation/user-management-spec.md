@@ -2389,7 +2389,7 @@ an optional field; `→` is the `data` of a `{success: true}` envelope.
 | `POST /api/auth/mfa` | `{code: '123456'}` or `{recoveryCode}` or `{webauthn}` | `{next: 'done'}` | `INVALID_CODE`, `INVALID_RECOVERY_CODE`, `MFA_EXPIRED`, `429` |
 | `POST /api/auth/passkey/options` | `{}` | WebAuthn `PublicKeyCredentialRequestOptionsJSON` | – |
 | `POST /api/auth/passkey/verify` | `{webauthn: AuthenticationResponseJSON}` | `{next: 'done'}` | `PASSKEY_FAILED` |
-| `POST /api/auth/step-up` | `{password, code?}` or `{webauthn}` | `{authAt}` | `INVALID_CREDENTIALS`, `INVALID_CODE` (the dialog stays open) |
+| `POST /api/auth/step-up` | `{password, code?}` or `{webauthn}` | `{authAt}` | `INVALID_CREDENTIALS` for every refusal, a wrong code included (never says which part; the dialog stays open), `RATE_LIMITED` |
 | `POST /api/auth/forgot` | `{email}` | `202`, the same whether or not the email exists | `429` |
 | `POST /api/auth/reset` | `{token, password}` | `{}` (never signs in) | `TOKEN_INVALID` or `TOKEN_EXPIRED` (also any `400`/`404`/`410`: "link expired"), `VALIDATION` (`details`: password problems, plain English) |
 | `POST /api/auth/verify-email` | `{token}` | `{verified: true}` | `TOKEN_INVALID` |

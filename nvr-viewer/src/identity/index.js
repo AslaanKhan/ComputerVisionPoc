@@ -38,7 +38,7 @@ export function createIdentity({
   const account = createAccount({ sys: systems.account, sessions, hasher, notify });
   const cookies = createCookieJar(cookieSettings);
   const mfa = systems.mfa && orgKeys ? createMfa({ sys: systems.mfa, orgKeys, sessions, throttle, audit, notify, now }) : null;
-  const stepUp = systems.stepUp ? createStepUp({ sys: systems.stepUp, sessions, throttle, hasher, mfa, audit }) : null;
+  const stepUp = systems.stepUp ? createStepUp({ sys: systems.stepUp, sessions, throttle, hasher, mfa, audit, notify }) : null;
   const core = { sessions, throttle, signIn, account, mfa, stepUp, cookies, hasher, passkeysOn, totpForPasskey, policy, audit, notify, now };
   const extra = extend ? extend(Object.freeze({ ...core, systems })) : {};
   return Object.freeze({
