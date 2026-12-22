@@ -10,7 +10,8 @@
 // is shown once.
 //
 // Authentication (Authorization: Bearer …) goes through db.system('auth'): the caller has no org yet. The
-// secret's hash is compared in constant time. A live key in an active org gives the principal
+// secret's hash is compared in constant time. A live key in an active org, whose creator is not a suspended
+// member there (a removed member's keys are revoked with them, members.js), gives the principal
 // { kind: 'apiKey', apiKey: { id, orgId, scopes, siteIds, expiresAt } }; at most 600 requests a minute per
 // key (RATE_LIMITED), and last_used_at / last_used_ip are written at most once a minute.
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
@@ -149,11 +150,17 @@ export function createApiKeys(deps) {
     });
   }
 
-  /** The live row behind a key, or null (unknown, wrong secret, revoked, expired, org not active). */
+  /**
+   * The live row behind a key, or null (unknown, wrong secret, revoked, expired, org not active, or its
+   * creator's membership here suspended). A creator with no membership here (platform staff in a support
+   * session, an integrator's people) does not stop the key; removing a member revokes their keys (members.js).
+   */
   const findLive = (prefix, secret, at) => sys.system('auth', async (q) => {
     const { rows: [row] } = await q.query(`select k.id, k.org_id, k.secret_hash, k.scopes, k.site_ids, k.expires_at, k.last_used_at
       from app.api_keys k join app.orgs o on o.id = k.org_id
-      where k.prefix = $1 and k.revoked_at is null and (k.expires_at is null or k.expires_at > $2) and o.status = 'active'`,
+      where k.prefix = $1 and k.revoked_at is null and (k.expires_at is null or k.expires_at > $2) and o.status = 'active'
+        and not exists (select 1 from app.memberships m where m.org_id = k.org_id and m.user_id = k.created_by
+          and m.status <> 'active')`,
     [prefix, new Date(at)]);
     const presented = sha(secret);
     const stored = row ? Buffer.from(row.secret_hash) : Buffer.alloc(presented.length);

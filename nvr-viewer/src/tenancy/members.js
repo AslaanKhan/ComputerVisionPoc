@@ -130,8 +130,11 @@ export function createMembersService(deps) {
         // Their direct grants here go too: left alone they would turn into cross-org grants.
         await q.query(`update app.grants set revoked_at = now(), revoked_by = $3
           where org_id = $1 and subject_user_id = $2 and revoked_at is null`, [orgId, userId, userIdOf(actor)]);
+        // So do the API keys they made here: a key's scopes were checked against its creator's rights (§7.3).
+        const keys = await q.query(`update app.api_keys set revoked_at = now()
+          where org_id = $1 and created_by = $2 and revoked_at is null`, [orgId, userId]);
         await audited(deps, actor, q, { action: self ? 'member.leave' : 'member.remove', resourceType: 'user',
-          resourceId: userId, details: { roleId: current.role_id } });
+          resourceId: userId, details: { roleId: current.role_id, apiKeysRevoked: keys.rowCount ?? 0 } });
       });
     },
   });

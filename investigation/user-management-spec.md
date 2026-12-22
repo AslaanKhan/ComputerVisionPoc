@@ -2346,7 +2346,11 @@ A new section `#/platform`, visible only with any `platform.*` permission:
 
 **API-key authentication:** `Authorization: Bearer nvrk_<prefix>_<secret>`. The prefix finds the row; the secret's
 sha256 is compared in constant time. The principal's `kind` is `apiKey`. API keys cannot reach `/api/auth/*`,
-`/api/me/*`, the platform routes, or anything sensitive.
+`/api/me/*`, the platform routes, or anything sensitive. A key's scopes were checked against its creator's
+rights, so a key goes with its creator: removing a member (or a member leaving) revokes the keys they made in
+that org (counted in the audit row's `apiKeysRevoked`), and while a member is suspended their keys give
+nothing (they work again once the member is reactivated). A key made by someone with no membership in the org
+(platform staff in a support session, an integrator's people) is not affected by this rule.
 
 ### 12.4 Platform
 
