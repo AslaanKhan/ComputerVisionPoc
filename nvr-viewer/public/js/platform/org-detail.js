@@ -17,6 +17,8 @@ import { STATUS_WORDS } from './orgs-page.js';
 import { reasonField, readReason } from './feature-fields.js';
 import { editOverride as changeOverride } from './override-dialog.js';
 import { enterDialog, viewAsDialog } from './support-dialogs.js';
+import { breakGlassDialog } from './break-glass-dialog.js';
+import { deleteOrgDialog, restoreOrgDialog } from './org-delete-dialog.js';
 
 const USAGE_NAMES = Object.freeze({ recorders: 'Recorders', cameras: 'Cameras', members: 'Members', views: 'Views',
   guestLinks: 'Guest links', apiKeys: 'API keys', customerOrgs: 'Customer orgs' });
@@ -76,32 +78,63 @@ export function createOrgDetail(root, { api, caps, orgId, parentName = null, onB
     }
   }
 
+  /**
+   * Enter, View as and Break glass for a live org; Change plan; then by status: Suspend (active), Restore
+   * (suspended: active again; being deleted: the restore route), and Delete (not while being deleted).
+   */
   function actions() {
     if (org.kind === 'platform') return null;
-    const suspended = org.status === 'suspended';
     const button = (text, onClick, extra = '') => el('button', { className: `btn btn-sm ${extra}`.trim(), text, attrs: { type: 'button' }, on: { click: onClick } });
     const live = org.status === 'active';
+    const pending = org.status === 'pending_deletion';
+    const manage = caps.can('platform.orgs.manage');
     const list = [
       live && caps.can('platform.orgs.enter') ? button('Enter…', () => enterDialog({ api, org })) : null,
       live && caps.can('platform.impersonate') ? button('View as…', viewAs) : null,
-      caps.can('platform.orgs.manage') ? button('Change plan…', changePlan) : null,
-      caps.can('platform.orgs.manage') ? button(suspended ? 'Restore…' : 'Suspend…', () => setStatus(suspended ? 'active' : 'suspended'), suspended ? '' : 'btn-danger') : null,
+      live && caps.can('platform.breakGlass') ? button('Break glass…', breakGlass, 'btn-danger') : null,
+      manage && !pending ? button('Change plan…', changePlan) : null,
+      manage && live ? button('Suspend…', () => setStatus('suspended'), 'btn-danger') : null,
+      manage && org.status === 'suspended' ? button('Restore…', () => setStatus('active')) : null,
+      manage && pending ? button('Restore…', restoreDeleted) : null,
+      !pending && caps.can('platform.orgs.delete') ? button('Delete…', deleteOrg, 'btn-danger') : null,
     ].filter(Boolean);
     return list.length ? el('div', { className: 'plat-actions' }, list) : null;
+  }
+
+  /** The org's people, for View as and break-glass; the caller left out. */
+  async function membersToView() {
+    const me = caps.current()?.user?.id;
+    return (await api.orgMembers(org.id)).filter((m) => m.user?.id !== me);
   }
 
   async function viewAs() {
     message.clear();
     try {
-      const me = caps.current()?.user?.id;
-      await viewAsDialog({ api, org, members: (await api.orgMembers(org.id)).filter((m) => m.user?.id !== me) });
+      await viewAsDialog({ api, org, members: await membersToView() });
     } catch (err) {
       message.error(err.message);
     }
   }
 
+  async function breakGlass() {
+    message.clear();
+    const members = caps.can('platform.impersonate') ? await membersToView().catch(() => []) : [];
+    await breakGlassDialog({ api, org, members });
+  }
+
+  async function deleteOrg() {
+    message.clear();
+    if (await deleteOrgDialog({ api, org })) await refresh(`${org.name} is being deleted. It can be restored for 30 days.`);
+  }
+
+  async function restoreDeleted() {
+    message.clear();
+    if (await restoreOrgDialog({ api, org })) await refresh(`${org.name} is no longer being deleted.`);
+  }
+
   function header() {
-    const facts = [org.kind[0].toUpperCase() + org.kind.slice(1), `${planName(org.planKey)} plan`, STATUS_WORDS[org.status] ?? org.status, parent ? `Customer of ${parent}` : null, org.slug].filter(Boolean);
+    const status = org.status === 'pending_deletion' && org.deletionDueAt ? `Being deleted on ${shortDate(org.deletionDueAt)}` : STATUS_WORDS[org.status] ?? org.status;
+    const facts = [org.kind[0].toUpperCase() + org.kind.slice(1), `${planName(org.planKey)} plan`, status, parent ? `Customer of ${parent}` : null, org.slug].filter(Boolean);
     return el('section', { className: 'home-block', attrs: { 'aria-labelledby': 'plat-org-title' } }, [
       el('div', { className: 'home-block-head' }, [el('h2', { text: org.name, attrs: { id: 'plat-org-title' } }), actions()]),
       el('p', { className: 'muted', text: facts.join(' · ') }),

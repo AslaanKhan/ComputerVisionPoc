@@ -6,6 +6,11 @@
  *
  * Assumption (§8.5 gives no id): the capability document's `support.id` names the session for
  * POST /api/platform/support-sessions/:id/elevate and …/end. Without it, both buttons stay hidden.
+ *
+ * Break-glass (§11.6) turns it red: for the staff member in a break-glass session (`support.breakGlass`),
+ * and, for the organisation's own people, after one (`breakGlass: {at, staffName, endedAt}` in the
+ * capability document, for 30 days; assumed, "Needs server" in §12.9). The org's notice has no buttons
+ * but a link to Settings › Support access.
  */
 import { el } from '../dom.js';
 import { icon } from '../icons.js';
@@ -21,7 +26,7 @@ const TICK_MS = 15_000;
  */
 export function bannerView(doc, nowMs) {
   const support = doc?.support;
-  if (!support) return null;
+  if (!support) return noticeView(doc);
   const org = doc.org?.name || 'this organisation';
   const who = support.mode === 'impersonate'
     ? `Viewing ${org} as ${doc.user?.name || doc.user?.email || 'a member'}`
@@ -35,12 +40,27 @@ export function bannerView(doc, nowMs) {
     left = minutes >= 60 ? `${Math.floor(minutes / 60)} h ${minutes % 60} min left` : `${minutes} min left`;
   }
   return {
-    who,
+    who: support.breakGlass ? `Break-glass: ${who}` : who,
+    alarm: support.breakGlass === true,
+    notice: false,
     access: support.writeAllowed ? 'Changes allowed' : 'Read-only',
     left,
     canAskWrite: !support.writeAllowed && Boolean(support.id) && !ended,
     canLeave: Boolean(support.id),
     ended,
+  };
+}
+
+const day = (iso) => new Date(iso).toLocaleDateString([], { day: 'numeric', month: 'short', year: 'numeric' });
+
+/** The organisation's red notice after a break-glass entry, or null. @param {object|null} doc */
+function noticeView(doc) {
+  const glass = doc?.breakGlass;
+  if (!glass?.at || doc?.mode === 'guest') return null;
+  const who = glass.staffName || 'Platform support';
+  return {
+    who: `${who} entered ${doc.org?.name || 'this organisation'} on ${day(glass.at)} without your approval (break-glass)`,
+    alarm: true, notice: true, access: '', left: '', canAskWrite: false, canLeave: false, ended: false,
   };
 }
 
@@ -55,8 +75,9 @@ export function startSupportBanner({ caps, request, onSupportReadOnly, ask, onLe
   const note = el('span', { className: 'support-banner-note', attrs: { role: 'status', 'aria-live': 'polite' } });
   const askButton = el('button', { className: 'btn btn-sm', text: 'Request write access', attrs: { type: 'button' }, on: { click: () => askWrite() } });
   const leaveButton = el('button', { className: 'btn btn-sm', text: 'Leave', attrs: { type: 'button' }, on: { click: () => leave() } });
+  const details = el('a', { className: 'btn btn-sm', text: 'Details', attrs: { href: '#/settings/security' } });
   const banner = el('div', { className: 'support-banner', attrs: { role: 'region', 'aria-label': 'Support session', hidden: '' } }, [
-    icon('lifebuoy', { size: 16 }), text, note, el('span', { className: 'support-banner-actions' }, [askButton, leaveButton]),
+    icon('lifebuoy', { size: 16 }), text, note, el('span', { className: 'support-banner-actions' }, [askButton, leaveButton, details]),
   ]);
   document.body.prepend(banner);
 
@@ -67,9 +88,13 @@ export function startSupportBanner({ caps, request, onSupportReadOnly, ask, onLe
     banner.hidden = !view;
     document.body.toggleAttribute('data-support', Boolean(view));
     if (!view) return;
-    text.replaceChildren(el('strong', { text: view.who }), el('span', { text: ` · ${view.access}${view.left ? ` · ${view.left}` : ''}` }));
+    banner.classList.toggle('support-banner-alarm', view.alarm);
+    banner.setAttribute('aria-label', view.notice ? 'Break-glass notice' : 'Support session');
+    const rest = [view.access, view.left].filter(Boolean).join(' · ');
+    text.replaceChildren(el('strong', { text: view.who }), rest ? el('span', { text: ` · ${rest}` }) : '');
     askButton.hidden = !view.canAskWrite;
     leaveButton.hidden = !view.canLeave;
+    details.hidden = !view.notice;
   }
 
   async function askWrite() {

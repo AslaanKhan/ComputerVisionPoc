@@ -4,6 +4,9 @@ import { createRequest } from '../public/js/api.js';
 import { createCaps } from '../public/js/caps.js';
 import { createPlatformApi } from '../public/js/platform/platform-api.js';
 import { enterDialog, minutesText, startOutcome, supportErrorMessage, viewAsDialog } from '../public/js/platform/support-dialogs.js';
+import { breakGlassDialog, breakGlassFields } from '../public/js/platform/break-glass-dialog.js';
+import { deleteOrgDialog, restoreOrgDialog } from '../public/js/platform/org-delete-dialog.js';
+import { approvalFor } from '../public/js/platform/approval-memory.js';
 import { createStaffPage, healthWords, scopeText } from '../public/js/platform/staff-page.js';
 import { createSupportPage, modeText, statusText } from '../public/js/platform/support-page.js';
 import { createMockAuthServer } from './helpers/mock-auth-server.js';
@@ -78,6 +81,130 @@ test('enter: an org that requires approval gets a request instead, and says so',
     lastDialog(dom).querySelector('form').dispatch('submit');
     assert.equal(await done, false);
     assert.equal(started, 0);
+  } finally {
+    dom.restore();
+  }
+});
+
+function memoryStorage() {
+  const map = new Map();
+  return { getItem: (k) => (map.has(k) ? map.get(k) : null), setItem: (k, v) => map.set(k, String(v)), removeItem: (k) => map.delete(k) };
+}
+
+async function askToEnter(dom, api, memory, minutes = '60') {
+  const done = enterDialog({ api, org: { id: 'o4', name: 'Gamma Retail' }, onStarted: () => undefined, memory });
+  await settle();
+  const dialog = lastDialog(dom);
+  byName(dialog, 'support-reason').value = 'Customer asked for help with exports';
+  dialog.querySelector('select').value = minutes;
+  dialog.querySelector('form').dispatch('submit');
+  await settle(10);
+  const after = lastDialog(dom);
+  const shown = after ? dom.texts(after) : '';
+  if (after && after !== dialog) after.querySelector('form').dispatch('submit');
+  return { done, shown, intro: dom.texts(dialog) };
+}
+
+test('approval: the request is kept; once approved, the next Enter sends its id and starts; a stale one is asked again', async () => {
+  const { dom, org, api } = await setup();
+  const memory = { storage: memoryStorage(), now: Date.parse('2026-12-22T10:00:00Z') };
+  try {
+    const first = await askToEnter(dom, api, memory);
+    assert.equal(await first.done, false);
+    const request = org.state.platformApprovals[0];
+    assert.equal(approvalFor({ orgId: 'o4', mode: 'enter', minutes: 60 }, memory).id, request.id);
+    assert.equal(org.log.filter((l) => l.method === 'POST')[0].body.approvalRequestId, undefined);
+
+    const again = await askToEnter(dom, api, memory);
+    assert.match(again.intro, /asked for its approval earlier/);
+    assert.match(again.shown, /none of its owners has approved it yet/, 'still pending: the same request, said so');
+    assert.equal(await again.done, false);
+    assert.equal(org.state.platformApprovals.length, 1, 'no second request');
+
+    request.status = 'approved';
+    const third = await askToEnter(dom, api, memory, '30');
+    assert.equal(await third.done, true);
+    const sent = org.log.filter((l) => l.method === 'POST').at(-1).body;
+    assert.equal(sent.approvalRequestId, request.id, 'the approval is spent');
+    assert.equal(sent.minutes, 30);
+    assert.equal(request.status, 'used');
+    assert.equal(approvalFor({ orgId: 'o4', mode: 'enter', minutes: 30 }, memory), null, 'forgotten once spent');
+  } finally {
+    dom.restore();
+  }
+});
+
+test('break-glass: a red warning first, 30 characters of reason, at most an hour; sent with breakGlass', async () => {
+  const { dom, org, api } = await setup([...STAFF, 'platform.breakGlass']);
+  try {
+    assert.match(dom.texts(breakGlassFields({ id: 'o4' }, []).nodes[0]), /Enter the organisation/);
+    let started = 0;
+    const members = [{ user: { id: 'u3', name: 'Priya Shah', email: 'priya@gamma.test' } }];
+    const done = breakGlassDialog({ api, org: { id: 'o4', name: 'Gamma Retail' }, members, onStarted: () => { started += 1; } });
+    await settle();
+    const dialog = lastDialog(dom);
+    assert.match(dom.texts(dialog), /Every owner of Gamma Retail and every other Super Admin is emailed now, Gamma Retail sees a red banner/);
+    const [mode, , time] = dialog.querySelectorAll('select');
+    assert.deepEqual(time.options.map((o) => o.value), ['15', '30', '60']);
+    byName(dialog, 'breakglass-reason').value = 'Fire at the store';
+    dialog.querySelector('form').dispatch('submit');
+    await settle(5);
+    assert.match(dom.texts(dialog), /at least 30 characters/);
+    assert.equal(org.log.some((l) => l.method === 'POST'), false);
+    mode.value = 'impersonate';
+    mode.dispatch('change');
+    byName(dialog, 'breakglass-reason').value = 'Fire at the store, police need the camera 2 recording now';
+    dialog.querySelector('form').dispatch('submit');
+    assert.equal(await done, true);
+    assert.equal(started, 1);
+    const body = org.log.find((l) => l.method === 'POST').body;
+    assert.deepEqual(body, { orgId: 'o4', mode: 'impersonate', targetUserId: 'u3', reason: 'Fire at the store, police need the camera 2 recording now', minutes: 30, breakGlass: true });
+    assert.equal(org.state.supportSessions[0].breakGlass, true);
+  } finally {
+    dom.restore();
+  }
+});
+
+test('delete: the slug typed out and a reason; a protected org needs the extra tick; restore ends it', async () => {
+  const { dom, org, api } = await setup([...STAFF, 'platform.orgs.delete']);
+  try {
+    const target = { id: 'o1', name: 'Acme', slug: 'acme' };
+    let done = deleteOrgDialog({ api, org: target });
+    await settle();
+    let dialog = lastDialog(dom);
+    byName(dialog, 'confirm-slug').value = 'acm';
+    byName(dialog, 'reason').value = 'Customer closed the account';
+    dialog.querySelector('form').dispatch('submit');
+    await settle(5);
+    assert.match(dom.texts(dialog), /Type acme exactly/);
+    byName(dialog, 'confirm-slug').value = 'acme';
+    dialog.querySelector('form').dispatch('submit');
+    assert.equal((await done).status, 'pending_deletion');
+    assert.deepEqual(org.log.find((l) => l.method === 'DELETE').body, { confirmSlug: 'acme', reason: 'Customer closed the account' });
+
+    done = restoreOrgDialog({ api, org: target });
+    await settle();
+    dialog = lastDialog(dom);
+    byName(dialog, 'reason').value = 'Deleted by mistake';
+    dialog.querySelector('form').dispatch('submit');
+    assert.equal((await done).status, 'active');
+
+    org.state.platformOrgs = org.state.platformOrgs.map((o) => (o.id === 'o3' ? { ...o, slug: 'moreyeahs' } : o));
+    const ours = { id: 'o3', name: 'MoreYeahs', slug: 'moreyeahs' };
+    done = deleteOrgDialog({ api, org: ours });
+    await settle();
+    dialog = lastDialog(dom);
+    const box = dialog.querySelectorAll('input').find((i) => i.getAttribute('type') === 'checkbox');
+    assert.equal(dialog.querySelector('.plat-protected').hidden, false, 'shown at once for a known protected org');
+    byName(dialog, 'confirm-slug').value = 'moreyeahs';
+    byName(dialog, 'reason').value = 'Testing the protection';
+    dialog.querySelector('form').dispatch('submit');
+    await settle(5);
+    assert.match(dom.texts(dialog), /Tick the box/);
+    box.checked = true;
+    dialog.querySelector('form').dispatch('submit');
+    assert.equal((await done).status, 'pending_deletion');
+    assert.equal(org.log.filter((l) => l.method === 'DELETE').at(-1).body.confirmProtected, true);
   } finally {
     dom.restore();
   }

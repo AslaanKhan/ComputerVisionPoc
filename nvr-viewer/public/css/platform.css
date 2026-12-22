@@ -84,3 +84,6 @@
   .plat-matrix td, .plat-matrix th, .plat-matrix th[scope="row"] { display: table-cell; width: auto; padding: 8px; border-top: 1px solid var(--line); }
   .plat-matrix caption { display: table-caption; }
 }
+/* Break-glass and delete: the warning said before anything is sent. */
+.plat-breakglass-warning { margin: 0; padding: 10px 12px; border: 1px solid var(--bad); border-radius: var(--radius); color: var(--bad); background: color-mix(in srgb, var(--bad) 8%, transparent); font-weight: 600; }
+.plat-protected { color: var(--bad); }

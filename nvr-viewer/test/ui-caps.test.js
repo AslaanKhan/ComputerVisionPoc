@@ -202,6 +202,18 @@ test('banner: impersonation names the person; ended sessions say so', () => {
   assert.equal(v.canAskWrite, false);
 });
 
+test('banner: break-glass is red, for the staff member in it and for the org after it', () => {
+  const v = bannerView(supportDoc({ id: 's1', mode: 'enter', expiresAt: '2026-12-22T10:30:00Z', writeAllowed: false, breakGlass: true }), NOW);
+  assert.equal(v.alarm, true);
+  assert.match(v.who, /^Break-glass: Support session in Acme/);
+  const notice = bannerView({ ...DOC, breakGlass: { at: '2026-12-20T08:00:00Z', staffName: 'Sam Lee', endedAt: '2026-12-20T08:40:00Z' } }, NOW);
+  assert.equal(notice.alarm, true);
+  assert.equal(notice.notice, true);
+  assert.match(notice.who, /^Sam Lee entered Acme on .* without your approval \(break-glass\)$/);
+  assert.equal(notice.canLeave, false);
+  assert.equal(bannerView(supportDoc({ id: 's1', mode: 'enter', expiresAt: '2026-12-22T10:30:00Z', writeAllowed: false }), NOW).alarm, false);
+});
+
 test('banner: request write access asks for a reason, then reloads', async () => {
   const dom = installAuthDom();
   try {

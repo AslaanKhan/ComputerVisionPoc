@@ -2,12 +2,15 @@
  * "Enter organisation" and "View as" (spec §11.2, §11.3): a reason, an optional ticket, and a time
  * limit. A session always starts read-only; write access is asked for later from the support banner.
  * When the organisation requires its approval, the request is sent to its owners instead and the
- * dialog says so. On success the page reloads into the organisation, under the support banner.
+ * dialog says so; this browser keeps the request (approval-memory.js), and once an owner approves, the
+ * next Enter or View as spends it by sending its id. On success the page reloads into the
+ * organisation, under the support banner. Break-glass (§11.6) is break-glass-dialog.js.
  */
 import { el } from '../dom.js';
 import { field } from '../auth/form-kit.js';
 import { uniqueId } from '../dialog-helpers.js';
 import { formDialog, linkDialog } from '../org/org-dialog.js';
+import { approvalFor, forgetApproval, rememberApproval, waitingFor } from './approval-memory.js';
 
 /** Time limits offered, in minutes, and the default (the server's LIMITS). */
 export const SUPPORT_LIMITS = Object.freeze({
@@ -26,7 +29,6 @@ export function minutesText(minutes) {
 /** Plain words for a refused start. @param {Error & { code?: string }} err */
 export function supportErrorMessage(err) {
   if (err?.code === 'TARGET_IS_STAFF') return 'Platform staff can\'t be viewed as.';
-  if (err?.code === 'APPROVAL_REQUIRED') return 'This organisation must approve support access first.';
   return err?.message || 'That didn\'t work. Try again.';
 }
 
@@ -36,7 +38,7 @@ export function startOutcome(answer) {
   return pending ? { pending } : { started: true };
 }
 
-function selectField(label, options, value) {
+export function selectField(label, options, value) {
   const id = uniqueId('plat-support');
   const select = el('select', { attrs: { id } }, options.map(([v, t]) => el('option', { text: t, attrs: { value: v } })));
   select.value = value;
@@ -57,46 +59,67 @@ function commonFields(mode) {
   return { nodes: [reason.node, ticket.node, time.node], read };
 }
 
-async function start(api, body) {
+const wantedOf = (body) => ({ orgId: body.orgId, mode: body.mode, targetUserId: body.targetUserId ?? null, minutes: body.minutes });
+
+/**
+ * Starts a session. A kept approval that covers it is sent; one the server no longer takes (used,
+ * expired, denied, or still pending) is forgotten and the start is asked again, which finds or makes the
+ * pending request. @param {{ storage?: Storage|null, now?: number }} [memory]
+ */
+export async function startSupport(api, body, memory = {}) {
+  const wanted = wantedOf(body);
+  const kept = approvalFor(wanted, memory);
+  let answer;
   try {
-    return startOutcome(await api.startSupport(body));
+    answer = await api.startSupport(kept ? { ...body, approvalRequestId: kept.id } : body);
   } catch (err) {
-    throw new Error(supportErrorMessage(err));
+    if (!kept || err?.code !== 'APPROVAL_INVALID') throw new Error(supportErrorMessage(err));
+    forgetApproval(kept.id, memory);
+    return startSupport(api, body, memory);
   }
+  const outcome = startOutcome(answer);
+  if (outcome.pending?.approvalRequestId) rememberApproval(wanted, outcome.pending, memory);
+  else if (kept) forgetApproval(kept.id, memory);
+  return outcome;
 }
 
 async function afterStart(outcome, orgName, onStarted) {
   if (outcome.pending) {
-    await linkDialog({ title: 'Waiting for approval', text: `${orgName} requires its approval for support access. We've asked its owners; you'll be able to start once one of them approves.` });
+    const text = outcome.pending.existing
+      ? `You have already asked ${orgName} for this, and none of its owners has approved it yet. Try again once one of them does.`
+      : `${orgName} requires its approval for support access. We've asked its owners; once one of them approves, open this again to start.`;
+    await linkDialog({ title: 'Waiting for approval', text });
     return false;
   }
   onStarted();
   return true;
 }
 
-const reloadHome = () => { location.hash = '#/home'; location.reload(); };
+export const reloadHome = () => { location.hash = '#/home'; location.reload(); };
 
 /**
- * @param {{ api: object, org: { id: string, name: string }, onStarted?: () => void }} deps
+ * @param {{ api: object, org: { id: string, name: string }, onStarted?: () => void, memory?: object }} deps
+ *   memory: where approval requests are kept ({storage, now}; tests give their own)
  * @returns {Promise<boolean>} true when the session started
  */
-export async function enterDialog({ api, org, onStarted = reloadHome }) {
+export async function enterDialog({ api, org, onStarted = reloadHome, memory = {} }) {
   const fields = commonFields('enter');
+  const waiting = waitingFor(org.id, 'enter', memory) ? ' You asked for its approval earlier: if an owner has approved, this starts now.' : '';
   const outcome = await formDialog({
     title: `Enter ${org.name}`,
-    intro: 'You see the organisation as its support role, read-only. Its owners are told, and everything you do is in its audit log.',
+    intro: `You see the organisation as its support role, read-only. Its owners are told, and everything you do is in its audit log.${waiting}`,
     fields: fields.nodes, submitLabel: 'Enter', busyText: 'Starting…',
-    submit: () => start(api, { orgId: org.id, mode: 'enter', ...fields.read() }),
+    submit: () => startSupport(api, { orgId: org.id, mode: 'enter', ...fields.read() }, memory),
   });
   return outcome ? afterStart(outcome, org.name, onStarted) : false;
 }
 
 /**
  * @param {{ api: object, org: { id: string, name: string }, members: { user: { id: string, name?: string, email?: string } }[],
- *   onStarted?: () => void }} deps
+ *   onStarted?: () => void, memory?: object }} deps
  * @returns {Promise<boolean>}
  */
-export async function viewAsDialog({ api, org, members, onStarted = reloadHome }) {
+export async function viewAsDialog({ api, org, members, onStarted = reloadHome, memory = {} }) {
   const people = members.map((m) => [m.user.id, m.user.name ? `${m.user.name} (${m.user.email ?? ''})` : m.user.email ?? m.user.id]);
   if (!people.length) {
     await linkDialog({ title: `View ${org.name} as someone`, text: 'This organisation has no members you can view as.' });
@@ -108,7 +131,7 @@ export async function viewAsDialog({ api, org, members, onStarted = reloadHome }
     title: `View ${org.name} as someone`,
     intro: 'You see exactly what they see, read-only. Their account pages stay closed to you, and nothing you do looks like their own action.',
     fields: [person.node, ...fields.nodes], submitLabel: 'View as', busyText: 'Starting…',
-    submit: () => start(api, { orgId: org.id, mode: 'impersonate', targetUserId: person.input.value, ...fields.read() }),
+    submit: () => startSupport(api, { orgId: org.id, mode: 'impersonate', targetUserId: person.input.value, ...fields.read() }, memory),
   });
   return outcome ? afterStart(outcome, org.name, onStarted) : false;
 }

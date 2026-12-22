@@ -22,6 +22,9 @@ export function createPlatformApi(request) {
     org: (id) => request('GET', `api/platform/orgs/${enc(id)}`),
     createOrg: (input) => request('POST', 'api/platform/orgs', input),
     updateOrg: (id, input) => request('PATCH', `api/platform/orgs/${enc(id)}`, input),
+    /** Starts the 30-day grace: {confirmSlug, reason, confirmProtected?}. */
+    deleteOrg: (id, input) => request('DELETE', `api/platform/orgs/${enc(id)}`, input),
+    restoreOrg: (id, input) => request('POST', `api/platform/orgs/${enc(id)}/restore`, input),
 
     features: () => request('GET', 'api/platform/features'),
     setPlanSwitch: (plan, key, body) => request('PUT', `api/platform/plans/${enc(plan)}/features/${enc(key)}`, body),

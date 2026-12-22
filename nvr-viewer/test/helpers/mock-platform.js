@@ -36,6 +36,7 @@ export function platformState() {
       { id: 'ss-live', staffUserId: 'u-sam', staffName: 'Sam Lee', orgId: 'o1', orgName: 'Acme', mode: 'enter', targetUserId: null, reason: 'Checking recorder health after the update', ticketRef: null, writeAllowed: true, breakGlass: false, startedAt: '2026-12-22T09:50:00.000Z', expiresAt: '2099-12-22T10:50:00.000Z', endedAt: null, endedReason: null },
     ],
     approvalRequired: new Set(['o4']),
+    platformApprovals: [],
   };
 }
 
@@ -67,15 +68,72 @@ function supportHandlers(state) {
     }],
     ['GET', /^api\/platform\/support-sessions$/, (m, b, init, query) => ok({
       items: state.supportSessions.filter((s) => query.get('live') !== 'true' || !s.endedAt), nextCursor: null })],
-    ['POST', /^api\/platform\/support-sessions$/, (m, body) => {
-      if (!body.reason || body.reason.length < 10) return fail(400, 'VALIDATION', 'Give a reason.');
-      if (state.approvalRequired.has(body.orgId)) return { status: 202, body: { success: true, data: { pending: { approvalRequestId: 'ar1', expiresAt: '2026-12-23T10:00:00.000Z', existing: false } } } };
-      const o = state.platformOrgs.find((x) => x.id === body.orgId);
-      const session = { id: `ss${++state.nextId}`, staffUserId: 'u-ana@example.com', staffName: 'Ana Khan', orgId: body.orgId, orgName: o?.name, mode: body.mode, targetUserId: body.targetUserId ?? null, reason: body.reason, ticketRef: body.ticketRef ?? null, writeAllowed: false, breakGlass: false, startedAt: '2026-12-22T10:00:00.000Z', expiresAt: new Date(Date.parse('2026-12-22T10:00:00Z') + body.minutes * 60e3).toISOString(), endedAt: null, endedReason: null };
-      state.supportSessions = [session, ...state.supportSessions];
-      return ok({ session }, 201);
-    }],
+    ['POST', /^api\/platform\/support-sessions$/, (m, body) => startSupport(state, body)],
     ['GET', /^api\/platform\/orgs\/([^/]+)\/members$/, () => ok({ items: state.members.map((x) => ({ user: x.user, role: x.role })) })],
+  ];
+}
+
+const issue = (path, message) => fail(400, 'VALIDATION', 'Some details are not valid.', { issues: [{ path, message }] });
+
+/** The approval gate as approvals.js and break-glass.js run it (202 {approvalRequestId, existing}; expiresAt is dropped). */
+function supportGate(state, body) {
+  const required = state.approvalRequired.has(body.orgId);
+  if (body.breakGlass) {
+    if (!required) return { refused: issue('breakGlass', 'This org does not require approval.') };
+    if (!state.platformPerms.includes('platform.breakGlass')) return { refused: fail(403, 'PERMISSION_DENIED', 'You can\'t do that here.') };
+    if (body.reason.trim().length < 30) return { refused: issue('reason', 'Give a reason of at least 30 characters.') };
+    if (body.minutes > 60) return { refused: issue('minutes', 'Break-glass lasts at most 60 minutes.') };
+    return { breakGlass: true };
+  }
+  if (!required) return {};
+  const covers = (a) => a.orgId === body.orgId && a.mode === body.mode && a.targetUserId === (body.targetUserId ?? null) && body.minutes <= a.minutes;
+  if (body.approvalRequestId) {
+    const a = state.platformApprovals.find((x) => x.id === body.approvalRequestId);
+    if (!a || a.status !== 'approved' || !covers(a)) return { refused: fail(409, 'APPROVAL_INVALID', 'This approval is not valid for this request (used, expired or different).') };
+    a.status = 'used';
+    return {};
+  }
+  const same = state.platformApprovals.find((a) => a.status === 'pending' && covers(a) && a.minutes === body.minutes);
+  if (same) return { pending: { approvalRequestId: same.id, existing: true } };
+  const made = { id: `ar-p${++state.nextId}`, orgId: body.orgId, mode: body.mode, targetUserId: body.targetUserId ?? null, minutes: body.minutes, status: 'pending' };
+  state.platformApprovals.push(made);
+  return { pending: { approvalRequestId: made.id, existing: false } };
+}
+
+function startSupport(state, body) {
+  if (!body.reason || body.reason.length < 10) return issue('reason', 'Give a reason.');
+  const gate = supportGate(state, body);
+  if (gate.refused) return gate.refused;
+  if (gate.pending) return ok(gate.pending, 202);
+  const o = state.platformOrgs.find((x) => x.id === body.orgId);
+  const session = { id: `ss${++state.nextId}`, staffUserId: 'u-ana@example.com', staffName: 'Ana Khan', orgId: body.orgId, orgName: o?.name, mode: body.mode,
+    targetUserId: body.targetUserId ?? null, reason: body.reason, ticketRef: body.ticketRef ?? null, writeAllowed: false, breakGlass: gate.breakGlass === true,
+    startedAt: '2026-12-22T10:00:00.000Z', expiresAt: new Date(Date.parse('2026-12-22T10:00:00Z') + body.minutes * 60e3).toISOString(), endedAt: null, endedReason: null };
+  state.supportSessions = [session, ...state.supportSessions];
+  return ok({ session }, 201);
+}
+
+const PROTECTED = new Set(['moreyeahs']);
+
+/** DELETE /api/platform/orgs/:id and …/restore, as org-deletion.js answers them. */
+function deletionHandlers(state, withOrg) {
+  const put = (o, next) => { state.platformOrgs = state.platformOrgs.map((x) => (x.id === o.id ? next : x)); return ok(next); };
+  return [
+    ['DELETE', /^api\/platform\/orgs\/([^/]+)$/, withOrg((o, m, body) => {
+      if (o.kind === 'platform') return fail(403, 'PROTECTED_ORG', 'The platform organisation cannot be deleted.');
+      if (PROTECTED.has(o.slug) && body.confirmProtected !== true) return fail(409, 'CONFIRMATION_REQUIRED', 'This organisation is protected. Confirm again to delete it.', { protected: true });
+      if (body.confirmSlug !== o.slug) return issue('confirmSlug', 'Type the org\'s slug to confirm.');
+      if (!body.reason || body.reason.trim().length < 3) return issue('reason', 'Give a reason.');
+      if (o.status === 'pending_deletion') return fail(409, 'ALREADY_PENDING', 'This organisation is already being deleted.');
+      const customers = state.platformOrgs.filter((c) => c.parentOrgId === o.id).length;
+      if (customers) return fail(409, 'HAS_CUSTOMERS', 'Move or delete its customer orgs first.', { customerOrgs: customers });
+      return put(o, { ...o, status: 'pending_deletion', deletionDueAt: '2027-01-21T10:00:00.000Z' });
+    })],
+    ['POST', /^api\/platform\/orgs\/([^/]+)\/restore$/, withOrg((o, m, body) => {
+      if (o.status !== 'pending_deletion') return fail(409, 'NOT_PENDING', 'This organisation is not being deleted.');
+      if (!body.reason || body.reason.trim().length < 3) return issue('reason', 'Give a reason.');
+      return put(o, { ...o, status: 'active', deletionDueAt: null });
+    })],
   ];
 }
 
@@ -170,6 +228,7 @@ export function platformHandlers(state) {
   const withOrg = (fn) => (m, ...rest) => (find(m[1]) ? fn(find(m[1]), m, ...rest) : fail(404, 'NOT_FOUND', 'Not found.'));
   return [
     ...supportHandlers(state),
+    ...deletionHandlers(state, withOrg),
     ['GET', /^api\/features$/, () => ok({ items: FEATURE_KEYS.filter((k) => !FEATURES[k].platformOnly).map((k) => ({ ...FEATURES[k] })) })],
     ['GET', /^api\/platform\/orgs$/, (m, b, init, query) => listOrgs(state, query)],
     ['GET', /^api\/platform\/orgs\/([^/]+)$/, withOrg((o) => ok(orgDetail(state, o)))],

@@ -204,3 +204,30 @@ test('the platform org itself has no plan or suspend actions', async () => {
     dom.restore();
   }
 });
+
+test('an org being deleted offers Restore, not Suspend; a live one offers Delete and, for Super Admins, Break glass', async () => {
+  const perms = [...STAFF, 'platform.orgs.delete', 'platform.orgs.enter', 'platform.breakGlass'];
+  const labels = (dom) => dom.findAll('button').map((b) => b.textContent);
+  const live = await openOrg('Acme', { platformPerms: perms });
+  try {
+    const shown = labels(live.dom);
+    for (const label of ['Suspend…', 'Delete…', 'Break glass…']) assert.ok(shown.includes(label), label);
+    assert.equal(shown.includes('Restore…'), false);
+  } finally {
+    live.dom.restore();
+  }
+  const env = await setup({ platformPerms: perms });
+  try {
+    env.org.state.platformOrgs = env.org.state.platformOrgs.map((o) => (o.id === 'o1' ? { ...o, status: 'pending_deletion', deletionDueAt: '2027-01-21T10:00:00.000Z' } : o));
+    const page = createOrgsPage(env.dom.body, { api: createPlatformApi(env.request), caps: env.caps });
+    location.hash = platformOrgHash('o1');
+    await page.enter();
+    await settle(10);
+    const shown = labels(env.dom);
+    assert.ok(shown.includes('Restore…'));
+    for (const label of ['Suspend…', 'Delete…', 'Break glass…', 'Change plan…']) assert.equal(shown.includes(label), false, label);
+    assert.match(env.dom.texts(env.dom.body), /Being deleted on/);
+  } finally {
+    env.dom.restore();
+  }
+});

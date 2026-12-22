@@ -31,6 +31,8 @@ body[data-support] { height: calc(100% - var(--support-h)); margin-top: var(--su
 .support-banner .btn:hover { background: color-mix(in srgb, var(--support-ink) 14%, transparent); }
 .support-banner :focus-visible { outline-color: var(--support-ink); }
 .support-banner-pulse { animation: support-pulse .9s var(--ease) 2; }
+/* Break-glass: red, for the staff member in it and for the org afterwards. */
+.support-banner-alarm { --support: light-dark(#b42318, #ff8a80); --support-ink: light-dark(#fff5f4, #2a0a08); }
 @keyframes support-pulse { 50% { filter: brightness(1.25); } }
 @media (prefers-reduced-motion: reduce) { .support-banner-pulse { animation: none; } }
 @media (max-width: 640px) { .support-banner-note { display: none; } }
