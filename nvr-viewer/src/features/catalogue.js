@@ -3,15 +3,18 @@
 // per-org overrides, under the platform kill switches and its parent's ceiling.
 //
 // `platformOnly`: only the platform org may have it on (internal tools, the AI lab).
-// `requires`: feature keys that must be on as well.
+// `requires`: feature keys that must be on as well; `requiredBy`: the features that require this one
+// (both direct). Turning a switch on turns on what it requires, and turning it off turns off what
+// requires it (dependencies.js). The graph is checked when this module loads: every key exists, no cycles.
 
 import { ownValue } from '../policy/frozen.js';
+import { assertRequiresGraph } from './graph.js';
 
 /** @typedef {'count'|'gb'|'minutes'|'days'} LimitUnit */
 /**
  * @typedef {Readonly<{
  *   key: string, kind: 'switch'|'limit', category: string, name: string, description: string,
- *   platformOnly: boolean, requires: readonly string[], unit: LimitUnit|null,
+ *   platformOnly: boolean, requires: readonly string[], requiredBy: readonly string[], unit: LimitUnit|null,
  * }>} Feature
  */
 
@@ -109,18 +112,21 @@ const LIMITS = [
   ['audit.retentionDays', 'days', 'Audit retention', 'Days audit records are kept'],
 ];
 
-/** @returns {Feature} */
 function feature(key, kind, category, name, description, { platformOnly = false, requires = [], unit = null } = {}) {
-  return Object.freeze({
-    key, kind, category, name, description, platformOnly, requires: Object.freeze([...requires]), unit,
-  });
+  return { key, kind, category, name, description, platformOnly, requires: Object.freeze([...requires]), unit };
 }
 
-const all = [
-  ...Object.entries(SWITCHES).flatMap(([category, rows]) =>
-    rows.map(([key, name, description, opts]) => feature(key, 'switch', category, name, description, opts))),
+const rows = [
+  ...Object.entries(SWITCHES).flatMap(([category, list]) =>
+    list.map(([key, name, description, opts]) => feature(key, 'switch', category, name, description, opts))),
   ...LIMITS.map(([key, unit, name, description]) => feature(key, 'limit', 'limits', name, description, { unit })),
 ];
+assertRequiresGraph(Object.fromEntries(rows.map((f) => [f.key, f])));
+
+/** @type {Feature[]} */
+const all = rows.map((f) => Object.freeze({
+  ...f, requiredBy: Object.freeze(rows.filter((d) => d.requires.includes(f.key)).map((d) => d.key)),
+}));
 
 /** @type {Readonly<Record<string, Feature>>} */
 export const FEATURES = Object.freeze(Object.fromEntries(all.map((f) => [f.key, f])));

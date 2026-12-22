@@ -4,6 +4,7 @@
 
 import { FEATURES, FEATURE_KEYS } from './catalogue.js';
 import { frozenMap, ownValue } from '../policy/frozen.js';
+import { unmetRequires } from './graph.js';
 
 /** @typedef {Readonly<{ enabled: boolean, limit: number|null }>} PlanValue  limit null = unlimited (limits only) */
 /**
@@ -89,6 +90,12 @@ function buildPlan(key, index) {
 
 /** @type {Readonly<Record<string, Plan>>} */
 export const PLANS = Object.freeze(Object.fromEntries(PLAN_KEYS.map((key, i) => [key, buildPlan(key, i)])));
+
+// A plan never has a switch on while something it requires is off.
+for (const plan of Object.values(PLANS)) {
+  const unmet = unmetRequires(plan.features, FEATURES);
+  if (unmet.length > 0) throw new Error(`plan ${plan.key}: ${unmet.map(([k, r]) => `${k} needs ${r}`).join(', ')}`);
+}
 
 /**
  * @param {string} key
