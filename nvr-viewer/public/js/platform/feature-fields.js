@@ -90,7 +90,8 @@ export function limitFields(feature, current) {
  * null; a day in the past is refused.
  */
 export function untilField(now = Date.now) {
-  const until = field({ label: 'Until (optional)', name: 'until', type: 'date', autocomplete: 'off' });
+  // data-field: the server's name for it, so its refusal (§12.9 details.issues) goes under it.
+  const until = field({ label: 'Until (optional)', name: 'until', type: 'date', autocomplete: 'off', attrs: { 'data-field': 'expiresAt' } });
   return {
     node: until.node,
     value: () => {

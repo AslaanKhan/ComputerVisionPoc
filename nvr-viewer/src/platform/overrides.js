@@ -19,6 +19,9 @@ export function needsConfirm(result, confirmed) {
   }
 }
 
+/** VALIDATION about one field, as §12.9 has it: details.issues [{path, message}], the message as the error. */
+const issue = (path, message) => refuse('VALIDATION', 400, { issues: [{ path, message }] }, message);
+
 /**
  * A switch takes `on`, a limit takes `limit`; an expiry must be in the future.
  * @param {{ featureKey: string, on?: boolean, limit?: number|null, expiresAt?: string|null }} body
@@ -27,10 +30,10 @@ export function needsConfirm(result, confirmed) {
 export function checkOverrideInput(body, now) {
   const kind = FEATURES[body.featureKey].kind;
   if ((kind === 'switch') !== (body.on !== undefined) || (kind === 'limit') !== (body.limit !== undefined)) {
-    throw refuse('VALIDATION', 400, { featureKey: kind === 'switch' ? 'give on' : 'give limit' });
+    throw kind === 'switch' ? issue('on', 'Choose On or Off for this switch.') : issue('limit', 'Give a number, or no limit.');
   }
   const expiresAt = body.expiresAt ? Date.parse(body.expiresAt) : null;
-  if (expiresAt !== null && expiresAt <= now) throw refuse('VALIDATION', 400, { expiresAt: 'in the past' });
+  if (expiresAt !== null && expiresAt <= now) throw issue('expiresAt', 'Pick a date that hasn\'t passed.');
   return kind;
 }
 
