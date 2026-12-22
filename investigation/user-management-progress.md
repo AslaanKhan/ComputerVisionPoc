@@ -37,10 +37,10 @@ The build itself (M0–M7 in `user-management-tasks.md`) is finished. What follo
    - ~~The capability document only for live grants or members; break-glass notice for members only.~~ **Done:** `26cf0aa`.
    - ~~Integrator customer plans capped at the integrator's limits.~~ **Done:** `b27116c`. **Part 1 complete.**
 2. **Sign-in**
-   - Email change cancelled on reset or sign-out-everywhere (test written).
-   - No control characters in names or email subjects.
-   - Passkey removal honours require-2FA.
-   - A removed member's API keys revoked.
+   - ~~Email change cancelled on reset or sign-out-everywhere.~~ **Done:** `ea45cff` (also on a password change or a 2FA change).
+   - ~~No control characters in names or email subjects.~~ **Done:** `c50a77b` (display, invitation, bootstrap, org, site, group, role, API key and passkey names; every subject made one line).
+   - ~~Passkey removal honours require-2FA.~~ **Done:** `771156a` (409 MFA_REQUIRED; the account page explains it, for TOTP too).
+   - ~~A removed member's API keys revoked.~~ **Done:** `7967621` (revoked on removal or leaving; paused while suspended; keys made by staff or an integrator unaffected; spec §12.3). Part 2 suites: 591 tests, 590 pass, 1 skipped. **Part 2 complete.**
 3. **Access and video**
    - View guest links keep the cameras they were made with.
    - The creator can stop their own clip and edit their own bookmark.
