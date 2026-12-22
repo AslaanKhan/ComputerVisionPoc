@@ -108,7 +108,8 @@ test('a device ID claimed by a recorder of one org cannot be claimed in another'
 test('get is cached for 5 seconds; a write through this process drops the cache', () => withWorld(async ({ w, a }) => {
   // Arrange
   let clock = Date.now();
-  const repos = build(w, { now: () => clock }).forScope(w.scopeOf(a.org));
+  const root = build(w, { now: () => clock });
+  const repos = root.forScope(w.scopeOf(a.org));
   const added = await repos.add(input());
   await repos.get(added.id);
   await w.t.admin.query("update app.recorders set name = 'Changed elsewhere' where public_id = $1", [added.id]);
@@ -120,6 +121,9 @@ test('get is cached for 5 seconds; a write through this process drops the cache'
   await w.t.admin.query("update app.recorders set name = 'Again' where public_id = $1", [added.id]);
   await repos.pinTls(added.id, 'a'.repeat(64));
   assert.equal((await repos.get(added.id)).name, 'Again', 'dropped by the write');
+  await w.t.admin.query("update app.recorders set name = 'Moved' where public_id = $1", [added.id]);
+  root.dropCache();
+  assert.equal((await repos.get(added.id)).name, 'Moved', 'dropped by dropCache (a change made elsewhere, e.g. a transfer)');
 }));
 
 test('a record without deviceKind or useHttps, and with unknown fields, is read back exactly', () => withWorld(async ({ w, a }) => {

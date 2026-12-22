@@ -150,7 +150,10 @@ export function createRecordersPg({
     db, orgKeys, scope, entitlements, cache, now, newPublicId, toRecord, toRecords, writing, onWrite: listeners.onWrite,
   });
 
-  return Object.freeze({ forScope, onWrite: listeners.onWrite, ...systemMethods });
+  /** Drops this process's read cache (a recorder was changed outside this repository, e.g. moved org). */
+  const dropCache = () => cache.clear();
+
+  return Object.freeze({ forScope, onWrite: listeners.onWrite, dropCache, ...systemMethods });
 }
 
 /** The request-bound methods: the JSON repository's, async. */
