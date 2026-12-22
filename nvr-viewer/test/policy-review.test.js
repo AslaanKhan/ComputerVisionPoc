@@ -179,10 +179,14 @@ test('L4: grants stop working when the org loses the sharing feature behind them
       REF.cam11, 'ALLOW'],
   ];
   for (const [name, p, s, perm, ref, want] of cases) assert.equal(outcome(can(p, perm, ref, ctx(), s)), want, name);
-  const groupOnly = snapshot({ userId: 'u-x', groupIds: ['grp-1'], grants: [groupGrant] });
-  assert.equal(outcome(can(user('u-x'), 'live.view', REF.cam11, ctx(), groupOnly)), 'ALLOW', 'group grant');
-  const groupOff = snapshot({ groupIds: ['grp-1'], grants: [groupGrant], entitlementInput: off('sharing.grants') });
-  assert.equal(outcome(can(user('u-x'), 'live.view', REF.cam11, ctx(), groupOff)), 'NOT_FOUND', 'group grant off');
+  // Groups hold only the org's own members, so a group grant adds to an active membership: a live_only
+  // member gets playback.view on that camera only through the group's viewer grant.
+  const groupOnly = snapshot({ userId: 'u-x', role: 'live_only', groupIds: ['grp-1'], grants: [groupGrant] });
+  assert.equal(outcome(can(user('u-x'), 'playback.view', REF.cam11, ctx(), groupOnly)), 'ALLOW', 'group grant');
+  const groupOff = snapshot({ userId: 'u-x', role: 'live_only', groupIds: ['grp-1'], grants: [groupGrant],
+    entitlementInput: off('sharing.grants') });
+  assert.equal(outcome(can(user('u-x'), 'playback.view', REF.cam11, ctx(), groupOff)), 'PERMISSION_DENIED',
+    'group grant off');
 });
 
 test('L5: a share link works only on a camera, with the permissions of its kind', () => {

@@ -163,6 +163,19 @@ test('removing members: members.manage for others, anyone may leave', async () =
   assert.equal(missing.code, 'NOT_FOUND');
 });
 
+test('a removed member\'s own grants here are revoked, so they cannot turn into cross-org grants', async () => {
+  const holder = await addMember(t.admin, w.org, 'holder@acme.test', 'viewer');
+  const viewerRole = await roleId(t.admin, 'viewer');
+  await t.admin.query(`insert into app.grants (org_id, subject_type, subject_user_id, role_id, created_by, resource_type)
+    values ($1, 'user', $2, $3, $4, 'org')`, [w.org, holder, viewerRole, w.admin]);
+  await members.remove(await as(w.org, w.admin), holder);
+  const { rows } = await t.admin.query(
+    'select revoked_at, revoked_by from app.grants where org_id = $1 and subject_user_id = $2', [w.org, holder]);
+  assert.equal(rows.length, 1);
+  assert.ok(rows[0].revoked_at, 'the grant is revoked');
+  assert.equal(rows[0].revoked_by, w.admin);
+});
+
 test('a member of another org is not found here', async () => {
   const err = await refused(async () => members.patch(await as(w.org, w.owner), ent.viewer, { status: 'suspended' }));
   assert.equal(err.code, 'NOT_FOUND');
