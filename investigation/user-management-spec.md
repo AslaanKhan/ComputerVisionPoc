@@ -2126,9 +2126,12 @@ verifyAuthenticationResponse({ response, expectedChallenge, expectedOrigin, expe
 | Share-link opens | 30 per minute per IP | `429` |
 | Invitations sent | 50 per day per org | `429` |
 | API keys | 600 requests per minute per key | `429` |
+| PTZ commands (`POST /api/nvrs/:id/cameras/:no/ptz`) | 20 per second per user (API key, guest session) | `429 RATE_LIMITED` + `Retry-After`; the camera is not asked |
+| The camera list (`GET /api/nvrs/:id/cameras`: it asks the recorder and registers each stream with the video server) | 10 at once per person and recorder, then one every 3 s | `429 RATE_LIMITED` + `Retry-After`; the recorder is not asked |
 
 These are kept in `login_throttle` and `rate_limits` (an upsert into a fixed window, through
-`db.system('throttle')`). A daily job deletes old windows. There is never a permanent lockout, so attackers can't
+`db.system('throttle')`), except the PTZ and camera-list limits: in-memory token buckets in the app's one
+process (`src/web/rate-buckets.js`), cheap at 20 a second; a restart starts them full. A daily job deletes old windows. There is never a permanent lockout, so attackers can't
 lock out real users for good; a user can always reset their password by email.
 
 ### 10.8 Invitations

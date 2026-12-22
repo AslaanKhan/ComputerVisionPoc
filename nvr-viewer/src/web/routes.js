@@ -25,6 +25,15 @@ import { SIGNED_IN } from './access-constants.js';
 import { ORG, PLATFORM, cameraFromStream, cameraParam, recorderParam } from './resolvers.js';
 import { allows, cameraUuid, recorderView, seesCamera, seesRecorder } from './list-filter.js';
 import { mergeViews, viewsFor } from './layout-visibility.js';
+import { createRateBuckets, rateKeyOf, refusedOverRate } from './rate-buckets.js';
+
+/** PTZ commands: 20 a second per user (spec §9.3). */
+export const PTZ_RATE = Object.freeze({ perSecond: 20, burst: 20 });
+/**
+ * The camera list asks the recorder and registers every stream with the video server each time: 10 at once
+ * per person and recorder (a fleet page asks for each recorder once), then one every 3 s.
+ */
+export const CAMERA_LIST_RATE = Object.freeze({ perSecond: 1 / 3, burst: 10 });
 
 const LOG_LIMIT_MAX = 500;
 
@@ -223,6 +232,7 @@ export function validatePtzVector(body) {
  * @returns {import('./http-utils.js').Route[]}
  */
 function ptzRoutes(findNvr, ptz) {
+  const moves = createRateBuckets(PTZ_RATE);
   return [
     {
       method: 'GET', pattern: /^\/api\/nvrs\/(?<id>[a-f0-9]{8})\/ptz$/,
@@ -240,7 +250,8 @@ function ptzRoutes(findNvr, ptz) {
     {
       method: 'POST', pattern: /^\/api\/nvrs\/(?<id>[a-f0-9]{8})\/cameras\/(?<no>\d{1,3})\/ptz$/,
       access: { perm: 'ptz.control', resource: cameraParam('id', 'no') },
-      handler: async ({ req, res, params }) => {
+      handler: async ({ req, res, params, context }) => {
+        if (refusedOverRate(res, moves, rateKeyOf(context))) return;
         const nvr = await findNvr(res, params.id);
         if (!nvr) return;
         const cameraNo = Number(params.no);
@@ -323,6 +334,7 @@ export function buildRoutes({
     if (!nvr) fail(res, 404, 'Recorder not found.', { code: 'NOT_FOUND' });
     return nvr;
   };
+  const cameraLists = createRateBuckets(CAMERA_LIST_RATE);
 
   return [
     {
@@ -446,6 +458,7 @@ export function buildRoutes({
       // live.view too: a guest link holds no recorders.read, only the cameras it shares (the list is filtered).
       access: { perm: 'recorders.read', anyOf: ['live.view'], resource: recorderParam('id'), filter: true },
       handler: async ({ res, params, context }) => {
+        if (refusedOverRate(res, cameraLists, `${rateKeyOf(context)}|${params.id}`)) return;
         const nvr = await findNvr(res, params.id);
         if (!nvr) return;
         try {
