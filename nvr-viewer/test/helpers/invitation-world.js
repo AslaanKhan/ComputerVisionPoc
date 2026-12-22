@@ -11,7 +11,8 @@ import { createSessions } from '../../src/identity/sessions.js';
 export { PUBLIC_URL, tokenIn } from './identity-world.js';
 
 /** A fast stand-in for argon2id (the hash itself is tested in identity-passwords). */
-export const FAST_HASHER = Object.freeze({ hash: async (pw) => `$test$${Buffer.from(pw).toString('base64url')}` });
+const fakePhc = (pw) => `$test${Buffer.from(pw).toString('base64url')}`;
+export const FAST_HASHER = Object.freeze({ hash: async (pw) => fakePhc(pw), verify: async (phc, pw) => phc === fakePhc(pw) });
 
 /**
  * @returns {Promise<{ t: any, outbox: any, sealer: any, throttle: any, sessions: any,

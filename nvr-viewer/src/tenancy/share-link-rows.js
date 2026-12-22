@@ -1,0 +1,129 @@
+// The shape of guest share links (spec §3.8, §8.2, §9.8, §12.3): the input schema, the cameras a link
+// reaches, the view returned to its managers, and the guest principal the policy engine judges. The SQL
+// here runs in the caller's q (a tenant transaction to manage links, db.system('share-link') to open one).
+import { z } from 'zod';
+import { createHash, randomBytes } from 'node:crypto';
+import { SHARE_LINK_PERMS } from '../policy/rights.js';
+import { TenancyError } from './errors.js';
+import { cidrList } from './validate.js';
+
+/** What each kind of link may carry (as rights.js judges it). */
+export const KIND_PERMS = Object.freeze({
+  camera: Object.freeze(['live.view', 'playback.view']),
+  view: Object.freeze(['live.view', 'playback.view']),
+  clip: Object.freeze(['exports.download']),
+  evidence: Object.freeze(['evidence.download']),
+});
+export const LINK_KINDS = Object.freeze(Object.keys(KIND_PERMS));
+
+const when = z.iso.datetime({ offset: true });
+const PERMS = /** @type {[string, ...string[]]} */ ([...SHARE_LINK_PERMS]);
+export const createLinkSchema = z.strictObject({
+  resource: z.strictObject({ type: z.enum(/** @type {[string, ...string[]]} */ (LINK_KINDS)), id: z.string().trim().min(1).max(100) }),
+  permissions: z.array(z.enum(PERMS)).min(1).max(PERMS.length).transform((p) => [...new Set(p)]),
+  validFrom: when.optional(),
+  validUntil: when,
+  password: z.string().min(8, { message: 'Use at least 8 characters.' }).max(128).optional(),
+  maxUses: z.number().int().min(1).max(1_000_000).optional(),
+  ipAllow: cidrList.optional(),
+  playbackFrom: when.optional(),
+  playbackTo: when.optional(),
+  label: z.string().trim().max(80).optional(),
+}).refine((v) => v.permissions.every((p) => KIND_PERMS[v.resource.type].includes(p)),
+  { message: 'This kind of link cannot carry one of these permissions.', path: ['permissions'] })
+  .refine((v) => !v.validFrom || Date.parse(v.validUntil) > Date.parse(v.validFrom),
+    { message: 'The link must end after it starts.', path: ['validUntil'] })
+  .refine((v) => !v.playbackFrom || !v.playbackTo || Date.parse(v.playbackTo) > Date.parse(v.playbackFrom),
+    { message: 'The recordings must end after they start.', path: ['playbackTo'] });
+
+export const newToken = () => randomBytes(32).toString('base64url');
+export const hashOf = (token) => createHash('sha256').update(token, 'utf8').digest();
+export const isToken = (token) => typeof token === 'string' && /^[A-Za-z0-9_-]{43}$/.test(token);
+
+const RESOURCE_COLUMN = Object.freeze({ camera: 'camera_id', view: 'view_id', clip: 'clip_id', evidence: 'evidence_id' });
+export const resourceColumn = (type) => RESOURCE_COLUMN[type];
+
+const cameraRef = (orgId, recorderId, cameraNo) => ({ type: 'camera', orgId, recorderId, cameraNo });
+
+/** A view's tiles as camera refs (by recorder public id and camera number), without repeats. */
+function viewRefs(orgId, tiles) {
+  const seen = new Set();
+  const refs = [];
+  for (const t of Array.isArray(tiles) ? tiles : []) {
+    if (!t || typeof t.nvrId !== 'string' || !Number.isInteger(t.cameraNo)) continue;
+    const key = `${t.nvrId}#${t.cameraNo}`;
+    if (!seen.has(key)) { seen.add(key); refs.push(cameraRef(orgId, t.nvrId, t.cameraNo)); }
+  }
+  return refs;
+}
+
+/**
+ * The cameras a link's resource resolves to (a view: its tiles; a clip or evidence pack: the camera it
+ * was taken from), or null when the resource is not there (deleted, another org's, or not visible).
+ * @returns {Promise<import('../policy/tree.js').ResourceRef[]|null>}
+ */
+export async function cameraRefsOf(q, orgId, type, id) {
+  if (type === 'camera') {
+    const { rows } = await q.query('select id from app.cameras where org_id = $1 and id::text = $2', [orgId, id]);
+    return rows[0] ? [{ type: 'camera', orgId, cameraId: rows[0].id }] : null;
+  }
+  if (type === 'view') {
+    const { rows } = await q.query('select tiles from app.views where org_id = $1 and id::text = $2', [orgId, id]);
+    return rows[0] ? viewRefs(orgId, rows[0].tiles) : null;
+  }
+  const table = type === 'clip' ? 'app.clips' : 'app.evidence_packs';
+  const { rows } = await q.query(`select recorder_public_id::text as rec, camera_no from ${table}
+    where org_id = $1 and id = $2 and deleted_at is null`, [orgId, id]);
+  return rows[0] ? [cameraRef(orgId, rows[0].rec.trim(), rows[0].camera_no)] : null;
+}
+
+/** Refuses a resource that is not there, or (a view) has no cameras. */
+export function requireRefs(refs) {
+  if (refs === null) throw new TenancyError('VALIDATION', { message: 'That camera, view, clip or evidence pack does not exist here.' });
+  if (refs.length === 0) throw new TenancyError('VALIDATION', { message: 'This view has no cameras to share.' });
+  return refs;
+}
+
+const ms = (d) => (d === null || d === undefined ? null : new Date(d).getTime());
+const iso = (d) => (d === null || d === undefined ? null : new Date(d).toISOString());
+
+export const LINK_COLUMNS = `l.id, l.org_id, l.resource_type, coalesce(l.camera_id::text, l.view_id::text, l.clip_id, l.evidence_id) as resource_id,
+  l.permissions, l.playback_from, l.playback_to, l.valid_from, l.valid_until, (l.password_phc is not null) as has_password,
+  l.max_uses, l.use_count, l.ip_allow::text[] as ip_allow, l.label, l.created_by, l.created_at, l.revoked_at`;
+
+/**
+ * @typedef {{ id: string, resource: { type: string, id: string }, permissions: string[], validFrom: string,
+ *   validUntil: string, hasPassword: boolean, maxUses: number|null, useCount: number, ipAllow: string[]|null,
+ *   playbackFrom: string|null, playbackTo: string|null, label: string|null, createdBy: string,
+ *   createdAt: string, revokedAt: string|null, active: boolean }} ShareLinkView
+ */
+
+/** @returns {ShareLinkView} */
+export function toLinkView(row, now) {
+  const active = row.revoked_at === null && ms(row.valid_until) > now
+    && (row.max_uses === null || row.use_count < row.max_uses);
+  return Object.freeze({
+    id: row.id, resource: Object.freeze({ type: row.resource_type, id: row.resource_id }),
+    permissions: Object.freeze([...row.permissions]), validFrom: iso(row.valid_from), validUntil: iso(row.valid_until),
+    hasPassword: row.has_password, maxUses: row.max_uses, useCount: row.use_count,
+    ipAllow: row.ip_allow ? Object.freeze([...row.ip_allow]) : null, playbackFrom: iso(row.playback_from),
+    playbackTo: iso(row.playback_to), label: row.label, createdBy: row.created_by, createdAt: iso(row.created_at),
+    revokedAt: iso(row.revoked_at), active,
+  });
+}
+
+/**
+ * The guest principal of a live link (spec §8.1): its kind (from resource_type: rights.js needs it), the
+ * cameras it reaches, its permissions, and its window, address list and stretch of recordings.
+ * @returns {import('../policy/can.js').Principal}
+ */
+export function guestPrincipal(row, refs, sessionId) {
+  const shareLink = {
+    id: row.id, orgId: row.org_id, kind: row.resource_type, resources: Object.freeze(refs.map((r) => Object.freeze(r))),
+    perms: new Set(row.permissions), validFrom: ms(row.valid_from), validUntil: ms(row.valid_until),
+    ipAllow: row.ip_allow ? [...row.ip_allow] : null,
+    ...(row.playback_from ? { playbackFrom: ms(row.playback_from) } : {}),
+    ...(row.playback_to ? { playbackTo: ms(row.playback_to) } : {}),
+  };
+  return Object.freeze({ kind: 'guest', ...(sessionId ? { sessionId } : {}), shareLink: Object.freeze(shareLink) });
+}
