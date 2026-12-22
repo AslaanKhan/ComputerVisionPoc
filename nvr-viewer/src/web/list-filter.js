@@ -102,6 +102,26 @@ export function clipCamera(clipId) {
 export const allowsItem = (context, perm, recorderId, cameraNo) => (Number.isInteger(cameraNo) && cameraNo > 0
   ? allows(context, perm, recorderId, cameraNo) : allows(context, perm, recorderId));
 
+/** A recorder's row in the policy tree, by its public id or uuid; null when the tree has none (JSON mode). */
+const treeRecorder = (context, recorderId) => context.snap?.tree?.recorders.find((r) => r.publicId === recorderId || r.id === recorderId) ?? null;
+
+/**
+ * The database ids of a recorder for the org pages (sharing, sites): { uuid, siteId }. Without a policy
+ * tree (JSON mode) the uuid is the public id and there is no site.
+ * @param {import('./context.js').RequestContext} context @param {string} publicId
+ * @returns {{ uuid: string, siteId: string|null }}
+ */
+export function recorderIds(context, publicId) {
+  const row = treeRecorder(context, publicId);
+  return { uuid: row?.id ?? publicId, siteId: row?.siteId ?? null };
+}
+
+/** A camera's uuid from the policy tree, or null (JSON mode, or a camera not saved yet). */
+export function cameraUuid(context, publicId, cameraNo) {
+  const row = treeRecorder(context, publicId);
+  return (row && context.snap.tree.cameras.find((c) => c.recorderId === row.id && c.cameraNo === cameraNo)?.id) ?? null;
+}
+
 /**
  * The IANA time zone of a recorder's site, the clock the recorder keeps; null when it is not known (JSON
  * mode), and then this server's own clock stands in for it (recordings/clock.js).
@@ -109,9 +129,8 @@ export const allowsItem = (context, perm, recorderId, cameraNo) => (Number.isInt
  * @returns {string|null}
  */
 export function recorderTimeZone(context, recorderId) {
-  const tree = context.snap?.tree;
-  const row = tree?.recorders.find((r) => r.publicId === recorderId || r.id === recorderId);
-  return (row && tree.sites?.find((s) => s.id === row.siteId)?.timeZone) || null;
+  const row = treeRecorder(context, recorderId);
+  return (row && context.snap.tree.sites?.find((s) => s.id === row.siteId)?.timeZone) || null;
 }
 
 /**

@@ -23,7 +23,7 @@ import { isLocalDirectRequest } from './phone-links.js';
 import { createRecorderLifecycle, identityChanged } from '../recorder-lifecycle.js';
 import { SIGNED_IN } from './access-constants.js';
 import { ORG, PLATFORM, cameraFromStream, cameraParam, recorderParam } from './resolvers.js';
-import { allows, seesCamera, seesRecorder } from './list-filter.js';
+import { allows, cameraUuid, recorderIds, seesCamera, seesRecorder } from './list-filter.js';
 import { mergeViews, viewsFor } from './layout-visibility.js';
 
 const LOG_LIMIT_MAX = 500;
@@ -366,7 +366,9 @@ export function buildRoutes({
     {
       method: 'GET', pattern: /^\/api\/nvrs$/,
       access: { perm: 'recorders.read', resource: ORG, filter: true },
-      handler: async ({ res, context }) => ok(res, (await store.list()).filter((n) => seesRecorder(context, n.id)).map(toPublic)),
+      // uuid and siteId: what the org pages share and group by (from the policy tree; JSON mode: the public id, null).
+      handler: async ({ res, context }) => ok(res, (await store.list()).filter((n) => seesRecorder(context, n.id))
+        .map((n) => ({ ...toPublic(n), ...recorderIds(context, n.id) }))),
     },
     {
       method: 'POST', pattern: /^\/api\/nvrs\/test$/,
@@ -454,7 +456,10 @@ export function buildRoutes({
           })));
           cameraTally.record(nvr.id, prepared);
           // Cameras without any camera right are left out (spec §9.3).
-          ok(res, { cameras: prepared.filter((c) => seesCamera(context, nvr.id, c.cameraNo)), media: media.status() });
+          // Each with its uuid, what a share names (null in JSON mode).
+          const visible = prepared.filter((c) => seesCamera(context, nvr.id, c.cameraNo))
+            .map((c) => ({ ...c, uuid: cameraUuid(context, nvr.id, c.cameraNo) }));
+          ok(res, { cameras: visible, media: media.status() });
         } catch (err) {
           sendIsapiError(res, err);
         }
