@@ -9,9 +9,9 @@
 import { getPermission } from './permissions.js';
 import { allow, deny } from './decision.js';
 import { featureDenyCode } from '../features/entitlements.js';
-import { collectSources } from './rights.js';
+import { collectSources, supportSessionFor } from './rights.js';
 import { evaluateSource, toMs } from './constraints.js';
-import { isFreshAuth, platformCan } from './platform.js';
+import { isFreshAuth, platformCan, platformCanForOrg } from './platform.js';
 import { getPlatformRole } from './roles.js';
 
 const DAY_MS = 86400e3;
@@ -57,17 +57,17 @@ const PRINCIPAL_FEATURE = Object.freeze({ apiKey: 'api.keys', guest: 'sharing.gu
  * @param {string} perm
  * @param {import('./tree.js').ResourceRef | null} res
  * @param {PolicyContext} ctx
- * @param {PolicySnapshot} snap
+ * @param {PolicySnapshot | null} snap  null only for a platform-wide permission asked without a resource
  * @returns {import('./decision.js').Decision}
  */
 export function can(principal, perm, res, ctx, snap) {
   const P = getPermission(perm);
-  assertInputs(principal, ctx, snap);
+  assertInputs(principal, ctx, snap, P.scope === 'platform');
 
   // JSON mode or auth off (§9.2): every permission, features from the env flags, no obligations.
   if (principal.kind === 'legacy') return checkFeature(snap, P.feature) ?? allow();
-  if (snap.org.status === 'suspended' && !principal.support) return deny('ORG_SUSPENDED');
-  if (P.scope === 'platform') return platformCan(principal, perm, ctx);
+  // Before any org status check: staff must be able to restore a suspended org.
+  if (P.scope === 'platform') return platformDecision(principal, perm, res, ctx, snap);
 
   const path = snap.tree?.pathOf(res) ?? null;
   if (!path) return deny('NOT_FOUND');
@@ -76,6 +76,8 @@ export function can(principal, perm, res, ctx, snap) {
     .map((s) => ({ ...s, state: evaluateSource(s, ctx, snap) }));
   // Holds nothing here, not even a sleeping grant: don't reveal that it exists, nor the org's plan.
   if (sources.length === 0) return deny('NOT_FOUND');
+  // Only an active org lets its own people act; staff in a live support session in scope still can.
+  if (snap.org.status !== 'active' && !supportSessionFor(principal, ctx, snap)) return deny('ORG_SUSPENDED');
 
   const featureDenied = checkFeature(snap, PRINCIPAL_FEATURE[principal.kind] ?? null) ?? checkFeature(snap, P.feature);
   if (featureDenied) return featureDenied;
@@ -100,10 +102,21 @@ export function checkFeature(snap, featureKey) {
   return code ? deny(code, { feature: featureKey }) : null;
 }
 
-function assertInputs(principal, ctx, snap) {
+function assertInputs(principal, ctx, snap, isPlatform) {
   if (!principal || typeof principal.kind !== 'string') throw new TypeError('can: principal is required');
   if (!ctx || !Number.isFinite(ctx.now)) throw new TypeError('can: ctx.now must be a finite number (ms)');
+  if (isPlatform && snap === null) return;
   if (!snap || !snap.org || !snap.entitlements) throw new TypeError('can: a policy snapshot is required');
+}
+
+// A platform permission. With a snapshot it acts on that org: the staff scope must cover it, and a
+// resource must be in it. Without one it is platform-wide, so a resource makes no sense: refused.
+function platformDecision(principal, perm, res, ctx, snap) {
+  if (!snap) return res ? deny('PERMISSION_DENIED') : platformCan(principal, perm, ctx);
+  const decision = platformCanForOrg(principal, perm, snap.org, ctx);
+  if (!decision.allow || !res) return decision;
+  const known = res.orgId === snap.org.id && (!snap.tree || snap.tree.pathOf(res) !== null);
+  return known ? decision : deny('NOT_FOUND');
 }
 
 function sleepingReason(sources, perm) {

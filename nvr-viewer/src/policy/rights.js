@@ -48,16 +48,25 @@ export function collectSources(principal, path, ctx, snap) {
   }
 }
 
-function liveSupportSession(principal, ctx, snap) {
-  const s = principal.support;
-  return s && s.orgId === snap.org.id && Number.isFinite(s.expiresAt) && ctx.now < s.expiresAt ? s : null;
+/**
+ * The principal's support session for the snapshot's org, when there is a live one: a signed-in user, a
+ * session for this org that has not expired, and a staff record whose scope covers the org.
+ * @param {import('./can.js').Principal} principal
+ * @param {{ now: number }} ctx
+ * @param {import('./can.js').PolicySnapshot} snap
+ * @returns {NonNullable<import('./can.js').Principal['support']> | null}
+ */
+export function supportSessionFor(principal, ctx, snap) {
+  const s = principal.kind === 'user' ? principal.support : null;
+  const live = s && s.orgId === snap.org.id && Number.isFinite(s.expiresAt) && ctx.now < s.expiresAt;
+  return live && staffCoversOrg(principal.staff, snap.org) ? s : null;
 }
 
 function supportOrUserSources(principal, path, ctx, snap) {
   if (!principal.support) return principal.userId ? userSources(principal.userId, path, snap) : [];
-  const session = liveSupportSession(principal, ctx, snap);
+  const session = supportSessionFor(principal, ctx, snap);
   const staff = principal.staff;
-  if (!session || !staffCoversOrg(staff, snap.org)) return [];
+  if (!session) return [];
   if (session.mode === 'impersonate') {
     // The target's rights, computed the same way; the masks are applied by can().
     const ok = staff.platformPerms?.has('platform.impersonate') && session.targetUserId;

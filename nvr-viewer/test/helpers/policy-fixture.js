@@ -2,7 +2,7 @@
 // three cameras, plus helpers to give a principal a membership, groups and grants.
 import { buildTree } from '../../src/policy/tree.js';
 import { computeEntitlements } from '../../src/features/entitlements.js';
-import { ORG_ROLES } from '../../src/policy/roles.js';
+import { ORG_ROLES, PLATFORM_ROLES } from '../../src/policy/roles.js';
 
 export const NOW = Date.UTC(2026, 11, 22, 6, 30, 0); // Tue 2026-12-22 12:00 in Asia/Kolkata
 export const MIN = 60e3;
@@ -66,3 +66,16 @@ export function snapshot({
 }
 
 export const ctx = (extra = {}) => ({ now: NOW, ip: '203.0.113.7', requestId: 'req-1', ...extra });
+
+/** A platform staff record holding exactly its built-in role's permissions. */
+export function staff(roleKey, { orgScope = 'all', orgs = [] } = {}) {
+  return { roleKey, platformPerms: PLATFORM_ROLES[roleKey].platformPerms, orgScope, orgs: new Map(orgs) };
+}
+
+/** A live support session for the fixture org. */
+export function support(mode, extra = {}) {
+  return { id: 'ss-1', orgId: ORG.id, mode, staffUserId: 'u-staff', writeAllowed: false, expiresAt: NOW + 30 * MIN,
+    breakGlass: false, ...(mode === 'impersonate' ? { targetUserId: 'u-view' } : {}), ...extra };
+}
+
+export const staffUser = (roleKey, extra = {}) => user('u-staff', { staff: staff(roleKey), ...extra });
