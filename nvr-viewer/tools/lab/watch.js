@@ -1,13 +1,17 @@
 // The unattended watch page (opened by the lab server in its own browser): for each camera in
 // ?cams=, the app's live player in a frame, as on the camera wall, and the lab running on its
-// <video> and saving what it finds. Tells the lab server it is alive every 10 s; reloads a player
-// whose picture has stood still for a minute. Follows the every-frame test switch per camera (frames/wanted). Works without the lab (runner.js) too, so the players
+// <video> and saving what it finds. Tells the lab server it is alive every 10 s. A picture that has
+// stood still for a few seconds is shown as "stalled" at once, and its player is reloaded after a minute;
+// a lab whose AI is not answering as it should says so ("degraded", with what is wrong) instead of "running". Follows the every-frame test switch per camera (frames/wanted). Works without the lab (runner.js) too, so the players
 // keep the recorder's stream warm and show the video is reaching this computer.
 import { watchLivePlayer } from '/nvr/js/live-player.js';
+import { backgroundTimers } from '/nvr/js/lab/bg-timers.js';
 import { callJson, el, loadRunner } from './page-kit.js';
 
 const HEARTBEAT_MS = 10_000;
-const STUCK_MS = 60_000;
+const STUCK_MS = 60_000; // a picture still for this long: its player is loaded again
+const STALLED_MS = 5_000; // a picture still for this long is shown as stalled
+const CHECK_MS = 1_000;
 const MAX_CAMERAS = 6;
 const MAX_STATS_JSON = 4000;
 const KEY = /^[a-f0-9]{8}:\d{1,3}$/;
@@ -32,6 +36,17 @@ function setState(tile, state, message) {
   tile.line.textContent = message;
 }
 
+/** The runner's own state: running, or degraded while its AI is down or stands in on WebGPU. */
+function runnerState(stats) {
+  const level = stats?.ai?.level;
+  return level === 'down' || level === 'degraded' ? 'degraded' : 'running';
+}
+
+function onRunnerStatus(tile, text, stats) {
+  tile.lastRun = { state: runnerState(stats), text };
+  if (tile.state !== 'stalled') setState(tile, tile.lastRun.state, text);
+}
+
 function stopRunner(tile) {
   try { tile.runner?.stop(); } catch { /* already stopped */ }
   tile.runner = null;
@@ -45,9 +60,9 @@ async function startRunner(tile, video) {
     const { nvrId, cameraNo, name } = tile.cam;
     tile.runner = await createLabRunner({
       video, camera: { nvrId, cameraNo, name }, store: true,
-      onStatus: (text) => setState(tile, 'running', text),
+      onStatus: (text, stats) => onRunnerStatus(tile, text, stats),
     });
-    if (tile.state !== 'running') setState(tile, 'running', 'The lab is starting on this camera…');
+    if (!tile.lastRun) setState(tile, 'running', 'The lab is starting on this camera…');
   } catch (err) {
     setState(tile, 'error', `The lab could not start: ${err.message}`);
   }
@@ -60,6 +75,7 @@ function playerVideo(frame) {
 
 function loadPlayer(tile) {
   stopRunner(tile);
+  tile.lastRun = null;
   tile.lastTime = -1;
   tile.movedAt = Date.now();
   setState(tile, 'starting', 'Waiting for the video…');
@@ -82,20 +98,33 @@ function makeTile(cam) {
   const frame = el('iframe', { title: `${cam.name ?? cam.camera} live`, allow: 'autoplay' });
   const line = el('p', { textContent: 'Waiting for the video…' });
   const node = el('article', { className: 'watch-tile' }, el('h2', { textContent: cam.name ?? cam.camera }), frame, line);
-  const tile = { cam, frame, line, node, runner: null, state: 'starting', message: '', lastTime: -1, movedAt: Date.now() };
+  const tile = { cam, frame, line, node, runner: null, state: 'starting', message: '', lastTime: -1, movedAt: Date.now(), lastRun: null };
   frame.addEventListener('load', () => { if (frame.src) onFrameLoad(tile); });
   return tile;
 }
 
-/** A player whose picture has not moved for a minute is loaded again (the connection may have dropped). */
+/**
+ * A picture that stands still is shown as stalled within seconds; after a minute its player is loaded
+ * again (the connection may have dropped). When it moves again the lab's own state comes back.
+ */
 function checkStuck(tile) {
   const video = playerVideo(tile.frame);
   const t = video?.currentTime ?? -1;
   if (t !== tile.lastTime) {
     tile.lastTime = t;
     tile.movedAt = Date.now();
+    if (tile.state === 'stalled') setState(tile, tile.lastRun?.state ?? 'starting', tile.lastRun?.text ?? 'The picture moves again…');
     return;
   }
+  const stillMs = Date.now() - tile.movedAt;
+  if (tile.state === 'starting' || tile.state === 'no-video') return; // not playing yet: the minute below still applies
+  if (stillMs >= STALLED_MS && stillMs < STUCK_MS) {
+    setState(tile, 'stalled', `The picture has not moved for ${Math.round(stillMs / 1000)} s; nothing is being analysed. Reconnecting after ${STUCK_MS / 1000} s.`);
+  }
+}
+
+/** The minute rule, also for players that never started. */
+function reloadIfStuck(tile) {
   if (Date.now() - tile.movedAt < STUCK_MS) return;
   setState(tile, 'no-video', 'The picture stopped; connecting again…');
   loadPlayer(tile);
@@ -124,7 +153,7 @@ async function followEveryFrame() {
 async function heartbeat() {
   await followEveryFrame();
   for (const tile of tiles) {
-    checkStuck(tile);
+    reloadIfStuck(tile);
     const body = { camera: tile.cam.camera, state: tile.state, message: tile.message.slice(0, 200) || null, stats: statsOf(tile) };
     await callJson('POST', '/lab-watch/heartbeat', body).catch(() => {});
   }
@@ -145,7 +174,10 @@ async function start() {
     document.getElementById('tiles').append(tile.node);
     loadPlayer(tile);
   }
-  setInterval(heartbeat, HEARTBEAT_MS);
+  // Worker-kept timers: the watch page often sits in a background tab, where the page's own are slowed.
+  const timers = backgroundTimers();
+  timers.setInterval(heartbeat, HEARTBEAT_MS);
+  timers.setInterval(() => tiles.forEach(checkStuck), CHECK_MS);
 }
 
 start();

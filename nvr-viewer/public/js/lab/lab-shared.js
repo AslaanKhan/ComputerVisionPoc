@@ -9,6 +9,7 @@ import { createTurns } from './turns.js';
 import { loadChoice, saveChoice } from './detector-choice.js';
 import { createFaceBook } from './face-book.js';
 import { createFindingsStore } from './findings-store.js';
+import { backgroundTimers } from './bg-timers.js';
 
 const LABELS_AFTER_MS = 3000; // after new groups are saved, the database's labels are fetched this much later
 const REFRESH_MS = 60 * 1000; // the face book is read again from the database this often
@@ -27,7 +28,10 @@ function makeShared() {
   const store = createFindingsStore({ onNote: (text) => { notes.add(text); } });
   const thumbs = new Map(); // group id → { bitmap, px }: the largest face seen this session
   let labelsDue = false;
-  const turns = createTurns({ gapMs: TURN_GAP_MS });
+  // The rest between turns is timed by a worker: in a hidden page (a background watch tab) the page's own
+  // timers wait at least a second, which held every lab on the page to about one look a second.
+  const timers = backgroundTimers();
+  const turns = createTurns({ gapMs: TURN_GAP_MS, setTimer: (fn, ms) => timers.setTimeout(fn, ms) });
   const onBackend = (backend) => turns.setSlots(backend === 'tensorrt' ? NATIVE_TURN_SLOTS : 1);
   const self = {
     detector: createDetector({ choice: loadChoice(), onBackend }),
