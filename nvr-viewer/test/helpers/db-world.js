@@ -21,6 +21,8 @@ async function seedPeople(admin, slug, org) {
   await admin.query('insert into app.group_members (org_id, group_id, user_id) values ($1, $2, $3)', [org, group, owner]);
   await admin.query(`insert into app.invitations (org_id, email, role_id, token_hash, invited_by, expires_at)
     values ($1, $2, $3, convert_to($5, 'utf8'), $4, now() + interval '7 days')`, [org, `new@${slug}.test`, role, owner, slug]);
+  await admin.query(`insert into app.share_invitations (org_id, email, grant_spec, token_hash, invited_by, expires_at)
+    values ($1, $2, '{}', convert_to($4, 'utf8'), $3, now() + interval '7 days')`, [org, `guest@${slug}.test`, owner, `share-${slug}`]);
   return { owner, role, group };
 }
 
