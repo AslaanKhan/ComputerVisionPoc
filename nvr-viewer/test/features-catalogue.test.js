@@ -114,6 +114,8 @@ test('plans: spot checks against the §6.2 tables', () => {
     ['enterprise', 'settings.writeCpplus', false, null], ['internal', 'settings.writeCpplus', true, null],
     ['enterprise', 'support.approvalRequired', true, null], ['internal', 'support.approvalRequired', false, null],
     ['integrator', 'integrator.customers', true, null], ['enterprise', 'integrator.customers', false, null],
+    ['internal', 'integrator.customers', true, null], ['internal', 'limit.customerOrgs', true, null],
+    ['internal', 'support.approvalRequired', false, null],
     ['free', 'limit.recorders', true, 1], ['enterprise', 'limit.recorders', true, null],
     ['free', 'limit.guestLinks', true, 0], ['enterprise', 'limit.concurrentStreams', true, 256],
     ['internal', 'limit.concurrentStreams', true, null], ['integrator', 'limit.customerOrgs', true, 50],

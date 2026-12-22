@@ -193,3 +193,10 @@ test('checkFeature: a route-level feature gate', () => {
   assert.deepEqual({ ...checkFeature(snap, 'tools.rpcConsole') },
     { allow: false, code: 'NOT_IN_PLAN', status: 403, feature: 'tools.rpcConsole' });
 });
+
+test('can: the platform org may manage customer orgs, never approve support (decision 2026-12-22)', () => {
+  const snap = snapshot({ userId: 'u-own', role: 'owner', org: { kind: 'platform', planKey: 'internal' } });
+  assert.equal(outcome(can(user('u-own'), 'customers.manage', REF.org, ctx(), snap)), 'ALLOW');
+  const d = can(user('u-own'), 'support.approve', REF.org, ctx(), snap);
+  assert.deepEqual({ code: d.code, feature: d.feature }, { code: 'NOT_IN_PLAN', feature: 'support.approvalRequired' });
+});

@@ -42,7 +42,7 @@ const SWITCHES = {
   'sharing.schedules': '001111', 'sharing.ipAllowlist': '000111', 'sharing.crossOrg': '011111',
   'sharing.guestLinks': '011111', 'audit.log': '001111', 'audit.export': '000111',
   'security.require2fa': '011111', 'security.sso': '000011', 'support.approvalRequired': '000010',
-  'api.keys': '001111', 'api.webhooks': '000111', 'integrator.customers': '000100',
+  'api.keys': '001111', 'api.webhooks': '000111', 'integrator.customers': '000101',
   'integrator.transfer': '000100', 'whiteLabel': '000110', 'ai.lab': '000001',
   'tools.rpcConsole': '000001', 'tools.diagnostics': '000001',
 };
@@ -61,7 +61,7 @@ const LIMITS = {
   'limit.guestLinks': [0, 10, 100, 100, INF, INF],
   'limit.guestLinkDays': [0, 7, 30, 30, 365, INF],
   'limit.apiKeys': [0, 0, 5, 20, 50, INF],
-  'limit.customerOrgs': [0, 0, 0, 50, 0, 0],
+  'limit.customerOrgs': [0, 0, 0, 50, 0, INF],
   'audit.retentionDays': [30, 90, 365, 365, 730, 730],
 };
 
