@@ -90,7 +90,7 @@ export function createMockAuthServer(opts = {}) {
     'POST api/me/password': ({ current, next }) => {
       const u = me(); if (!u) return needSession();
       if (u.password !== current) return fail(400, 'INVALID_CREDENTIALS', 'Your current password isn\'t right.');
-      u.password = next; return ok({ changed: true });
+      u.password = next; return ok({});
     },
     'POST api/me/email': () => needStepUp() ?? ok({ sent: true }, 202),
     'GET api/me/sessions': () => needSession() ?? ok({ items: state.sessions, nextCursor: null }),

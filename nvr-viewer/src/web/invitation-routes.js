@@ -14,7 +14,7 @@ import { PUBLIC } from './access-constants.js';
 import { ORG } from './resolvers.js';
 import { busyAware, noContent, parseBody, requireOrigin, userAgentOf } from './auth-http.js';
 import { startSession } from './auth-routes.js';
-import { WEAK_TEXT } from './auth-route-kit.js';
+import { sendWeakPassword } from './auth-route-kit.js';
 import { actorOf, answering, orgRoute, sendTenancyError } from './tenancy-route-kit.js';
 import { TenancyError } from '../tenancy/errors.js';
 
@@ -37,9 +37,7 @@ const Accept = z.union([
 /** A weak password's first problem in plain English, as the other password routes word it. */
 function acceptError(res, err) {
   const problems = err instanceof TenancyError ? err.details?.problems : undefined;
-  if (Array.isArray(problems) && WEAK_TEXT[problems[0]]) {
-    return sendTenancyError(res, new TenancyError('VALIDATION', { message: WEAK_TEXT[problems[0]], details: { problems } }));
-  }
+  if (Array.isArray(problems)) return sendWeakPassword(res, problems, 'password');
   return sendTenancyError(res, err);
 }
 

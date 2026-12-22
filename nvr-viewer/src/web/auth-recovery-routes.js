@@ -6,7 +6,7 @@ import { z } from 'zod';
 import { fail, ok } from './http-utils.js';
 import { PUBLIC, SIGNED_IN_SELF } from './access-constants.js';
 import { busyAware, parseBody, rateLimitedFor, requireOrigin } from './auth-http.js';
-import { userOr401, WEAK_TEXT } from './auth-route-kit.js';
+import { sendWeakPassword, userOr401 } from './auth-route-kit.js';
 import { RecoveryError } from '../identity/recovery.js';
 import { ipSubject } from '../identity/throttle.js';
 
@@ -21,11 +21,8 @@ export const LINK_LIMIT = Object.freeze({ limit: 30, windowMs: 15 * 60_000 });
 /** Answers a RecoveryError; rethrows anything else. */
 function sendError(res, err) {
   if (!(err instanceof RecoveryError)) throw err;
-  if (err.code === 'WEAK_PASSWORD') {
-    // §12.9: a password the rules refuse is VALIDATION, with the rules it broke in details.problems.
-    const problems = [...(err.details ?? [])];
-    return fail(res, 400, WEAK_TEXT[problems[0]] ?? 'Choose a stronger password.', { code: 'VALIDATION', details: { problems } });
-  }
+  // §12.9: a password the rules refuse is VALIDATION with details.issues.
+  if (err.code === 'WEAK_PASSWORD') return sendWeakPassword(res, err.details ?? [], 'password');
   return fail(res, err.code === 'NOT_FOUND' ? 404 : 400, err.message, { code: err.code });
 }
 

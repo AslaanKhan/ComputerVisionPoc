@@ -84,6 +84,7 @@ test('show and accept: a new account gets a session cookie and joins; weak passw
   assert.equal(weak.statusCode, 400);
   assert.equal(weak.body.code, 'VALIDATION');
   assert.equal(weak.body.error, 'Use at least 12 characters.');
+  assert.deepEqual(weak.body.details, { issues: [{ path: 'password', message: 'Use at least 12 characters.' }] });
   const done = await callRoute(routes, 'POST', `/api/invitations/${token}/accept`, { body: { displayName: 'New', password: 'correct horse battery staple' }, context: anon });
   assert.equal(done.statusCode, 200);
   assert.deepEqual(done.body.data, { orgId: acme.org, next: 'done' });

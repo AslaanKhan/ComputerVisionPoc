@@ -127,9 +127,10 @@ test('changing the password needs the current one, follows the rules, and ends o
   const wrong = await c.call('POST', '/api/me/password', { current: 'not it at all', next: 'a much better passphrase 7' });
   assert.deepEqual([wrong.status, wrong.body.code], [400, 'INVALID_CREDENTIALS']);
   const weak = await c.call('POST', '/api/me/password', { current: PASSWORD, next: 'short' });
-  assert.deepEqual([weak.status, weak.body.code], [400, 'WEAK_PASSWORD']);
+  assert.deepEqual([weak.status, weak.body.code], [400, 'VALIDATION']); // §12.9
+  assert.deepEqual(weak.body.details, { issues: [{ path: 'next', message: 'Use at least 12 characters.' }] });
   const good = await c.call('POST', '/api/me/password', { current: PASSWORD, next: 'a much better passphrase 7' });
-  assert.deepEqual(good.body.data, { changed: true });
+  assert.deepEqual(good.body.data, {});
   assert.equal((await other.call('GET', '/api/me')).status, 401, 'the other session ended');
   assert.equal((await c.call('GET', '/api/me')).status, 200, 'this one stays');
   assert.equal((await signIn(w.client(), 'pat@example.com', 'a much better passphrase 7')).status, 200);

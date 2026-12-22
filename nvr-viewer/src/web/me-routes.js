@@ -2,7 +2,7 @@
 //   GET    /api/me                      -> {user: {id, email, displayName, locale, timezone, mfa: {totp, passkeys}},
 //                                           orgs: [{id, name, kind, role, isActive}], staff?: {role}}
 //   PATCH  /api/me {displayName?, locale?, timezone?} -> the user
-//   POST   /api/me/password {current, next} -> {changed: true}; every other session ends
+//   POST   /api/me/password {current, next} -> {}; every other session ends (a refused password: 400 VALIDATION)
 //   GET    /api/me/sessions             -> {items: [{id, current, ip, userAgent, createdAt, lastSeenAt}], nextCursor: null}
 //   DELETE /api/me/sessions/:id         -> 204 (ending the current one also clears its cookie)
 //   POST   /api/me/sessions/revoke-all  -> {revoked: true}; every session but this one ends (§10.3)
@@ -12,7 +12,7 @@ import { fail, ok } from './http-utils.js';
 import { SIGNED_IN, SIGNED_IN_SELF } from './access-constants.js';
 import { setCookies } from '../identity/cookies.js';
 import { PasswordChangeError } from '../identity/account.js';
-import { WEAK_TEXT } from './auth-route-kit.js';
+import { sendWeakPassword } from './auth-route-kit.js';
 import { busyAware, noContent, parseBody, userOnly } from './auth-http.js';
 import { capabilityRoutes, documentFor } from './capability-routes.js';
 
@@ -48,9 +48,9 @@ function passwordHandler({ account }) {
     } catch (err) {
       if (!(err instanceof PasswordChangeError)) throw err;
       if (err.code === 'INVALID_CREDENTIALS') return fail(res, 400, 'Your current password isn\'t right.', { code: 'INVALID_CREDENTIALS' });
-      return fail(res, 400, WEAK_TEXT[err.problems[0]] ?? 'Choose a stronger password.', { code: 'WEAK_PASSWORD', details: [...err.problems] });
+      return sendWeakPassword(res, err.problems, 'next'); // §12.9: VALIDATION with details.issues
     }
-    return ok(res, { changed: true });
+    return ok(res, {});
   });
 }
 

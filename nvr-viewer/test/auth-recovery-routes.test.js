@@ -74,7 +74,7 @@ test('reset with a weak password: 400 VALIDATION with the policy problems (§12.
   assert.equal(res.statusCode, 400);
   assert.equal(res.body.code, 'VALIDATION');
   assert.equal(res.body.error, 'Use at least 12 characters.');
-  assert.deepEqual(res.body.details, { problems: ['too_short'] });
+  assert.deepEqual(res.body.details, { issues: [{ path: 'password', message: 'Use at least 12 characters.' }] });
 });
 
 test('verify-email: a bad token is TOKEN_INVALID; a change link moves the address', async () => {

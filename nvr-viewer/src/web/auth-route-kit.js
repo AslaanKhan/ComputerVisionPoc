@@ -11,6 +11,25 @@ export const WEAK_TEXT = Object.freeze({
   common: 'That password is too common. Choose another.',
   contains_email: "Don't use your email address in your password.",
 });
+const WEAK_FALLBACK = 'Choose a stronger password.';
+
+/**
+ * A refused password as the standard VALIDATION details (§12.9): one issue per broken rule, at `path`.
+ * @param {readonly string[]} problems  checkPasswordPolicy's codes @param {string} path  the body field
+ * @returns {{ issues: { path: string, message: string }[] }}
+ */
+export const weakPasswordDetails = (problems, path) => ({
+  issues: (problems.length ? problems : ['']).map((p) => ({ path, message: WEAK_TEXT[p] ?? WEAK_FALLBACK })),
+});
+
+/**
+ * Answers 400 VALIDATION for a refused password, the first broken rule as the error text.
+ * @param {import('node:http').ServerResponse} res @param {readonly string[]} problems @param {string} path
+ */
+export function sendWeakPassword(res, problems, path) {
+  const details = weakPasswordDetails(problems, path);
+  return fail(res, 400, details.issues[0].message, { code: 'VALIDATION', details });
+}
 
 /**
  * The signed-in user's id, or null after answering 401: UNAUTHENTICATED without an account (the
