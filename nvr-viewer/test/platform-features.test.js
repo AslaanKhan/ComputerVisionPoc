@@ -116,5 +116,5 @@ test('kill switches: passkey step-up (TOTP behind the flag), Super Admin only, p
   await service.setKillSwitch(await actor('super', { ctx: { totpForPasskey: true } }), input);
   assert.equal((await one(`select enabled from app.platform_switches where feature_key = 'live.replay'`)).enabled, false);
   assert.ok(await platformVersion() > before);
-  assert.ok(audit.some((e) => e.action === 'platform.killSwitch' && e.orgId === null));
+  assert.ok(audit.some((e) => e.action === 'platform.kill_switch' && e.orgId === null));
 });

@@ -198,7 +198,7 @@ export function createFeaturesService(deps) {
           on conflict (feature_key) do update set enabled = excluded.enabled, reason = excluded.reason,
             changed_by = excluded.changed_by, changed_at = now()`, [body.featureKey, body.enabled, body.reason,
           actor.principal.userId]);
-        await platformAudit(deps, actor, q, { orgId: null, action: 'platform.killSwitch', resourceType: 'feature',
+        await platformAudit(deps, actor, q, { orgId: null, action: 'platform.kill_switch', resourceType: 'feature',
           resourceId: body.featureKey, details: { enabled: body.enabled, reason: body.reason } });
         return { featureKey: body.featureKey, enabled: body.enabled };
       });
