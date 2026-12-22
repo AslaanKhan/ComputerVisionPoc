@@ -42,9 +42,20 @@ export function normalizePassword(password) {
 /** Length in Unicode code points, so an emoji is one character. @param {string} s */
 export const charCount = (s) => [...s].length;
 
+const IGNORABLE_RE = /\p{Default_Ignorable_Code_Point}/gu;
+const WHITESPACE_RE = /\s+/gu;
+
+/**
+ * The form a password is looked up in (the common list, the email check), never the one hashed:
+ * lower case, without invisible characters (zero-width spaces, soft hyphens, …), with each run of
+ * whitespace as one space and none at the ends, so none of them can disguise a refused password.
+ * @param {string} normalized  a password after normalizePassword()
+ */
+const lookupForm = (normalized) => normalized.replace(IGNORABLE_RE, '').replace(WHITESPACE_RE, ' ').trim().toLowerCase();
+
 /** @param {string} password @returns {boolean} */
 export function isCommonPassword(password) {
-  return loadCommonPasswords().has(normalizePassword(password).toLowerCase());
+  return loadCommonPasswords().has(lookupForm(normalizePassword(password)));
 }
 
 /**
@@ -58,9 +69,9 @@ export function checkPasswordPolicy(password, { email } = {}) {
   if (length < PASSWORD_MIN) return { ok: false, problems: ['too_short'] };
   if (length > PASSWORD_MAX) return { ok: false, problems: ['too_long'] };
   const problems = [];
-  const lower = pw.toLowerCase();
-  if (loadCommonPasswords().has(lower)) problems.push('common');
-  const local = typeof email === 'string' ? email.normalize('NFKC').toLowerCase().split('@')[0] : '';
-  if (charCount(local) >= EMAIL_PART_MIN && lower.includes(local)) problems.push('contains_email');
+  const plain = lookupForm(pw);
+  if (loadCommonPasswords().has(plain)) problems.push('common');
+  const local = typeof email === 'string' ? lookupForm(email.normalize('NFKC')).split('@')[0] : '';
+  if (charCount(local) >= EMAIL_PART_MIN && plain.includes(local)) problems.push('contains_email');
   return { ok: problems.length === 0, problems };
 }

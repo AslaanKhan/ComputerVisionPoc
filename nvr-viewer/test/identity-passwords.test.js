@@ -123,6 +123,22 @@ test('policy: common breached passwords are refused, whatever the case', () => {
   assert.equal(isCommonPassword('violet tram under the moss'), false);
 });
 
+test('policy: spaces at the ends, invisible characters and doubled spaces do not hide a common password', () => {
+  for (const disguised of [
+    ' password1234', 'password1234 ', '\tpassword1234\n', 'pass\u200Bword1234', '\u00ADpassword1234',
+    'password1234\uFEFF', 'pass\u2060word\u200D1234', 'guns  and\u3000robots', ' Mot\u00A0de   passe ',
+  ]) {
+    assert.equal(isCommonPassword(disguised), true, JSON.stringify(disguised));
+    assert.ok(checkPasswordPolicy(disguised.padEnd(12, ' ')).problems.includes('common'), JSON.stringify(disguised));
+  }
+  assert.equal(isCommonPassword('guns and robots and more'), false);
+});
+
+test('policy: an invisible character does not hide the email\'s local part', () => {
+  assert.deepEqual(checkPasswordPolicy('hello arjun\u200B.mehta friend', { email: 'arjun.mehta@example.com' }).problems,
+    ['contains_email']);
+});
+
 test('policy: a password containing the email\'s local part is refused', () => {
   assert.deepEqual(checkPasswordPolicy('my name is Arjun.Mehta ok', { email: 'arjun.mehta@example.com' }).problems,
     ['contains_email']);
