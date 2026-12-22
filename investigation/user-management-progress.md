@@ -31,8 +31,8 @@ The build itself (M0–M7 in `user-management-tasks.md`) is finished. What follo
 ## Remaining, in the proposed order (one part at a time)
 
 1. **Platform and permissions**
-   - **HIGH:** a suspended member keeps camera access through group grants, and through direct grants when the org shares outside (`src/policy/rights.js`, `snapshot.js`, `tenancy/members.js`).
-   - Members of a suspended or deleting org keep grants other orgs gave that org.
+   - ~~**HIGH:** a suspended member keeps camera access through group grants, and through direct grants when the org shares outside.~~ **Done:** the rule in `705bd14`, tests `review-policy-fixes.test.js` plus `12827f0` (removal revokes their grants; L4 updated).
+   - ~~Members of a suspended or deleting org keep grants other orgs gave that org.~~ **Done:** rights.js plus SHARES_WITH_USER `so.status = 'active'`; tested in `review-policy-fixes.test.js`.
    - Elevate must honour the org's approval.
    - The capability document only for live grants or members; break-glass notice for members only.
    - Integrator customer plans capped at the integrator's limits.
