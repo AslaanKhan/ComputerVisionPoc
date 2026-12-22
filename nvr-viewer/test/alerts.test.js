@@ -179,6 +179,10 @@ test('routes: overview, opt-in with a confirmation, the alert stream, and talk r
     assert.deepEqual([overview.events, overview.talk, overview.recorders], [true, true, [nvr.id]]);
     assert.ok(!JSON.stringify(overview).includes('gw-token'));
     assert.equal((await call('GET', `/api/nvrs/${nvr.id}/live-alerts`)).body.data.enabled, false, 'off by default');
+    const noSwitch = await call('PUT', `/api/nvrs/${nvr.id}/live-alerts`, { types: ['motion'] });
+    assert.deepEqual([noSwitch.status, noSwitch.body.details.issues], [400, [{ path: 'enabled', message: 'Say whether alerts are on.' }]]);
+    const noKinds = await call('PUT', `/api/nvrs/${nvr.id}/live-alerts`, { enabled: true, types: [] });
+    assert.deepEqual([noKinds.status, noKinds.body.details.issues], [400, [{ path: 'types', message: 'Choose at least one kind of alert.' }]]);
     const unconfirmed = await call('PUT', `/api/nvrs/${nvr.id}/live-alerts`, { enabled: true, types: ['motion'] });
     assert.equal(unconfirmed.body.code, 'CONFIRM_REQUIRED');
     assert.match(unconfirmed.body.warning, /Notify surveillance center/);

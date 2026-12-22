@@ -1,13 +1,14 @@
 // Small helpers shared by the sign-in, 2FA, step-up and "me" routes (user-management spec §12.1).
 import { fail, readJson } from './http-utils.js';
 import { retryAfterSeconds } from '../identity/throttle.js';
+import { plainIssues } from '../plain-issues.js';
 
 /** How long a client should wait after PASSWORD_HASH_BUSY. */
 const BUSY_RETRY_SECONDS = 5;
 
 /**
- * The body parsed with a zod schema, or null after answering 400 VALIDATION (with the field paths only,
- * never the values).
+ * The body parsed with a zod schema, or null after answering 400 VALIDATION with the standard
+ * details.issues [{path, message}] (§12.9; plain English, never the values).
  * @template T
  * @param {import('node:http').IncomingMessage} req @param {import('node:http').ServerResponse} res
  * @param {import('zod').ZodType<T>} schema
@@ -16,8 +17,7 @@ const BUSY_RETRY_SECONDS = 5;
 export async function parseBody(req, res, schema) {
   const parsed = schema.safeParse(await readJson(req));
   if (parsed.success) return parsed.data;
-  const details = parsed.error.issues.map((i) => `${i.path.join('.') || 'body'}: ${i.code}`);
-  fail(res, 400, 'Some of the details are missing or not valid.', { code: 'VALIDATION', details });
+  fail(res, 400, 'Some of the details are missing or not valid.', { code: 'VALIDATION', details: { issues: plainIssues(parsed.error) } });
   return null;
 }
 

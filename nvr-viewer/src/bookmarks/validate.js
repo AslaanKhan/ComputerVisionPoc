@@ -2,6 +2,7 @@
 // A bookmark marks a moment (or a range) of one camera's recordings, with a note.
 import { z } from 'zod';
 import { parseClock } from '../recordings/clock.js';
+import { plainIssues } from '../plain-issues.js';
 
 export const MAX_NOTE_CHARS = 1000;
 export const MAX_BOOKMARKS = 5000;
@@ -50,21 +51,19 @@ export const storedSchema = z.strictObject({
   updatedAt: z.string().max(40),
 }).refine(rangeOk, RANGE_ISSUE);
 
-const issuesOf = (error) => error.issues.map((i) => `${i.path.join('.') || 'input'}: ${i.message}`);
-
 /**
  * @param {unknown} body
- * @returns {{ ok: true, value: { nvrId: string, cameraNo: number, start: string, end: string|null, note: string } } | { ok: false, errors: string[] }}
+ * @returns {{ ok: true, value: { nvrId: string, cameraNo: number, start: string, end: string|null, note: string } } | { ok: false, issues: import('../plain-issues.js').Issue[] }}
  */
 export function validateNewBookmark(body) {
   const r = createSchema.safeParse(body ?? {});
-  return r.success ? { ok: true, value: Object.freeze({ ...r.data, end: r.data.end ?? null }) } : { ok: false, errors: issuesOf(r.error) };
+  return r.success ? { ok: true, value: Object.freeze({ ...r.data, end: r.data.end ?? null }) } : { ok: false, issues: plainIssues(r.error) };
 }
 
-/** @param {unknown} body @returns {{ ok: true, value: object } | { ok: false, errors: string[] }} */
+/** @param {unknown} body @returns {{ ok: true, value: object } | { ok: false, issues: import('../plain-issues.js').Issue[] }} */
 export function validateBookmarkPatch(body) {
   const r = patchSchema.safeParse(body ?? {});
-  return r.success ? { ok: true, value: Object.freeze({ ...r.data }) } : { ok: false, errors: issuesOf(r.error) };
+  return r.success ? { ok: true, value: Object.freeze({ ...r.data }) } : { ok: false, issues: plainIssues(r.error) };
 }
 
 /** Whether a changed bookmark still has a sound range. */

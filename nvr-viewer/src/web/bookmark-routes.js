@@ -41,14 +41,14 @@ export function bookmarkRoutes({ store, bookmarks }) {
 
   async function create({ req, res }) {
     const input = await readParsed(req, BODY_CAMERA.bookmark.parse);
-    if (!input.ok) return fail(res, 400, CHECK, { code: 'VALIDATION', details: input.errors });
+    if (!input.ok) return fail(res, 400, CHECK, { code: 'VALIDATION', details: { issues: input.issues } });
     if (!(await store.get(input.value.nvrId))) return fail(res, 404, 'Recorder not found.', { code: 'NOT_FOUND' });
     return ok(res, await bookmarks.add(input.value), 201);
   }
 
   async function update({ req, res, params }) {
     const patch = validateBookmarkPatch(await readJson(req));
-    if (!patch.ok) return fail(res, 400, CHECK, { code: 'VALIDATION', details: patch.errors });
+    if (!patch.ok) return fail(res, 400, CHECK, { code: 'VALIDATION', details: { issues: patch.issues } });
     return ok(res, await bookmarks.update(params.bid, patch.value));
   }
 

@@ -1,5 +1,6 @@
 // The one error the tenancy services throw (spec §12): a code, an HTTP status and safe details. Routes map
 // it onto the response envelope as is ({ success: false, error, code, details }).
+import { plainIssues } from '../plain-issues.js';
 
 /** HTTP statuses of the service-level codes (the can() deny codes carry their own, decision.js). */
 const STATUS = Object.freeze({
@@ -77,13 +78,12 @@ export function fromDeny(decision) {
 }
 
 /**
- * A zod failure as VALIDATION, with each issue's path and message (never the rejected values).
+ * A zod failure as VALIDATION, with each issue's path and a plain-English message (never the rejected values).
  * @param {import('zod').ZodError} err
  * @returns {TenancyError}
  */
 export function fromZod(err) {
-  const issues = err.issues.map((i) => ({ path: i.path.join('.'), message: i.message }));
-  return new TenancyError('VALIDATION', { details: { issues } });
+  return new TenancyError('VALIDATION', { details: { issues: plainIssues(err) } });
 }
 
 /**

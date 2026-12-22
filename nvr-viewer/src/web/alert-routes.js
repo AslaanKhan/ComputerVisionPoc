@@ -22,6 +22,9 @@ const STATUS = Object.freeze({ BUSY: 409, CONFLICT: 409, DEVICE_CHANGED: 409, NO
 export const CONFIRM_TEXT = 'Turning Live alerts on changes the recorder: each chosen kind of event is set to '
   + '"Notify surveillance center". Its settings are read and kept first, and are put back when alerts are turned off.';
 
+/** 400 VALIDATION about one field, in the standard shape (§12.9). */
+const invalidField = (res, path, message) => fail(res, 400, message, { code: 'VALIDATION', details: { issues: [{ path, message }] } });
+
 const sendError = (res, err) => {
   if (!(err instanceof IsapiError)) throw err;
   return fail(res, STATUS[err.code] ?? 502, err.message, { code: err.code });
@@ -92,12 +95,12 @@ export function alertRoutes({ store, alerts }) {
     const nvr = await isupRecorder(res, params.id);
     if (!nvr) return undefined;
     const body = await readJson(req);
-    if (typeof body?.enabled !== 'boolean') return fail(res, 400, 'Say whether alerts are on.', { code: 'VALIDATION' });
+    if (typeof body?.enabled !== 'boolean') return invalidField(res, 'enabled', 'Say whether alerts are on.');
     try {
       if (!body.enabled) return ok(res, await alerts.liveAlerts.disable(nvr, alerts.clientFor(nvr)));
       if (!(await alerts.status()).events) return fail(res, 409, 'Live alerts are not set up on this server or the remote-site service.', { code: 'NOT_SUPPORTED' });
       const types = validateAlertTypes(body.types);
-      if (types.error) return fail(res, 400, types.error, { code: 'VALIDATION' });
+      if (types.error) return invalidField(res, 'types', types.error);
       if (body.confirm !== true) return fail(res, 409, CONFIRM_TEXT, { code: 'CONFIRM_REQUIRED', warning: CONFIRM_TEXT });
       return ok(res, await alerts.liveAlerts.enable(nvr, alerts.clientFor(nvr), types.value));
     } catch (err) {

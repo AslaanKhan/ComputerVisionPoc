@@ -139,7 +139,9 @@ test('routes refuse bad input and unknown recorders with plain words', async () 
   const bad = await call('POST', '/api/bookmarks', good({ note: '<b>' }));
   assert.equal(bad.status, 400);
   assert.equal(bad.body.error, 'Please check the bookmark.');
-  assert.ok(bad.body.details.some((d) => d.startsWith('note:')));
+  assert.deepEqual(bad.body.details.issues, [{ path: 'note', message: 'No angle brackets or control characters.' }]);
+  const patch = await call('PUT', '/api/bookmarks/aaaaaaaaaaaa', {});
+  assert.deepEqual([patch.status, patch.body.details.issues], [400, [{ path: '', message: 'Nothing to change.' }]]);
   assert.equal((await call('POST', '/api/bookmarks', good({ nvrId: 'ffffffff' }))).status, 404);
   assert.equal((await call('GET', '/api/bookmarks?camera=999')).status, 400);
   assert.equal((await call('PUT', '/api/bookmarks/../../x', { note: 'x' })).status, 404);
