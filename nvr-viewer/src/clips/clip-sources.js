@@ -1,7 +1,9 @@
 // Where saved video comes from, as ffmpeg input options: a camera's live stream, or a recording
 // played back by a recorder (the ISUP gateway's /playback, or a Hikvision recorder's own RTSP
 // playback) registered as a play stream. Both are read back from go2rtc on this machine, so no
-// login or gateway token is ever on ffmpeg's command line. Also the limits on how long each may be.
+// login or gateway token is ever on ffmpeg's command line. A CP Plus download is the exception:
+// ffmpeg reads it straight from this app's loopback server (exportInput), with only that server's
+// own per-process token in the URL. Also the limits on how long each may be.
 import { parseClock, compactClock } from '../recordings/clock.js';
 import { PLAYBACK_NAME_RE } from '../recordings/playback-streams.js';
 
@@ -78,6 +80,25 @@ export function isExportSource(source) {
 export function recordingInputArgs(playName) {
   if (!PLAYBACK_NAME_RE.test(String(playName ?? ''))) throw new Error('Not a play stream name.');
   return go2rtcInput(playName);
+}
+
+const CPPLUS_DOWNLOAD_RE = /^ffmpeg:(http:\/\/127\.0\.0\.1:\d{1,5}\/cpplus-playback\/[a-f0-9]{8}\/[A-Za-z0-9_]{1,64}\?token=[\w%.~-]{1,200})#input=cpplus(?:#|$)/;
+/** ffmpeg's look at a CP Plus download before it writes (as go2rtc's "cpplus" input, media/go2rtc.js). */
+const CPPLUS_PROBE = Object.freeze(['-f', 'dhav', '-probesize', '500000', '-analyzeduration', '1000000']);
+
+/**
+ * ffmpeg input for an export. A CP Plus download is read straight from this app's loopback server,
+ * not through go2rtc: go2rtc only passes on what arrives once its reader is playing, so the first
+ * seconds were lost, and nothing there needs a live pace. Its URL carries only this app's own
+ * loopback token (redacted in every error text), never a recorder login. Anything else is read
+ * back from go2rtc as the play stream `playName`.
+ * @param {string} source  from nvr-service.playbackSource (checked with isExportSource)
+ * @param {string} playName @returns {{ inputArgs: string[], direct: boolean }}
+ */
+export function exportInput(source, playName) {
+  const direct = CPPLUS_DOWNLOAD_RE.exec(String(source ?? ''));
+  if (direct) return { inputArgs: [...CPPLUS_PROBE, '-i', direct[1]], direct: true };
+  return { inputArgs: recordingInputArgs(playName), direct: false };
 }
 
 /** How long an export job may run in all: the recorder may send no faster than real time. */

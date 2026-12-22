@@ -7,6 +7,7 @@ import { createClipViewer } from './clip-viewer.js';
 import { parseClock, timeOfDay } from './clock.js';
 
 const POLL_MS = 3000;
+const SAVING = 'Saving. It appears below; download it when it is ready.';
 const DEFAULT_EXPORT_SECS = 60;
 const TIME_RE = /^\d{2}:\d{2}(:\d{2})?$/;
 
@@ -119,6 +120,7 @@ export function createSavedVideos({ getContext, recorderName, evidence = null })
   let available = true;
   let poll = null;
   let alive = true;
+  let watching = null; // the export started here, until it is done (the note follows it)
 
   const say = (text, isError = false) => { note.textContent = text; note.classList.toggle('rec-status-error', isError); };
 
@@ -138,8 +140,9 @@ export function createSavedVideos({ getContext, recorderName, evidence = null })
     saveButton.disabled = true;
     say('Asking the recorder for the recording…');
     try {
-      await clipsApi.startExport(ctx.nvrId, ctx.cameraNo, range.start, range.end);
-      say('Saving. It appears below; download it when it is ready.');
+      const started = await clipsApi.startExport(ctx.nvrId, ctx.cameraNo, range.start, range.end);
+      watching = started?.id ?? null;
+      say(SAVING);
       await refresh();
     } catch (err) {
       say(err.message, true);
@@ -180,6 +183,7 @@ export function createSavedVideos({ getContext, recorderName, evidence = null })
       maxExportSecs = data.maxExportSecs ?? maxExportSecs;
       const clips = data.clips ?? [];
       list.replaceChildren(...clips.map(row));
+      followExport(clips);
       empty.hidden = clips.length > 0;
       if (!available) empty.textContent = data.reason;
       update();
@@ -188,6 +192,18 @@ export function createSavedVideos({ getContext, recorderName, evidence = null })
       empty.hidden = false;
       empty.textContent = err.message;
     }
+  }
+
+  /** Once the export started here has finished, the note says so instead of "Saving…". */
+  function followExport(clips) {
+    if (!watching) return;
+    const clip = clips.find((c) => c.id === watching);
+    if (clip && (clip.state === 'recording' || clip.state === 'stopping')) return;
+    watching = null;
+    if (note.textContent !== SAVING) return; // the person has moved on to something else
+    if (!clip) say('');
+    else if (clip.state === 'failed') say(`Not saved: ${clip.error || 'the recorder stopped sending'}.`, true);
+    else say(clip.partial ? 'Saved, but only part of it arrived. See below.' : 'Saved. Download it below.');
   }
 
   /** Shows the export row only for a single camera whose recordings can be played and saved. */

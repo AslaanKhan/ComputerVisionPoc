@@ -26,6 +26,8 @@ export function bytes(n) {
   if (n === null || n === undefined) return 'unknown';
   if (n >= 1e12) return `${(n / 1e12).toFixed(1)} TB`;
   if (n >= 1e9) return `${(n / 1e9).toFixed(n >= 1e11 ? 0 : 1)} GB`;
+  // A short saved clip is under a megabyte: "450 KB", not "0 MB".
+  if (n > 0 && n < 999_500) return `${Math.max(1, Math.round(n / 1e3))} KB`;
   return `${Math.round(n / 1e6)} MB`;
 }
 

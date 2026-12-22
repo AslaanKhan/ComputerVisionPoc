@@ -56,9 +56,12 @@ function withTime(dhav, outMs, outCounter) {
 const sumOf = (buf, from, to) => { let s = 0; for (let i = from; i < to; i += 1) s += buf[i]; return s; };
 
 /**
- * @returns {{ setRate: (rate: number) => void, apply: (dhav: Buffer) => Buffer, readonly rate: number }}
+ * @returns {{ setRate: (rate: number) => void, apply: (dhav: Buffer) => Buffer, readonly rate: number,
+ *   readonly mediaSecs: number }}
  *   apply takes one whole DHAV packet and returns the packet to send (the same Buffer until the
- *   rate first changes, then a retimed copy)
+ *   rate first changes, then a retimed copy); mediaSecs: how far into the video (from its first
+ *   packet, in the video's own time) the packets sent so far reach. A speed set now applies from
+ *   there, which is how the page knows where in the video the new speed starts.
  */
 export function createRetimer() {
   let rate = 1;
@@ -66,9 +69,11 @@ export function createRetimer() {
   let last = null; // { counter, date }
   let outMs = 0;   // the output clock, as ffmpeg would read it (its whole seconds become the date)
   let outCounter = 0; // the output counter: the original one until the rate first changes
+  let firstMs = 0; // the output clock at the first packet
 
   return {
     get rate() { return rate; },
+    get mediaSecs() { return last ? (outMs - firstMs) / 1000 : 0; },
     setRate(next) {
       if (!(Number.isFinite(next) && next > 0)) throw new TypeError('Invalid rate.');
       if (next !== rate) active = true;
@@ -80,6 +85,7 @@ export function createRetimer() {
       const date = unpackDate(dhav.readUInt32LE(DATE_AT));
       if (!last) {
         outMs = date * 1000;
+        firstMs = outMs;
         outCounter = counter;
       } else if (!active) {
         // ffmpeg's own reading while untouched: whole seconds from the date, steps within one.

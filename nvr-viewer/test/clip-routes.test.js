@@ -20,7 +20,7 @@ const silent = { info() {}, warn() {}, error() {} };
 const servers = [];
 after(() => Promise.all(servers.map((s) => new Promise((r) => s.close(r)))));
 
-async function startApp({ ffmpeg = fakeFfmpeg(), live = true, withClips = true, ensureDelayMs = 0, maxActive = 4 } = {}) {
+async function startApp({ ffmpeg = fakeFfmpeg(), live = true, withClips = true, ensureDelayMs = 0, maxActive = 4, cpplusDownload = false } = {}) {
   const store = { get: (id) => [HIK, HIK_DIRECT, CPPLUS].find((n) => n.id === id) ?? null, list: () => [HIK, HIK_DIRECT, CPPLUS] };
   const gatewayAsked = [];
   const isup = createIsupGateway({
@@ -29,7 +29,16 @@ async function startApp({ ffmpeg = fakeFfmpeg(), live = true, withClips = true, 
   });
   const noSession = async () => { throw new Error('no CP Plus session may be opened here'); };
   const cpplus = { acquire: noSession, openOnce: noSession, registeredSession: () => null, release() {}, dropSession: () => 'x' };
-  const service = createNvrService({ isup, cpplus });
+  const real = createNvrService({ isup, cpplus });
+  // CP Plus downloads come from the private-protocol module (tested on its own): its source here.
+  const ended = [];
+  const service = !cpplusDownload ? real : ({
+    ...real,
+    playbackSource: async (nvr, opts) => (nvr.id === CPPLUS.id && opts.kind === 'download'
+      ? `ffmpeg:http://127.0.0.1:41234/cpplus-playback/${nvr.id}/${opts.name}?token=Ab_c-9#input=cpplus#video=copy`
+      : real.playbackSource(nvr, opts)),
+    endPlayback: (name) => { ended.push(name); return true; },
+  });
   const registered = new Map();
   const removed = [];
   const media = {
@@ -57,7 +66,7 @@ async function startApp({ ffmpeg = fakeFfmpeg(), live = true, withClips = true, 
     const type = res.headers.get('content-type') ?? '';
     return { status: res.status, headers: res.headers, body: type.includes('json') ? await res.json() : Buffer.from(await res.arrayBuffer()) };
   };
-  return { call, ffmpeg, gatewayAsked, registered, removed, base };
+  return { call, ffmpeg, gatewayAsked, registered, removed, base, ended };
 }
 
 test('record a live clip: start, start again, stop, download, seek, delete', async () => {
@@ -204,6 +213,22 @@ test('HEAD works where GET does: a saved video\'s size without its bytes', async
   assert.equal(head.headers.get('content-length'), '2048');
   assert.equal((await head.arrayBuffer()).byteLength, 0);
   assert.equal((await fetch(`${base}/api/status`, { method: 'HEAD' })).status, 200);
+});
+
+test('a CP Plus save is read by ffmpeg straight from the loopback, a little longer for its keyframe start', async () => {
+  const { call, ffmpeg, registered, ended } = await startApp({ cpplusDownload: true });
+  const res = await call('POST', `/api/nvrs/${CPPLUS.id}/exports`, { camera: 2, start: '2026-12-21T11:40:00', end: '2026-12-21T11:41:00' });
+  assert.equal(res.status, 201);
+  assert.equal(registered.size, 0, 'no go2rtc stream: go2rtc dropped the first seconds');
+  const { args } = ffmpeg.runs[0];
+  const input = args[args.indexOf('-i') + 1];
+  assert.match(input, new RegExp(`^http://127\\.0\\.0\\.1:41234/cpplus-playback/${CPPLUS.id}/nvr_${CPPLUS.id}_pb_2_\\d+_[a-f0-9]{6}\\?token=Ab_c-9$`));
+  assert.equal(args[args.indexOf('-i') - 1], '1000000');
+  assert.ok(args.includes('dhav'));
+  assert.ok(!args.some((a) => /\bp@|:p@|u:p/.test(a)), 'no recorder login');
+  assert.equal(args[args.indexOf('-t') + 1], '64', '60 s asked, plus up to 4 s before it to its keyframe');
+  await call('POST', `/api/clips/${res.body.data.id}/stop`, {});
+  assert.equal(ended.length, 1, 'the recorder session is ended once the video is saved');
 });
 
 test('exports: CP Plus is not offered (no session opened), bad ranges are refused', async () => {

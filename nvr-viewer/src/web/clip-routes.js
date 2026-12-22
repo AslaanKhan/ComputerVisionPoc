@@ -7,9 +7,10 @@ import { streamName } from '../nvr-service.js';
 import { formatClock } from '../recordings/clock.js';
 import { ClipError, parseClipId } from '../clips/mp4-jobs.js';
 import {
-  DEFAULT_CLIP_MAX_SECS, MAX_EXPORT_SECS, exportWallLimitMs, isExportSource, liveInputArgs, liveWallLimitMs, localStamp,
-  recordingInputArgs, validateExportRequest,
+  DEFAULT_CLIP_MAX_SECS, MAX_EXPORT_SECS, exportInput, exportWallLimitMs, isExportSource, liveInputArgs, liveWallLimitMs, localStamp,
+  validateExportRequest,
 } from '../clips/clip-sources.js';
+import { SAVE_LEAD_SECS } from '../cpplus/start-trim.js';
 import { playbackStreamName } from '../recordings/playback-streams.js';
 
 const NVR = '(?<id>[a-f0-9]{8})';
@@ -120,9 +121,13 @@ export function clipRoutes({
     const name = playbackStreamName(nvr.id, cameraNo, from);
     const source = await service.playbackSource(nvr, { cameraNo, start: from, end, name, kind: 'download' });
     const endSession = () => service.endPlayback?.(name);
-    if (!playback || !isExportSource(source)) { endSession(); return { status: 409, message: NO_EXPORT, code: 'NOT_SUPPORTED' }; }
+    if (!isExportSource(source)) { endSession(); return { status: 409, message: NO_EXPORT, code: 'NOT_SUPPORTED' }; }
+    const input = exportInput(source, name);
+    // A CP Plus download is read by ffmpeg itself (clip-sources.js): no go2rtc stream to open.
+    if (input.direct) return { name, inputArgs: input.inputArgs, leadSecs: SAVE_LEAD_SECS, close: async () => { endSession(); } };
+    if (!playback) { endSession(); return { status: 409, message: NO_EXPORT, code: 'NOT_SUPPORTED' }; }
     if (!(await playback.open(name, [source]))) { endSession(); return { status: 503, message: NO_PLAY_STREAM, code: 'UNAVAILABLE' }; }
-    return { name, close: async () => { endSession(); return playback.close(name); } };
+    return { name, inputArgs: input.inputArgs, leadSecs: 0, close: async () => { endSession(); return playback.close(name); } };
   }
 
   async function startExport({ req, res, params }) {
@@ -142,7 +147,7 @@ export function clipRoutes({
       const next = await openRecording(nvr, cameraNo, start + offsetSecs, end);
       if (!next.close) return null;
       current = next;
-      return { inputArgs: recordingInputArgs(next.name) };
+      return { inputArgs: next.inputArgs };
     };
     const onEnd = async (clip) => {
       await current.close();
@@ -150,7 +155,7 @@ export function clipRoutes({
     };
     try {
       const clip = await clips.start({
-        kind: 'rec', nvrId: nvr.id, source: cameraNo, stamp, inputArgs: recordingInputArgs(current.name), maxSecs: end - start,
+        kind: 'rec', nvrId: nvr.id, source: cameraNo, stamp, inputArgs: current.inputArgs, maxSecs: end - start, leadSecs: current.leadSecs,
         wallLimitMs: exportWallLimitMs(end - start), meta: { cameraNo, start: asked.start, end: asked.end },
         onEnd, continueFrom,
         // go2rtc opens a finished playback again while ffmpeg still reads it: end the file there.

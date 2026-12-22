@@ -3,7 +3,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
-import { createPlaybackSessions } from '../src/cpplus/playback-sessions.js';
+import { MAX_BUFFERED_BYTES, bufferAllowance, createPlaybackSessions } from '../src/cpplus/playback-sessions.js';
+import { createStartTrim, packetTime } from '../src/cpplus/start-trim.js';
 import { createRetimer, packDate, unpackDate } from '../src/cpplus/retime.js';
 import { parseClock } from '../src/recordings/clock.js';
 import { cpavPacket } from './helpers/cpplus-mock.js';
@@ -27,6 +28,26 @@ test('DHAV dates pack and unpack (the real 21 Dec 2026 recording time)', () => {
   assert.equal(unpackDate(packDate(secs)), secs);
 });
 
+test('a save starts on the last keyframe at or before the moment; packet times far off trim nothing', () => {
+  const start = at('2026-12-21T11:40:00');
+  const pkt = (secs, keyframe = false) => ({ video: true, keyframe, dhav: dhavAt(secs, 0) });
+  assert.equal(packetTime(dhavAt(start, 0)), start);
+  assert.equal(packetTime(Buffer.alloc(4)), null);
+  const trim = createStartTrim(start);
+  assert.deepEqual(trim(pkt(start - 3)), [], 'before any keyframe: dropped');
+  const kf = pkt(start - 2, true);
+  assert.deepEqual(trim(kf), []);
+  const mid = pkt(start - 1);
+  assert.deepEqual(trim(mid), []);
+  const now = pkt(start);
+  assert.deepEqual(trim(now), [kf, mid, now]);
+  const after = pkt(start + 1);
+  assert.deepEqual(trim(after), [after]);
+  const other = createStartTrim(start);
+  const offClock = pkt(start - 3600);
+  assert.deepEqual(other(offClock), [offClock], 'another clock (an hour off): kept from the first packet');
+});
+
 test('the retimer leaves packets untouched at normal speed', () => {
   const retimer = createRetimer();
   const p = dhavAt(at('2026-12-21T11:35:01'), 40393);
@@ -46,6 +67,18 @@ test('at 2× the packets are spaced half as far apart; at 1/2 twice as far; the 
   // Byte 23 keeps its relation to the header (the original's sum plus what changed).
   const original = dhavAt(start, 1067);
   assert.equal((fast[0][23] - sum23(fast[0]) + 0x100) & 0xff, (original[23] - sum23(original) + 0x100) & 0xff);
+});
+
+test('the retimer says how far into the video its packets reach, in the video\'s own time', () => {
+  const start = at('2026-12-21T11:35:01');
+  const retimer = createRetimer();
+  assert.equal(retimer.mediaSecs, 0);
+  retimer.apply(dhavAt(start, 1000));
+  retimer.apply(dhavAt(start, 1500));
+  assert.equal(retimer.mediaSecs, 0.5);
+  retimer.setRate(4);
+  retimer.apply(dhavAt(start + 1, 2500)); // 1 s of recording at 4x
+  assert.equal(retimer.mediaSecs, 0.75);
 });
 
 test('the retimer carries on over a counter wrap and across seconds', () => {
@@ -138,16 +171,19 @@ test('a play session asks nothing until go2rtc reads it, then plays from the mom
   // Speed and pause: noted until the recorder sends video, then the recorder is told; the
   // packets are retimed at once.
   const state = sessions.control(NAME, NVR.id, { rate: 8 });
-  assert.deepEqual(state, { rate: 8, paused: false, running: true });
+  assert.deepEqual(state, { rate: 8, paused: false, running: true, mediaSecs: 0 }, 'no video sent yet: 8x from its start');
   sessions.control(NAME, NVR.id, { paused: true });
   assert.equal(upstream.sent.length, 0, 'nothing sent before the first packet');
   upstream.emit('packet', { video: true, audio: false, dhav: dhavAt(start, 100) });
   assert.deepEqual([upstream.sent[0].ParameterName.split('.').at(-1), upstream.sent[0].speed, upstream.sent[0].TransactionID], ['CtlSpeed', 8, 0]);
   assert.equal(upstream.sent[1].Pause, 0);
-  sessions.control(NAME, NVR.id, { rate: 2 });
+  upstream.emit('packet', { video: true, audio: false, dhav: dhavAt(start + 1, 1100) });
+  const second = sessions.control(NAME, NVR.id, { rate: 2 });
   assert.equal(upstream.sent[2].speed, 2, 'sent at once while running');
+  assert.equal(second.mediaSecs, 0.125, '1 s of recording at 8x is 0.125 s of video: 2x starts there');
   assert.equal(res.status, 200);
-  assert.equal(res.chunks.length, 1);
+  assert.equal(res.chunks.length, 2);
+  assert.equal(sessions.control(NAME, NVR.id, { paused: false }).mediaSecs, undefined, 'only a speed change says where it starts');
   assert.throws(() => sessions.control(NAME, NVR.id, { rate: 3 }), /Unsupported/);
   assert.equal(sessions.control(NAME, 'ffffffff', { rate: 2 }), null, 'another recorder cannot steer it');
 });
@@ -191,10 +227,60 @@ test('a download session uses PlayBack.download over the asked range and is neve
   video.serve({}, res, NVR, NAME);
   await settle();
   assert.deepEqual([calls.find[0].to, calls.open[0].kind, calls.open[0].end], [start + 60, 'download', start + 60]);
+  assert.equal(calls.open[0].start, start - 4, 'asked 4 s early, for the keyframe before the moment');
   assert.equal(sessions.control(NAME, NVR.id, { rate: 2 }), null, 'no speed on a download');
+  // 11:59:56 (a keyframe, dropped), 11:59:58 (a keyframe, held), then the asked moment.
+  const early = { video: true, audio: false, keyframe: true, dhav: dhavAt(start - 4, 1) };
+  const kf = { video: true, audio: false, keyframe: true, dhav: dhavAt(start - 2, 2) };
+  const p = { video: true, audio: false, keyframe: false, dhav: dhavAt(start - 1, 3) };
   const packet = dhavAt(start, 5);
-  upstream.emit('packet', { video: true, audio: false, dhav: packet });
-  assert.equal(res.chunks[0], packet);
+  [early, kf, p].forEach((x) => upstream.emit('packet', x));
+  assert.equal(res.chunks.length, 0, 'held until the asked moment');
+  upstream.emit('packet', { video: true, audio: false, keyframe: false, dhav: packet });
+  assert.deepEqual(res.chunks, [kf.dhav, p.dhav, packet], 'from the last keyframe before it, never retimed');
+});
+
+test('a save never asks before the start of the recording\'s file, and a file that starts later is kept whole', async () => {
+  const { video, upstream, calls, sessions } = setup();
+  sessions.create({ nvr: NVR, name: NAME, cameraNo: 1, start: FILE.start + 1, end: FILE.start + 61, kind: 'download' });
+  const res = fakeRes();
+  video.serve({}, res, NVR, NAME);
+  await settle();
+  assert.equal(calls.open[0].start, FILE.start);
+  const first = dhavAt(FILE.start + 2, 1);
+  upstream.emit('packet', { video: true, audio: false, keyframe: false, dhav: first });
+  assert.deepEqual(res.chunks, [first]);
+});
+
+test('fast playback may fall further behind before go2rtc\'s reader is dropped', () => {
+  assert.equal(bufferAllowance({ kind: 'play', rate: 1 }), MAX_BUFFERED_BYTES);
+  assert.equal(bufferAllowance({ kind: 'play', rate: 0.125 }), MAX_BUFFERED_BYTES);
+  assert.equal(bufferAllowance({ kind: 'play', rate: 2 }), 2 * MAX_BUFFERED_BYTES);
+  assert.equal(bufferAllowance({ kind: 'play', rate: 8 }), 32 * 1024 * 1024, 'capped');
+  assert.equal(bufferAllowance({ kind: 'download', rate: 8 }), MAX_BUFFERED_BYTES);
+});
+
+test('a reader too far behind is dropped and logged with its session; a second start of a session says so', async () => {
+  const lines = [];
+  const logger = { info: (m) => lines.push(m), warn: (m) => lines.push(m), error() {} };
+  const video = fakeVideo();
+  const upstream = fakeUpstream();
+  const sessions = createPlaybackSessions({
+    cpplus: { acquire: async () => ({}) }, video, logger,
+    find: async () => ({ files: [FILE], truncated: false }), open: async () => upstream,
+  });
+  sessions.create({ nvr: NVR, name: NAME, cameraNo: 1, start: FILE.start, end: FILE.start + 600 });
+  const res = fakeRes();
+  video.serve({}, res, NVR, NAME);
+  await settle();
+  assert.match(lines[0], new RegExp(`playing camera 1 on Office from 2026-12-21T11:35:01 \\(${NAME}\\)\\.$`));
+  res.writableLength = MAX_BUFFERED_BYTES + 1;
+  upstream.emit('packet', { video: true, audio: false, dhav: dhavAt(FILE.start, 0) });
+  assert.equal(res.ended, true);
+  assert.match(lines[1], /fell 8 MB behind at 1x and was dropped/);
+  video.serve({}, fakeRes(), NVR, NAME);
+  await settle();
+  assert.match(lines[2], /, again \(start 2\)\)\.$/);
 });
 
 test('closing a session stops its recording on the recorder; closing a recorder closes all of its sessions', async () => {

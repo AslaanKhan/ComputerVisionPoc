@@ -1,6 +1,7 @@
 // CP Plus live video over the private protocol (behind NVR_APP_CPPLUS_VIDEO). Serves each
 // camera stream to go2rtc as DHAV over HTTP from a small server on the loopback address, with
-// a random per-process token: go2rtc runs next to this app and is its only reader. ffmpeg (in
+// a random per-process token: go2rtc runs next to this app and is its reader (and the ffmpeg of a
+// saved recording, which reads a download straight from here: clip-sources.js). ffmpeg (in
 // go2rtc) reads the DHAV with its "dhav" demuxer and copies the camera's own video, so nothing
 // is transcoded. Phase P1: recorders on this network (direct mode). Phase P2: recorders at
 // other sites over their Auto Connect session (when a sub-link registry is given).

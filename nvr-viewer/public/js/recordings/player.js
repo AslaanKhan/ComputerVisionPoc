@@ -30,15 +30,49 @@ export function positionOf(sessionStart, firstTime, currentTime) {
 }
 
 /**
- * Where playback is when the speed may have changed: from the last change (`anchor`: the
- * position then, the video's time then, and the speed since), the video's time moves at the
- * speed the recorder sends.
+ * Where playback is when the speed may have changed: from an anchor (the position then, the
+ * video's time then, and the speed since), the video's time moves at the speed the recorder sends.
  * @param {{ pos: number, time: number|null, rate: number }} anchor @param {number} currentTime
  * @returns {number}
  */
 export function positionAt(anchor, currentTime) {
   if (anchor.time === null || !Number.isFinite(currentTime)) return anchor.pos;
   return anchor.pos + Math.max(0, Math.floor((currentTime - anchor.time) * anchor.rate));
+}
+
+/**
+ * Where playback is, from the speed changes of a session. Each change is placed where the video
+ * itself changes speed (`at`: seconds of video from its first frame), not where the button was
+ * pressed: the video already buffered then still plays at the old speed.
+ * @param {{ at: number, pos: number, rate: number }[]} spans  sorted by `at`; the first at 0
+ * @param {number} played  seconds of video played since its first frame
+ * @returns {number}
+ */
+export function positionIn(spans, played) {
+  const span = spans.findLast((x) => x.at <= played) ?? spans[0];
+  return positionAt({ pos: span.pos, time: span.at, rate: span.rate }, Math.max(span.at, played));
+}
+
+/**
+ * The spans after a speed change that starts `at` seconds into the video (unsorted input is fine).
+ * @param {{ at: number, pos: number, rate: number }[]} spans @param {number} at @param {number} rate
+ */
+export function withSpeedAt(spans, at, rate) {
+  const keep = spans.filter((x) => x.at < at);
+  const pos = positionIn(keep.length ? keep : spans.slice(0, 1), at);
+  return keep.length ? [...keep, { at, pos, rate }] : [{ ...spans[0], rate }];
+}
+
+/** The video's time at its first frame (what is buffered starts there). */
+function firstFrameTime(video) {
+  try { if (video.buffered?.length) return Math.min(video.buffered.start(0), video.currentTime); } catch { /* not readable */ }
+  return video.currentTime;
+}
+
+/** The video's time at the end of what is buffered (its current time when unknown). */
+function bufferedEnd(video) {
+  try { if (video.buffered?.length) return video.buffered.end(video.buffered.length - 1); } catch { /* not readable */ }
+  return video.currentTime;
 }
 
 /** The player page for a stream; relative so it resolves under the page's <base href>. */
@@ -54,7 +88,7 @@ export const playerUrl = (mediaUrl, stream) =>
  *   onPosition: (secs: number) => void, now?: () => number }} deps
  */
 export function createPlayer(stage, { open, close, control = async () => undefined, onState, onPosition, now = Date.now }) {
-  // { stream, start, frame, startedAt, anchor, lastTime, lastMoveAt, playing, paused, controls }
+  // { stream, start, frame, startedAt, firstTime, spans, lastTime, lastMoveAt, playing, paused, controls }
   let session = null;
   let seq = 0;
   let position = null;
@@ -88,19 +122,25 @@ export function createPlayer(stage, { open, close, control = async () => undefin
       return;
     }
     if (!video) return;
-    if (s.anchor.time === null) s.anchor = { ...s.anchor, time: video.currentTime };
+    if (s.firstTime === null && Number.isFinite(video.currentTime)) s.firstTime = firstFrameTime(video);
     // The player reconnects when a stream ends, which would replay the recording from the start.
     if (s.lastTime !== null && video.currentTime < s.lastTime - 1) { end('ended'); return; }
     if (video.currentTime !== s.lastTime || s.paused) { s.lastTime = video.currentTime; s.lastMoveAt = now(); }
-    position = positionAt(s.anchor, video.currentTime);
+    if (s.firstTime !== null) position = positionIn(s.spans, video.currentTime - s.firstTime);
     onPosition(position);
     if (now() - s.lastMoveAt > STALL_MS) end('ended');
   }
 
-  /** The speed from here on: a new anchor, so the position keeps counting at the new speed. */
-  function reanchor(s, next) {
+  /**
+   * A new speed, from where the video itself changes speed: the server says how far into the
+   * video that is (`mediaSecs`). Without it, the end of what the browser has buffered is the best
+   * guess (everything up to there was sent at the old speed).
+   */
+  function speedFrom(s, next, mediaSecs) {
     const video = videoOf(s);
-    s.anchor = { pos: position ?? s.start, time: video && s.anchor.time !== null ? video.currentTime : null, rate: next };
+    let at = Number.isFinite(mediaSecs) ? mediaSecs : null;
+    if (at === null && video && s.firstTime !== null) at = bufferedEnd(video) - s.firstTime;
+    s.spans = withSpeedAt(s.spans, Math.max(0, at ?? 0), next);
   }
 
   function attach(s, mediaUrl) {
@@ -146,10 +186,16 @@ export function createPlayer(stage, { open, close, control = async () => undefin
     const controls = opened.controls === true;
     const sessionRate = controls ? rate : 1;
     session = {
-      stream: opened.stream, start, frame: null, startedAt: now(), anchor: { pos: start, time: null, rate: sessionRate },
+      stream: opened.stream, start, frame: null, startedAt: now(), firstTime: null, spans: [{ at: 0, pos: start, rate: sessionRate }],
       lastTime: null, lastMoveAt: now(), playing: false, slow: false, paused: false, controls,
     };
-    if (controls && rate !== 1) control(opened.stream, { speed: rate }).catch(() => undefined);
+    if (controls && rate !== 1) {
+      // Normally no video has gone out yet (mediaSecs 0); if some has, it went at 1x.
+      const s = session;
+      control(opened.stream, { speed: rate }).then((reply) => {
+        if (session === s && reply?.mediaSecs > 0) s.spans = withSpeedAt([{ at: 0, pos: start, rate: 1 }], reply.mediaSecs, rate);
+      }, () => undefined);
+    }
     attach(session, opened.media?.url);
     timer = setInterval(tick, TICK_MS);
   }
@@ -200,8 +246,10 @@ export function createPlayer(stage, { open, close, control = async () => undefin
       rate = next;
       const s = session;
       if (!s?.controls) return false;
-      reanchor(s, next);
-      control(s.stream, { speed: next }).catch(() => undefined);
+      control(s.stream, { speed: next }).then(
+        (reply) => { if (session === s) speedFrom(s, next, reply?.mediaSecs); },
+        () => { if (session === s) speedFrom(s, next, null); },
+      );
       return true;
     },
     speed: () => rate,

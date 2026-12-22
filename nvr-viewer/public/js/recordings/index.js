@@ -22,6 +22,8 @@ import {
 } from './clock.js';
 
 const ALL = 'all';
+/** The clock before anything plays. */
+const NO_TIME = '--:--:--';
 const NOT_AVAILABLE = "Recordings for this recorder aren't available yet.";
 const CALENDAR_HINT = 'Choose one camera to see which days have recordings.';
 const STATE_TEXT = Object.freeze({
@@ -55,7 +57,7 @@ export const ZOOM_MEDIA = '.rec-frame, .rec-video';
 export function mountRecordings(container, { api: appApi = {}, nvrs = [], onClose, link = null } = {}) {
   const api = createRecordingsApi(appApi);
   const state = {
-    nvrId: nvrs[0]?.id ?? '', cameras: [], cameraNo: null, date: today(), support: null, overview: null, load: 0, view: 'timeline',
+    nvrId: nvrs[0]?.id ?? '', cameras: [], cameraNo: null, date: today(), support: null, overview: null, load: 0, recorderLoad: 0, view: 'timeline',
   };
 
   const recorderSelect = el('select', { className: 'rec-select', attrs: { 'aria-label': 'Recorder' } }, nvrs.map((n) => option(n.id, n.name || n.id)));
@@ -287,6 +289,7 @@ export function mountRecordings(container, { api: appApi = {}, nvrs = [], onClos
     const mine = ++state.load;
     player.stop();
     timeline.setPlayhead(null);
+    controls.clock.textContent = NO_TIME; // the last camera's or day's time is not this one's
     dayMarks.clear();
     state.overview?.cancel();
     const start = dayStart(state.date);
@@ -342,7 +345,11 @@ export function mountRecordings(container, { api: appApi = {}, nvrs = [], onClos
    * @param {{ cameraNo: number, at: string }|null} [target]
    */
   async function loadRecorder(target = null) {
-    const mine = ++state.load;
+    // Its own count: a day load (a click on the calendar while this waits) must not cancel it,
+    // which once left the camera list empty until a reload. It does cancel any day load.
+    const mine = ++state.recorderLoad;
+    state.load += 1;
+    const stale = () => mine !== state.recorderLoad;
     player.stop();
     showNotice('');
     state.support = null;
@@ -352,11 +359,11 @@ export function mountRecordings(container, { api: appApi = {}, nvrs = [], onClos
     if (!state.nvrId) { showNotice('Add a recorder first.'); return; }
     try {
       const support = await api.support(state.nvrId);
-      if (mine !== state.load) return;
+      if (stale()) return;
       state.support = support;
       // The camera list is needed by the events list too, even where recordings are not.
       state.cameras = (await api.cameras(state.nvrId).catch(() => [])).map((c) => ({ cameraNo: c.cameraNo, name: c.name, online: c.online }));
-      if (mine !== state.load) return;
+      if (stale()) return;
       cameraSelect.replaceChildren(option(ALL, 'All cameras'), ...state.cameras.map((c) => option(c.cameraNo, cameraLabel(c))));
       const first = state.cameras.find((c) => c.online !== false) ?? state.cameras[0];
       const wanted = target && state.cameras.some((c) => c.cameraNo === target.cameraNo) ? target.cameraNo : null;
@@ -375,7 +382,7 @@ export function mountRecordings(container, { api: appApi = {}, nvrs = [], onClos
       refreshCalendar();
       if (wanted !== null) loaded.then((current) => { if (current) pick(parseClock(target.at), timeline.spans()); });
     } catch (err) {
-      if (mine === state.load) showNotice(err.message);
+      if (!stale()) showNotice(err.message);
     }
   }
 
@@ -423,7 +430,7 @@ export function mountRecordings(container, { api: appApi = {}, nvrs = [], onClos
   window.addEventListener('pagehide', onPageHide);
 
   showState('idle');
-  controls.clock.textContent = '--:--:--';
+  controls.clock.textContent = NO_TIME;
   if (!nvrs.length) loadRecorderList(link);
   else if (link) openLink(link);
   else loadRecorder();
@@ -433,6 +440,7 @@ export function mountRecordings(container, { api: appApi = {}, nvrs = [], onClos
     openLink,
     destroy() {
       state.load += 1;
+      state.recorderLoad += 1;
       dayMarks.clear();
       state.overview?.cancel();
       player.stop();

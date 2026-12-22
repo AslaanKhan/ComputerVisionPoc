@@ -289,7 +289,9 @@ export function createMp4Jobs({
    * any await) and given back if it is refused later.
    * @param {{ kind: 'live'|'rec', nvrId: string, source: number|string, stamp: string, inputArgs: string[],
    *   maxSecs: number, wallLimitMs: number, meta?: object, onEnd?: (clip: object) => unknown, watchEnd?: boolean,
-   *   continueFrom?: (offsetSecs: number) => Promise<{ inputArgs: string[] }|null> }} spec
+   *   continueFrom?: (offsetSecs: number) => Promise<{ inputArgs: string[] }|null>, leadSecs?: number }} spec
+   *   leadSecs: how much earlier than asked the source may start (a CP Plus save starts on the
+   *   keyframe before the moment): the file may be that much longer, so its end is not cut
    *   onEnd: called once ffmpeg has ended and the file is kept or thrown away (e.g. closes a play stream)
    *   continueFrom (with watchEnd): opens the recording again from offsetSecs after its start, when
    *   a part stopped well before the end (export-parts.js); null when it cannot
@@ -307,7 +309,7 @@ export function createMp4Jobs({
   }
 
   async function launch({
-    kind, nvrId, source, stamp, inputArgs, maxSecs, wallLimitMs, meta = {}, onEnd, watchEnd = false, continueFrom = null,
+    kind, nvrId, source, stamp, inputArgs, maxSecs, wallLimitMs, meta = {}, onEnd, watchEnd = false, continueFrom = null, leadSecs = 0,
   }, release) {
     const ffmpeg = await available();
     if (!ffmpeg.available) throw new ClipError('UNAVAILABLE', ffmpeg.reason);
@@ -316,6 +318,7 @@ export function createMp4Jobs({
     const job = {
       id, kind, nvrId, source: Number(source), state: 'recording', startedAt: now(), maxSecs, meta: Object.freeze({ ...meta }), onEnd,
       watchEnd, wallLimitMs, continueFrom: watchEnd ? continueFrom : null, pieces: [], offsetSecs: 0, stalls: 0, stopAsked: false,
+      leadSecs: Number.isFinite(leadSecs) && leadSecs > 0 ? leadSecs : 0,
     };
     job.done = new Promise((resolve) => { job.resolveDone = resolve; });
     release(); // the held place becomes this job, in the same step
@@ -327,7 +330,7 @@ export function createMp4Jobs({
   /** Starts one ffmpeg run of a job, writing "<id>.mp4.part": `secs` of the source at most. */
   function spawnPart(job, inputArgs, secs) {
     const progress = job.watchEnd ? PROGRESS_ARGS : [];
-    const args = ['-hide_banner', '-loglevel', 'error', ...progress, ...inputArgs, ...mp4OutputArgs(secs, partPath(job.id))];
+    const args = ['-hide_banner', '-loglevel', 'error', ...progress, ...inputArgs, ...mp4OutputArgs(secs + job.leadSecs, partPath(job.id))];
     const child = spawnFn(ffmpegBin, args, { stdio: ['pipe', job.watchEnd ? 'pipe' : 'ignore', 'pipe'], windowsHide: true });
     job.child = child;
     if (job.watchEnd) watchForEnd(job, secs);
