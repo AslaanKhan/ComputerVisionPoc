@@ -47,7 +47,7 @@ export function createMockAuthServer(opts = {}) {
 
   const routes = {
     'GET api/me': () => needSession() ?? ok(meDoc(me())),
-    'GET api/auth/methods': () => ok({ passkeys: Boolean(opts.passkeys) }),
+    'GET api/auth/methods': () => ok({ passkeys: Boolean(opts.passkeys), oidc: [] }),
     'POST api/auth/sign-in': ({ email, password }) => {
       if (state.lockedFor) return fail(429, 'RATE_LIMITED', 'Too many tries.', { 'Retry-After': String(state.lockedFor) });
       const u = user(email);

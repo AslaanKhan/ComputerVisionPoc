@@ -83,7 +83,8 @@ function extendIdentity({ caps, outbox, env, webauthn, audit, logger, now, built
     ];
     built.passkeys = passkeys;
     built.recovery = recovery;
-    return { routes, passkeyStepUp: hooks?.passkeyStepUp ?? null, passkeyMfa: hooks?.passkeyMfa ?? null, ssoRequiredFor: oidc.ssoRequiredFor };
+    return { routes, passkeyStepUp: hooks?.passkeyStepUp ?? null, passkeyMfa: hooks?.passkeyMfa ?? null, ssoRequiredFor: oidc.ssoRequiredFor,
+      oidcProviders: () => [...oidc.enabled] };
   };
 }
 

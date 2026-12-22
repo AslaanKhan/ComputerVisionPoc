@@ -7,7 +7,8 @@
 //     401 INVALID_CREDENTIALS (never says which part was wrong) | 429 RATE_LIMITED + Retry-After
 //     503 PASSWORD_HASH_BUSY + Retry-After | 400 VALIDATION | 403 CROSS_ORIGIN (no Origin header)
 //   POST /api/auth/sign-out -> 204, ends this session (or half-finished sign-in) and clears the cookies
-//   GET  /api/auth/methods  -> {passkeys: boolean}: whether passkeys work here (they need a domain)
+//   GET  /api/auth/methods  -> {passkeys: boolean, oidc: string[]}: whether passkeys work here (they need a
+//                              domain), and the sign-in providers set up (GET /api/auth/oidc gives {providers} too)
 import { z } from 'zod';
 import { fail, ok } from './http-utils.js';
 import { PUBLIC } from './access-constants.js';
@@ -84,10 +85,12 @@ function signOutHandler({ sessions, cookies }) {
  */
 export function authRoutes(deps) {
   const passkeysOn = deps.passkeysOn ?? (() => false);
+  const oidcProviders = deps.oidcProviders ?? (() => []);
   return [
     { method: 'POST', pattern: /^\/api\/auth\/sign-in$/, access: PUBLIC, handler: signInHandler(deps) },
     // PUBLIC: it must also end a limited (setup) session, and it only ever ends the caller's own.
     { method: 'POST', pattern: /^\/api\/auth\/sign-out$/, access: PUBLIC, handler: signOutHandler(deps) },
-    { method: 'GET', pattern: /^\/api\/auth\/methods$/, access: PUBLIC, handler: async ({ res }) => ok(res, { passkeys: passkeysOn() }) },
+    { method: 'GET', pattern: /^\/api\/auth\/methods$/, access: PUBLIC, handler: async ({ res }) =>
+      ok(res, { passkeys: passkeysOn(), oidc: [...oidcProviders()] }) },
   ];
 }

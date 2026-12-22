@@ -177,9 +177,15 @@ test('an unknown email costs one hash, like a wrong password (the dummy hash)', 
   assert.equal(calls.length, 2, 'one hash for a wrong password');
 });
 
-test('GET /api/auth/methods says whether passkeys work here', async () => {
+test('GET /api/auth/methods says whether passkeys work here, and which sign-in providers are set up', async () => {
   const res = await w.client().call('GET', '/api/auth/methods');
-  assert.deepEqual(res.body.data, { passkeys: false });
+  assert.deepEqual(res.body.data, { passkeys: false, oidc: [] });
+  const sso = await openIdentityApp({ extendIdentity: () => ({ oidcProviders: () => ['google', 'microsoft'] }) });
+  try {
+    assert.deepEqual((await sso.client().call('GET', '/api/auth/methods')).body.data, { passkeys: false, oidc: ['google', 'microsoft'] });
+  } finally {
+    await sso.close();
+  }
 });
 
 test('an org that requires SSO: the right password answers 403 SSO_REQUIRED, a wrong one stays INVALID_CREDENTIALS', async () => {

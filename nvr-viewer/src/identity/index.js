@@ -23,7 +23,7 @@ import { createStepUp } from './step-up.js';
  *   policy?: import('../web/context.js').PolicyDeps|null, audit?: import('./sign-in.js').AuditSink,
  *   notify?: (event: { kind: string, userId: string }) => Promise<void>|void, outbox?: object|null, now?: () => number,
  *   extend?: (core: object) => { routes?: import('../web/http-utils.js').Route[], passkeyMfa?: Function, passkeyStepUp?: Function,
- *     ssoRequiredFor?: (userId: string) => Promise<boolean> } }} options
+ *     ssoRequiredFor?: (userId: string) => Promise<boolean>, oidcProviders?: () => string[] } }} options
  *   orgKeys: encrypts TOTP secrets (with systems.mfa, 2FA is on); outbox: emails account notices when no
  *   notify is given;
  *   extend: adds the parts built on the core (2FA, step-up, passkeys, recovery) and their routes
@@ -54,5 +54,6 @@ export function createIdentity({
   extra = extend ? extend(Object.freeze({ ...core, systems })) : {};
   return Object.freeze({
     ...core, passkeyMfa: extra.passkeyMfa ?? null, passkeyStepUp: extra.passkeyStepUp ?? null, extraRoutes: extra.routes ?? [],
+    oidcProviders: extra.oidcProviders ?? (() => []),
   });
 }
