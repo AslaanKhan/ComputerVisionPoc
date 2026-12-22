@@ -49,6 +49,17 @@ export function computeEntitlements({ org, now, planFeatures, overrides = [], sw
 }
 
 /**
+ * A limit value as the engine may use it: null is unlimited; a finite number >= 0 is itself; anything
+ * else (NaN, Infinity, a negative number, a string) is 0, so a bad value never opens a limit.
+ * @param {unknown} value
+ * @returns {number|null}
+ */
+export function cleanLimit(value) {
+  if (value === null) return null;
+  return typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : 0;
+}
+
+/**
  * The deny code for a feature that is off, or null when it is on.
  * @param {Entitlement|undefined} entitlement
  * @returns {'FEATURE_DISABLED_PLATFORM'|'PARENT_CEILING'|'NOT_IN_PLAN'|null}
@@ -111,10 +122,10 @@ function evaluate(ctx, key, visiting) {
 function baseValue(ctx, feature) {
   const planValue = ctx.plan.get(feature.key);
   // A limit missing from the plan is 0 (nothing allowed); null in the plan means unlimited.
-  const planLimit = feature.kind !== 'limit' ? null : planValue?.limit === undefined ? 0 : planValue.limit;
+  const planLimit = feature.kind !== 'limit' ? null : planValue?.limit === undefined ? 0 : cleanLimit(planValue.limit);
   const o = ctx.overrides.get(feature.key);
   if (o) {
-    const limit = feature.kind !== 'limit' ? null : o.limitValue === undefined ? planLimit : o.limitValue;
+    const limit = feature.kind !== 'limit' ? null : o.limitValue === undefined ? planLimit : cleanLimit(o.limitValue);
     return { enabled: o.enabled === true, limit, source: 'override' };
   }
   return { enabled: planValue?.enabled === true, limit: planLimit, source: 'plan' };

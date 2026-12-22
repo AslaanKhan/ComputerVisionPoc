@@ -8,7 +8,7 @@
 
 import { getPermission } from './permissions.js';
 import { allow, deny } from './decision.js';
-import { featureDenyCode } from '../features/entitlements.js';
+import { cleanLimit, featureDenyCode } from '../features/entitlements.js';
 import { collectSources, supportSessionFor } from './rights.js';
 import { evaluateSource, orgIpCode, toMs } from './constraints.js';
 import { isFreshAuth, platformCan, platformCanForOrg, staffHolds } from './platform.js';
@@ -32,7 +32,8 @@ const PRINCIPAL_FEATURE = Object.freeze({ apiKey: 'api.keys', guest: 'sharing.gu
  *               targetUserId?: string, writeAllowed: boolean, expiresAt: number, breakGlass: boolean },
  *   staff?: import('./platform.js').StaffScope,
  *   apiKey?: { id: string, orgId: string, scopes: ReadonlySet<string>, siteIds?: string[], expiresAt?: number },
- *   shareLink?: { id: string, orgId: string, resource?: import('./tree.js').ResourceRef,
+ *   shareLink?: { id: string, orgId: string, kind: 'camera'|'view'|'clip'|'evidence',
+ *                 resource?: import('./tree.js').ResourceRef,
  *                 resources?: import('./tree.js').ResourceRef[], perms: ReadonlySet<string>,
  *                 validFrom?: number, validUntil?: number, ipAllow?: string[]|null,
  *                 playbackFrom?: number, playbackTo?: number },
@@ -157,7 +158,7 @@ function modeDenial(principal, P, ctx) {
 // Step 5. Union semantics: the most generous active source wins, then the plan caps it.
 function obligationsFor(principal, granting, ctx, snap) {
   const planDays = snap.entitlements.get('limit.playbackDays');
-  const planMax = planDays?.enabled ? planDays.limit ?? Infinity : 0;
+  const planMax = planDays?.enabled ? cleanLimit(planDays.limit ?? null) ?? Infinity : 0;
   const grantMax = Math.max(...granting.map((s) => s.state.playbackMaxDays ?? Infinity));
   const maxDays = Math.min(planMax, grantMax);
   let playbackFrom = maxDays === Infinity ? null : ctx.now - maxDays * DAY_MS;

@@ -12,7 +12,7 @@ import { isOnPath } from './tree.js';
 import { getPlatformRole } from './roles.js';
 import { staffCoversOrg, staffHolds } from './platform.js';
 import { PERMISSIONS } from './permissions.js';
-import { frozenSet } from './frozen.js';
+import { frozenSet, ownValue } from './frozen.js';
 
 /**
  * @typedef {{ id: string, orgId: string, subjectType: 'user'|'group'|'org', subjectId: string,
@@ -29,8 +29,36 @@ import { frozenSet } from './frozen.js';
 export const SHARE_LINK_PERMS = frozenSet(['live.view', 'playback.view', 'exports.download',
   'evidence.download']);
 
+/**
+ * What each kind of link may carry (share_links.resource_type). Every kind resolves to one camera: a view
+ * link to its cameras, a clip or evidence link to the camera it was taken from.
+ */
+const LINK_KIND_PERMS = Object.freeze({
+  camera: frozenSet(['live.view', 'playback.view']),
+  view: frozenSet(['live.view', 'playback.view']),
+  clip: frozenSet(['exports.download']),
+  evidence: frozenSet(['evidence.download']),
+});
+
+/**
+ * Management permissions an API key can never hold, whatever its scopes say (decision 2026-12-22);
+ * sensitive permissions are excluded too (a key cannot step up).
+ */
+export const API_KEY_EXCLUDED_PERMS = frozenSet(['members.manage', 'groups.manage', 'roles.manage',
+  'grants.manage', 'grants.crossOrg', 'shareLinks.manage', 'apiKeys.manage', 'org.settings', 'org.owner',
+  'billing.manage', 'customers.manage', 'support.approve']);
+
+/**
+ * May an API key hold this permission? The key-creation route uses it to refuse such scopes up front.
+ * @param {string} perm
+ * @returns {boolean}
+ */
+export function apiKeyMayHold(perm) {
+  const P = ownValue(PERMISSIONS, perm);
+  return Boolean(P) && P.scope === 'org' && !P.isSensitive && !API_KEY_EXCLUDED_PERMS.has(perm);
+}
+
 const intersect = (perms, allowed) => new Set([...perms].filter((p) => allowed.has(p)));
-const isOrgPerm = (p) => PERMISSIONS[p]?.scope === 'org';
 
 /**
  * @param {import('./can.js').Principal} principal
@@ -93,10 +121,23 @@ export function userSources(userId, path, snap) {
   }
   for (const g of snap.grants ?? []) {
     if (g.orgId !== snap.org.id || g.revokedAt || !isOnPath(path, g.node)) continue;
+    if (!sharingAllows(g, userId, snap)) continue;
     const perms = grantPerms(g, userId, snap);
     if (perms) sources.push({ source: g.subjectType, perms, grant: g });
   }
   return sources;
+}
+
+// A grant works only while the org has the sharing feature behind it (decision 2026-12-22): user and
+// group grants need sharing.grants; org grants, and user grants to someone who is not a member here, need
+// sharing.crossOrg. Membership roles are not grants and keep working.
+function sharingAllows(g, userId, snap) {
+  const on = (key) => snap.entitlements.get(key)?.enabled === true;
+  if (g.subjectType === 'org') return on('sharing.crossOrg');
+  if (!on('sharing.grants')) return false;
+  if (g.subjectType !== 'user') return true;
+  const m = snap.membership;
+  return (m?.status === 'active' && m.userId === userId) || on('sharing.crossOrg');
 }
 
 function grantPerms(g, userId, snap) {
@@ -114,20 +155,24 @@ function grantPerms(g, userId, snap) {
 
 function apiKeySources(key, path, snap) {
   if (!key || key.orgId !== snap.org.id) return [];
-  // A key limited to sites holds nothing on the org node itself, only inside those sites.
+  // A key limited to sites holds nothing on the org node itself, only inside those sites. No site list,
+  // or an empty one, means the whole org.
   if (key.siteIds?.length && !key.siteIds.includes(path[1]?.id)) return [];
-  const perms = new Set([...(key.scopes ?? [])].filter(isOrgPerm));
+  const perms = new Set([...(key.scopes ?? [])].filter(apiKeyMayHold));
   return [{ source: 'apiKey', perms, grant: { validUntil: key.expiresAt } }];
 }
 
 function shareLinkSources(link, path, snap) {
   if (!link || link.orgId !== snap.org.id) return [];
+  const kindPerms = ownValue(LINK_KIND_PERMS, link.kind);
+  if (!kindPerms) return [];
+  // Each ref must resolve to a camera: a link on an org, site or recorder gives nothing.
   const refs = link.resources ?? [link.resource];
   const covered = refs.some((ref) => {
-    const linkPath = snap.tree.pathOf(ref);
-    return linkPath !== null && isOnPath(path, linkPath[linkPath.length - 1]);
+    const last = snap.tree.pathOf(ref)?.at(-1);
+    return last?.type === 'camera' && isOnPath(path, last);
   });
   if (!covered) return [];
   const grant = { validFrom: link.validFrom, validUntil: link.validUntil, ipAllow: link.ipAllow };
-  return [{ source: 'shareLink', perms: intersect(link.perms ?? [], SHARE_LINK_PERMS), grant }];
+  return [{ source: 'shareLink', perms: intersect(link.perms ?? [], kindPerms), grant }];
 }

@@ -161,7 +161,7 @@ test('API keys: their scopes on the org node, optionally limited to sites', () =
 });
 
 test('guest links: the link\'s permissions on its resource only, its own window and network', () => {
-  const link = (extra = {}) => ({ kind: 'guest', shareLink: { id: 'l-1', orgId: ORG.id, resource: REF.cam11,
+  const link = (extra = {}) => ({ kind: 'guest', shareLink: { id: 'l-1', orgId: ORG.id, kind: 'camera', resource: REF.cam11,
     perms: new Set(['live.view', 'playback.view', 'settings.write']), validUntil: NOW + DAY, ...extra } });
   const snap = snapshot();
   const cases = [
@@ -169,7 +169,8 @@ test('guest links: the link\'s permissions on its resource only, its own window 
     ['another camera', link(), 'live.view', REF.cam12, 'NOT_FOUND'],
     ['not its recorder', link(), 'recorders.read', REF.rec1, 'NOT_FOUND'],
     ['a permission a link can never carry', link(), 'settings.write', REF.cam11, 'PERMISSION_DENIED'],
-    ['a view link covers its cameras', link({ resource: undefined, resources: [REF.cam11, REF.cam21] }), 'live.view',
+    ['a view link covers its cameras', link({ kind: 'view', resource: undefined,
+      resources: [REF.cam11, REF.cam21] }), 'live.view',
       REF.cam21, 'ALLOW'],
     ['a link of another org', link({ orgId: 'org-other' }), 'live.view', REF.cam11, 'NOT_FOUND'],
     ['an expired link', link({ validUntil: NOW - 1 }), 'live.view', REF.cam11, 'OUTSIDE_VALIDITY'],

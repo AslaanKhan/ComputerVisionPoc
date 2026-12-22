@@ -8,6 +8,7 @@
 
 import { ipInList } from './cidr.js';
 import { scheduleState } from './schedule.js';
+import { cleanLimit } from '../features/entitlements.js';
 
 /**
  * @typedef {{ active: true, until: number|null, playbackMaxDays: number|null }
@@ -82,5 +83,5 @@ export function evaluateSource(source, ctx, snap) {
     until = until === null ? sched.until : Math.min(until, sched.until);
   }
   if (hasValue(g.ipAllow) && !ipInList(ctx.ip, g.ipAllow)) return inactive('IP_NOT_ALLOWED');
-  return { active: true, until, playbackMaxDays: g.playbackMaxDays ?? null };
+  return { active: true, until, playbackMaxDays: cleanLimit(g.playbackMaxDays ?? null) };
 }

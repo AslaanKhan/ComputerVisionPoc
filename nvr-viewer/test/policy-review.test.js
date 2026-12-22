@@ -2,6 +2,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { can } from '../src/policy/can.js';
+import { isFreshAuth } from '../src/policy/platform.js';
+import { apiKeyMayHold } from '../src/policy/rights.js';
+import { getPermission } from '../src/policy/permissions.js';
+import { computeEntitlements } from '../src/features/entitlements.js';
 import {
   ORG, REF, NOW, DAY, ctx, grant, snapshot, user, staff, support, staffUser,
 } from './helpers/policy-fixture.js';
@@ -104,4 +108,97 @@ test('M3c: a grant or key that ended more than 30 days ago is gone', () => {
     expiresAt } });
   assert.equal(can(key(NOW - 31 * DAY), 'live.view', REF.cam11, ctx(), snapshot()).code, 'NOT_FOUND');
   assert.equal(can(key(NOW - DAY), 'live.view', REF.cam11, ctx(), snapshot()).code, 'OUTSIDE_VALIDITY');
+});
+
+test('L2: a non-finite limit or cap counts as 0, never as no limit', () => {
+  const ent = (limitValue) => computeEntitlements({ org: ORG, now: NOW,
+    overrides: [{ featureKey: 'limit.playbackDays', enabled: true, limitValue }] }).get('limit.playbackDays').limit;
+  assert.deepEqual([ent(NaN), ent(Infinity), ent(-1), ent('30'), ent(null), ent(30)], [0, 0, 0, 0, null, 30]);
+  const plan = (limit) => computeEntitlements({ org: ORG, now: NOW,
+    planFeatures: new Map([['limit.playbackDays', { enabled: true, limit }]]) }).get('limit.playbackDays').limit;
+  assert.deepEqual([plan(NaN), plan(null), plan(7)], [0, null, 7]);
+
+  const capped = grant('user', 'u-g', { type: 'camera', id: 'cam-1-1' }, 'viewer', { playbackMaxDays: NaN });
+  const d = can(user('u-g'), 'playback.view', REF.cam11, ctx(), snapshot({ grants: [capped] }));
+  assert.equal(d.obligations.playbackFrom, NOW, 'a NaN grant cap shows nothing old');
+  const snap = snapshot({ userId: 'u-own', role: 'owner' });
+  const bad = new Map(snap.entitlements);
+  bad.set('limit.playbackDays', { enabled: true, limit: NaN, source: 'plan' });
+  const e = can(user('u-own'), 'playback.view', REF.cam11, ctx(), { ...snap, entitlements: bad });
+  assert.equal(e.obligations.playbackFrom, NOW, 'a NaN plan limit shows nothing old');
+});
+
+test('L3: a sign-in time in the future is not a fresh sign-in', () => {
+  const snap = snapshot({ userId: 'u-own', role: 'owner' });
+  assert.equal(can(user('u-own', { authAt: NOW + 60e3 }), 'settings.restore', REF.rec1, ctx(), snap).code,
+    'STEP_UP_REQUIRED');
+  assert.equal(isFreshAuth({ authAt: NOW }, NOW), true);
+});
+
+test('L4: grants stop working when the org loses the sharing feature behind them', () => {
+  const off = (...keys) => ({ overrides: keys.map((featureKey) => ({ featureKey, enabled: false })) });
+  const userGrant = grant('user', 'u-g', { type: 'camera', id: 'cam-1-1' }, 'viewer');
+  const memberGrant = grant('user', 'u-view', { type: 'recorder', id: 'rec-1' }, 'operator');
+  const groupGrant = grant('group', 'grp-1', { type: 'camera', id: 'cam-1-1' }, 'viewer');
+  const orgGrant = grant('org', 'org-partner', { type: 'camera', id: 'cam-1-1' }, 'viewer');
+  const snap = (entitlementInput) => snapshot({ userId: 'u-view', role: 'viewer', groupIds: ['grp-1'],
+    grants: [userGrant, memberGrant, groupGrant, orgGrant], subjectOrgPerms: [['org-partner', new Set(['live.view'])]],
+    entitlementInput });
+  const cases = [
+    ['all on: an outside user', user('u-g'), snapshot({ grants: [userGrant] }), 'live.view', REF.cam11, 'ALLOW'],
+    ['crossOrg off: an outside user', user('u-g'), snapshot({ grants: [userGrant],
+      entitlementInput: off('sharing.crossOrg') }), 'live.view', REF.cam11, 'NOT_FOUND'],
+    ['crossOrg off: org grants stop', user('u-p'), snapshot({ grants: [orgGrant],
+      subjectOrgPerms: [['org-partner', new Set(['live.view'])]], entitlementInput: off('sharing.crossOrg') }),
+    'live.view', REF.cam11, 'NOT_FOUND'],
+    ['crossOrg off: a member\'s grant still works', user('u-view'), snap(off('sharing.crossOrg')), 'ptz.control',
+      REF.cam11, 'ALLOW'],
+    ['grants off: a member\'s grant stops', user('u-view'), snap(off('sharing.grants')), 'ptz.control', REF.cam11,
+      'PERMISSION_DENIED'],
+    ['grants off: the membership role still works', user('u-view'), snap(off('sharing.grants')), 'live.view',
+      REF.cam11, 'ALLOW'],
+  ];
+  for (const [name, p, s, perm, ref, want] of cases) assert.equal(outcome(can(p, perm, ref, ctx(), s)), want, name);
+  const groupOnly = snapshot({ userId: 'u-x', groupIds: ['grp-1'], grants: [groupGrant] });
+  assert.equal(outcome(can(user('u-x'), 'live.view', REF.cam11, ctx(), groupOnly)), 'ALLOW', 'group grant');
+  const groupOff = snapshot({ groupIds: ['grp-1'], grants: [groupGrant], entitlementInput: off('sharing.grants') });
+  assert.equal(outcome(can(user('u-x'), 'live.view', REF.cam11, ctx(), groupOff)), 'NOT_FOUND', 'group grant off');
+});
+
+test('L5: a share link works only on a camera, with the permissions of its kind', () => {
+  const link = (kind, resource, perms = ['live.view', 'playback.view', 'exports.download', 'evidence.download']) => ({
+    kind: 'guest', shareLink: { id: 'l-1', orgId: ORG.id, kind, resource, perms: new Set(perms),
+      validUntil: NOW + DAY } });
+  const snap = snapshot();
+  const cases = [
+    ['a camera link: live', link('camera', REF.cam11), 'live.view', 'ALLOW'],
+    ['a camera link: not downloads', link('camera', REF.cam11), 'exports.download', 'PERMISSION_DENIED'],
+    ['an org ref gets nothing', link('camera', REF.org), 'live.view', 'NOT_FOUND'],
+    ['a site ref gets nothing', link('camera', REF.north), 'live.view', 'NOT_FOUND'],
+    ['a recorder ref gets nothing', link('camera', REF.rec1), 'live.view', 'NOT_FOUND'],
+    ['a clip link: only its download', link('clip', REF.cam11), 'exports.download', 'ALLOW'],
+    ['a clip link: no live', link('clip', REF.cam11), 'live.view', 'PERMISSION_DENIED'],
+    ['an evidence link: only its download', link('evidence', REF.cam11), 'evidence.download', 'ALLOW'],
+    ['an evidence link: no playback', link('evidence', REF.cam11), 'playback.view', 'PERMISSION_DENIED'],
+    ['an unknown kind gets nothing', link('folder', REF.cam11), 'live.view', 'NOT_FOUND'],
+    ['no kind gets nothing', link(undefined, REF.cam11), 'live.view', 'NOT_FOUND'],
+  ];
+  for (const [name, p, perm, want] of cases) assert.equal(outcome(can(p, perm, REF.cam11, ctx(), snap)), want, name);
+});
+
+test('L8: API keys never hold management or sensitive permissions', () => {
+  const managed = ['members.manage', 'groups.manage', 'roles.manage', 'grants.manage', 'grants.crossOrg',
+    'shareLinks.manage', 'apiKeys.manage', 'org.settings', 'org.owner', 'billing.manage', 'customers.manage',
+    'support.approve', 'settings.restore'];
+  const key = { kind: 'apiKey', apiKey: { id: 'k-1', orgId: ORG.id, scopes: new Set([...managed, 'live.view']) } };
+  const snap = snapshot({ org: { kind: 'platform', planKey: 'internal' } });
+  for (const perm of managed) {
+    assert.equal(apiKeyMayHold(perm), false, perm);
+    const ref = getPermission(perm).level === 'recorder' ? REF.rec1 : REF.org;
+    assert.equal(can(key, perm, ref, ctx(), snap).allow, false, perm);
+  }
+  assert.equal(apiKeyMayHold('live.view'), true);
+  assert.equal(apiKeyMayHold('platform.orgs.read'), false);
+  assert.equal(apiKeyMayHold('constructor'), false);
+  assert.equal(outcome(can(key, 'live.view', REF.cam11, ctx(), snap)), 'ALLOW');
 });

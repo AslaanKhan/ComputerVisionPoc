@@ -37,7 +37,9 @@ export function staffHolds(staff, perm) {
  * @returns {boolean}
  */
 export function isFreshAuth(principal, now) {
-  return Number.isFinite(principal.authAt) && now - principal.authAt <= STEP_UP_WINDOW_MS;
+  const at = principal.authAt;
+  // A sign-in time in the future is a bad clock or a forged value, never a fresh sign-in.
+  return Number.isFinite(at) && at <= now && now - at <= STEP_UP_WINDOW_MS;
 }
 
 /**
