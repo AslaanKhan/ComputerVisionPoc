@@ -32,9 +32,12 @@ export const RECOVERY_LIMITS = Object.freeze({ perEmail: 3, perIp: 20, perUser: 
 const TOKEN = /^[A-Za-z0-9_-]{43}$/;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-/** A refusal with a stable code: TOKEN_INVALID, WEAK_PASSWORD (details: policy problems) or NOT_FOUND. */
+/**
+ * A refusal with a stable code: TOKEN_INVALID, WEAK_PASSWORD (details: policy problems), NOT_FOUND, or
+ * MEMBER_ELSEWHERE (an org admin's link for someone other orgs, or the platform, also rely on).
+ */
 export class RecoveryError extends Error {
-  /** @param {'TOKEN_INVALID'|'WEAK_PASSWORD'|'NOT_FOUND'} code @param {string} message @param {string[]} [details] */
+  /** @param {'TOKEN_INVALID'|'WEAK_PASSWORD'|'NOT_FOUND'|'MEMBER_ELSEWHERE'} code @param {string} message @param {string[]} [details] */
   constructor(code, message, details) {
     super(message);
     this.name = 'RecoveryError';
@@ -207,17 +210,24 @@ export function createRecovery({ sys, outbox, throttle, sessions, publicUrl, has
    * A reset link for an admin to hand over by hand. The CALLER checks that the admin may manage this
    * user (members.manage, rights within the admin's: M3/M4 member management). Earlier reset links of
    * the user stop working. The link is returned, never logged; the audit event has no link or token.
-   * @param {{ actorUserId: string, userId: string, ip?: string }} input
-   * @returns {Promise<{ link: string, expiresAt: number }>} @throws {RecoveryError} NOT_FOUND
+   * With onlyOrgId (an org admin asking), the user must be a member of that org and of no other, and not
+   * platform staff: one org's admin must not be able to take over an account other orgs rely on.
+   * @param {{ actorUserId: string, userId: string, ip?: string, onlyOrgId?: string }} input
+   * @returns {Promise<{ link: string, expiresAt: number }>} @throws {RecoveryError} NOT_FOUND, MEMBER_ELSEWHERE
    */
-  const issueResetLink = async ({ actorUserId, userId, ip }) => {
+  const issueResetLink = async ({ actorUserId, userId, ip, onlyOrgId }) => {
     if (typeof userId !== 'string' || !UUID.test(userId)) throw new RecoveryError('NOT_FOUND', 'No such member.');
     const token = newToken();
     const at = now();
     const expiresAt = at + ADMIN_RESET_MS;
     const made = await auth(async (q) => {
-      const user = (await q.query("select id from app.users where id = $1 and status = 'active'", [userId])).rows[0];
+      const user = (await q.query(`select id, is_platform_staff,
+          exists (select 1 from app.memberships m where m.user_id = u.id and m.org_id <> $2::uuid) as elsewhere
+        from app.users u where id = $1 and status = 'active'`, [userId, onlyOrgId ?? null])).rows[0];
       if (!user) return false;
+      if (onlyOrgId && (user.elsewhere || user.is_platform_staff)) {
+        throw new RecoveryError('MEMBER_ELSEWHERE', 'This person also uses other organisations. They can reset their own password from the sign-in page.');
+      }
       await killTokens(q, userId, 'reset_password', at);
       await insertToken(q, { userId, purpose: 'reset_password', token, expiresAt });
       return true;
