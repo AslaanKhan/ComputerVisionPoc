@@ -15,7 +15,7 @@ import { createHash } from 'node:crypto';
 import { can, supportWrites } from './can.js';
 import { ORG_PERMISSION_KEYS, PLATFORM_PERMISSION_KEYS } from './permissions.js';
 import { supportSessionFor } from './rights.js';
-import { toMs } from './constraints.js';
+import { orgIpCode, toMs } from './constraints.js';
 import { nextScheduleStart } from './schedule.js';
 import { FEATURES, FEATURE_KEYS } from '../features/catalogue.js';
 import { featureDenyCode } from '../features/entitlements.js';
@@ -63,6 +63,7 @@ export function legacyPolicyVersion(snap) {
  *   recorderPerms: Record<string, string[]>, cameraPerms: Record<string, string[]>,
  *   visible: { recorders: string[] } | null,
  *   constraints: { playbackMaxDays: number|null, until: number|null },
+ *   blocked?: 'IP_NOT_ALLOWED',  only when the org refuses this request outright (its IP list)
  * }} CapabilityDocument
  *   platformPerms: an addition to §8.5 (the platform permissions usable here; [] for everyone but staff).
  *   visible: null when everything is visible. until: ms since the epoch.
@@ -101,7 +102,19 @@ export function buildCapabilities({ principal, snap, ctx, versions, user = null,
     cameraPerms: rights.cameraPerms,
     visible: rights.visible,
     constraints: constraintsOf(rights.allows, snap, ctx.now, legacy),
+    ...blockedPart(principal, snap, ctx, legacy),
   };
+}
+
+/**
+ * Why nothing is allowed here, when the whole org refuses this request: today only the org's IP list
+ * (IP_NOT_ALLOWED; platform staff in a support session are not held to it, as evaluateSource says).
+ * Absent otherwise, so the UI can say it in plain words instead of showing empty pages.
+ */
+function blockedPart(principal, snap, ctx, legacy) {
+  if (legacy || principal.support) return {};
+  const code = orgIpCode(snap.org, ctx.ip);
+  return code ? { blocked: code } : {};
 }
 
 // Switches on/off with the reason, and limits. Platform-only features are left out for any org but the

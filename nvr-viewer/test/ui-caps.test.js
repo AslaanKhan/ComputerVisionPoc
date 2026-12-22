@@ -214,6 +214,33 @@ test('banner: break-glass is red, for the staff member in it and for the org aft
   assert.equal(bannerView(supportDoc({ id: 's1', mode: 'enter', expiresAt: '2026-12-22T10:30:00Z', writeAllowed: false }), NOW).alarm, false);
 });
 
+test('banner: outside the org\'s approved networks, it says so plainly, with no buttons', () => {
+  const v = bannerView({ ...DOC, blocked: 'IP_NOT_ALLOWED', orgPerms: [] }, NOW);
+  assert.equal(v.who, 'Your organisation only allows access from approved networks. You\'re on a different network right now.');
+  assert.equal(v.blocked, true);
+  assert.equal(v.alarm, false);
+  assert.deepEqual([v.canAskWrite, v.canLeave, v.access, v.left], [false, false, '', '']);
+  assert.equal(bannerView({ ...DOC, blocked: 'SOMETHING_ELSE' }, NOW), null, 'only reasons it can say');
+});
+
+test('banner: the network notice shows at the top of the app', () => {
+  const dom = installAuthDom();
+  try {
+    const caps = { current: () => ({ ...DOC, blocked: 'IP_NOT_ALLOWED' }), onChange: () => () => undefined, reload: async () => undefined };
+    const banner = startSupportBanner({ caps, request: async () => ({}), onSupportReadOnly: () => () => undefined,
+      ask: async () => null, onLeft: () => undefined, now: () => NOW });
+    banner.stop();
+    const region = dom.body.querySelector('.support-banner');
+    assert.equal(region.hidden, false);
+    assert.equal(region.getAttribute('aria-label'), 'Network notice');
+    assert.match(dom.texts(region), /only allows access from approved networks/);
+    assert.ok(region.querySelectorAll('button').every((b) => b.hidden));
+    assert.equal(region.querySelector('a').hidden, true);
+  } finally {
+    dom.restore();
+  }
+});
+
 test('banner: request write access asks for a reason, then reloads', async () => {
   const dom = installAuthDom();
   try {

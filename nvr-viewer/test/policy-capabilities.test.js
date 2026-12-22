@@ -154,6 +154,11 @@ test('outside the org IP list: nothing is allowed', () => {
   const snap = snapshot({ userId: 'u-own', role: 'owner', org: { security: { ipAllowlist: ['10.0.0.0/8'] } } });
   const d = doc(user('u-own'), snap);
   assert.deepEqual([d.orgPerms, d.recorderPerms, d.cameraPerms, d.visible], [[], {}, {}, { recorders: [] }]);
+  assert.equal(d.blocked, 'IP_NOT_ALLOWED', 'the reason, so the UI can say it');
+  const inside = buildCapabilities({ principal: user('u-own'), snap, ctx: ctx({ ip: '10.1.2.3' }), versions: VERSIONS });
+  assert.equal('blocked' in inside, false);
+  assert.ok(inside.orgPerms.length > 0);
+  assert.equal('blocked' in doc(user('u-own'), snapshot({ userId: 'u-own', role: 'owner' })), false, 'no list: never blocked');
 });
 
 test('policyVersion: the X-Nvr-Policy value, stable across key order, new on any change', () => {

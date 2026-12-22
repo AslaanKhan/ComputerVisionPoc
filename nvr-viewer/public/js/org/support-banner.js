@@ -11,6 +11,9 @@
  * and, for the organisation's own people, after one (`breakGlass: {at, staffName, endedAt}` in the
  * capability document, for 30 days; assumed, "Needs server" in §12.9). The org's notice has no buttons
  * but a link to Settings › Support access.
+ *
+ * Outside the org's approved networks (`blocked: 'IP_NOT_ALLOWED'` in the capability document), the same
+ * place says so in plain words, without buttons: otherwise the app would just look empty.
  */
 import { el } from '../dom.js';
 import { icon } from '../icons.js';
@@ -26,7 +29,7 @@ const TICK_MS = 15_000;
  */
 export function bannerView(doc, nowMs) {
   const support = doc?.support;
-  if (!support) return noticeView(doc);
+  if (!support) return blockedView(doc) ?? noticeView(doc);
   const org = doc.org?.name || 'this organisation';
   const who = support.mode === 'impersonate'
     ? `Viewing ${org} as ${doc.user?.name || doc.user?.email || 'a member'}`
@@ -52,6 +55,18 @@ export function bannerView(doc, nowMs) {
 }
 
 const day = (iso) => new Date(iso).toLocaleDateString([], { day: 'numeric', month: 'short', year: 'numeric' });
+
+/** Why the capability document allows nothing here (`blocked`), in words a person can act on. */
+const BLOCKED_WORDS = Object.freeze({
+  IP_NOT_ALLOWED: 'Your organisation only allows access from approved networks. You\'re on a different network right now.',
+});
+
+/** The notice when the org refuses this request outright (its IP list), or null. @param {object|null} doc */
+function blockedView(doc) {
+  const words = BLOCKED_WORDS[doc?.blocked];
+  if (!words) return null;
+  return { who: words, alarm: false, notice: false, blocked: true, access: '', left: '', canAskWrite: false, canLeave: false, ended: false };
+}
 
 /** The organisation's red notice after a break-glass entry, or null. @param {object|null} doc */
 function noticeView(doc) {
@@ -89,7 +104,7 @@ export function startSupportBanner({ caps, request, onSupportReadOnly, ask, onLe
     document.body.toggleAttribute('data-support', Boolean(view));
     if (!view) return;
     banner.classList.toggle('support-banner-alarm', view.alarm);
-    banner.setAttribute('aria-label', view.notice ? 'Break-glass notice' : 'Support session');
+    banner.setAttribute('aria-label', view.blocked ? 'Network notice' : view.notice ? 'Break-glass notice' : 'Support session');
     const rest = [view.access, view.left].filter(Boolean).join(' · ');
     text.replaceChildren(el('strong', { text: view.who }), rest ? el('span', { text: ` · ${rest}` }) : '');
     askButton.hidden = !view.canAskWrite;
