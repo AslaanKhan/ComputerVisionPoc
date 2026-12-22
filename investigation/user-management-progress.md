@@ -72,9 +72,10 @@ The build itself (M0–M7 in `user-management-tasks.md`) is finished. What follo
    - Part 5 checks: full `npm test` 2934 tests, 2926 pass, 0 fail, 8 skipped; `npm run test:pg` 341 tests, 340 pass, 1 fail: (d) again (below). (c) passes now. **Part 5 complete.**
    - (d) again: `background-writes-pg.test.js` "once org B pins the certificate" fails in the full Postgres run ("condition not met in time" after 15 s) and passes alone (6/6). Twice in a row now: in part 7, fix the test's wait under load rather than only checking it again.
 6. **Missing screens**
-   - Integrator customer pages (in progress): create customer, overrides, fleet.
-   - Recorder transfer.
-   - Linked sign-ins (hidden until a domain exists).
+   - ~~Integrator customer pages.~~ **Done:** `cf9e227`. Settings → Customers: each customer with plan, usage and health (fleet totals), New customer (the Owner's link shown once; a plan above one's own names each limit under Plan), Features… within one's own plan (set, or give back their plan's value), Open… (read-only entry). The org mock answers the customer routes from the real catalogue and plans.
+   - ~~Recorder transfer.~~ **Done:** `4e85819`. Sites → a recorder → Hand over…: organisation and site, what goes and what we lose, a tick, then the move; refusals in plain words. **Added a server route** `GET /api/nvrs/:id/transfer-targets` (read only, its own system capability): the site list answers only for the org a request acts in, so the dialog had no way to offer another org's sites. Also: staff signed in with a password alone are asked to confirm it's them instead of being told the target isn't their customer.
+   - ~~Linked sign-ins.~~ **Done:** `f34bc98`. Account → Google and Microsoft sign-in, left out until the server names a provider. Link always asks the person to confirm it's them first: the start route needs a recent sign-in and is a page the browser opens, so a refusal there would show raw JSON.
+   - Part 6 checks: full `npm test` 2964 tests, 2955 pass, 1 fail, 8 skipped; `npm run test:pg` 346 tests, 345 pass, 1 fail. The one failure in both is (d) (below), which passes alone (6/6) and touches nothing part 6 changed. It now fails in the plain run as well, not only the Postgres one: part 7 fixes its wait. **Part 6 complete.**
 7. **Then:**
    - a short second check of the security fixes;
    - the full test runs;
