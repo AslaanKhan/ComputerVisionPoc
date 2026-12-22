@@ -56,6 +56,9 @@ export function createAuthApi(request) {
     passkeyRegister: (webauthn, name) => request('POST', 'api/me/passkeys', { webauthn, name }),
     renamePasskey: (id, name) => request('PATCH', `api/me/passkeys/${enc(id)}`, { name }),
     deletePasskey: (id) => request('DELETE', `api/me/passkeys/${enc(id)}`),
+    /** { items: [{ provider, email, linkedAt }] }: the Google / Microsoft sign-ins linked to me. */
+    linkedSignIns: () => request('GET', 'api/me/oidc'),
+    unlinkSignIn: (provider) => request('DELETE', `api/me/oidc/${enc(provider)}`),
   });
 }
 

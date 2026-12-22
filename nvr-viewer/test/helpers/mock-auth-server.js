@@ -18,7 +18,10 @@ const weak = (path) => invalid([{ path, message: 'That password is too common. C
 /**
  * @param {{ users?: object[], passkeys?: boolean, capabilities?: object|null, signedIn?: string|null, stepUpFresh?: boolean, lockedFor?: number,
  *   invites?: Record<string, { org: { id: string, name: string }, invitedBy: { name: string }, email: string,
- *   role: { id: string, name: string }, expiresAt: string, requireMfa?: boolean }> }} [opts]
+ *   role: { id: string, name: string }, expiresAt: string, requireMfa?: boolean }>,
+ *   oidc?: string[], linked?: { provider: string, email: string, linkedAt: string }[] }} [opts]
+ *   oidc: the providers GET /api/auth/oidc names (none: the server has no Google / Microsoft sign-in);
+ *   linked: the signed-in user's linked sign-ins (GET /api/me/oidc, auth-oidc-routes.js)
  *   users: { email, password, displayName, totp?: boolean, requireMfaSetup?: boolean }
  */
 export function createMockAuthServer(opts = {}) {
@@ -38,6 +41,7 @@ export function createMockAuthServer(opts = {}) {
     // Invitations by token (§12.9): accepted ones are gone.
     invites: { ...(opts.invites ?? {}) },
     joined: [],
+    linked: [...(opts.linked ?? [])],
   };
   const log = [];
   const NO_PASSKEYS = fail(409, 'PASSKEYS_UNAVAILABLE', 'Passkeys are not available on this server yet.');
@@ -126,6 +130,8 @@ export function createMockAuthServer(opts = {}) {
     'DELETE api/me/mfa/totp': () => { const no = needStepUp(); if (no) return no; me().totp = false; return ok({ removed: true }); },
     'POST api/me/recovery-codes': () => needStepUp() ?? ok({ recoveryCodes: ['gggg-hhhh-iiii'] }),
     'GET api/me/passkeys': () => needSession() ?? ok({ items: state.passkeyList }),
+    'GET api/auth/oidc': () => ok({ providers: [...(opts.oidc ?? [])] }),
+    'GET api/me/oidc': () => needSession() ?? ok({ items: state.linked }),
     'POST api/me/passkeys/options': () => needStepUp() ?? (opts.passkeys ? null : NO_PASSKEYS) ?? ok({ challenge: 'AQID', rp: { name: 'NVR Viewer', id: 'nvr.example.com' }, user: { id: 'AQIDBA', name: state.signedIn, displayName: 'Ana' }, pubKeyCredParams: [] }),
     'POST api/me/passkeys': ({ webauthn, name }) => {
       const no = needStepUp() ?? (opts.passkeys ? null : NO_PASSKEYS); if (no) return no;
@@ -170,6 +176,16 @@ export function createMockAuthServer(opts = {}) {
     return ok(state.passkeyList.find((p) => p.id === id));
   };
 
+  // DELETE /api/me/oidc/:provider as auth-oidc-routes.js: a fresh sign-in, 204, or 404 when not linked.
+  const unlinkRoute = (method, path) => {
+    const provider = /^api\/me\/oidc\/([a-z]{1,20})$/.exec(path)?.[1];
+    if (method !== 'DELETE' || !provider) return null;
+    const no = needStepUp(); if (no) return no;
+    if (!state.linked.some((i) => i.provider === provider)) return fail(404, 'NOT_FOUND', 'Not found.');
+    state.linked = state.linked.filter((i) => i.provider !== provider);
+    return { status: 204, body: null };
+  };
+
   async function fetchImpl(url, init = {}) {
     const { pathname } = new URL(url, 'http://nvr.test/');
     const path = pathname.replace(/^\//, '');
@@ -190,7 +206,7 @@ export function createMockAuthServer(opts = {}) {
       answer = { status: 204, body: null };
     } else {
       const route = routes[`${method} ${path}`];
-      answer = inviteRoute(method, path, body) ?? passkeyRoute(method, path, body) ?? setupPeek(method, path)
+      answer = inviteRoute(method, path, body) ?? passkeyRoute(method, path, body) ?? unlinkRoute(method, path) ?? setupPeek(method, path)
         ?? (route ? route(body) : fail(404, 'NOT_FOUND', 'Not found.'));
     }
     return new Response(answer.body === null ? null : JSON.stringify(answer.body), {
