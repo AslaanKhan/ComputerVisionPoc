@@ -109,3 +109,38 @@ test('a server "Recorder ID already used" error shows its own message', async ()
   assert.deepEqual(fieldErrorsFromDetails(['registrationId: already used by another recorder']).fields,
     { registrationId: FIELD_MESSAGES.registrationIdTaken });
 });
+
+test('editing: an empty password is only kept while the address, ports or Recorder ID stay the same', async () => {
+  const { needsPasswordAgain, connectionTargetOf } = await import('../public/js/add-fields.js');
+  const saved = { host: '192.168.1.64', httpPort: 80, rtspPort: 554, sdkPort: 25001, registrationId: '', username: 'admin' };
+  const form = (extra) => ({
+    host: '192.168.1.64', httpPort: '80', rtspPort: '554', sdkPort: '25001', registrationId: '', username: 'admin', password: '', ...extra,
+  });
+
+  assert.equal(needsPasswordAgain(saved, form({ name: 'renamed' })), false);
+  assert.equal(needsPasswordAgain(saved, form({ httpPort: '' })), false, 'an empty port means the default, as on the server');
+  assert.equal(needsPasswordAgain(saved, form({ host: '192.168.1.65' })), true);
+  assert.equal(needsPasswordAgain(saved, form({ rtspPort: '10554' })), true);
+  assert.equal(needsPasswordAgain(saved, form({ host: '192.168.1.65', password: 'typed' })), false, 'a typed password is fine');
+  assert.equal(needsPasswordAgain(null, form({ host: '192.168.1.65' })), false, 'adding, not editing');
+
+  const remote = { host: '', registrationId: 'SHOP1', username: 'admin' };
+  assert.equal(needsPasswordAgain(remote, { ...remote, password: '', httpPort: '8080' }), false);
+  assert.equal(needsPasswordAgain(remote, { ...remote, password: '', registrationId: 'SHOP2' }), true);
+  const isup = { host: '', registrationId: 'J1', username: '' };
+  assert.equal(needsPasswordAgain(isup, { ...isup, registrationId: 'J2', password: '' }), false, 'ISUP uses a key, not a password');
+  assert.equal(connectionTargetOf({ host: ' NVR.local ' }), 'host|nvr.local|80|554|25001');
+});
+
+test("server answers about a moved recorder or this server's own address get their own wording", async () => {
+  const { fieldErrorsFromDetails, FIELD_MESSAGES: copy } = await import('../public/js/add-copy.js');
+  const { fields } = fieldErrorsFromDetails([
+    'password: type the password again: the recorder address changed, and a saved password only goes to the address it was saved for',
+    "host: a recorder can't be at a link-local or cloud metadata address (169.254.x.x, fe80::)",
+  ]);
+  assert.equal(fields.password, copy.passwordAgain);
+  assert.equal(fields.host, copy.hostForbidden);
+  assert.equal(fieldErrorsFromDetails(['host: write an IP address as four numbers, for example 192.168.1.64']).fields.host, copy.hostFourNumbers);
+  assert.equal(fieldErrorsFromDetails(["host: that name belongs to this server's own services, not a recorder"]).fields.host, copy.hostForbidden);
+  assert.equal(fieldErrorsFromDetails(['password: required']).fields.password, copy.password);
+});

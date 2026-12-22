@@ -1,6 +1,9 @@
 import { IsapiError } from '../isapi/client.js';
 import { toPublic } from '../store.js';
 import { validateNvrInput } from '../validation.js';
+import {
+  allowLoopbackRecorders, connectionTarget, forbiddenRecorderHost, PASSWORD_AGAIN_TEXT,
+} from '../recorder-address.js';
 import { streamName } from '../nvr-service.js';
 import { healthFromError } from '../health.js';
 import { logStore } from '../logger.js';
@@ -70,9 +73,12 @@ function validateSettings(body) {
 /**
  * Reads and validates a recorder body. For an edit (`existing` given) an empty or missing
  * password or ISUP key keeps the stored one, because the page can never read them back; a
- * missing deviceKind keeps the stored one too.
+ * missing deviceKind keeps the stored one too. A stored password is only kept while the
+ * recorder's address (or Registration ID) stays the same, so an edit can't send it elsewhere.
+ * Addresses that point back into this server (loopback, link-local, metadata) are refused.
+ * @param {{ allowLoopback?: boolean }} [opts]
  */
-async function readValidNvr(req, res, existing = null) {
+async function readValidNvr(req, res, existing = null, { allowLoopback = false } = {}) {
   const body = await readJson(req);
   const isEmpty = (v) => v === undefined || v === null || v === '';
   const keepPassword = existing && isEmpty(body?.password);
@@ -86,8 +92,14 @@ async function readValidNvr(req, res, existing = null) {
     ...(keepKey ? { isupKey: existing.isupKey } : {}),
     ...(keepKind ? { deviceKind: existing.deviceKind } : {}),
   });
-  if (!result.ok) {
-    fail(res, 400, 'Please check the highlighted recorder details.', { code: 'VALIDATION', details: result.errors });
+  const details = result.ok ? [] : [...result.errors];
+  const hostProblem = result.ok ? forbiddenRecorderHost(result.value.host, { allowLoopback }) : '';
+  if (hostProblem) details.push(`host: ${hostProblem}`);
+  if (result.ok && keepPassword && existing.password && connectionTarget(existing) !== connectionTarget(result.value)) {
+    details.push(`password: ${PASSWORD_AGAIN_TEXT}`);
+  }
+  if (details.length > 0) {
+    fail(res, 400, 'Please check the highlighted recorder details.', { code: 'VALIDATION', details });
     return null;
   }
   return result.value;
@@ -260,8 +272,9 @@ export function buildRoutes({
   store, service, media, views, autoConnectPort = 0, isupPort = 0,
   reachability = createReachabilityLog(), cameraTally = createCameraTally(), ptz = createPtzControl({ service }),
   playback = createPlaybackStreams({ media }), rpcConsole = false, phoneLinks = () => [],
-  lifecycle = createRecorderLifecycle(),
+  lifecycle = createRecorderLifecycle(), allowLocalRecorders = allowLoopbackRecorders(),
 }) {
+  const recorderOpts = { allowLoopback: allowLocalRecorders };
   // Recorders at another site are logged by the Auto Connect listener (connect/disconnect) instead.
   const noteReachable = (nvr, answering) => { if (!nvr.registrationId) reachability.record(nvr, answering); };
 
@@ -312,7 +325,7 @@ export function buildRoutes({
     {
       method: 'POST', pattern: /^\/api\/nvrs\/test$/,
       handler: async ({ req, res }) => {
-        const input = await readValidNvr(req, res);
+        const input = await readValidNvr(req, res, null, recorderOpts);
         if (!input) return;
         try {
           ok(res, await service.testConnection(input));
@@ -324,7 +337,7 @@ export function buildRoutes({
     {
       method: 'POST', pattern: /^\/api\/nvrs$/,
       handler: async ({ req, res }) => {
-        const input = await readValidNvr(req, res);
+        const input = await readValidNvr(req, res, null, recorderOpts);
         if (!input || registrationIdTaken(res, input, store.list())) return;
         ok(res, toPublic(await store.add(input)), 201);
       },
@@ -335,7 +348,7 @@ export function buildRoutes({
       handler: async ({ req, res, params }) => {
         const existing = findNvr(res, params.id);
         if (!existing) return;
-        const input = await readValidNvr(req, res, existing);
+        const input = await readValidNvr(req, res, existing, recorderOpts);
         if (!input || registrationIdTaken(res, input, store.list(), params.id)) return;
         const moved = identityChanged(existing, input);
         const blocked = moved ? lifecycle.blockReason(params.id) : '';

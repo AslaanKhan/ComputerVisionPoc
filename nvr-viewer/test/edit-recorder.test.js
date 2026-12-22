@@ -48,7 +48,11 @@ test('PUT /api/nvrs/:id edits a recorder, keeps the password when left empty, an
   const { id, createdAt } = (await api('POST', '/api/nvrs', input({ httpPort: deadPort }))).body.data;
   assert.equal((await api('GET', `/api/nvrs/${id}/health`)).body.data.status, 'offline');
 
-  const edited = await api('PUT', `/api/nvrs/${id}`, input({ name: 'Shop front (new)', password: '' }));
+  const moved = await api('PUT', `/api/nvrs/${id}`, input({ name: 'Shop front (new)', password: '' }));
+  assert.equal(moved.status, 400, 'a new port with an empty password must not reuse the saved one');
+  assert.ok(moved.body.details.some((d) => d.startsWith('password: type the password again')), JSON.stringify(moved.body));
+
+  const edited = await api('PUT', `/api/nvrs/${id}`, input({ name: 'Shop front (new)' }));
   assert.equal(edited.status, 200);
   assert.equal(edited.body.data.id, id);
   assert.equal(edited.body.data.name, 'Shop front (new)');
@@ -56,6 +60,8 @@ test('PUT /api/nvrs/:id edits a recorder, keeps the password when left empty, an
   assert.equal(edited.body.data.createdAt, createdAt);
   assert.equal(edited.body.data.password, undefined, 'never returns the password');
 
+  const renamed = await api('PUT', `/api/nvrs/${id}`, input({ name: 'Shop front (renamed)', password: '' }));
+  assert.equal(renamed.status, 200, 'same address: an empty password keeps the saved one');
   const saved = JSON.parse(await readFile(storeFile, 'utf8')).nvrs.find((n) => n.id === id);
   assert.equal(saved.password, PASSWORD, 'empty password keeps the stored one');
 

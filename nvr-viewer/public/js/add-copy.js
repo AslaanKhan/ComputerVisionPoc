@@ -15,12 +15,15 @@ const LOCK_WARNING ="A wrong password several times in a row can lock this recor
 export const FIELD_MESSAGES = Object.freeze({
   host: 'Type just the address, for example 192.168.1.238 (no http:// and no slashes).',
   hostMissing: "Type the address of the recorder or camera.",
+  hostForbidden: "That address points back at this server, not at a recorder. Type the recorder's own address, for example 192.168.1.238.",
+  hostFourNumbers: 'Write the IP address as four numbers, for example 192.168.1.238.',
   registrationId: 'Use letters, numbers, dashes or dots only (no quotes or backslashes).',
   registrationIdMissing: 'Type the Recorder ID set on the recorder.',
   registrationIdIsup: 'For Hikvision, use letters, numbers, dashes or underscores only.',
   registrationIdTaken: 'Another recorder in your list already uses this Recorder ID.',
   username: 'Type the user name you use to log in to the recorder.',
   password: 'Type the password for this user.',
+  passwordAgain: 'You changed the address, so type the password again. A saved password is only used at the address it was saved for.',
   isupKey: 'Use 8 to 32 letters, numbers or symbols, with no spaces.',
   isupKeyMissing: 'Type the ISUP key, or press "Make a key" and set the same key on the recorder.',
   name: 'Use up to 60 characters, without quotes.',
@@ -141,6 +144,15 @@ export function explainError(err, { address = '' } = {}) {
   }
 }
 
+/** Server answers that need their own wording rather than the field's usual hint. */
+function specialFieldMessage(path, text) {
+  if (path === 'registrationId' && text.includes('already used')) return 'registrationIdTaken';
+  if (path === 'password' && text.includes('type the password again')) return 'passwordAgain';
+  if (path === 'host' && text.includes('four numbers')) return 'hostFourNumbers';
+  if (path === 'host' && /can't be|own services/.test(text)) return 'hostForbidden';
+  return null;
+}
+
 /**
  * Turns server validation details ("host: …") into plain per-field messages.
  * @param {string[]} details
@@ -149,8 +161,7 @@ export function explainError(err, { address = '' } = {}) {
 export function fieldErrorsFromDetails(details = []) {
   return details.reduce((acc, line) => {
     const [path, ...rest] = String(line).split(':');
-    const taken = path?.trim() === 'registrationId' && rest.join(':').includes('already used');
-    const key = taken ? 'registrationIdTaken' : SERVER_FIELD[path?.trim()];
+    const key = specialFieldMessage(path?.trim(), rest.join(':')) ?? SERVER_FIELD[path?.trim()];
     if (!key) return { ...acc, other: [...acc.other, String(line)] };
     return { ...acc, fields: { ...acc.fields, [path.trim()]: FIELD_MESSAGES[key] } };
   }, { fields: {}, other: [] });

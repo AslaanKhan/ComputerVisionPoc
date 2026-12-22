@@ -204,6 +204,34 @@ export function fillForm(form, nvr) {
   form.elements.useHttps.checked = Boolean(nvr.useHttps);
 }
 
+/** Ports the server uses when a port field is left empty (src/validation.js). */
+const DEFAULT_PORTS = Object.freeze({ httpPort: '80', rtspPort: '554', sdkPort: '25001' });
+
+/**
+ * Where the server sends the login: the address and ports, or the Recorder ID of a recorder at
+ * another site. Mirrors connectionTarget in src/recorder-address.js.
+ * @param {object|null|undefined} nvr  a saved recorder or the form's input
+ * @returns {string}
+ */
+export function connectionTargetOf(nvr) {
+  const host = String(nvr?.host ?? '').trim().toLowerCase();
+  if (!host) return `id:${String(nvr?.registrationId ?? '').trim()}`;
+  const port = (name) => String(nvr?.[name] ?? '').trim() || DEFAULT_PORTS[name];
+  return ['host', host, port('httpPort'), port('rtspPort'), port('sdkPort')].join('|');
+}
+
+/**
+ * True when an edit leaves the password empty but sends the recorder somewhere else: the server
+ * only keeps a saved password for the address it was saved for.
+ * @param {object|null} saved  the saved public recorder
+ * @param {{ password?: string, isupKey?: string }} input  from readInput
+ */
+export function needsPasswordAgain(saved, input) {
+  if (!saved || input?.password) return false;
+  if (!input?.username) return false; // a Hikvision recorder at another site has a key, not a password
+  return connectionTargetOf(saved) !== connectionTargetOf(input);
+}
+
 /**
  * Where a saved recorder lives: "remote" when it only has a Recorder ID.
  * @param {object|null} nvr

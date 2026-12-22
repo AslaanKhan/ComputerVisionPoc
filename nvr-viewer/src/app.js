@@ -19,6 +19,7 @@ import { evidenceRoutes } from './web/evidence-routes.js';
 import { tourRoutes } from './web/tour-routes.js';
 import { createLiveStats } from './media/live-stats.js';
 import { createWarmKeeper } from './media/warm-keeper.js';
+import { allowLoopbackRecorders } from './recorder-address.js';
 import { createRecorderLifecycle } from './recorder-lifecycle.js';
 
 const LIVE_NAME_RE = /^nvr_(?<id>[a-f0-9]{8})_\d{3,5}$/;
@@ -70,12 +71,15 @@ function stripBase(url, basePath) {
  *   `bookmarks` (src/bookmarks) and `evidence` (src/evidence packs) serve those routes; each says it is
  *   not set up without it. `exportNotes` (clips/export-notes.js) keeps what each saved recording asked for.
  *   `tours` (src/tours.js) keeps the wall tours; without it /api/tours says it is not set up.
+ *   `allowLocalRecorders`: whether recorders may be at this computer's own address (loopback);
+ *   by default only while the server listens on this computer alone (src/recorder-address.js).
  * @returns {import('node:http').Server}
  */
 export function createApp({
   store, service, media, views, autoConnectPort = 0, isupPort = 0, publicDir, allowedHosts = [], basePath = '', logger = defaultLogger,
   clips = null, clipMaxSecs, rpcConsole = false, phoneLinks = () => [], liveStats = null, warmSecs = 0, previews = null,
   settingsChanges = null, alerts = null, bookmarks = null, evidence = null, exportNotes = null, tours = null,
+  allowLocalRecorders = allowLoopbackRecorders(),
 }) {
   const findNvr = (res, id) => {
     const nvr = store.get(id);
@@ -89,7 +93,7 @@ export function createApp({
   const route = createRouter([
     ...buildRoutes({
       store, service, media, views, autoConnectPort, isupPort, reachability: createReachabilityLog({ logger }), playback, rpcConsole, phoneLinks,
-      lifecycle: createRecorderLifecycle({ settingsChanges, alerts }),
+      lifecycle: createRecorderLifecycle({ settingsChanges, alerts }), allowLocalRecorders,
     }),
     ...clipRoutes({ store, service, clips, ensureStream, playback, clipMaxSecs, notes: exportNotes }),
     ...evidenceRoutes({ store, packs: evidence }),

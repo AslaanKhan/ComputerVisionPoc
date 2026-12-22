@@ -1,8 +1,10 @@
 import { api } from './api.js';
-import { cameraCountText, describeFound, explainError, fieldErrorsFromDetails, suggestedName } from './add-copy.js';
 import {
-  clearFieldError, clearFieldErrors, fillForm, makeIsupKey, readInput, showFieldErrors, syncHttpsPort, tidyAddress,
-  validateInput, whereOf,
+  cameraCountText, describeFound, explainError, FIELD_MESSAGES, fieldErrorsFromDetails, suggestedName,
+} from './add-copy.js';
+import {
+  clearFieldError, clearFieldErrors, fillForm, makeIsupKey, needsPasswordAgain, readInput, showFieldErrors, syncHttpsPort,
+  tidyAddress, validateInput, whereOf,
 } from './add-fields.js';
 import { updateNvr } from './add-api.js';
 import { renderFound, renderResult, renderSetup } from './add-render.js';
@@ -14,7 +16,7 @@ const AUTO_CLOSE_MS = 1800;
 // drop a CP Plus login. isupOn: this app takes Hikvision ISUP connections.
 const INITIAL = Object.freeze({
   mode: 'add', step: 'connect', where: 'local', found: null, busy: false, editId: null, editKind: null,
-  brand: 'cpplus', isupOn: false, hasKey: false,
+  brand: 'cpplus', isupOn: false, hasKey: false, saved: null,
 });
 const KEY_HELP = Object.freeze({
   add: 'Works like a password for the recorder: 8 to 32 characters, no spaces. Type the same key on the recorder, see below.',
@@ -84,7 +86,7 @@ export function createNvrDialog({ onSaved }) {
     renderBrand();
     ui.found.hidden = !(state.found && step === 'name' && !isEdit());
     ui.passHelp.hidden = !isEdit();
-    ui.passHelp.textContent = isEdit() ? 'Leave empty to keep the saved password. Type it to check the connection.' : '';
+    ui.passHelp.textContent = isEdit() ? 'Leave empty to keep the saved password (only while the address stays the same). Type it to check the connection.' : '';
     ui.back.hidden = !(step === 'name' && !isEdit());
     ui.cancel.hidden = step === 'done';
     ui.skip.hidden = !(step === 'connect' && !isEdit() && where === 'local' && ui.advanced.open);
@@ -255,6 +257,12 @@ export function createNvrDialog({ onSaved }) {
     if (!checkFields({ includeName: true, passwordOptional: true, keyOptional: true })) return;
     if (state.where === 'local') tidyAddress(form);
     const input = readInput(form, state.where);
+    if (needsPasswordAgain(state.saved, input)) {
+      hideResult();
+      const field = showFieldErrors(form, { password: FIELD_MESSAGES.passwordAgain });
+      if (field) revealField(field);
+      return;
+    }
     return withBusy('Saving changes…', '', async (token) => {
       const saved = await updateNvr(state.editId, input);
       onSaved(saved);
@@ -348,6 +356,7 @@ export function createNvrDialog({ onSaved }) {
         ...INITIAL, mode: editing ? 'edit' : 'add', where, editId: editing ? nvr.id : null, editKind: editing ? nvr.deviceKind ?? null : null,
         brand: brandOf(editing ? nvr : null, where),
         hasKey: Boolean(editing && nvr.hasIsupKey),
+        saved: editing ? nvr : null,
       });
       ui.brandHelp.classList.remove('field-error');
       render();
