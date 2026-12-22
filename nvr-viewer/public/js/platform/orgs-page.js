@@ -11,6 +11,7 @@ import { uniqueId } from '../dialog-helpers.js';
 import { planName } from '../org/org-switcher.js';
 import { platformOrgHash, platformOrgOf } from '../router.js';
 import { createOrgDetail } from './org-detail.js';
+import { createOrgDialog } from './org-create-dialog.js';
 
 const KINDS = [['', 'Any kind'], ['business', 'Business'], ['personal', 'Personal'], ['integrator', 'Integrator'], ['platform', 'Platform']];
 const STATUSES = [['', 'Any status'], ['active', 'Active'], ['suspended', 'Suspended'], ['pending_deletion', 'Being deleted']];
@@ -131,12 +132,28 @@ export function createOrgsPage(root, { api, caps }) {
     page([el('section', { className: 'home-block', attrs: { 'aria-labelledby': 'plat-orgs-title' } }, [
       el('div', { className: 'home-block-head' }, [el('h2', { attrs: { id: 'plat-orgs-title' } }, [
         el('span', { text: 'Organisations ' }), el('span', { className: 'muted', text: String(orgs.length) }),
-      ])]),
+      ]), newOrgButton()]),
       filters(),
       message.node,
       tree(),
       more,
     ])]);
+  }
+
+  /** "New organisation…" (platform.orgs.manage): made, its invitation link shown, then its page opens. */
+  function newOrgButton() {
+    if (!caps.can('platform.orgs.manage')) return null;
+    return el('button', { className: 'btn btn-primary btn-sm', attrs: { type: 'button' }, on: { click: async () => {
+      message.clear();
+      try {
+        const made = await createOrgDialog({ api });
+        if (!made?.org?.id) return;
+        loaded = false; // the list now has one more
+        location.hash = platformOrgHash(made.org.id);
+      } catch (err) {
+        message.error(err?.message || 'The form didn\'t open. Try again.');
+      }
+    } } }, [icon('plus', { size: 14 }), el('span', { text: 'New organisation…' })]);
   }
 
   /** Back to the list: the console's own address (the list shows as it was). */

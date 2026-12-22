@@ -15,6 +15,7 @@ import { orgSupportHandlers, orgSupportState } from './mock-org-support.js';
 import { sharingHandlers, sharingState } from './mock-org-sharing.js';
 import { linksHandlers, linksState } from './mock-org-links.js';
 import { platformHandlers, platformState } from './mock-platform.js';
+import { extraHandlers, extraState } from './mock-org-extras.js';
 
 // [key, level, feature, write, sensitive, description] — spec §7.1
 const PERMISSION_ROWS = [
@@ -128,6 +129,7 @@ export function createMockOrgServer({ auth, orgPerms = ALL, platformPerms = [], 
     ...orgSupportState(),
     ...sharingState(),
     ...linksState(),
+    ...extraState(),
     platformPerms: [...platformPerms],
   };
   const log = [];
@@ -228,6 +230,7 @@ export function createMockOrgServer({ auth, orgPerms = ALL, platformPerms = [], 
       return ok({});
     }],
     ...tenancyHandlers(state),
+    ...extraHandlers(state), // before platformHandlers: its PATCH of an org also moves it (parentId)
     ...platformHandlers(state),
     ...orgSupportHandlers(state),
     ...sharingHandlers(state),
