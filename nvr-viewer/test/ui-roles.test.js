@@ -104,3 +104,47 @@ test('an edit sends If-Match; a stale one is refused in plain words', async () =
     dom.restore();
   }
 });
+
+test('a refused role shows each problem under its field (§12.9 details.issues), for a new role and an edit', async () => {
+  const { dom, org, button, switches } = await mountRoles();
+  const input = (name) => dom.findAll('input').find((i) => i.getAttribute('name') === name);
+  const issueUnder = (name) => dom.findAll('.field').find((f) => f.querySelector('input')?.getAttribute('name') === name)
+    ?.querySelector('.field-issue')?.textContent;
+  try {
+    dom.findAll('button').find((b) => b.getAttribute('data-perm') === 'roles.manage' && b.className.includes('btn-primary')).click();
+    await settle();
+    input('role-name').value = 'N'.repeat(61);
+    input('role-about').value = 'd'.repeat(301);
+    dom.find('form').dispatch('submit');
+    await settle(10);
+    assert.equal(issueUnder('role-name'), 'Use at most 60 characters.');
+    assert.equal(issueUnder('role-about'), 'Use at most 300 characters.');
+    assert.equal(input('role-about').getAttribute('aria-invalid'), 'true');
+
+    org.state.roles.push({ id: 'r9', name: 'Guards', builtin: false, permissions: ['live.view'], updatedAt: '2026-12-20T00:00:00.000Z' });
+    const page = createRolesPage(dom.body, { api: createOrgApi(createRequest({ fetchImpl: org.fetch })), caps: { current: () => ({ org: { id: 'o1' } }), can: () => true, feature: () => true } });
+    await page.enter();
+    await settle();
+    button('Edit Guards').click();
+    await settle();
+    input('role-name').value = 'G'.repeat(61);
+    switches().find((s) => s.value === 'live.view').checked = true;
+    dom.find('form').dispatch('submit');
+    await settle(10);
+    assert.equal(issueUnder('role-name'), 'Use at most 60 characters.', 'an edit keeps the details when it rewraps the error');
+  } finally {
+    dom.restore();
+  }
+});
+
+test('changing a built-in role is refused as BUILTIN_ROLE, in the server\'s words', async () => {
+  const { dom, org } = await mountRoles();
+  try {
+    const res = await org.fetch('api/orgs/o1/roles/r-viewer', { method: 'PATCH', headers: { 'If-Match': '2026-12-01T00:00:00.000Z' }, body: JSON.stringify({ name: 'Mine' }) });
+    const body = await res.json();
+    assert.equal(res.status, 403);
+    assert.equal(body.code, 'BUILTIN_ROLE');
+  } finally {
+    dom.restore();
+  }
+});

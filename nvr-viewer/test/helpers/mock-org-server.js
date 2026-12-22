@@ -9,7 +9,7 @@
 // - roles carry updatedAt, sent back in If-Match on PATCH (409 STALE when it moved on);
 // - /api/permissions items carry the server's description.
 
-import { fail, ok } from './mock-envelope.js';
+import { fail, invalid, ok } from './mock-envelope.js';
 import { tenancyHandlers, tenancyState } from './mock-org-tenancy.js';
 import { orgSupportHandlers, orgSupportState } from './mock-org-support.js';
 import { sharingHandlers, sharingState } from './mock-org-sharing.js';
@@ -81,6 +81,16 @@ const ROLES = [
   builtin('r-admin', 'admin', 'Admin', ALL.filter((p) => p !== 'org.owner')),
   builtin('r-viewer', 'viewer', 'Viewer', VIEWER),
 ];
+
+/** A role's name and description as src/tenancy/roles.js checks them (1–60, at most 300), as issues. */
+function roleIssues({ name, description }, { creating }) {
+  const n = String(name ?? '').trim();
+  const issues = [];
+  if ((creating || name !== undefined) && !n) issues.push({ path: 'name', message: 'This is required.' });
+  if (n.length > 60) issues.push({ path: 'name', message: 'Use at most 60 characters.' });
+  if (String(description ?? '').trim().length > 300) issues.push({ path: 'description', message: 'Use at most 300 characters.' });
+  return issues;
+}
 
 const member = (id, name, email, roleId, extra = {}) => ({
   user: { id, name, email }, role: ROLES.find((r) => r.id === roleId) ? { id: roleId, name: ROLES.find((r) => r.id === roleId).name } : null,
@@ -198,14 +208,19 @@ export function createMockOrgServer({ auth, orgPerms = ALL, platformPerms = [], 
     ['DELETE', /^api\/orgs\/o\d\/invitations\/([^/]+)$/, (m) => { state.invitations = state.invitations.filter((i) => i.id !== m[1]); return { status: 204, body: null }; }],
     ['GET', /^api\/orgs\/o\d\/roles$/, () => ok({ items: state.roles })],
     ['POST', /^api\/orgs\/o\d\/roles$/, (m, body) => {
+      const issues = roleIssues(body, { creating: true });
+      if (issues.length) return invalid(issues);
       const role = { id: `r${++state.nextId}`, name: body.name, description: body.description ?? '', builtin: false, permissions: body.permissions, updatedAt: new Date(1_800_000_000_000 + state.nextId).toISOString() };
       state.roles = [...state.roles, role];
       return ok(role, 201);
     }],
     ['PATCH', /^api\/orgs\/o\d\/roles\/([^/]+)$/, (m, body, init) => {
       const role = findRole(m[1]);
-      if (!role || role.builtin) return fail(404, 'NOT_FOUND', 'Not found.');
+      if (!role) return fail(404, 'NOT_FOUND', 'Not found.');
+      if (role.builtin) return fail(403, 'BUILTIN_ROLE', 'Built-in roles cannot be changed. Copy it into a custom role instead.');
       if (init.headers?.['If-Match'] !== role.updatedAt) return fail(409, 'STALE', 'This role was changed by someone else.');
+      const issues = roleIssues(body, { creating: false });
+      if (issues.length) return invalid(issues);
       Object.assign(role, body, { updatedAt: new Date(1_800_000_000_000 + ++state.nextId).toISOString() });
       return ok(role);
     }],

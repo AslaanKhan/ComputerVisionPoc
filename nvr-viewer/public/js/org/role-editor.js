@@ -7,6 +7,7 @@ import { el } from '../dom.js';
 import { icon } from '../icons.js';
 import { uniqueId } from '../dialog-helpers.js';
 import { field, messageLine, setBusy } from '../auth/form-kit.js';
+import { clearIssues, showIssues } from '../form-issues.js';
 import { groupPermissions, switchState } from './permission-groups.js';
 
 const NAME_MAX = 60;
@@ -47,7 +48,8 @@ export function createRoleEditor({ role, catalogue, mine, readOnly, heading, onS
   const held = new Set(role?.permissions ?? []);
   const message = messageLine();
   const name = field({ label: 'Name', name: 'role-name', autocomplete: 'off', attrs: { maxlength: String(NAME_MAX), required: '' } });
-  const about = field({ label: 'Description (optional)', name: 'role-about', autocomplete: 'off', attrs: { maxlength: String(ABOUT_MAX) } });
+  // data-field: the server's name for it, so its refusals (§12.9 details.issues) go under it.
+  const about = field({ label: 'Description (optional)', name: 'role-about', autocomplete: 'off', attrs: { maxlength: String(ABOUT_MAX), 'data-field': 'description' } });
   name.input.value = role?.name ?? '';
   about.input.value = role?.description ?? '';
   [name.input, about.input].forEach((i) => { i.disabled = readOnly; });
@@ -84,9 +86,11 @@ export function createRoleEditor({ role, catalogue, mine, readOnly, heading, onS
     const permissions = [...form.querySelectorAll('.diag-switch-input')].filter((i) => i.checked).map((i) => i.value);
     setBusy(save, true, 'Saving…');
     message.clear();
+    clearIssues(form);
     try {
       await onSave({ name: value, description: about.input.value.trim(), permissions });
     } catch (err) {
+      showIssues(form, err);
       message.error(err.message);
     } finally {
       setBusy(save, false);

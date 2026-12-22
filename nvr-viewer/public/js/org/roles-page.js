@@ -105,7 +105,7 @@ export function createRolesPage(root, { api, caps }) {
         try {
           await api.updateRole(orgId(), role.id, input, role.updatedAt);
         } catch (err) {
-          throw Object.assign(new Error(roleErrorMessage(err)), { code: err.code });
+          throw Object.assign(new Error(roleErrorMessage(err), { cause: err }), { code: err.code });
         }
         await load();
         showList(`Saved ${input.name}.`);
