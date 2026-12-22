@@ -65,6 +65,9 @@ export function readWarmSecs(raw) {
   return n <= MAX_WARM_SECS ? n : DEFAULT_WARM_SECS;
 }
 
+/** NVR_APP_LAB=1 turns the AI lab on; anything else (and unset) leaves it off. */
+export const readLabSwitch = (raw) => String(raw ?? '').trim() === '1';
+
 /** NVR_APP_FAST_PROBE=1: ffmpeg takes a shorter first look at ISUP and CP Plus video (see go2rtc.js). */
 export const readFastProbe = (raw) => String(raw ?? '').trim() === '1';
 
@@ -224,6 +227,12 @@ export const CONFIG = Object.freeze({
    * own port, which has no login). Off unless NVR_APP_PHONE_LINKS=1; see src/web/phone-links.js.
    */
   phoneLinks: process.env.NVR_APP_PHONE_LINKS === '1',
+  /**
+   * The AI lab (Motion lab, findings, watch station): internal only, never shown to customers.
+   * Off unless NVR_APP_LAB=1; the local lab server (tools/lab/dev-server.js) turns it on for its pages.
+   * Reported by /api/status; it becomes the per-organisation feature switch "ai.lab" later.
+   */
+  lab: readLabSwitch(process.env.NVR_APP_LAB),
   /** Seconds an unwatched sub stream stays running so a returning tile starts at once (NVR_APP_WARM_SECS, 0 = off). */
   warmSecs: readWarmSecs(process.env.NVR_APP_WARM_SECS),
   /** Shorter ffmpeg probing for ISUP and CP Plus live video (NVR_APP_FAST_PROBE=1); off by default. */

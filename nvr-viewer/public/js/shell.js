@@ -8,6 +8,8 @@ import {
 } from './router.js';
 import { parseDeepLink } from './deep-link.js';
 import { parseRecordingsLink } from './recordings-link.js';
+import { el } from './dom.js';
+import { icon } from './icons.js';
 
 const APP_NAME = 'NVR Viewer';
 
@@ -69,6 +71,17 @@ export function createShell({ sections, onLink = () => undefined, onRecordingsLi
     listeners.forEach((fn) => fn(next));
   }
 
+  /** The AI Lab entry in the section rail, after Recordings, and its section's name. */
+  function addLabEntry() {
+    if (document.getElementById('nav-lab')) return;
+    const item = el('li', { attrs: { id: 'nav-lab' } }, [
+      el('a', { className: 'app-nav-link', attrs: { href: '#/lab', 'data-nav': 'lab' } }, [icon('flask', { size: 20 }), el('span', { text: SECTION_TITLES.lab })]),
+    ]);
+    document.querySelector('.app-nav [data-nav="recordings"]')?.closest('li')?.after(item);
+    document.getElementById('section-lab')?.setAttribute('aria-label', SECTION_TITLES.lab);
+    if (route?.section === 'lab') showPanels('lab'); // marks the new entry as the current page
+  }
+
   function go(section, sub = '') {
     const hash = routeHash({ section, sub });
     if (location.hash === hash) return;
@@ -85,10 +98,14 @@ export function createShell({ sections, onLink = () => undefined, onRecordingsLi
     go,
     current: () => route,
     labPresence: () => lab,
-    /** Called once the lab check is done: shows or hides the AI Lab entry, and leaves a lab route if absent. */
+    /**
+     * Called once the lab check is done: adds the AI Lab entry where the lab is there (the page
+     * has no trace of it otherwise, see features.js), and leaves a lab route if absent.
+     */
     setLab(presence) {
       lab = presence;
-      document.getElementById('nav-lab').hidden = presence !== 'present';
+      if (presence === 'present') addLabEntry();
+      else document.getElementById('nav-lab')?.remove();
       route = route && allowedRoute(route, lab) === route ? route : null;
       apply();
     },

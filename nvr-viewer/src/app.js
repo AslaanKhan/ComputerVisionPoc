@@ -62,6 +62,7 @@ function stripBase(url, basePath) {
  *   `views` enables /api/views; `autoConnectPort` and `isupPort` (0 = off) are reported by /api/status.
  *   `clips` saves live clips and recording exports as MP4 (without it those routes say it is not set up).
  *   `rpcConsole` (NVR_APP_RPC_CONSOLE) turns on the installer's command console; off by default.
+ *   `lab` (NVR_APP_LAB) lets the page show the AI lab, which is internal; off by default.
  *   `phoneLinks`: () => this app's network addresses for phones (web/phone-links.js), worked out per
  *   request and shown by /api/status to a local, direct page only.
  *   `liveStats` times live starts (a new one by default); `warmSecs` (NVR_APP_WARM_SECS, 0 = off)
@@ -78,7 +79,7 @@ function stripBase(url, basePath) {
  */
 export function createApp({
   store, service, media, views, autoConnectPort = 0, isupPort = 0, publicDir, allowedHosts = [], basePath = '', logger = defaultLogger,
-  clips = null, clipMaxSecs, rpcConsole = false, phoneLinks = () => [], liveStats = null, warmSecs = 0, previews = null,
+  clips = null, clipMaxSecs, rpcConsole = false, lab = false, phoneLinks = () => [], liveStats = null, warmSecs = 0, previews = null,
   settingsChanges = null, alerts = null, bookmarks = null, evidence = null, exportNotes = null, tours = null,
   allowLocalRecorders = allowLoopbackRecorders(),
 }) {
@@ -93,7 +94,7 @@ export function createApp({
   const ensureStream = createStreamEnsurer({ store, service, media, playback });
   const route = createRouter([
     ...buildRoutes({
-      store, service, media, views, autoConnectPort, isupPort, reachability: createReachabilityLog({ logger }), playback, rpcConsole, phoneLinks,
+      store, service, media, views, autoConnectPort, isupPort, reachability: createReachabilityLog({ logger }), playback, rpcConsole, lab, phoneLinks,
       lifecycle: createRecorderLifecycle({ settingsChanges, alerts }), allowLocalRecorders,
     }),
     ...clipRoutes({ store, service, clips, ensureStream, playback, clipMaxSecs, notes: exportNotes }),

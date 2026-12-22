@@ -7,6 +7,8 @@
 //                      and recorded video (video-routes.js);
 // - /lab-watch/…      recording cameras and running the lab on them unattended (watch-station.js);
 // - /lab-ai/session   where the TensorRT service (../nvr-ai-service) listens and its token (ai-session.js);
+// - /nvr/api/status   the app's own answer with the AI lab switched on (status-flag.js): the app keeps
+//                      it off (NVR_APP_LAB unset), and only pages opened here show it;
 // - everything else   passed to a running NVR Viewer (LAB_UPSTREAM), e.g. test8 through an SSH tunnel.
 // Usage: node tools/lab/dev-server.js   (LAB_PORT=8795 LAB_UPSTREAM=http://127.0.0.1:8794
 //        LAB_DATA_DIR=../nvr-lab-testset LAB_FINDINGS_DIR=../nvr-lab-findings LAB_FINDINGS_DAYS=0 (0: findings kept with no time limit)
@@ -27,6 +29,7 @@ import { createVideoHandler, isVideoRoute } from './video-routes.js';
 import { createWatchHandler, WATCH_PREFIX } from './watch-routes.js';
 import { createWatchStation } from './watch-station.js';
 import { AI_SESSION_PATH, createAiSessionHandler } from './ai-session.js';
+import { STATUS_PATH, withLabOn } from './status-flag.js';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(HERE, '..', '..');
@@ -160,6 +163,24 @@ function passOn(req, res) {
   req.pipe(up);
 }
 
+/** The app's /api/status, read whole so the lab switch can be turned on in it. */
+function passOnStatus(req, res) {
+  const headers = { ...upstreamHeaders(req.headers), 'accept-encoding': 'identity' };
+  const up = http.request({ host: UPSTREAM.hostname, port: UPSTREAM.port, path: req.url, method: 'GET', headers }, (r) => {
+    const parts = [];
+    r.on('data', (c) => parts.push(c));
+    r.on('end', () => {
+      const body = withLabOn(Buffer.concat(parts).toString('utf8'));
+      const { 'content-length': _length, 'transfer-encoding': _chunked, ...rest } = r.headers;
+      res.writeHead(r.statusCode, { ...rest, 'content-length': Buffer.byteLength(body) });
+      res.end(body);
+    });
+    r.on('error', () => res.destroy());
+  });
+  up.on('error', () => { res.writeHead(502).end(); });
+  up.end();
+}
+
 function passOnUpgrade(req, socket, head) {
   const up = net.connect(Number(UPSTREAM.port), UPSTREAM.hostname, () => {
     const lines = [`${req.method} ${req.url} HTTP/1.1`, ...Object.entries(upstreamHeaders(req.headers)).map(([k, v]) => `${k}: ${v}`), '', ''];
@@ -192,6 +213,7 @@ http.createServer((req, res) => {
     const file = localFile(PUBLIC, rel === '/' ? '/index.html' : rel);
     if (file) return serveFile(res, file, rel === '/' ? '/index.html' : rel);
   }
+  if (req.method === 'GET' && pathname === STATUS_PATH) return passOnStatus(req, res);
   return passOn(req, res);
 }).on('upgrade', passOnUpgrade).listen(PORT, '127.0.0.1', () => {
   process.stdout.write(`Lab server on http://127.0.0.1:${PORT}/nvr/ (test set in ${store.dir}, findings in ${findings?.dir ?? 'nowhere'})\n`);

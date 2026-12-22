@@ -5,7 +5,7 @@ import { isAdmin, setAdmin, onAdminChange } from './admin.js';
 import { createSummary } from './diag-summary.js';
 import { createTools } from './diag-tools.js';
 import { refreshStates } from './diag-health.js';
-import { isLabOn, onLabChange, setLabOn } from './lab/lab-toggle.js';
+import { FEATURE, featureOn } from './features.js';
 
 const REFRESH_MS = 4000;
 const PROBLEM_LOG_LIMIT = 300;
@@ -27,7 +27,8 @@ export function createDiagnostics() {
   const summary = createSummary();
   const tools = createTools();
   const adminSwitch = createAdminSwitch();
-  const labSwitch = createLabSwitch(() => hide());
+  // The Motion lab is internal: its switch exists only where the server turns the AI lab on.
+  const labSlot = el('div', { className: 'diag-lab-slot', attrs: { hidden: '' } });
 
   const closeBtn = el('button', {
     className: 'icon-btn', attrs: { type: 'button', title: 'Close', 'aria-label': 'Close status and help' },
@@ -41,7 +42,7 @@ export function createDiagnostics() {
     on: { keydown: trapFocus },
   }, [
     el('header', { className: 'diag-head' }, [title, closeBtn]),
-    el('div', { className: 'diag-body' }, [summary.node, labSwitch.node, tools.node]),
+    el('div', { className: 'diag-body' }, [summary.node, labSlot, tools.node]),
     adminSwitch.node,
   ]);
   const backdrop = el('div', { className: 'diag-backdrop', on: { click: () => hide() } });
@@ -50,7 +51,7 @@ export function createDiagnostics() {
   function applyMode() {
     const on = isAdmin();
     tools.node.hidden = !on;
-    labSwitch.node.hidden = !on;
+    labSlot.hidden = !on || !labSlot.firstChild;
     adminSwitch.sync(on);
   }
 
@@ -132,17 +133,31 @@ export function createDiagnostics() {
     if (on && open) refreshTools();
   });
   applyMode();
+  addLabSwitch(labSlot, () => hide()).then(applyMode);
   document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && open) hide(); });
 
   return { toggle: () => (open ? hide() : show()), close: hide };
 }
 
 /**
+ * Puts the Motion lab switch in its slot when the server has the AI lab on; otherwise the lab's code
+ * is never loaded and the slot stays empty.
+ * @param {HTMLElement} slot @param {() => void} onTurnedOn
+ */
+async function addLabSwitch(slot, onTurnedOn) {
+  if (!(await featureOn(FEATURE.AI_LAB))) return;
+  try {
+    slot.replaceChildren(createLabSwitch(await import('./lab/lab-toggle.js'), onTurnedOn).node);
+  } catch { /* no lab switch: the rest of the drawer works without it */ }
+}
+
+/**
  * The Motion lab switch (with the technical tools): shows, live on the selected camera, how movement
  * is spotted, identified and followed. Turning it on closes the drawer so the camera is visible.
+ * @param {{ isLabOn: () => boolean, onLabChange: (fn: (on: boolean) => void) => void, setLabOn: (on: boolean) => void }} toggle
  * @param {() => void} onTurnedOn
  */
-function createLabSwitch(onTurnedOn) {
+function createLabSwitch({ isLabOn, onLabChange, setLabOn }, onTurnedOn) {
   const input = el('input', {
     className: 'diag-switch-input',
     attrs: { type: 'checkbox', role: 'switch', id: 'diag-lab-switch', 'aria-describedby': 'diag-lab-help' },

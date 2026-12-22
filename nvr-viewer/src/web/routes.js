@@ -264,14 +264,15 @@ function viewRoutes(views) {
  *   autoConnectPort?: number, isupPort?: number,
  *   reachability?: ReturnType<typeof createReachabilityLog>,
  *   cameraTally?: ReturnType<typeof createCameraTally>, ptz?: ReturnType<typeof createPtzControl>,
- *   playback?: ReturnType<typeof createPlaybackStreams>, rpcConsole?: boolean }} deps
- *   without `views` the /api/views routes are not offered; `rpcConsole` turns on the command console
+ *   playback?: ReturnType<typeof createPlaybackStreams>, rpcConsole?: boolean, lab?: boolean }} deps
+ *   without `views` the /api/views routes are not offered; `rpcConsole` turns on the command console;
+ *   `lab` (NVR_APP_LAB) tells the page the AI lab may show (internal only, off by default)
  * @returns {import('./http-utils.js').Route[]}
  */
 export function buildRoutes({
   store, service, media, views, autoConnectPort = 0, isupPort = 0,
   reachability = createReachabilityLog(), cameraTally = createCameraTally(), ptz = createPtzControl({ service }),
-  playback = createPlaybackStreams({ media }), rpcConsole = false, phoneLinks = () => [],
+  playback = createPlaybackStreams({ media }), rpcConsole = false, lab = false, phoneLinks = () => [],
   lifecycle = createRecorderLifecycle(), allowLocalRecorders = allowLoopbackRecorders(),
 }) {
   const recorderOpts = { allowLoopback: allowLocalRecorders };
@@ -290,6 +291,8 @@ export function buildRoutes({
       handler: async ({ res, req }) => ok(res, {
         media: media.status(), autoConnect: autoConnectStatus(autoConnectPort), isup: autoConnectStatus(isupPort),
         rpcConsole: Object.freeze({ enabled: rpcConsole === true }),
+        // The AI lab is internal: the page shows none of it unless this says so (public/js/features.js).
+        lab: Object.freeze({ enabled: lab === true }),
         // This computer's network addresses, for "Show QR" on a localhost page only (see phone-links.js).
         phoneLinks: isLocalDirectRequest(req?.headers) ? phoneLinks() : [],
       }),

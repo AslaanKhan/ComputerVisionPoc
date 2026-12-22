@@ -1,17 +1,15 @@
 /**
  * Wires the app's sections to the shell: Home, Live (the wall, built by app.js), Recordings,
- * AI Lab (local lab server only) and Settings. Live's tiles are never torn down: leaving Live
+ * AI Lab (internal: only where the server turns it on, see features.js) and Settings. Live's tiles are never torn down: leaving Live
  * only tells the grid it is out of sight, so it stops its video after a few seconds.
  */
 import { api } from './api.js';
 import { createShell } from './shell.js';
 import { createHome } from './home.js';
-import { createLabHub } from './lab-hub.js';
 import { createRecordingsSection } from './recordings-section.js';
 import { createSettingsPage } from './settings-page.js';
-import { detectLab, loadToday, loadWatch } from './lab-presence.js';
 import { overviewsToLoad } from './home-model.js';
-import { setLabOn } from './lab/lab-toggle.js';
+import { FEATURE, featureOn } from './features.js';
 
 const $ = (id) => document.getElementById(id);
 /** How often Home reads the lab's counts while it is on screen (local lab server only). */
@@ -44,7 +42,9 @@ export function createSections(deps) {
     onLab: (sub = '') => go('lab', sub),
   });
   const settings = createSettingsPage($('section-settings'), { onAdd: deps.onAdd, onMenu: deps.onMenu });
-  const lab = createLabHub($('section-lab'), { onMotionLab: () => { go('live'); setLabOn(true); } });
+  /** The AI Lab hub and the lab server's reads: loaded only where the AI lab is on (loadLab). */
+  let lab = null;
+  let labApi = null;
   const recordings = createRecordingsSection($('section-recordings'), {
     api, getNvrs: () => getState().nvrs, isReady: () => getState().nvrsLoaded, onClose: () => go('home'),
   });
@@ -53,7 +53,8 @@ export function createSections(deps) {
   let labTimer = null;
   const labData = { today: null, todayError: '', watch: null, watchError: '' };
   async function refreshLab() {
-    const [today, watch] = await Promise.allSettled([loadToday(), loadWatch()]);
+    if (!labApi) return;
+    const [today, watch] = await Promise.allSettled([labApi.loadToday(), labApi.loadWatch()]);
     if (today.status === 'fulfilled') labData.today = today.value;
     labData.todayError = today.status === 'rejected' ? today.reason.message : '';
     if (watch.status === 'fulfilled') labData.watch = watch.value;
@@ -83,23 +84,44 @@ export function createSections(deps) {
       home: { enter: () => { home.render(getState()); askOverviews(getState()); }, leave: () => undefined },
       live: { enter: () => grid.setShown(true), leave: () => { deps.onLeaveLive(); grid.setShown(false); } },
       recordings: { enter: () => recordings.enter(), leave: () => recordings.leave() },
-      lab: { enter: (sub) => lab.enter(sub), leave: () => lab.leave() },
+      lab: { enter: (sub) => lab?.enter(sub), leave: () => lab?.leave() },
       settings: { enter: () => settings.render(getState()) },
     },
   });
   shell.onChange(syncLabFeed);
 
+  /**
+   * Where the server has the AI lab on, loads the hub and asks the lab server whether it is there.
+   * Elsewhere none of the lab's code loads and nothing is asked: the AI Lab entry stays hidden.
+   */
+  async function loadLab() {
+    if (!(await featureOn(FEATURE.AI_LAB))) return 'absent';
+    try {
+      const [{ createLabHub }, presenceApi, { setLabOn }] = await Promise.all([
+        import('./lab-hub.js'), import('./lab-presence.js'), import('./lab/lab-toggle.js'),
+      ]);
+      const { present } = await presenceApi.detectLab();
+      if (!present) return 'absent';
+      labApi = presenceApi;
+      lab = createLabHub($('section-lab'), { onMotionLab: () => { go('live'); setLabOn(true); } });
+      return 'present';
+    } catch {
+      return 'absent';
+    }
+  }
+
   return Object.freeze({
     go,
     isLive: () => shell.current()?.section === 'live',
-    /** Shows the section in the address (or Home), then looks for the lab server in the background. */
+    /** Shows the section in the address (or Home), then looks for the lab in the background (loadLab). */
     start() {
       shell.start();
       grid.setShown(shell.current().section === 'live', { now: true });
-      detectLab().then(({ present }) => {
-        const presence = present ? 'present' : 'absent';
-        lab.setPresence(presence);
+      loadLab().then((presence) => {
+        lab?.setPresence(presence);
         shell.setLab(presence);
+        const now = shell.current();
+        if (lab && now?.section === 'lab') lab.enter(now.sub); // the lab page was asked for while it loaded
         syncLabFeed();
       });
     },
