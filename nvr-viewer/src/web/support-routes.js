@@ -2,7 +2,7 @@
 //   GET  /api/platform/support-sessions?orgId&live&limit&cursor  -> {items, nextCursor}     platform.orgs.read
 //   POST /api/platform/support-sessions {orgId, mode, targetUserId?, reason, ticketRef?, minutes?, write?,
 //        approvalRequestId?, breakGlass?} -> 201 {session} (+ the rotated session cookie), or
-//        202 {approvalRequestId, existing} when the org wants to approve first           platform.orgs.enter
+//        202 {approvalRequestId, existing, expiresAt} when the org wants to approve first platform.orgs.enter
 //   POST /api/platform/support-sessions/:id/elevate {reason (1-200)} -> the session      signed in (below)
 //   POST /api/platform/support-sessions/:id/end {reason?} -> {session} (+ cookie when it was one's own)
 // The banner calls elevate and end with the capability document's support.id for every kind of session: an
@@ -48,7 +48,8 @@ export function supportRoutes({ sessions, integrators, cookies }) {
         if (!body) return undefined;
         const started = await sessions.start(actorOf(context), body);
         if (started.pending) {
-          return ok(res, { approvalRequestId: started.pending.approvalRequestId, existing: started.pending.existing === true }, 202);
+          const { approvalRequestId, existing, expiresAt } = started.pending;
+          return ok(res, { approvalRequestId, existing: existing === true, expiresAt: expiresAt ?? null }, 202);
         }
         setSessionToken(res, cookies, started.token, context);
         return ok(res, { session: started.session }, 201);

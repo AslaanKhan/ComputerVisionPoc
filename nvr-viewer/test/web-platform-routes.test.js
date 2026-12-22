@@ -166,6 +166,22 @@ test('the banner: someone who is not staff goes to the integrator service', asyn
   assert.equal((await ivy.call('POST', `/api/platform/support-sessions/${id}/elevate`, { reason: 'fix' })).status, 200);
 });
 
+test('approval needed: 202 with the request id, whether it was already pending, and when it lapses', async () => {
+  reset();
+  const saved = real.sessions;
+  const expiresAt = '2026-12-23T10:00:00.000Z';
+  real.sessions = { start: async () => ({ pending: { approvalRequestId: 'ar-1', expiresAt, existing: true } }) };
+  try {
+    const sam = await signedIn('sam@example.com');
+    const res = await sam.call('POST', '/api/platform/support-sessions', { orgId: acme, mode: 'enter', reason: 'ticket 7' });
+    assert.equal(res.status, 202);
+    assert.deepEqual(res.body.data, { approvalRequestId: 'ar-1', existing: true, expiresAt });
+    assert.equal(sessionCookie(res), undefined, 'no session cookie while waiting');
+  } finally {
+    real.sessions = saved;
+  }
+});
+
 test('a real support session: started with a new cookie, pinned to the org, elevated and ended from the banner', async () => {
   reset();
   const sam = await signedIn('sam@example.com');
