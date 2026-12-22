@@ -102,19 +102,26 @@ async function readPage(q, scope, scopeParams, filters, { withOrg = false } = {}
 }
 
 /**
- * The platform log: platform-visible rows of every org (orgIds null) or of the given orgs and their
- * customer orgs. Run it inside system('platform-console') after requirePlatform(actor, 'platform.audit.read').
+ * The platform log: platform-visible rows of every org (orgIds null), or of the given orgs, plus the customer
+ * orgs of those listed in withChildren (a staff scope entry with include_children). Only a listed org's
+ * children count: withChildren alone opens nothing. Run it inside system('platform-console') after
+ * requirePlatform(actor, 'platform.audit.read').
  * @param {import('../db/tx.js').Queryable} q
- * @param {{ orgIds: string[]|null }} scope  orgIds: the staff member's orgs (children included), null = all
+ * @param {{ orgIds: string[]|null, withChildren?: string[] }} scope  orgIds: the staff member's orgs, null = all
  * @param {Record<string, unknown>} input  as the org log, plus nothing else
  * @returns {Promise<{ items: AuditItem[], nextCursor: string|null }>}
  */
-export async function readPlatformAudit(q, { orgIds }, input) {
+export async function readPlatformAudit(q, { orgIds, withChildren = [] }, input) {
   const filters = parseInput(filtersSchema, input ?? {});
-  const scope = orgIds === null ? ['e.platform_visible']
-    : ['e.platform_visible', `e.org_id in (select o.id from app.orgs o where o.id = any($1::uuid[])
-        or o.parent_org_id = any($1::uuid[]))`];
-  const { items, nextCursor } = await readPage(q, scope, orgIds === null ? [] : [orgIds], filters, { withOrg: true });
+  if (orgIds === null) {
+    const { items, nextCursor } = await readPage(q, ['e.platform_visible'], [], filters, { withOrg: true });
+    return { items, nextCursor };
+  }
+  if (!Array.isArray(orgIds) || !Array.isArray(withChildren)) throw new TypeError('platform audit: orgIds and withChildren are lists');
+  const parents = withChildren.filter((id) => orgIds.includes(id));
+  const scope = ['e.platform_visible', `e.org_id in (select o.id from app.orgs o where o.id = any($1::uuid[])
+      or o.parent_org_id = any($2::uuid[]))`];
+  const { items, nextCursor } = await readPage(q, scope, [orgIds, parents], filters, { withOrg: true });
   return { items, nextCursor };
 }
 

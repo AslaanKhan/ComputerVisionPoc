@@ -189,6 +189,29 @@ test('the platform log: platform-visible rows of every org, or of the staff memb
   assert.equal(scoped.items.some((i) => i.orgId === w.org), false);
 });
 
+test('the platform log: an integrator\'s customers only for a scope entry that includes them', async () => {
+  const { seedOrg } = await import('./helpers/db-seed.js');
+  const integrator = await seedOrg(t.admin, { slug: 'audit-int', kind: 'integrator', plan: 'business' });
+  const customer = await seedOrg(t.admin, { slug: 'audit-cust', parent: integrator });
+  for (const org of [integrator, customer]) {
+    await t.admin.query(`insert into app.audit_events (org_id, platform_visible, actor_kind, actor_label, action, outcome)
+      values ($1, true, 'staff', 'Sam (platform support)', 'support.start', 'success')`, [org]);
+  }
+  const read = (scope) => t.db.system('platform-console', (q) => readPlatformAudit(q, scope, { action: 'support.' }));
+  const orgsOf = (page) => new Set(page.items.map((i) => i.orgId));
+
+  const alone = orgsOf(await read({ orgIds: [integrator] }));
+  assert.ok(alone.has(integrator));
+  assert.equal(alone.has(customer), false, 'no include_children: the customers stay hidden');
+  const withKids = orgsOf(await read({ orgIds: [integrator], withChildren: [integrator] }));
+  assert.ok(withKids.has(customer));
+  // Children only of a listed org: naming an org in withChildren alone opens nothing.
+  const sneaky = orgsOf(await read({ orgIds: [w.org], withChildren: [integrator] }));
+  assert.equal(sneaky.has(customer) || sneaky.has(integrator), false);
+  const all = orgsOf(await read({ orgIds: null }));
+  assert.ok(all.has(customer) && all.has(integrator));
+});
+
 test('CSV export: audit.export, at most 31 days, one header line, cells safe for spreadsheets', async () => {
   const biz = await actorFor(t, w.org, w.owner);
   const range = { from: new Date(NOW - 86400e3).toISOString(), to: new Date(NOW + 86400e3).toISOString() };
