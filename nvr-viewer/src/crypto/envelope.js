@@ -1,8 +1,12 @@
 // Envelope encryption (spec §3.10). Values are AES-256-GCM encrypted in the versioned format
 //   0x01 | key version (u32, big-endian) | iv (12 bytes) | tag (16 bytes) | ciphertext
-// The AAD binds a value to its place ("<table>:<row id>:<column>", or "org:<id>:v<n>" for a wrapped
-// data key), so a ciphertext copied elsewhere does not decrypt. The 5 header bytes are authenticated
-// too (they are prepended to the AAD), so a changed key version is caught as tampering.
+// The AAD binds a value to its place, so a ciphertext copied elsewhere does not decrypt:
+//   "nvr:field:<org id>:<table>:<row id>:<column>" for a column value,
+//   "nvr:dek:<org id>:v<n>"                        for a wrapped data key.
+// Each kind has its own domain prefix and a fixed number of parts, and no part may contain ':', so
+// two different places never give the same AAD. The 5 header bytes are authenticated too (they are
+// prepended to the AAD), so a changed key version is caught as tampering.
+// Ciphertext may arrive as any Uint8Array (PGlite returns bytea that way), not only as a Buffer.
 // Errors never carry key material, plaintext or ciphertext.
 import { createCipheriv, createDecipheriv, createSecretKey, randomBytes, KeyObject } from 'node:crypto';
 
@@ -39,17 +43,27 @@ function checkAad(aad) {
 
 const fullAad = (header, aad) => Buffer.concat([header, Buffer.from(aad, 'utf8')]);
 
-/**
- * The AAD of an encrypted column value.
- * @param {string} table @param {string} rowId @param {string} column
- * @returns {string}
- */
-export function fieldAad(table, rowId, column) {
-  for (const part of [table, rowId, column]) {
+/** @param {unknown[]} parts */
+function checkAadParts(parts) {
+  for (const part of parts) {
     if (typeof part !== 'string' || !AAD_PART.test(part)) throw new TypeError('aad parts must be plain identifiers');
   }
-  return `${table}:${rowId}:${column}`;
 }
+
+/**
+ * The AAD of an encrypted column value: "nvr:field:<org id>:<table>:<row id>:<column>".
+ * @param {string} orgId @param {string} table @param {string} rowId @param {string} column
+ * @returns {string}
+ */
+export function fieldAad(orgId, table, rowId, column) {
+  checkAadParts([orgId, table, rowId, column]);
+  return `nvr:field:${orgId}:${table}:${rowId}:${column}`;
+}
+
+/** Any Uint8Array as a Buffer over the same memory (no copy); anything else unchanged. */
+const asBuffer = (bytes) => (bytes instanceof Uint8Array && !Buffer.isBuffer(bytes)
+  ? Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength)
+  : bytes);
 
 /**
  * @param {KeyObject} key a 32-byte secret key
@@ -74,10 +88,11 @@ export function encrypt(key, keyVersion, plaintext, aad) {
 
 /**
  * The key version a value was encrypted with (to pick the key), after checking the format.
- * @param {Buffer} blob
+ * @param {Uint8Array} value
  * @returns {number}
  */
-export function readKeyVersion(blob) {
+export function readKeyVersion(value) {
+  const blob = asBuffer(value);
   if (!Buffer.isBuffer(blob) || blob.length < HEADER + IV + TAG) throw new CryptoError('ciphertext too short');
   if (blob[0] !== FORMAT_VERSION) throw new CryptoError(`unsupported ciphertext format ${blob[0]}`);
   return blob.readUInt32BE(1);
@@ -85,13 +100,14 @@ export function readKeyVersion(blob) {
 
 /**
  * @param {KeyObject | ((keyVersion: number) => KeyObject|null|undefined)} keyFor the key, or a lookup by version
- * @param {Buffer} blob
+ * @param {Uint8Array} value a Buffer, or the Uint8Array PGlite returns for bytea
  * @param {string} aad must equal the AAD used to encrypt
  * @returns {Buffer} the plaintext
  * @throws {CryptoError}
  */
-export function decrypt(keyFor, blob, aad) {
+export function decrypt(keyFor, value, aad) {
   checkAad(aad);
+  const blob = asBuffer(value);
   const version = readKeyVersion(blob);
   const key = typeof keyFor === 'function' ? keyFor(version) : keyFor;
   if (!key) throw new CryptoError(`no key for version ${version}`);
@@ -113,12 +129,16 @@ export function generateDek() {
   return createSecretKey(randomBytes(KEY_BYTES));
 }
 
-/** The AAD of a wrapped data key: "org:<id>:v<version>". @param {string} orgId @param {number} version */
-const dekAad = (orgId, version) => {
+/**
+ * The AAD of a wrapped data key: "nvr:dek:<org id>:v<version>".
+ * @param {string} orgId @param {number} version
+ * @returns {string}
+ */
+export function dekAad(orgId, version) {
   checkKeyVersion(version);
-  if (typeof orgId !== 'string' || !AAD_PART.test(orgId)) throw new TypeError('org id must be a plain identifier');
-  return `org:${orgId}:v${version}`;
-};
+  checkAadParts([orgId]);
+  return `nvr:dek:${orgId}:v${version}`;
+}
 
 /**
  * Wraps an org's data key with the master key: the bytes stored in org_keys.wrapped_dek.
@@ -138,7 +158,7 @@ export function wrapDek(masterKey, masterVersion, dek, orgId, dekVersion) {
 
 /**
  * @param {KeyObject | ((v: number) => KeyObject|null|undefined)} masterKey
- * @param {Buffer} wrapped @param {string} orgId @param {number} dekVersion
+ * @param {Uint8Array} wrapped @param {string} orgId @param {number} dekVersion
  * @returns {KeyObject}
  * @throws {CryptoError}
  */

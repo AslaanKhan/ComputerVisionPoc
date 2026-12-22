@@ -3,7 +3,8 @@
 // not be readable by group or others (mode 0600 or stricter); Windows has no such mode bits, so the
 // check is skipped there. Errors name the file, never its content.
 //
-// Make one with: node -e "console.log(require('crypto').randomBytes(32).toString('base64'))" > master.key
+// Make one (umask 077 so the file is created 0600; a plain `> master.key` gives 0644, which is refused):
+//   (umask 077; node -e "console.log(require('crypto').randomBytes(32).toString('base64'))" > master.key)
 import { readFile, stat } from 'node:fs/promises';
 import { createSecretKey } from 'node:crypto';
 

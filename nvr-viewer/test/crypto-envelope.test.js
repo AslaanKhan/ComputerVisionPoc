@@ -10,19 +10,20 @@ import { inspect } from 'node:util';
 import { randomBytes, createSecretKey } from 'node:crypto';
 import { loadMasterKey } from '../src/crypto/master-key.js';
 import {
-  encrypt, decrypt, readKeyVersion, fieldAad, generateDek, wrapDek, unwrapDek, CryptoError, FORMAT_VERSION,
+  encrypt, decrypt, readKeyVersion, fieldAad, dekAad, generateDek, wrapDek, unwrapDek, CryptoError, FORMAT_VERSION,
 } from '../src/crypto/envelope.js';
 import { createDekCache, DEK_CACHE_TTL_MS } from '../src/crypto/dek-cache.js';
 
 const ORG = '0190f0c0-0000-7000-8000-00000000000a';
 const OTHER_ORG = '0190f0c0-0000-7000-8000-00000000000b';
 const ROW = '0190f0c0-0000-7000-8000-0000000000aa';
+const OTHER_ROW = '0190f0c0-0000-7000-8000-0000000000bb';
 const key = () => createSecretKey(randomBytes(32));
 const isDecryptFailure = (err) => err instanceof CryptoError && err.message === 'decryption failed';
 
 test('round trip: what is encrypted for a place decrypts there', () => {
   const k = key();
-  const aad = fieldAad('recorders', ROW, 'password');
+  const aad = fieldAad(ORG, 'recorders', ROW, 'password');
   const blob = encrypt(k, 7, Buffer.from('hunter2-recorder'), aad);
   assert.equal(blob[0], FORMAT_VERSION);
   assert.equal(blob.length, 1 + 4 + 12 + 16 + 'hunter2-recorder'.length);
@@ -32,18 +33,18 @@ test('round trip: what is encrypted for a place decrypts there', () => {
   assert.notDeepEqual(encrypt(k, 7, Buffer.from('same'), aad), encrypt(k, 7, Buffer.from('same'), aad), 'fresh iv each time');
 });
 
-test('a wrong AAD fails: a value copied to another row, column or table does not decrypt', () => {
+test('a wrong AAD fails: a value copied to another row, column, table or org does not decrypt', () => {
   const k = key();
-  const blob = encrypt(k, 1, Buffer.from('secret'), fieldAad('recorders', ROW, 'password'));
-  for (const aad of [fieldAad('recorders', OTHER_ORG, 'password'), fieldAad('recorders', ROW, 'username'),
-    fieldAad('cameras', ROW, 'password')]) {
+  const blob = encrypt(k, 1, Buffer.from('secret'), fieldAad(ORG, 'recorders', ROW, 'password'));
+  for (const aad of [fieldAad(ORG, 'recorders', OTHER_ROW, 'password'), fieldAad(OTHER_ORG, 'recorders', ROW, 'password'),
+    fieldAad(ORG, 'recorders', ROW, 'username'), fieldAad(ORG, 'cameras', ROW, 'password')]) {
     assert.throws(() => decrypt(k, blob, aad), isDecryptFailure);
   }
 });
 
 test('a tampered tag, ciphertext, iv or key version fails; so does the wrong key', () => {
   const k = key();
-  const aad = fieldAad('recorders', ROW, 'password');
+  const aad = fieldAad(ORG, 'recorders', ROW, 'password');
   const blob = encrypt(k, 1, Buffer.from('secret value'), aad);
   for (const offset of [1 + 4 + 12, blob.length - 1, 1 + 4, 4]) { // tag, ciphertext, iv, key version
     const bad = Buffer.from(blob);
@@ -55,7 +56,7 @@ test('a tampered tag, ciphertext, iv or key version fails; so does the wrong key
 
 test('an unknown format version or a truncated value is refused before decrypting', () => {
   const k = key();
-  const aad = fieldAad('recorders', ROW, 'password');
+  const aad = fieldAad(ORG, 'recorders', ROW, 'password');
   const blob = encrypt(k, 1, Buffer.from('x'), aad);
   const v2 = Buffer.from(blob); v2[0] = 0x02;
   assert.throws(() => decrypt(k, v2, aad), (err) => err instanceof CryptoError && /unsupported ciphertext format 2/.test(err.message));
@@ -68,7 +69,32 @@ test('encrypt checks its inputs', () => {
   assert.throws(() => encrypt(key(), -1, Buffer.from('x'), 'a'), TypeError);
   assert.throws(() => encrypt(key(), 2 ** 32, Buffer.from('x'), 'a'), TypeError);
   assert.throws(() => encrypt(createSecretKey(randomBytes(16)), 1, Buffer.from('x'), 'a'), TypeError);
-  assert.throws(() => fieldAad('rec:orders', ROW, 'password'), TypeError);
+  assert.throws(() => fieldAad(ORG, 'rec:orders', ROW, 'password'), TypeError);
+  assert.throws(() => fieldAad('', 'recorders', ROW, 'password'), TypeError);
+});
+
+test('AADs have a domain prefix, so a field AAD can never equal a data-key AAD', () => {
+  assert.equal(fieldAad(ORG, 'recorders', ROW, 'password'), `nvr:field:${ORG}:recorders:${ROW}:password`);
+  assert.equal(dekAad(ORG, 1), `nvr:dek:${ORG}:v1`);
+  // The collision the M0 review found: fieldAad('org', id, 'v1') used to equal dekAad(id, 1).
+  assert.notEqual(fieldAad(ORG, 'org', ORG, 'v1'), dekAad(ORG, 1));
+  assert.notEqual(fieldAad('dek', ORG, 'v1', 'x'), dekAad(ORG, 1));
+  assert.ok(!fieldAad(ORG, 'dek', ORG, 'v1').startsWith('nvr:dek:'));
+});
+
+test('bytea values from PGlite (a Uint8Array, not a Buffer) decrypt and unwrap', () => {
+  const k = key();
+  const aad = fieldAad(ORG, 'recorders', ROW, 'password');
+  const blob = encrypt(k, 3, Buffer.from('secret'), aad);
+  const fromPglite = new Uint8Array([0xff, ...blob]).subarray(1); // a view with a non-zero offset
+  assert.ok(!Buffer.isBuffer(fromPglite));
+  assert.equal(readKeyVersion(fromPglite), 3);
+  assert.equal(decrypt(k, fromPglite, aad).toString(), 'secret');
+  const master = key();
+  const dek = generateDek();
+  const wrapped = new Uint8Array(wrapDek(master, 1, dek, ORG, 1));
+  assert.ok(unwrapDek(master, wrapped, ORG, 1).equals(dek));
+  assert.throws(() => readKeyVersion(/** @type {any} */ ('not bytes')), CryptoError);
 });
 
 test('a data key wrapped for one org and version unwraps only there', () => {
@@ -157,4 +183,44 @@ test('DEK cache: concurrent misses load once; a failed load is not cached; size 
   cache.delete(ORG, 1);
   cache.clear();
   assert.equal(cache.size(), 0);
+});
+
+/** A loader that waits until release() is called, so a delete can land while it is in flight. */
+function slowLoader() {
+  let release;
+  const gate = new Promise((r) => { release = r; });
+  let loads = 0;
+  return { load: async () => { loads += 1; await gate; return key(); }, release: () => release(), loads: () => loads };
+}
+
+for (const how of ['delete', 'clear']) {
+  test(`DEK cache: a ${how}() during an in-flight load is not undone by that load (crypto-shredding)`, async () => {
+    const cache = createDekCache();
+    const slow = slowLoader();
+    const inFlight = cache.getOrLoad(ORG, 1, slow.load);
+    if (how === 'delete') cache.delete(ORG, 1); else cache.clear();
+    slow.release();
+    await inFlight; // the caller that asked before the delete still gets its answer
+    assert.equal(cache.size(), 0, 'the late result was not stored');
+    const fresh = slowLoader();
+    fresh.release();
+    await cache.getOrLoad(ORG, 1, fresh.load);
+    assert.equal(fresh.loads(), 1, 'the next caller loads again');
+  });
+}
+
+test('DEK cache: a call after delete() does not join the load that started before it', async () => {
+  const cache = createDekCache();
+  const old = slowLoader();
+  const before = cache.getOrLoad(ORG, 1, old.load);
+  cache.delete(ORG, 1);
+  const fresh = slowLoader();
+  const after = cache.getOrLoad(ORG, 1, fresh.load);
+  fresh.release();
+  await after;
+  assert.equal(fresh.loads(), 1);
+  old.release();
+  await before;
+  assert.equal(cache.size(), 1, 'only the fresh load is stored');
+  assert.equal(await cache.getOrLoad(ORG, 1, async () => assert.fail('cached')), await after);
 });

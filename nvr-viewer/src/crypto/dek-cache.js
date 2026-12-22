@@ -1,6 +1,11 @@
 // In-memory cache of unwrapped org data keys (spec §3.10): an entry lives 10 minutes, so a deleted
 // org's key (crypto-shredding) stops working within that time. Concurrent misses for the same key
 // share one load; a failed load is not cached. The size is bounded; the oldest entry goes first.
+// delete() and clear() also win over a load already in flight: they drop it from `pending`, and a
+// load stores its key only if it is still the pending load for that key (the promise itself is the
+// generation token, so nothing grows with each delete). Otherwise a crypto-shredded key could come
+// back for another 10 minutes. The caller that asked before the delete still gets its answer; it just
+// isn't kept, and later callers load anew.
 
 export const DEK_CACHE_TTL_MS = 10 * 60_000;
 const DEFAULT_MAX_ENTRIES = 10_000;
@@ -32,24 +37,33 @@ export function createDekCache({ ttlMs = DEK_CACHE_TTL_MS, maxEntries = DEFAULT_
     while (entries.size > maxEntries) entries.delete(entries.keys().next().value);
   };
 
+  const startLoad = (k, load) => {
+    const isCurrent = () => pending.get(k) === p;
+    const p = (async () => load())()
+      .then((key) => { if (isCurrent()) store(k, key); return key; })
+      .finally(() => { if (isCurrent()) pending.delete(k); });
+    pending.set(k, p);
+    return p;
+  };
+
   const getOrLoad = (orgId, version, load) => {
     const k = id(orgId, version);
     const hit = entries.get(k);
     if (hit && hit.expires > now()) return Promise.resolve(hit.key);
     if (hit) entries.delete(k);
-    if (!pending.has(k)) {
-      const p = (async () => load())()
-        .then((key) => { store(k, key); return key; })
-        .finally(() => pending.delete(k));
-      pending.set(k, p);
-    }
-    return pending.get(k);
+    return pending.get(k) ?? startLoad(k, load);
   };
 
-  return Object.freeze({
-    getOrLoad,
-    delete: (orgId, version) => { entries.delete(id(orgId, version)); },
-    clear: () => entries.clear(),
-    size: () => entries.size,
-  });
+  const remove = (orgId, version) => {
+    const k = id(orgId, version);
+    entries.delete(k);
+    pending.delete(k);
+  };
+
+  const clear = () => {
+    entries.clear();
+    pending.clear();
+  };
+
+  return Object.freeze({ getOrLoad, delete: remove, clear, size: () => entries.size });
 }
