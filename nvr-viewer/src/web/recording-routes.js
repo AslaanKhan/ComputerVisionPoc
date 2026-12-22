@@ -9,7 +9,7 @@ import {
 import { monthText } from '../recordings/calendar.js';
 import { cameraFromBody, cameraFromQuery, recorderParam } from './resolvers.js';
 import { BODY_CAMERA } from './body-camera.js';
-import { allows, createSessionOwners, ownerKeyOf, playbackWindowOf, refOf } from './list-filter.js';
+import { allows, cameraObligations, createSessionOwners, ownerKeyOf, playbackWindowOf, refOf } from './list-filter.js';
 
 const ID = '(?<id>[a-f0-9]{8})';
 /** A play session belongs to the session that opened it; others need exports.manage (spec §9.3). */
@@ -47,14 +47,35 @@ export function recordingRoutes({ findNvr, service, media, playback, sendIsapiEr
 
   /**
    * The search as asked, narrowed to what the principal may see (spec §9.3): only cameras with playback.view,
-   * and the times within the playback window of the decision. Null when nothing is left to ask for.
+   * each within its own camera's playback window. { asked: the one search sent (the cameras left, over the
+   * span of their windows), windows: cameraNo -> that camera's { from, to } } or null when nothing is left.
    */
   function allowedSearch(context, nvr, value) {
-    const window = playbackWindowOf(context, nvr.id);
-    const from = window.from === null ? value.from : Math.max(value.from, window.from);
-    const to = window.to === null ? value.to : Math.min(value.to, window.to);
-    const cameraNos = value.cameraNos.filter((n) => allows(context, 'playback.view', nvr.id, n));
-    return to > from && cameraNos.length ? { ...value, cameraNos, from, to } : null;
+    const windows = new Map();
+    for (const n of value.cameraNos) {
+      const ob = cameraObligations(context, 'playback.view', nvr.id, n);
+      if (!ob) continue;
+      const w = playbackWindowOf(context, nvr.id, ob);
+      const from = w.from === null ? value.from : Math.max(value.from, w.from);
+      const to = w.to === null ? value.to : Math.min(value.to, w.to);
+      if (to > from) windows.set(n, { from, to });
+    }
+    if (!windows.size) return null;
+    const spans = [...windows.values()];
+    const asked = { ...value, cameraNos: [...windows.keys()],
+      from: Math.min(...spans.map((w) => w.from)), to: Math.max(...spans.map((w) => w.to)) };
+    return { asked, windows };
+  }
+
+  /**
+   * A camera's answer cut to its own window where that is narrower than the search sent (another camera's
+   * was wider); otherwise the recorder's answer as it came.
+   */
+  function clipToWindow(camera, { from, to }, asked) {
+    if (from <= asked.from && to >= asked.to) return camera;
+    const segments = camera.segments.filter((x) => x.end > from && x.start < to)
+      .map((x) => ({ ...x, start: Math.max(x.start, from), end: Math.min(x.end, to) }));
+    return { ...camera, segments };
   }
 
   async function search({ res, params, url, context }) {
@@ -65,8 +86,10 @@ export function recordingRoutes({ findNvr, service, media, playback, sendIsapiEr
     try {
       const support = await service.recordingSupport(nvr);
       if (!support.search) return fail(res, 409, NOT_AVAILABLE, { code: 'NOT_SUPPORTED' });
-      const asked = allowedSearch(context, nvr, query.value);
-      const found = asked ? await service.searchRecordings(nvr, { ...asked, signal: abortOnDisconnect(res) }) : [];
+      const allowed = allowedSearch(context, nvr, query.value);
+      const asked = allowed?.asked;
+      const found = asked ? (await service.searchRecordings(nvr, { ...asked, signal: abortOnDisconnect(res) }))
+        .filter((c) => allowed.windows.has(c.cameraNo)).map((c) => clipToWindow(c, allowed.windows.get(c.cameraNo), asked)) : [];
       return ok(res, {
         from: formatClock(asked?.from ?? query.value.from),
         to: formatClock(asked?.to ?? query.value.to),

@@ -42,6 +42,18 @@ export function allows(context, perm, recorderId, cameraNo = null) {
   return Boolean(ref) && context.can(perm, ref).allow;
 }
 
+/**
+ * The obligations of `perm` on one camera (its own playback window, until, …), or null when it is not
+ * allowed there. An item of a filtered list carries its own camera's, never the first allowing camera's.
+ * @returns {{ playbackFrom?: number|null, playbackTo?: number|null, until?: number|null }|null}
+ */
+export function cameraObligations(context, perm, recorderId, cameraNo) {
+  if (seesEverything(context)) return {};
+  const ref = refOf(context, recorderId, cameraNo);
+  const decision = ref ? context.can(perm, ref) : null;
+  return decision?.allow ? decision.obligations ?? {} : null;
+}
+
 /** Does any camera permission hold on this camera (the camera list)? */
 export const seesCamera = (context, recorderId, cameraNo) => seesEverything(context)
   || CAMERA_PERMS.some((perm) => allows(context, perm, recorderId, cameraNo));

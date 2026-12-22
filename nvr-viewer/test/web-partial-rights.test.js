@@ -17,6 +17,7 @@ const SHOP = 'aaaaaaaa';
 const DEPOT = 'bbbbbbbb';
 const DENIED = Object.freeze({ allow: false, code: 'PERMISSION_DENIED', status: 403 });
 const DAY = 86_400_000;
+const HOUR = 3_600_000;
 const NOW = Date.parse('2026-12-22T12:00:00Z');
 
 /**
@@ -150,6 +151,27 @@ test('the window is read on the recorder\'s own clock: a +05:30 recorder\'s limi
   const early = await call(app(kolkata), 'POST', `/api/nvrs/${SHOP}/playback`, { camera: 1, start: `${day}T17:00:00` });
   assert.equal(early.statusCode, 403, 'half an hour before the limit, on the recorder\'s clock');
   assert.equal(early.body.code, 'PLAYBACK_TOO_OLD');
+});
+
+test('each camera keeps its own playback window: a longer one on camera 1 does not widen camera 2\'s', async () => {
+  // Camera 1 (the first allow the route finds) may go back 7 days, camera 2 only 2.
+  const days = { 1: 7, 2: 2 };
+  const twoCams = (perm, ref) => (ref?.type === 'camera' && ref.recorderId === SHOP && days[ref.cameraNo] && perm === 'playback.view'
+    ? { allow: true, obligations: { playbackFrom: NOW - days[ref.cameraNo] * DAY } } : DENIED);
+  const whole = { ...service, searchRecordings: async (_nvr, q) => { searched.push(q); return q.cameraNos.map((cameraNo) => ({ cameraNo, truncated: false,
+    segments: [{ start: q.from, end: q.to, type: 'continuous' }] })); } };
+  const routes = guardRoutes(buildRoutes({ store, service: whole, media, ptz }), { contexts: userContexts('s-ann', twoCams) });
+  searched.length = 0;
+  const res = await call(routes, 'GET', `/api/nvrs/${SHOP}/recordings?camera=1,2&from=${clock(NOW - 2 * DAY - 12 * HOUR)}&to=${clock(NOW - 2 * DAY + 6 * HOUR)}`);
+  assert.equal(res.statusCode, 200, JSON.stringify(res.body));
+  const byCam = Object.fromEntries(res.body.data.cameras.map((c) => [c.cameraNo, c.segments]));
+  assert.equal(byCam[1][0].start, clock(NOW - 2 * DAY - 12 * HOUR), 'camera 1: all of it is inside its 7 days');
+  assert.equal(byCam[2][0].start, clock(NOW - 2 * DAY), 'camera 2: clipped to its own 2 days');
+
+  searched.length = 0;
+  const old = await call(routes, 'GET', `/api/nvrs/${SHOP}/recordings?camera=1,2&from=${clock(NOW - 5 * DAY)}&to=${clock(NOW - 5 * DAY + HOUR)}`);
+  assert.deepEqual(old.body.data.cameras.map((c) => c.cameraNo), [1], 'camera 2 has nothing in that hour');
+  assert.deepEqual(searched[0].cameraNos, [1], 'and the recorder is not asked for it');
 });
 
 test('playing a recording older than the window is refused with PLAYBACK_TOO_OLD', async () => {
