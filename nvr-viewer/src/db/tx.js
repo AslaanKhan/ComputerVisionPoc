@@ -38,7 +38,7 @@ export const SYSTEM_CALLERS = Object.freeze({
   'src/repos/recorders.pg.js': Object.freeze(['device-lookup', 'scheduler']),
   'src/alerts/alert-hub.js': Object.freeze(['device-lookup']),
   'src/tenancy/share-links.js': Object.freeze(['share-link']),
-  'src/identity/email/outbox.js': Object.freeze(['outbox']),
+  'src/identity/email/worker.js': Object.freeze(['outbox']), // the outbox worker: claims, marks and erases rows
   'src/server.js': Object.freeze(['policy-load']), // the startup catalogue sync (src/features/sync.js, src/policy/sync.js)
   'src/platform/': Object.freeze(['platform-console', 'bootstrap']),
   'src/jobs/': Object.freeze(['outbox', 'retention', 'scheduler']),
