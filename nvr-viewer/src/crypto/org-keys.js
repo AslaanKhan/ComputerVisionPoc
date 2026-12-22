@@ -44,6 +44,7 @@ const UNKNOWN_KEK = 'data key wrapped by an unknown master key';
  *   rotate: (orgId: string) => Promise<{ version: number }>,
  *   encryptField: (orgId: string, place: FieldPlace, value: string|Uint8Array) => Promise<Buffer>,
  *   decryptField: (orgId: string, place: FieldPlace, blob: Uint8Array) => Promise<Buffer>,
+ *   forgetKeys: (orgId: string) => void,
  * }} OrgKeys
  */
 
@@ -210,5 +211,16 @@ export function createOrgKeys({ db, masterKey, store = pgOrgKeyStore, cache, ttl
     return decrypt(key, blob, aad);
   };
 
-  return Object.freeze({ createForOrg, rotate, encryptField, decryptField });
+  /**
+   * Forgets everything this process holds of the org's keys: the unwrapped keys of every version and
+   * the current version. For the org purge (crypto-shredding), so a shredded key does not live on for
+   * the cache's 10 minutes.
+   */
+  const forgetKeys = (orgId) => {
+    checkOrgId(orgId);
+    deks.deleteOrg(orgId);
+    currentVersions.delete(orgId);
+  };
+
+  return Object.freeze({ createForOrg, rotate, encryptField, decryptField, forgetKeys });
 }

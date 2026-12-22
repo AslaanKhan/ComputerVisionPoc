@@ -176,6 +176,39 @@ test('the cache expires after 10 minutes: a deleted org key stops working (crypt
   await assert.rejects(s.keys.encryptField(ORG_A, PLACE, 'c'), gone);
 });
 
+test('forgetKeys drops an org\'s cached keys and current version at once (after a purge), and only that org\'s', async () => {
+  const s = setup();
+  await createOrg(s, ORG_A);
+  await createOrg(s, ORG_B);
+  await s.keys.rotate(ORG_A);
+  const a1 = await s.keys.encryptField(ORG_A, PLACE, 'a');
+  const b = await s.keys.encryptField(ORG_B, PLACE, 'b');
+  await s.keys.decryptField(ORG_A, PLACE, a1);
+  for (const k of [...s.store.rows.keys()]) if (k.startsWith(ORG_A)) s.store.rows.delete(k); // the purge shredded A's keys
+  s.keys.forgetKeys(ORG_A);
+  const gone = (err) => err instanceof CryptoError && err.message === 'no data key for this org';
+  await assert.rejects(s.keys.decryptField(ORG_A, PLACE, a1), gone, 'no 10-minute wait');
+  await assert.rejects(s.keys.encryptField(ORG_A, PLACE, 'again'), gone, 'the current version is forgotten too');
+  const reads = s.store.reads.find + s.store.reads.current;
+  assert.equal((await s.keys.decryptField(ORG_B, PLACE, b)).toString(), 'b');
+  assert.equal(s.store.reads.find + s.store.reads.current, reads, 'B is still cached');
+  assert.throws(() => s.keys.forgetKeys('not-a-uuid'), TypeError);
+});
+
+test('the DEK cache can drop one org, including a load in flight', async () => {
+  const cache = createDekCache();
+  const key = createSecretKey(randomBytes(32));
+  await cache.getOrLoad(ORG_A, 1, async () => key);
+  await cache.getOrLoad(ORG_A, 2, async () => key);
+  await cache.getOrLoad(ORG_B, 1, async () => key);
+  let release;
+  const inFlight = cache.getOrLoad(ORG_A, 3, () => new Promise((r) => { release = r; }));
+  cache.deleteOrg(ORG_A);
+  release(key);
+  await inFlight;
+  assert.equal(cache.size(), 1, 'only B is left; the load in flight was not stored');
+});
+
 test('a rotation made by another process is picked up when the current-version entry expires', async () => {
   const s = setup();
   await createOrg(s, ORG_A);

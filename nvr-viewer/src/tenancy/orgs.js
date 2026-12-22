@@ -15,6 +15,7 @@ const SECURITY_FEATURES = Object.freeze({
   ipAllowlist: 'sharing.ipAllowlist',
   supportApprovalRequired: 'support.approvalRequired',
   sessionIdleHours: null,
+  supportEmails: null,
 });
 const MAX_IDLE_HOURS = 720;
 
@@ -23,6 +24,8 @@ const securitySchema = z.strictObject({
   sessionIdleHours: z.number().int().min(1).max(MAX_IDLE_HOURS).optional(),
   ipAllowlist: cidrList.nullable().optional(),
   supportApprovalRequired: z.boolean().optional(),
+  // The "support session started" emails to the Owners and Admins: on unless false; null goes back to on.
+  supportEmails: z.boolean().nullable().optional(),
 });
 const patchSchema = z.strictObject({
   name: z.string().trim().min(1).max(100).optional(),

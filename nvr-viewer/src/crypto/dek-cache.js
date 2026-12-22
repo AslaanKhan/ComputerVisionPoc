@@ -15,6 +15,7 @@ const DEFAULT_MAX_ENTRIES = 10_000;
  * @typedef {{
  *   getOrLoad: (orgId: string, version: number, load: () => Promise<KeyObject>) => Promise<KeyObject>,
  *   delete: (orgId: string, version: number) => void,
+ *   deleteOrg: (orgId: string) => void,
  *   clear: () => void,
  *   size: () => number,
  * }} DekCache
@@ -60,10 +61,17 @@ export function createDekCache({ ttlMs = DEK_CACHE_TTL_MS, maxEntries = DEFAULT_
     pending.delete(k);
   };
 
+  /** Every version of one org (after a purge), loads in flight included. */
+  const removeOrg = (orgId) => {
+    const prefix = `${orgId}:`;
+    for (const k of [...entries.keys()]) if (k.startsWith(prefix)) entries.delete(k);
+    for (const k of [...pending.keys()]) if (k.startsWith(prefix)) pending.delete(k);
+  };
+
   const clear = () => {
     entries.clear();
     pending.clear();
   };
 
-  return Object.freeze({ getOrLoad, delete: remove, clear, size: () => entries.size });
+  return Object.freeze({ getOrLoad, delete: remove, deleteOrg: removeOrg, clear, size: () => entries.size });
 }

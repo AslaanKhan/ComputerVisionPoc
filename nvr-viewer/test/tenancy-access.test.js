@@ -57,6 +57,16 @@ test('org patch needs org.settings, and each security key its own feature', asyn
   assert.equal(entries.at(-1).action, 'org.update');
 });
 
+test('an org can turn off the "support session started" emails (supportEmails, on unless false)', async () => {
+  const owner = await as(w.org, w.owner);
+  const off = await orgs.patch(owner, { security: { supportEmails: false } });
+  assert.equal(off.security.supportEmails, false);
+  const bad = await refused(() => orgs.patch(owner, { security: { supportEmails: 'no' } }));
+  assert.equal(bad.code, 'VALIDATION');
+  const back = await orgs.patch(owner, { security: { supportEmails: null } });
+  assert.equal('supportEmails' in back.security, false, 'null goes back to the default (on)');
+});
+
 test('org patch needs a fresh sign-in (org.settings is sensitive)', async () => {
   const stale = await as(w.org, w.owner, { authAt: NOW - 3600e3 });
   const err = await refused(() => orgs.patch(stale, { name: 'Later' }));
