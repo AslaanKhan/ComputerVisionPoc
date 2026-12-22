@@ -32,7 +32,12 @@ export const SYSTEM_REASONS = Object.freeze([
 export const SYSTEM_CALLERS = Object.freeze({
   'src/identity/sessions.js': Object.freeze(['auth']),
   'src/identity/sign-in.js': Object.freeze(['auth']),
+  // The user's own account, 2FA and step-up: credentials, recovery codes and memberships are nvr_system only.
+  'src/identity/account.js': Object.freeze(['auth']),
+  'src/identity/mfa.js': Object.freeze(['auth']),
+  'src/identity/step-up.js': Object.freeze(['auth']),
   'src/identity/throttle.js': Object.freeze(['throttle']),
+  'src/identity/recovery.js': Object.freeze(['auth']), // reset and email-change tokens, setting a reset password
   'src/crypto/org-keys.js': Object.freeze(['crypto']),
   'src/policy/snapshot.js': Object.freeze(['policy-load']),
   'src/repos/recorders.pg.js': Object.freeze(['device-lookup', 'scheduler']),
