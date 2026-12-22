@@ -86,8 +86,8 @@ after(async () => {
   if (dataDir) await rm(dataDir, { recursive: true, force: true });
 });
 
-/** A signed-in client of one fixture user (a cookie jar over fetch). */
-async function signIn(user) {
+/** A client with its own cookie jar, signed in as nobody. */
+function client() {
   const jar = new Map();
   const call = async (method, url, body, headers = {}) => {
     const res = await fetch(app.base + url, {
@@ -103,8 +103,14 @@ async function signIn(user) {
     const text = await res.text();
     let json = null;
     try { json = text ? JSON.parse(text) : null; } catch { json = null; }
-    return { status: res.status, body: json, text };
+    return { status: res.status, body: json, text, location: res.headers.get('location') };
   };
+  return call;
+}
+
+/** A signed-in client of one fixture user. */
+async function signIn(user) {
+  const call = client();
   const email = (await t.admin.query('select email::text as e from app.users where id = $1', [world.ids.users[user]])).rows[0].e;
   const res = await call('POST', '/api/auth/sign-in', { email, password: PASSWORD });
   assert.equal(res.status, 200, `${user}: ${res.text}`);
@@ -319,4 +325,74 @@ test('point 8: an API key reaches its own org and scopes only', async () => {
   for (const url of ['/api/me', '/api/platform/orgs', `/api/orgs/${world.ids.orgs.acme}/members`]) {
     assert.ok((await get(url)).status >= 400, `${url} is not for API keys`);
   }
+});
+
+test('point 8: a guest link reaches its one camera, in its own org, and nothing else', async () => {
+  const token = randomBytes(32).toString('base64url');
+  const a1 = world.ids.cameras['A1#1'];
+  await t.admin.query(`insert into app.share_links (org_id, token_hash, resource_type, camera_id, permissions, valid_from,
+    valid_until, created_by) values ($1, $2, 'camera', $3, '{live.view}', now() - interval '1 minute', now() + interval '1 hour', $4)`,
+  [world.ids.orgs.acme, createHash('sha256').update(token, 'utf8').digest(), a1, world.ids.users['acme-owner']]);
+  const guest = client();
+  const opened = await guest('GET', `/s/${token}`);
+  assert.equal(opened.status, 302, opened.text);
+  const before = deviceCalls.length;
+  const own = await guest('GET', '/api/nvrs/a1000001/live-problem/101');
+  assert.ok(deviceCalls.slice(before).includes('service.liveProblem'), `its camera is allowed: ${verdict(own)}`);
+  const problems = [];
+  for (const [url, headers] of [['/api/nvrs/a1000001/live-problem/201', {}], ['/api/nvrs/b1000001/live-problem/101', {}],
+    ['/api/nvrs/a1000001/live-problem/101', { 'X-Nvr-Org': world.ids.orgs.beta }], ['/api/nvrs/a1000001/settings', {}],
+    ['/api/nvrs/a1000001/recordings', {}], [`/api/orgs/${world.ids.orgs.acme}/members`, {}], ['/api/me/shared', {}],
+    ['/api/platform/orgs', {}], ['/api/clips', {}], ['/api/evidence', {}]]) {
+    const res = await guest('GET', url, undefined, headers);
+    // GET /api/me/shared is SIGNED_IN, which admits a guest: it may answer, but with nothing in it.
+    const empty = url === '/api/me/shared' && res.status === 200 && Array.isArray(res.body?.data) && res.body.data.length === 0;
+    if (![401, 403, 404].includes(res.status) && !empty) problems.push(`${url}: ${verdict(res)} ${res.text.slice(0, 200)}`);
+    const hits = leakedIn(res);
+    if (hits.length) problems.push(`${url}: carries ${hits.join(', ')}`);
+  }
+  assert.deepEqual(problems, []);
+});
+
+test('point 3: SSE alerts are filtered per subscriber', {
+  todo: 'GET /api/alerts/stream needs the alerts hub fed with events from two orgs; the Postgres stack does not wire '
+    + 'an alerts hub yet (lane A). The list route GET /api/alerts is covered by point 2',
+}, () => { assert.fail('not wired'); });
+
+test('point 3: media WebSocket upgrades check the org and the camera', {
+  todo: 'the media upgrade (go2rtc proxy) is not routed through access.js in the Postgres stack yet (lane A)',
+}, () => { assert.fail('not wired'); });
+
+test('points 5 and 6 over HTTP: staff out of scope, support read-only and impersonation limits', {
+  todo: 'staff are in the platform org, which requires 2FA: sign-in needs a TOTP step this suite does not drive yet; '
+    + 'the same rules are covered at the policy level (policy-*.test.js through world.decide) and the services level '
+    + '(tenancy-leak-services.test.js: support and padmin scopes)',
+}, () => { assert.fail('not wired'); });
+
+/** acme-contractor holds only A2 (installer, from 192.0.2.0/24): which lists carry Acme's A1 rows. */
+async function contractorSeesA1(urls) {
+  const contractor = clients['acme-contractor'];
+  const fromThere = { 'X-Forwarded-For': IPS.contractor };
+  const notTheirs = ['a1000001', ...Object.values(ROUTE_IDS.acme)];
+  const problems = [];
+  for (const url of urls) {
+    const res = await contractor('GET', url, undefined, fromThere);
+    const hits = notTheirs.filter((id) => res.text.includes(id));
+    if (hits.length) problems.push(`${url} (${res.status}): carries ${hits.join(', ')}`);
+  }
+  return problems;
+}
+
+test('within Acme, filtered lists show a partial-rights person only their part (contractor: A2 only)', async () => {
+  const nvrs = await clients['acme-contractor']('GET', '/api/nvrs', undefined, { 'X-Forwarded-For': IPS.contractor });
+  assert.equal(nvrs.status, 200, nvrs.text);
+  assert.ok(nvrs.text.includes('a2000002'), 'their own recorder is listed');
+  assert.deepEqual(await contractorSeesA1(['/api/nvrs', '/api/clips', '/api/bookmarks', '/api/evidence', '/api/alerts']), []);
+});
+
+test('within Acme, views null the tiles and tours drop the steps a person may not see (spec §9.3)', {
+  todo: 'GET /api/views and GET /api/tours send the whole list (src/web/routes.js viewRoutes, src/web/tour-routes.js): '
+    + 'reported to the coordinator for lane A',
+}, async () => {
+  assert.deepEqual(await contractorSeesA1(['/api/views', '/api/tours']), []);
 });
