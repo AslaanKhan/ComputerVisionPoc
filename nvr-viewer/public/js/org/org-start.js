@@ -11,6 +11,7 @@ const PAGES = Object.freeze({
   members: async () => (await import('./members-page.js')).createMembersPage,
   groups: async () => (await import('./groups-page.js')).createGroupsPage,
   sharing: async () => (await import('../share/sharing-page.js')).createSharingPage,
+  links: async () => (await import('../share/links.js')).createLinksPage,
   roles: async () => (await import('./roles-page.js')).createRolesPage,
   audit: async () => (await import('./audit-page.js')).createAuditPage,
   usage: async () => (await import('./usage-page.js')).createUsagePage,

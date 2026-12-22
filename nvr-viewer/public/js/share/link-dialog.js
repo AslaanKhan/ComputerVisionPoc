@@ -1,0 +1,107 @@
+/**
+ * "New guest link" (spec §9.8, §12.3, T6.7): a link that opens one camera or one saved view without an
+ * account. What it shows, live and/or recordings, how long it works (within the plan's longest), and
+ * optionally a password, a number of opens, the networks it opens from and the stretch of recordings.
+ * The address is shown once, to copy: there is no email service yet.
+ */
+import { el } from '../dom.js';
+import { field } from '../auth/form-kit.js';
+import { uniqueId } from '../dialog-helpers.js';
+import { formDialog, linkDialog } from '../org/org-dialog.js';
+import { checklist } from '../org/checklist.js';
+import { isoFromLocal, parseIpList, badIp } from './share-model.js';
+
+const DAY_MS = 86_400_000;
+const LENGTHS = Object.freeze([[1 / 24, '1 hour'], [1, '1 day'], [7, '7 days'], [30, '30 days'], [90, '90 days'], [365, '1 year']]);
+const PERMS = Object.freeze([{ value: 'live.view', label: 'Watch live' }, { value: 'playback.view', label: 'Watch recordings' }]);
+
+/** The lengths the plan allows (limit.guestLinkDays; null: any). @param {number|null|undefined} maxDays */
+export const lengthsWithin = (maxDays) => LENGTHS.filter(([days]) => maxDays === null || maxDays === undefined || days <= maxDays);
+
+/** Camera and view choices: [value, label, group?] rows for a select. */
+export function whatChoices(recorders, views) {
+  const groups = recorders.filter((r) => r.cameras.length).map((r) => [r.cameras.map((c) => [`camera:${c.uuid}`, `${r.name}: ${c.name || `Camera ${c.cameraNo}`}`]), null, r.name]);
+  const saved = views.filter((v) => v.id).map((v) => [`view:${v.id}`, v.name || 'A saved view']);
+  return [['', 'Choose…'], ...groups, ...(saved.length ? [[saved, null, 'Saved views']] : [])];
+}
+
+function select(label, rows, value = '') {
+  const id = uniqueId('link-sel');
+  const input = el('select', { attrs: { id } }, rows.map(([v, text, group]) => (group
+    ? el('optgroup', { attrs: { label: group } }, v.map(([gv, gt]) => el('option', { text: gt, attrs: { value: gv } })))
+    : el('option', { text, attrs: { value: String(v) } }))));
+  input.value = String(value);
+  return { input, node: el('div', { className: 'field' }, [el('label', { text: label, attrs: { for: id } }), input]) };
+}
+
+/** The form's fields and what they hold as a create body (or an error in words). */
+function linkFields({ caps, recorders, views, now }) {
+  const what = select('What it opens', whatChoices(recorders, views));
+  const perms = checklist({ legend: 'What the guest can do', items: PERMS, selected: ['live.view'] });
+  const lengths = lengthsWithin(caps.current()?.limits?.['limit.guestLinkDays']?.max);
+  const length = select('Works for', lengths.map(([d, t]) => [String(d), t]), String(lengths.find(([d]) => d === 1)?.[0] ?? lengths[0]?.[0] ?? ''));
+  const label = field({ label: 'Name (optional)', name: 'link-label', autocomplete: 'off', hint: 'Only you and other admins see it, in the list of links.', attrs: { maxlength: '80' } });
+  const password = field({ label: 'Password (optional)', name: 'link-password', type: 'password', autocomplete: 'new-password', hint: 'At least 8 characters. Tell it to the guest another way than the link.' });
+  const uses = field({ label: 'How many times it opens (optional)', name: 'link-uses', type: 'number', autocomplete: 'off', attrs: { min: '1', max: '1000000' } });
+  const ipOk = caps.feature('sharing.ipAllowlist');
+  const ips = field({ label: ipOk ? 'Only from these networks (optional)' : 'Only from these networks: not in your plan', name: 'link-ips', autocomplete: 'off', hint: 'Addresses or networks separated by commas, e.g. 203.0.113.0/24.' });
+  ips.input.disabled = !ipOk;
+  const from = field({ label: 'Recordings from (optional)', name: 'link-pb-from', type: 'datetime-local', autocomplete: 'off' });
+  const to = field({ label: 'Recordings until (optional)', name: 'link-pb-to', type: 'datetime-local', autocomplete: 'off' });
+
+  const read = () => {
+    const [type, ...rest] = what.input.value.split(':');
+    if (!type) return { error: 'Choose what the link opens.' };
+    const permissions = perms.values();
+    if (!permissions.length) return { error: 'Tick at least one thing the guest can do.' };
+    if (!length.input.value) return { error: 'Your plan does not allow guest links this long.' };
+    const pass = String(password.input.value ?? '');
+    if (pass && pass.length < 8) return { error: 'Use at least 8 characters for the password.' };
+    const maxUses = uses.input.value ? Number(uses.input.value) : null;
+    if (maxUses !== null && (!Number.isInteger(maxUses) || maxUses < 1)) return { error: 'The number of opens must be a whole number, 1 or more.' };
+    const ipAllow = ipOk ? parseIpList(ips.input.value) : [];
+    if (badIp(ipAllow)) return { error: `"${badIp(ipAllow)}" is not an address or network.` };
+    const playbackFrom = isoFromLocal(from.input.value);
+    const playbackTo = isoFromLocal(to.input.value);
+    if (playbackFrom && playbackTo && Date.parse(playbackTo) <= Date.parse(playbackFrom)) return { error: 'The recordings must end after they start.' };
+    const body = {
+      resource: { type, id: rest.join(':') }, permissions, validUntil: new Date(now() + Number(length.input.value) * DAY_MS).toISOString(),
+      ...(pass ? { password: pass } : {}), ...(maxUses ? { maxUses } : {}), ...(ipAllow.length ? { ipAllow } : {}),
+      ...(playbackFrom ? { playbackFrom } : {}), ...(playbackTo ? { playbackTo } : {}),
+      ...(String(label.input.value ?? '').trim() ? { label: String(label.input.value).trim() } : {}),
+    };
+    return { body };
+  };
+  const nodes = [what.node, perms.node, length.node, label.node, el('h3', { className: 'share-sub', text: 'Limits (optional)' }), password.node, uses.node, ips.node,
+    el('div', { className: 'share-dates' }, [from.node, to.node])];
+  return { nodes, read };
+}
+
+/** The org's recorders with the cameras guest links can name (those with a uuid). */
+async function loadChoices(api) {
+  const recorders = await api.recorders();
+  const withCameras = await Promise.all(recorders.map(async (r) => ({ ...r, cameras: (await api.cameras(r.id).catch(() => [])).filter((c) => c.uuid) })));
+  const views = await api.views().catch(() => []);
+  return { recorders: withCameras, views };
+}
+
+/**
+ * @param {{ api: object, caps: object, orgId: string, now?: () => number }} opts
+ * @returns {Promise<boolean>} true when a link was made
+ */
+export async function newLinkDialog({ api, caps, orgId, now = Date.now }) {
+  const { recorders, views } = await loadChoices(api);
+  const fields = linkFields({ caps, recorders, views, now });
+  const made = await formDialog({
+    title: 'New guest link', intro: 'Anyone with the link can open it, without an account, until it ends or you withdraw it.',
+    fields: fields.nodes, submitLabel: 'Make link', busyText: 'Making…',
+    submit: async () => {
+      const read = fields.read();
+      if (read.error) throw new Error(read.error);
+      return api.createLink(orgId, read.body);
+    },
+  });
+  if (!made) return false;
+  await linkDialog({ title: 'Guest link made', text: 'Copy the link now: it is shown only this once. Send it to your guest yourself.', link: made.url, linkLabel: 'Guest link' });
+  return true;
+}

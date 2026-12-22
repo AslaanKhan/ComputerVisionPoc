@@ -13,6 +13,7 @@ import { fail, ok } from './mock-envelope.js';
 import { tenancyHandlers, tenancyState } from './mock-org-tenancy.js';
 import { orgSupportHandlers, orgSupportState } from './mock-org-support.js';
 import { sharingHandlers, sharingState } from './mock-org-sharing.js';
+import { linksHandlers, linksState } from './mock-org-links.js';
 import { platformHandlers, platformState } from './mock-platform.js';
 
 // [key, level, feature, write, sensitive, description] — spec §7.1
@@ -124,6 +125,7 @@ export function createMockOrgServer({ auth, orgPerms = ALL, platformPerms = [], 
     ...platformState(),
     ...orgSupportState(),
     ...sharingState(),
+    ...linksState(),
     platformPerms: [...platformPerms],
   };
   const log = [];
@@ -136,11 +138,12 @@ export function createMockOrgServer({ auth, orgPerms = ALL, platformPerms = [], 
       'live.shareQr': true, 'recordings.playback': true, 'recordings.export': true, 'recordings.bookmarks': true, 'recordings.evidence': true,
       'audit.log': true, 'audit.export': true, 'roles.custom': true, 'members.invite': true, 'live.talk': false,
       'org.sites': true, 'members.groups': true, 'support.approvalRequired': true,
-      'sharing.grants': true, 'sharing.schedules': true, 'sharing.ipAllowlist': true, 'sharing.crossOrg': true, ...features },
+      'sharing.grants': true, 'sharing.schedules': true, 'sharing.ipAllowlist': true, 'sharing.crossOrg': true, 'sharing.guestLinks': true, ...features },
     featureWhyOff: { 'live.talk': 'NOT_IN_PLAN' },
-    limits: { 'limit.members': { max: 25, used: state.members.length } },
+    limits: { 'limit.members': { max: 25, used: state.members.length }, 'limit.guestLinks': { max: state.guestLinkMax ?? 10, used: 1 }, 'limit.guestLinkDays': { max: 30 } },
     orgPerms: state.orgPerms, platformPerms: state.platformPerms, recorderPerms: {}, cameraPerms: {}, visible: null,
     constraints: { playbackMaxDays: null, until: null },
+    ...(state.guestCaps ?? {}), // a guest link's document (mode 'guest'), when a test sets one
   });
   const myOrgs = () => [
     { id: 'o1', name: 'Acme', kind: 'business', role: 'Owner', isActive: state.activeOrg === 'o1' },
@@ -217,6 +220,7 @@ export function createMockOrgServer({ auth, orgPerms = ALL, platformPerms = [], 
     ...platformHandlers(state),
     ...orgSupportHandlers(state),
     ...sharingHandlers(state),
+    ...linksHandlers(state),
   ];
 
   async function fetchImpl(url, init = {}) {

@@ -70,6 +70,13 @@ export function createOrgApi(request) {
     /** Share with an account outside the org by its email: a grant, or an invitation to sign up first. */
     shareEmail: (orgId, input) => request('POST', `${org(orgId)}/share-email`, input),
 
+    links: async (orgId) => itemsOf(await request('GET', `${org(orgId)}/share-links`)),
+    /** → {id, url}; the url is shown once. */
+    createLink: (orgId, input) => request('POST', `${org(orgId)}/share-links`, input),
+    revokeLink: (orgId, id) => request('DELETE', `${org(orgId)}/share-links/${enc(id)}`),
+    /** Saved wall views ({views: [{id, name, …}]}), for a guest link to a view. */
+    views: async () => (await request('GET', 'api/views'))?.views ?? [],
+
     groups: async (orgId) => itemsOf(await request('GET', `${org(orgId)}/groups`)),
     createGroup: (orgId, input) => request('POST', `${org(orgId)}/groups`, input),
     updateGroup: (orgId, id, input) => request('PATCH', `${org(orgId)}/groups/${enc(id)}`, input),

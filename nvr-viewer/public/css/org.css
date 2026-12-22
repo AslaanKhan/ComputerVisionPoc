@@ -63,7 +63,7 @@ body[data-support] { height: calc(100% - var(--support-h)); margin-top: var(--su
 
 /* ---------- Settings tabs ---------- */
 .org-tabs {
-  display: flex; gap: 4px; padding: 14px 24px 0; overflow-x: auto; scrollbar-width: none;
+  display: flex; flex-wrap: wrap; gap: 2px 4px; padding: 14px 24px 0; overflow-x: auto; scrollbar-width: none;
   max-width: calc(920px + 48px);
 }
 .org-tab {
@@ -115,7 +115,7 @@ body[data-support] { height: calc(100% - var(--support-h)); margin-top: var(--su
   }
   .org-table td.org-cell-actions { grid-column: 2; grid-row: 1; width: auto; }
   .org-who > * { max-width: none; }
-  .org-tabs { padding: 12px 16px 0; mask-image: linear-gradient(to right, #000 calc(100% - 28px), transparent); }
+  .org-tabs { flex-wrap: nowrap; padding: 12px 16px 0; mask-image: linear-gradient(to right, #000 calc(100% - 28px), transparent); }
 }
 
 /* ---------- A link to copy (invitations and reset links, no email service yet) ---------- */

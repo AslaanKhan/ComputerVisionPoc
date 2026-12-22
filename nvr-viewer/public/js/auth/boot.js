@@ -52,6 +52,12 @@ async function showAuthPages(session) {
 }
 
 async function boot() {
+  // A share link's guest (spec §9.8): only what the link allows, never the app or the sign-in pages.
+  if (/^#\/guest(?:[/?]|$)/i.test(location.hash)) {
+    const { startGuest } = await import('../guest/guest-view.js');
+    if ((await startGuest()).shown) return;
+    history.replaceState(history.state, '', '#/home'); // sign-in is off here: no guests, the app as before
+  }
   const session = await readSession(authApi);
   setSession(session);
   const plan = planStart(session, location.hash);

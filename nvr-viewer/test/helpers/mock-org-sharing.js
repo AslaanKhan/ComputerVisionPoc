@@ -8,9 +8,10 @@
 //   or 201 {invitation: {id, email, link, expiresAt}} when the address has no account yet.
 import { fail, noContent, ok } from './mock-envelope.js';
 
-const CAMERAS = Object.freeze({
-  a1b2c3d4: [{ cameraNo: 1, name: 'Gate', uuid: 'cam-gate-1' }, { cameraNo: 2, name: 'Parking', uuid: 'cam-gate-2' }],
-  c3d4e5f6: [{ cameraNo: 1, name: 'Lobby', uuid: 'cam-lobby-1' }],
+const cam = (nvrId, cameraNo, name, uuid) => ({ cameraNo, name, uuid, online: true, sub: { stream: `nvr_${nvrId}_${cameraNo}02`, codec: 'H264' } });
+export const CAMERAS = Object.freeze({
+  a1b2c3d4: [cam('a1b2c3d4', 1, 'Gate', 'cam-gate-1'), cam('a1b2c3d4', 2, 'Parking', 'cam-gate-2')],
+  c3d4e5f6: [cam('c3d4e5f6', 1, 'Lobby', 'cam-lobby-1')],
 });
 
 /** Three shares: Priya on site Main (weekdays, until a date), Managers on the whole org, Ravi on the Lobby NVR. */
@@ -74,7 +75,7 @@ export function sharingHandlers(state) {
     return grant;
   };
   return [
-    ['GET', /^api\/nvrs\/([^/]+)\/cameras$/, (m) => ok({ cameras: CAMERAS[m[1]] ?? [], media: {} })],
+    ['GET', /^api\/nvrs\/([^/]+)\/cameras$/, (m) => ok({ cameras: CAMERAS[m[1]] ?? [], media: { running: true, url: '/media' } })],
     ['GET', /^api\/orgs\/o\d\/grants$/, () => ok({ items: state.grants.map((g) => view(state, g)) })],
     ['POST', /^api\/orgs\/o\d\/grants$/, (m, body) => {
       if (!body.subject?.id || !body.resource?.type) return fail(400, 'VALIDATION', 'Choose who and what to share.');
