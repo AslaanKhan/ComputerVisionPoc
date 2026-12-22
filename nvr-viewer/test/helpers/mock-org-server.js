@@ -201,7 +201,15 @@ export function createMockOrgServer({ auth, orgPerms = ALL, platformPerms = [], 
       const page = items.slice(start, start + 25);
       return ok({ items: page, nextCursor: start + 25 < items.length ? String(start + 25) : null });
     }],
-    ['POST', /^api\/platform\/support-sessions\/([^/]+)\/elevate$/, () => { state.support = { ...state.support, writeAllowed: true }; state.policy += '+'; return ok({}); }],
+    // support-routes.js answers the session (support-sessions.js toView) with write on.
+    ['POST', /^api\/platform\/support-sessions\/([^/]+)\/elevate$/, (m, body) => {
+      state.support = { ...state.support, writeAllowed: true };
+      state.policy += '+';
+      return ok({ id: m[1], staffUserId: 'u-ana@example.com', orgId: state.activeOrg, mode: state.support.mode ?? 'enter', targetUserId: null,
+        reason: 'Support', ticketRef: null, writeAllowed: true, writeElevatedAt: '2026-12-22T10:05:00.000Z', approvalRequestId: body?.approvalRequestId ?? null,
+        breakGlass: false, startedAt: '2026-12-22T10:00:00.000Z', expiresAt: state.support.expiresAt ?? null, endedAt: null, endedReason: null,
+        via: state.support.via ?? 'platform' });
+    }],
     ['POST', /^api\/platform\/support-sessions\/([^/]+)\/end$/, (m) => {
       state.support = null;
       state.supportSessions = state.supportSessions.map((x) => (x.id === m[1] ? { ...x, endedAt: '2026-12-22T10:05:00.000Z', endedReason: x.staffUserId === 'u-ana@example.com' ? 'ended' : 'revoked_by_platform' } : x));

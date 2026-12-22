@@ -114,6 +114,8 @@ test('approval: the request is kept; once approved, the next Enter sends its id 
     assert.equal(await first.done, false);
     const request = org.state.platformApprovals[0];
     assert.equal(approvalFor({ orgId: 'o4', mode: 'enter', minutes: 60 }, memory).id, request.id);
+    assert.equal(approvalFor({ orgId: 'o4', mode: 'enter', minutes: 60 }, memory).expiresAt, Date.parse(request.expiresAt),
+      'kept until the server says the request runs out (202 expiresAt)');
     assert.equal(org.log.filter((l) => l.method === 'POST')[0].body.approvalRequestId, undefined);
 
     const again = await askToEnter(dom, api, memory);
@@ -357,6 +359,29 @@ test('support sessions: live and past, End on a live one', async () => {
     assert.ok(org.log.some((l) => l.path === 'api/platform/support-sessions/ss-live/end'));
     assert.match(dom.texts(), /The session has ended/);
     assert.equal(dom.findAll('button').some((b) => b.textContent === 'End'), false);
+  } finally {
+    dom.restore();
+  }
+});
+
+test('staff page: Remove from staff sends the reason; the server answers no data and the list says they are gone', async () => {
+  const { dom, org, api, caps } = await setup();
+  try {
+    const page = createStaffPage(dom.body, { api, caps });
+    await page.enter();
+    await settle();
+    dom.findAll('button').find((b) => b.getAttribute('aria-label') === 'Options for Sam Lee').click();
+    dom.findAll('button').find((b) => dom.texts(b).includes('Remove from staff')).click();
+    await settle(5);
+    const dialog = lastDialog(dom);
+    dialog.querySelector('textarea, input').value = 'Left the support team';
+    dialog.querySelector('form').dispatch('submit');
+    await settle(15);
+    const removal = org.log.find((l) => l.method === 'DELETE');
+    assert.equal(removal.path, 'api/platform/staff/u-sam');
+    assert.deepEqual(removal.body, { reason: 'Left the support team' });
+    assert.match(dom.texts(), /Sam Lee is no longer staff/);
+    assert.doesNotMatch(dom.texts(), /SecureCo and its customers/, 'gone from the table');
   } finally {
     dom.restore();
   }

@@ -35,6 +35,11 @@ export function installAuthDom({ hash = '' } = {}) {
   proto.select = function select() {};
   proto.prepend = function prepend(...nodes) { const before = this.children; this.children = []; this.append(...nodes); this.children.push(...before); };
   proto.matches = function matchesSelector(selector) { return selector.split(',').some((p) => matches(this, p)); };
+  // As a browser's: this element or the nearest parent that matches (a button finding its <dialog>).
+  proto.closest = function closest(selector) {
+    for (let node = this; node; node = node.parent) if (node.matches(selector)) return node;
+    return null;
+  };
 
   const body = new FakeElement('body');
   const doc = globalThis.document;

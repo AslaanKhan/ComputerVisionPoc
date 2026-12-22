@@ -5,9 +5,11 @@ import { FEATURES, FEATURE_KEYS } from '../../src/features/catalogue.js';
 import { PLANS, PLAN_KEYS } from '../../src/features/plans.js';
 import { computeEntitlements } from '../../src/features/entitlements.js';
 import { ceilingFor, planToggle } from '../../src/features/dependencies.js';
-import { fail, invalid, ok } from './mock-envelope.js';
+import { fail, invalid, noContent, ok } from './mock-envelope.js';
 
 const NOW = Date.parse('2026-12-22T10:00:00Z');
+/** How long an org has to answer a request (approvals.js PENDING_MS). */
+const APPROVAL_PENDING_MS = 24 * 3600e3;
 
 const org = (id, name, kind, planKey, extra = {}) => ({
   id, slug: name.toLowerCase().replace(/[^a-z0-9]+/g, '-'), name, kind, planKey, status: 'active', parentOrgId: null,
@@ -63,7 +65,7 @@ function supportHandlers(state) {
     }],
     ['DELETE', /^api\/platform\/staff\/([^/]+)$/, (m) => {
       state.staff = state.staff.filter((x) => x.userId !== decodeURIComponent(m[1]));
-      return ok({});
+      return ok(undefined); // staff.js revoke returns nothing: { success: true } without data
     }],
     ['GET', /^api\/platform\/support-sessions$/, (m, b, init, query) => ok({
       items: state.supportSessions.filter((s) => query.get('live') !== 'true' || !s.endedAt), nextCursor: null })],
@@ -88,7 +90,7 @@ function orgMembers(state, query) {
 
 const issue = (path, message) => fail(400, 'VALIDATION', 'Some details are not valid.', { issues: [{ path, message }] });
 
-/** The approval gate as approvals.js and break-glass.js run it (202 {approvalRequestId, existing}; expiresAt is dropped). */
+/** The approval gate as approvals.js and break-glass.js run it (202 {approvalRequestId, existing, expiresAt}: a day to answer). */
 function supportGate(state, body) {
   const required = state.platformOrgs.find((o) => o.id === body.orgId)?.security?.supportApprovalRequired === true;
   if (body.breakGlass) {
@@ -107,10 +109,11 @@ function supportGate(state, body) {
     return {};
   }
   const same = state.platformApprovals.find((a) => a.status === 'pending' && covers(a) && a.minutes === body.minutes);
-  if (same) return { pending: { approvalRequestId: same.id, existing: true } };
-  const made = { id: `ar-p${++state.nextId}`, orgId: body.orgId, mode: body.mode, targetUserId: body.targetUserId ?? null, minutes: body.minutes, status: 'pending' };
+  if (same) return { pending: { approvalRequestId: same.id, existing: true, expiresAt: same.expiresAt } };
+  const made = { id: `ar-p${++state.nextId}`, orgId: body.orgId, mode: body.mode, targetUserId: body.targetUserId ?? null, minutes: body.minutes, status: 'pending',
+    expiresAt: new Date(NOW + APPROVAL_PENDING_MS).toISOString() };
   state.platformApprovals.push(made);
-  return { pending: { approvalRequestId: made.id, existing: false } };
+  return { pending: { approvalRequestId: made.id, existing: false, expiresAt: made.expiresAt } };
 }
 
 function startSupport(state, body) {
@@ -280,7 +283,7 @@ export function platformHandlers(state) {
       const list = state.overrides[o.id] ?? [];
       if (!list.some((x) => x.featureKey === m[2])) return fail(404, 'NOT_FOUND', 'Not found.');
       state.overrides[o.id] = list.filter((x) => x.featureKey !== m[2]);
-      return ok({ orgId: o.id, featureKey: m[2] });
+      return noContent(); // platform-routes.js: 204
     })],
   ];
 }

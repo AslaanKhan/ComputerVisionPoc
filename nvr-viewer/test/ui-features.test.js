@@ -259,6 +259,23 @@ test('override: turning a switch on for one org saves it with its dependencies',
   }
 });
 
+test('override: "Use the plan\'s value instead" removes it (204, no body) and the page says so', async () => {
+  const { dom, org, dialog } = await openOverride('Beta Stores', 'Save videos');
+  try {
+    dialog.querySelectorAll('button').find((b) => b.textContent === 'Use the plan\'s value instead').click();
+    await settle();
+    lastDialog(dom).querySelector('form').dispatch('submit'); // the confirm: Remove override
+    await settle(15);
+    const removal = org.log.filter((l) => l.method === 'DELETE').at(-1);
+    assert.equal(removal.path, 'api/platform/orgs/o3/overrides/recordings.export');
+    assert.deepEqual(org.state.overrides.o3, []);
+    assert.equal(dialog.open, false);
+    assert.match(dom.texts(), /Save videos is changed for Beta Stores/);
+  } finally {
+    dom.restore();
+  }
+});
+
 test('usage: limits and what the plan lacks, in plain words', async () => {
   assert.equal(limitLine({ max: 25, used: 3 }, 'count'), '3 of 25');
   assert.equal(limitLine({ max: null }, 'count'), 'No limit');
