@@ -15,6 +15,7 @@
  *   item by item with ctx.can; anyCamera: allowed when any camera of the resource is; also: more
  *   permissions needed on the same resource; anyOf: alternatives, the first that allows wins; owner: the
  *   row's creator (owner.isOwner) may, others need orPerm; selfAudit: the service writes its own audit row.
+ *   Any kind may say audit: '<area.what>' (access.js writes that row, with the handler's noteAudit details).
  *   Any kind may also say noImpersonation (refused to an impersonating support session) or noSupport
  *   (refused to every support session), spec §11.3.
  * @typedef {PublicAccess|SignedInAccess|LegacyAnyAccess|PermAccess} RouteAccess

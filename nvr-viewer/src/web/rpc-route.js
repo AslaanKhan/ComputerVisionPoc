@@ -27,8 +27,9 @@ export function rpcRoute({ findNvr, service, sendIsapiError, enabled }) {
     method: 'POST', pattern: /^\/api\/nvrs\/(?<id>[a-f0-9]{8})\/rpc$/,
     // The access layer refuses first when the legacy features have the console off (same answer);
     // the handler still checks the flag itself.
-    access: { perm: 'platform.diagnostics', resource: PLATFORM, feature: 'tools.rpcConsole', whenOff: Object.freeze({ status: 404, code: 'NOT_FOUND', error: OFF }) },
-    handler: async ({ req, res, params }) => {
+    // Audited as recorder.rpc with the method name only: never its params, the reply or any credential.
+    access: { perm: 'platform.diagnostics', resource: PLATFORM, feature: 'tools.rpcConsole', whenOff: Object.freeze({ status: 404, code: 'NOT_FOUND', error: OFF }), audit: 'recorder.rpc' },
+    handler: async ({ req, res, params, context }) => {
       if (!enabled) return fail(res, 404, OFF, { code: 'NOT_FOUND' });
       const nvr = await findNvr(res, params.id);
       if (!nvr) return undefined;
@@ -37,6 +38,7 @@ export function rpcRoute({ findNvr, service, sendIsapiError, enabled }) {
       if (!method || method.length > MAX_METHOD_CHARS || !/^[\w.]+$/.test(method)) {
         return fail(res, 400, 'Enter a method name like "magicBox.getDeviceType" (letters, digits and dots).', { code: 'VALIDATION' });
       }
+      context?.noteAudit?.({ recorderId: params.id, method });
       const rpcParams = readParams(body.params);
       if (rpcParams.error) return fail(res, 400, rpcParams.error, { code: 'VALIDATION' });
       try {

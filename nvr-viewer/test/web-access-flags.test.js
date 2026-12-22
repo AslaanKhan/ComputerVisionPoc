@@ -181,3 +181,22 @@ test('a principal source over its rate answers 429 with Retry-After, before any 
   assert.equal(headers['Retry-After'], '7');
   assert.equal(seen.length, 0);
 });
+
+test('audit names an action for a route that is not a write permission: a signed-in route and a read one', async () => {
+  const rows = [];
+  const audit = { write: async (entry) => { rows.push(entry); } };
+  const own = { method: 'POST', pattern: /^\/x$/, access: { ...SIGNED_IN, audit: 'account.password_change' },
+    handler: async ({ res }) => res.end() };
+  await call(withAccess(own, { contexts: userContexts({ allowed: () => true }), audit }));
+  assert.deepEqual(rows.map((r) => [r.action, r.outcome]), [['account.password_change', 'success']]);
+
+  const rpc = { method: 'POST', pattern: /^\/x$/, access: { perm: 'platform.diagnostics', resource: () => null, audit: 'recorder.rpc' },
+    handler: async ({ res, context }) => { context.noteAudit({ method: 'magicBox.getDeviceType' }); res.end(); } };
+  await call(withAccess(rpc, { contexts: userContexts({ allowed: () => true }), audit }));
+  assert.equal(rows[1].action, 'recorder.rpc');
+  assert.deepEqual(rows[1].details, { method: 'magicBox.getDeviceType' });
+
+  const nobody = { method: 'POST', pattern: /^\/x$/, access: { ...PUBLIC, audit: 'account.recovery_codes' }, handler: async ({ res }) => res.end() };
+  await call(withAccess(nobody, { contexts: userContexts({ allowed: () => true, principal: { kind: 'anonymous' } }), audit }));
+  assert.equal(rows.length, 2, 'nobody signed in: no row');
+});

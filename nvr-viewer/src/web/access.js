@@ -49,6 +49,8 @@ const SIGNED_IN_KINDS = Object.freeze(new Set(['user', 'guest', 'apiKey', 'legac
 const NOT_SIGNED_IN = Object.freeze({ allow: false, code: 'UNAUTHENTICATED', status: 401 });
 const NOT_LEGACY = Object.freeze({ allow: false, code: 'PERMISSION_DENIED', status: 403 });
 const NO_SUPPORT = NOT_LEGACY;
+/** Principals an audit row cannot name: nobody signed in, and the legacy one (auth off). */
+const UNNAMED_KINDS = Object.freeze(new Set(['anonymous', 'legacy']));
 /** The refusals after which anyCamera and filter routes look below the resource. */
 const BELOW_CODES = Object.freeze(new Set(['PERMISSION_DENIED', 'NOT_FOUND']));
 /** The longest User-Agent kept in an audit row. */
@@ -56,6 +58,8 @@ const MAX_AGENT_CHARS = 300;
 const isSignedIn = (principal) => SIGNED_IN_KINDS.has(principal?.kind);
 
 const KINDS = Object.freeze(['public', 'signedIn', 'legacyAny', 'perm']);
+/** An audit action as the audit log takes it (src/audit/entry.js): "area.what". */
+const AUDIT_ACTION = /^[a-z][a-z_]*(\.[a-z_]+)+$/;
 
 /** Which kind of declaration this is; throws on anything else, or on more than one kind (programming errors). */
 function kindOf(access) {
@@ -65,6 +69,7 @@ function kindOf(access) {
   if (!kind) throw new Error(`Unknown access declaration: ${JSON.stringify(access)}`);
   if (kind === 'perm') checkPermFields(access);
   if (access.feature !== undefined && !getFeature(access.feature)) throw new Error(`unknown feature in access: ${access.feature}`);
+  if (access.audit !== undefined && !AUDIT_ACTION.test(String(access.audit))) throw new Error(`bad audit action in access: ${access.audit}`);
   return kind;
 }
 
@@ -147,19 +152,44 @@ function resourceIdOf(ref) {
  * real principals only (the legacy principal has nobody to name). A route whose service writes its own row in
  * the change's transaction says `selfAudit: true`. A failed write is logged, never fails the request.
  */
-async function auditRequest(deps, { access, arg, context, ref, outcome }) {
-  if (!deps.audit || access.selfAudit || context.principal.kind === 'legacy') return;
-  if (!shouldAudit({ perm: access.perm, principal: context.principal })) return;
+async function auditRequest(deps, { access, arg, context, ref, outcome, notes = {} }) {
+  if (!deps.audit || access.selfAudit || UNNAMED_KINDS.has(context.principal?.kind ?? 'anonymous')) return;
+  if (!access.audit && !(access.perm && shouldAudit({ perm: access.perm, principal: context.principal }))) return;
+  const action = access.audit ?? access.perm;
   try {
     await deps.audit.write({
-      principal: context.principal, orgId: ref?.orgId ?? context.snap?.org.id ?? null, action: access.perm, outcome,
+      principal: context.principal, orgId: ref?.orgId ?? context.snap?.org.id ?? null, action, outcome,
       resourceType: ref?.type ?? null, resourceId: resourceIdOf(ref), ip: context.ip ?? null,
       userAgent: String(arg.req?.headers?.['user-agent'] ?? '').slice(0, MAX_AGENT_CHARS), requestId: context.requestId,
+      ...(Object.keys(notes).length ? { details: { ...notes } } : {}),
     });
   } catch (err) {
-    deps.logger?.error?.(`audit write failed for ${access.perm}: ${err?.code ?? err?.message}`);
+    deps.logger?.error?.(`audit write failed for ${action}: ${err?.code ?? err?.message}`);
   }
 }
+
+/**
+ * The handler's own words for the audit row (noteAudit): only names and ids, never a body, a password or a
+ * recorder's reply. Returns the notes and the function that adds to them.
+ */
+function auditNotes() {
+  const notes = {};
+  return { notes, noteAudit: (more) => { Object.assign(notes, more); } };
+}
+
+/** Runs a route of another kind than a permission, audited when it names an action (`audit`). */
+async function runOther(route, arg, context, deps) {
+  const scope = scopeFor(context, null, null);
+  if (!route.access.audit) return handleIn(route, arg, context, { scope });
+  const { notes, noteAudit } = auditNotes();
+  try {
+    return await handleIn(route, arg, context, { scope, noteAudit });
+  } finally {
+    await auditRequest(deps, { access: route.access, arg, context, ref: null, outcome: outcomeOf(arg.res), notes });
+  }
+}
+
+const outcomeOf = (res) => (!res.headersSent || Number(res.statusCode) >= 400 ? 'failure' : 'success');
 
 /**
  * The request's context, or null once a 429 was sent: a principal source may refuse with RATE_LIMITED (an API
@@ -185,13 +215,13 @@ async function runPerm(route, arg, context, deps) {
     return sendDeny(arg.res, decision, null);
   }
   const scope = scopeFor(context, access.perm, ref);
+  const { notes, noteAudit } = auditNotes();
   try {
     // recheck: a long-lived answer (the alert stream) judges its principal again with fresh rights.
     const recheck = () => deps.contexts.forRequest(arg.req);
-    return await handleIn(route, arg, context, { decision, scope, recheck });
+    return await handleIn(route, arg, context, { decision, scope, recheck, noteAudit });
   } finally {
-    const failed = !arg.res.headersSent || Number(arg.res.statusCode) >= 400;
-    await auditRequest(deps, { access, arg, context, ref, outcome: failed ? 'failure' : 'success' });
+    await auditRequest(deps, { access, arg, context, ref, outcome: outcomeOf(arg.res), notes });
   }
 }
 
@@ -285,10 +315,7 @@ export function withAccess(route, deps) {
     if (kind !== 'public' && context.orgRefused) return sendDeny(arg.res, deny('NOT_FOUND'), null);
     const gate = access.feature ? featureGate(context.snap, access.feature) : null;
     if (gate) return sendDeny(arg.res, gate, access.whenOff);
-    if (kind !== 'perm') {
-      const scope = scopeFor(context, null, null);
-      return handleIn(route, arg, context, { scope });
-    }
+    if (kind !== 'perm') return runOther(route, arg, context, deps);
     return runPerm(route, arg, context, deps);
   };
   return Object.freeze({ ...route, handler });

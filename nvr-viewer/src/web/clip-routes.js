@@ -225,8 +225,8 @@ export function clipRoutes({
     { method: 'POST', pattern: new RegExp(`^/api/nvrs/${NVR}/clips$`), access: { perm: 'clips.record', resource: cameraFromBody(BODY_CAMERA.liveClip) }, handler: withClips(startLive) },
     { method: 'POST', pattern: new RegExp(`^/api/nvrs/${NVR}/exports$`), access: { perm: 'exports.create', resource: cameraFromBody(BODY_CAMERA.export), also: ['playback.view'] }, handler: withClips(startExport) },
     { method: 'GET', pattern: new RegExp(`^/api/clips/${CLIP}$`), access: { perm: 'exports.read', resource: clipParam('clip') }, handler: withClips(status) },
-    { method: 'POST', pattern: new RegExp(`^/api/clips/${CLIP}/stop$`), access: { perm: 'exports.read', resource: clipParam('clip'), owner: CREATOR_OR_MANAGE }, handler: withClips(stop) },
+    { method: 'POST', pattern: new RegExp(`^/api/clips/${CLIP}/stop$`), access: { perm: 'exports.read', resource: clipParam('clip'), owner: CREATOR_OR_MANAGE, audit: 'clip.stop' }, handler: withClips(stop) },
     { method: 'GET', pattern: new RegExp(`^/api/clips/${CLIP}/file$`), access: { perm: 'exports.read', resource: clipParam('clip'), also: downloadPerm }, handler: withClips(file) },
-    { method: 'DELETE', pattern: new RegExp(`^/api/clips/${CLIP}$`), access: { perm: 'exports.read', resource: clipParam('clip'), owner: CREATOR_OR_MANAGE }, handler: withClips(remove) },
+    { method: 'DELETE', pattern: new RegExp(`^/api/clips/${CLIP}$`), access: { perm: 'exports.read', resource: clipParam('clip'), owner: CREATOR_OR_MANAGE, audit: 'clip.delete' }, handler: withClips(remove) },
   ];
 }

@@ -76,8 +76,8 @@ function sessionRoutes({ sessions, cookies }) {
   };
   return [
     { method: 'GET', pattern: /^\/api\/me\/sessions$/, access: SIGNED_IN_SELF, handler: list },
-    { method: 'DELETE', pattern: /^\/api\/me\/sessions\/(?<id>[^/]+)$/, access: SIGNED_IN_SELF, handler: remove },
-    { method: 'POST', pattern: /^\/api\/me\/sessions\/revoke-all$/, access: SIGNED_IN_SELF, handler: revokeAll },
+    { method: 'DELETE', pattern: /^\/api\/me\/sessions\/(?<id>[^/]+)$/, access: { ...SIGNED_IN_SELF, audit: 'account.session_end' }, handler: remove },
+    { method: 'POST', pattern: /^\/api\/me\/sessions\/revoke-all$/, access: { ...SIGNED_IN_SELF, audit: 'account.sessions_revoke' }, handler: revokeAll },
   ];
 }
 
@@ -101,7 +101,7 @@ export function meRoutes(deps) {
   return userOnly([
     { method: 'GET', pattern: /^\/api\/me$/, access: SIGNED_IN, handler: getMe },
     { method: 'PATCH', pattern: /^\/api\/me$/, access: SIGNED_IN, handler: patchMe },
-    { method: 'POST', pattern: /^\/api\/me\/password$/, access: SIGNED_IN_SELF, handler: passwordHandler(deps) },
+    { method: 'POST', pattern: /^\/api\/me\/password$/, access: { ...SIGNED_IN_SELF, audit: 'account.password_change' }, handler: passwordHandler(deps) },
     ...sessionRoutes(deps),
   ]).concat(capabilityRoutes(deps));
 }

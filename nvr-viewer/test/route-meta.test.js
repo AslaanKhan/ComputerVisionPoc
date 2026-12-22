@@ -68,13 +68,6 @@ const UNAUDITED_WRITES = Object.freeze({
 
 /** Writes that should be audited and are not yet (the todo test below lists them until they are). */
 const AUDIT_GAPS = Object.freeze({
-  'POST ^\\/api\\/nvrs\\/(?<id>[a-f0-9]{8})\\/rpc$': 'raw RPC to a recorder (platform.diagnostics, the staff console): a write',
-  'POST ^\\/api\\/clips\\/(?<clip>(?:live|rec)_[a-f0-9]{8}_\\d{1,5}_\\d{8}T\\d{6}_[a-f0-9]{6})\\/stop$': 'stops a recording (exports.read + owner)',
-  'DELETE ^\\/api\\/clips\\/(?<clip>(?:live|rec)_[a-f0-9]{8}_\\d{1,5}_\\d{8}T\\d{6}_[a-f0-9]{6})$': 'deletes a clip (exports.read + owner)',
-  'POST ^\\/api\\/me\\/password$': 'password change: a security event (no auth.password_changed row)',
-  'DELETE ^\\/api\\/me\\/sessions\\/(?<id>[^/]+)$': 'signs a session out: a security event',
-  'POST ^\\/api\\/me\\/sessions\\/revoke-all$': 'signs every other session out: a security event',
-  'POST ^\\/api\\/me\\/recovery-codes$': 'new recovery codes: a security event',
 });
 
 /**
@@ -151,7 +144,7 @@ test('1: every route declares access, of exactly one kind, naming permissions th
 test('2: every write is audited by access.js or its own service, or is on the reviewed list with a reason', () => {
   const unaudited = routes.filter(isWrite).filter((r) => {
     const a = r.access ?? {};
-    if (a.selfAudit) return false;
+    if (a.selfAudit || a.audit) return false;
     return !(a.perm && shouldAudit({ perm: a.perm }));
   }).map(keyOf);
   const unreviewed = unaudited.filter((k) => !UNAUDITED_WRITES[k] && !AUDIT_GAPS[k]);
@@ -160,11 +153,8 @@ test('2: every write is audited by access.js or its own service, or is on the re
   assert.deepEqual(stale, [], 'these are audited now or gone: take them off UNAUDITED_WRITES');
 });
 
-test('2b: the known audit gaps are closed', {
-  todo: 'raw RPC, clip stop/delete and the user\'s own password, sessions and recovery codes write no audit row yet '
-    + '(lane A: selfAudit with a service row, or a write permission); see AUDIT_GAPS',
-}, () => {
-  const open = routes.filter(isWrite).filter((r) => AUDIT_GAPS[keyOf(r)] && !r.access?.selfAudit
+test('2b: the known audit gaps are closed', () => {
+  const open = routes.filter(isWrite).filter((r) => AUDIT_GAPS[keyOf(r)] && !r.access?.selfAudit && !r.access?.audit
     && !(r.access?.perm && shouldAudit({ perm: r.access.perm }))).map(keyOf);
   assert.deepEqual(open, []);
 });

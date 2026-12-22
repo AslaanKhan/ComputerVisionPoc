@@ -137,6 +137,6 @@ export function authMfaRoutes(deps) {
     { method: 'POST', pattern: /^\/api\/me\/mfa\/totp$/, access: PUBLIC_SELF, handler: totp.start },
     { method: 'POST', pattern: /^\/api\/me\/mfa\/totp\/confirm$/, access: PUBLIC_SELF, handler: totp.confirm },
     { method: 'DELETE', pattern: /^\/api\/me\/mfa\/totp$/, access: PUBLIC_SELF, handler: totp.remove },
-    { method: 'POST', pattern: /^\/api\/me\/recovery-codes$/, access: PUBLIC_SELF, handler: totp.regenerate },
+    { method: 'POST', pattern: /^\/api\/me\/recovery-codes$/, access: { ...PUBLIC_SELF, audit: 'account.recovery_codes' }, handler: totp.regenerate },
   ];
 }
