@@ -369,3 +369,9 @@ sudo docker compose logs --since 5m nvr-viewer | grep -iE 'auto connect|waiting 
 - Build folder and build cache (485 MB) removed. Disk 23 GB free.
 - Rollback: section 13 "Rollback" with `<ts>` = 20261222T084345Z and image `nvr-viewer:vm-20261222`.
 - Gateway not changed (image `isup-gateway:vm-20261221`); its container was recreated by `up -d` only because its port bindings changed.
+
+### 2026-12-22 08:47–09:14 UTC: post-deploy checks on the real recorders (check agent)
+- **No configuration, compose, container, image or code change on the VM.** Access: SSH port-forward to nvr-viewer:8787 (172.18.0.3); remote commands read-only (`docker inspect/ps/logs/stats`, `df`, `ls`/`find` of the data volume, `docker exec nvr-viewer ffprobe|ffmpeg … -f image2pipe -` to read frames of our own exports to stdout, `docker exec nvr-viewer node -e fetch(go2rtc)` which go2rtc refused with 401). A comparison script was piped to `sudo python3 -` over SSH; one copy briefly placed in `/tmp/cmpsnap-check.py` was removed at once.
+- **Recorder writes (approved):** CP Plus NVR001 camera 2 brightness 50→52, Undo (→50), 50→52 again, restore of the backup taken just before (→50). Whole-settings backup before (`mxygpuc0-053b8b34`) and after (`mxygra9h-a5a85470`): 18 of 18 parts identical. The app added 4 backups to `settings-backups/8bf6a946/snapshots/` (incl. the restore's safety backup `mxygqz7z-d51cd1ec`) and 4 change records to its `changes.json`; they stay as the app's history (the app keeps the newest 20/50).
+- **App data, created and deleted through the app:** 1 CP Plus export, 1 Hikvision export, 1 evidence pack, 1 tour (`zz-temp-check-tour`), 1 bookmark. Afterwards `clips/` is empty and `evidence/` holds only the empty folder `evidence/export-notes/` (made by the app; removal goes with V1). tours and bookmarks lists are empty.
+- Disk 23 GB free (unchanged). Downloads only on the dev PC in `nvr-lab-testset/deploy-check/`.
