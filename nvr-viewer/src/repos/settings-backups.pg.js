@@ -15,8 +15,9 @@ const UPDATE_TRIES = 5;
 
 /** Where an encrypted value lives, for its AAD: the recorder row, then the record id. */
 const placeOf = (table, column) => (recorderId, id) => Object.freeze({ table, rowId: `${recorderId}.${id}`, column });
-const CHANGE_PLACE = placeOf('settings_changes', 'record_ciphertext');
-const SNAPSHOT_PLACE = placeOf('settings_snapshots', 'document_ciphertext');
+/** Where each encrypted field sits (the AAD): also used to re-encrypt them when a recorder moves org. */
+export const CHANGE_PLACE = placeOf('settings_changes', 'record_ciphertext');
+export const SNAPSHOT_PLACE = placeOf('settings_snapshots', 'document_ciphertext');
 
 /** A snapshot's summary: everything but the documents, and how many parts there are. */
 const summaryOf = ({ items = [], ...rest }) => ({ ...rest, parts: items.length });

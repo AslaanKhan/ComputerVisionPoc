@@ -46,6 +46,7 @@ export const SYSTEM_CALLERS = Object.freeze({
   'src/policy/snapshot.js': Object.freeze(['policy-load']),
   'src/repos/recorders.pg.js': Object.freeze(['device-lookup', 'scheduler']),
   'src/repos/live-alerts.pg.js': Object.freeze(['device-lookup']), // enabledAcrossOrgs: the alert hub, no request
+  'src/repos/recorder-transfer.js': Object.freeze(['platform-console']), // a recorder moved to another org (T7.7)
   'src/alerts/alert-hub.js': Object.freeze(['device-lookup']),
   'src/tenancy/share-links.js': Object.freeze(['share-link']),
   'src/identity/email/worker.js': Object.freeze(['outbox']), // the outbox worker: claims, marks and erases rows
