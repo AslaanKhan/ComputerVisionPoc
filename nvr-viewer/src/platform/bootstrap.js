@@ -18,6 +18,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import { z } from 'zod';
 import { checkPublicUrl, tokenLink } from '../identity/email/links.js';
 import { checkPasswordPolicy } from '../identity/password-policy.js';
+import { WEAK_TEXT, weakPasswordDetails } from '../web/auth-route-kit.js';
 import { hashPassword } from '../identity/passwords.js';
 import { parseInput } from '../tenancy/errors.js';
 import { ownerIfNone, TARGET_ORG } from '../migrate-json/org.js';
@@ -31,6 +32,7 @@ const TOKEN = /^[A-Za-z0-9_-]{43}$/;
 
 const prepareSchema = z.strictObject({ email: z.email().max(254), name: z.string().trim().min(1).max(DISPLAY_NAME_MAX) });
 const completeSchema = z.strictObject({ token: z.string(), password: z.string().max(1024),
+  displayName: z.string().trim().min(1).max(DISPLAY_NAME_MAX).optional(),
   ip: z.string().max(64).optional(), userAgent: z.string().max(300).optional() });
 
 const sha256 = (token) => createHash('sha256').update(token, 'utf8').digest();
@@ -126,7 +128,10 @@ export function createBootstrap({ sys, publicUrl, orgKeys, hasher = { hash: hash
       const found = await run((q) => peekIn(q, body.token, now()));
       if (!found) throw invalidToken();
       const policy = checkPasswordPolicy(body.password, { email: found.email });
-      if (!policy.ok) throw refuse('WEAK_PASSWORD', 400, { problems: policy.problems }, 'Choose a stronger password.');
+      if (!policy.ok) {
+        throw refuse('VALIDATION', 400, weakPasswordDetails(policy.problems, 'password'),
+          WEAK_TEXT[policy.problems[0]] ?? 'Choose a stronger password.');
+      }
       const phc = await hasher.hash(body.password);
       return run(async (q) => {
         await oneTime(q);
@@ -135,6 +140,7 @@ export function createBootstrap({ sys, publicUrl, orgKeys, hasher = { hash: hash
           and expires_at > $2::timestamptz`, [found.id, iso(at)]);
         if (spent.rowCount !== 1) throw invalidToken();
         const userId = found.user_id;
+        if (body.displayName) await q.query('update app.users set display_name = $2 where id = $1', [userId, body.displayName]);
         const orgId = await platformOrg(q, orgKeys);
         await makeSuperAdmin(q, { userId, orgId, phc, at });
         const moreyeahs = (await q.query('select id from app.orgs where slug = $1', [TARGET_ORG.slug])).rows[0];

@@ -30,10 +30,16 @@ test('the link shows who it is for, sets the password once, and signs the founde
   assert.equal(peek.status, 200, JSON.stringify(peek.body));
   assert.deepEqual(peek.body.data, { email: 'founder@x.test', name: 'Founder' });
 
+  // A weak password is the standard VALIDATION answer, one plain issue per broken rule (§12.9).
+  const weak = await c.call('POST', `/api/setup/${token}`, { password: 'short' });
+  assert.deepEqual([weak.status, weak.body.code], [400, 'VALIDATION']);
+  assert.deepEqual(weak.body.details.issues, [{ path: 'password', message: 'Use at least 12 characters.' }]);
   const tooLong = await c.call('POST', `/api/setup/${token}`, { password: STRONG, displayName: 'F'.repeat(101) });
-  assert.deepEqual([tooLong.status, tooLong.body.code], [400, 'VALIDATION']);
-  const done = await c.call('POST', `/api/setup/${token}`, { password: STRONG, displayName: 'F'.repeat(100) });
+  assert.deepEqual([tooLong.status, tooLong.body.details.issues[0].path], [400, 'displayName']);
+  const done = await c.call('POST', `/api/setup/${token}`, { password: STRONG, displayName: `  ${'F'.repeat(100)}  ` });
   assert.equal(done.status, 200, JSON.stringify(done.body));
+  const { rows: [u] } = await w.t.admin.query(`select display_name from app.users where email = 'founder@x.test'`);
+  assert.equal(u.display_name, 'F'.repeat(100), 'the name given on the page is kept (trimmed)');
   assert.deepEqual(done.body.data, { next: 'mfa_setup' });
   assert.ok(c.jar.has('nvr_sid'), 'the setup session cookie is set');
   assert.equal(JSON.stringify(done.body).includes(token), false, 'no token in the body');

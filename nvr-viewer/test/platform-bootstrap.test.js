@@ -82,7 +82,9 @@ test('complete: password, active, Owner of the platform org, Super Admin; a setu
   await t.admin.query(`insert into app.orgs (slug, name, kind, plan_key) values ('moreyeahs', 'MoreYeahs', 'business', 'enterprise')`);
   const { link, userId } = await bootstrap.prepare({ email: 'founder@x.test', name: 'Founder' });
   const token = tokenOf(link);
-  assert.equal(await code(bootstrap.complete({ token, password: 'short' })), 'WEAK_PASSWORD');
+  const weak = await bootstrap.complete({ token, password: 'short' }).catch((err) => err);
+  assert.deepEqual([weak.code, weak.details?.issues?.[0]?.path], ['VALIDATION', 'password']);
+  assert.equal(await code(bootstrap.complete({ token, password: PASSWORD, displayName: '   ' })), 'VALIDATION', 'a blank name');
   const done = await bootstrap.complete({ token, password: PASSWORD, ip: '203.0.113.7' });
   assert.deepEqual([done.userId, done.next, done.token], [userId, 'mfa_setup', 'setup-cookie']);
   assert.deepEqual([created[0].kind, created[0].amr, created[0].activeOrgId], ['setup', ['pwd'], done.orgId]);
