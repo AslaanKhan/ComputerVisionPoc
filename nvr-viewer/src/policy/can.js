@@ -10,7 +10,7 @@ import { getPermission } from './permissions.js';
 import { allow, deny } from './decision.js';
 import { featureDenyCode } from '../features/entitlements.js';
 import { collectSources, supportSessionFor } from './rights.js';
-import { evaluateSource, toMs } from './constraints.js';
+import { evaluateSource, orgIpCode, toMs } from './constraints.js';
 import { isFreshAuth, platformCan, platformCanForOrg, staffHolds } from './platform.js';
 import { getPlatformRole } from './roles.js';
 
@@ -69,15 +69,24 @@ export function can(principal, perm, res, ctx, snap) {
   // Before any org status check: staff must be able to restore a suspended org.
   if (P.scope === 'platform') return platformDecision(principal, perm, res, ctx, snap);
 
+  // Outside the org's IP list nothing else is told: not whether the resource exists, nor the plan. Only
+  // staff entering the org are exempt (§11.2); an impersonation is judged as its target.
+  if (supportSessionFor(principal, ctx, snap)?.mode !== 'enter' && orgIpCode(snap.org, ctx.ip)) {
+    return deny('IP_NOT_ALLOWED');
+  }
   const path = snap.tree?.pathOf(res) ?? null;
   if (!path) return deny('NOT_FOUND');
 
   const sources = collectSources(principal, path, ctx, snap)
-    .map((s) => ({ ...s, state: evaluateSource(s, ctx, snap) }));
+    .map((s) => ({ ...s, state: evaluateSource(s, ctx, snap) }))
+    .filter((s) => !s.state.gone);
   // Holds nothing here, not even a sleeping grant: don't reveal that it exists, nor the org's plan.
   if (sources.length === 0) return deny('NOT_FOUND');
   // Only an active org lets its own people act; staff in a live support session in scope still can.
   if (snap.org.status !== 'active' && !supportSessionFor(principal, ctx, snap)) return deny('ORG_SUSPENDED');
+  // Everything they hold here is asleep: their own reason if one holds the permission, else nothing. The
+  // feature layer is not reached, so the plan is not told either.
+  if (!sources.some((s) => s.state.active)) return deny(sleepingReason(sources, perm) ?? 'NOT_FOUND');
 
   const featureDenied = checkFeature(snap, PRINCIPAL_FEATURE[principal.kind] ?? null) ?? checkFeature(snap, P.feature);
   if (featureDenied) return featureDenied;

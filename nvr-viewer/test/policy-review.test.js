@@ -3,7 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { can } from '../src/policy/can.js';
 import {
-  ORG, REF, NOW, ctx, snapshot, user, staff, support, staffUser,
+  ORG, REF, NOW, DAY, ctx, grant, snapshot, user, staff, support, staffUser,
 } from './helpers/policy-fixture.js';
 
 const outcome = (d) => (d.allow ? 'ALLOW' : d.code);
@@ -68,4 +68,40 @@ test('M2: support sessions need the permission in both the staff record and the 
       support: support('enter', { writeAllowed: true }) }), 'ptz.control', REF.cam11, 'SUPPORT_READ_ONLY'],
   ];
   for (const [name, p, perm, ref, want] of cases) assert.equal(outcome(can(p, perm, ref, ctx(), owner)), want, name);
+});
+
+test('M3a: outside the org IP list everything is one IP_NOT_ALLOWED, whatever the resource', () => {
+  const snap = snapshot({ userId: 'u-own', role: 'owner', org: { security: { ipAllowlist: ['10.0.0.0/8'] } } });
+  const key = { kind: 'apiKey', apiKey: { id: 'k-1', orgId: ORG.id, scopes: new Set(['live.view']) } };
+  const imp = staffUser('platform_admin', { support: support('impersonate', { targetUserId: 'u-own' }) });
+  for (const [who, p] of [['member', user('u-own')], ['outsider', user('u-nobody')], ['API key', key],
+    ['impersonation', imp]]) {
+    for (const [what, ref] of [['an existing camera', REF.cam11], ['a missing recorder', REF.missingRec],
+      ['another org', REF.otherOrgRec], ['no resource', null]]) {
+      assert.equal(can(p, 'live.view', ref, ctx(), snap).code, 'IP_NOT_ALLOWED', `${who}, ${what}`);
+    }
+  }
+  const entered = staffUser('support', { support: support('enter') });
+  assert.equal(outcome(can(entered, 'live.view', REF.cam11, ctx(), snap)), 'ALLOW', 'staff entering are exempt');
+  assert.equal(outcome(can(user('u-own'), 'live.view', REF.cam11, ctx({ ip: '10.1.2.3' }), snap)), 'ALLOW');
+});
+
+test('M3b: when every right is asleep the answer comes before the feature layer', () => {
+  const expired = grant('user', 'u-g', { type: 'camera', id: 'cam-1-1' }, 'viewer', { validUntil: NOW - DAY });
+  const snap = snapshot({ grants: [expired],
+    entitlementInput: { overrides: [{ featureKey: 'live.hd', enabled: false }] } });
+  assert.equal(can(user('u-g'), 'live.hd', REF.cam11, ctx(), snap).code, 'OUTSIDE_VALIDITY', 'held: the real reason');
+  assert.equal(can(user('u-g'), 'ptz.control', REF.cam11, ctx(), snap).code, 'NOT_FOUND', 'not held: nothing');
+});
+
+test('M3c: a grant or key that ended more than 30 days ago is gone', () => {
+  const ended = (days) => grant('user', 'u-g', { type: 'camera', id: 'cam-1-1' }, 'viewer',
+    { validUntil: NOW - days * DAY });
+  assert.equal(can(user('u-g'), 'live.view', REF.cam11, ctx(), snapshot({ grants: [ended(29)] })).code,
+    'OUTSIDE_VALIDITY');
+  assert.equal(can(user('u-g'), 'live.view', REF.cam11, ctx(), snapshot({ grants: [ended(31)] })).code, 'NOT_FOUND');
+  const key = (expiresAt) => ({ kind: 'apiKey', apiKey: { id: 'k-1', orgId: ORG.id, scopes: new Set(['live.view']),
+    expiresAt } });
+  assert.equal(can(key(NOW - 31 * DAY), 'live.view', REF.cam11, ctx(), snapshot()).code, 'NOT_FOUND');
+  assert.equal(can(key(NOW - DAY), 'live.view', REF.cam11, ctx(), snapshot()).code, 'OUTSIDE_VALIDITY');
 });

@@ -11,11 +11,15 @@ import { scheduleState } from './schedule.js';
 
 /**
  * @typedef {{ active: true, until: number|null, playbackMaxDays: number|null }
- *   | { active: false, code: 'OUTSIDE_VALIDITY'|'OUTSIDE_SCHEDULE'|'IP_NOT_ALLOWED' }} SourceState
- *   until: when this source lapses (null: open); playbackMaxDays: its cap (null: none of its own).
+ *   | { active: false, code: 'OUTSIDE_VALIDITY'|'OUTSIDE_SCHEDULE'|'IP_NOT_ALLOWED', gone?: true }} SourceState
+ *   until: when this source lapses (null: open); playbackMaxDays: its cap (null: none of its own);
+ *   gone: its validity ended more than GONE_AFTER_MS ago, so can() treats it as never held.
  */
 
-const inactive = (code) => ({ active: false, code });
+/** A grant, key or link whose validity ended longer ago than this is gone: it counts as never held. */
+export const GONE_AFTER_MS = 30 * 86400e3;
+
+const inactive = (code, extra = {}) => ({ active: false, code, ...extra });
 
 /**
  * @param {unknown} value  ms, a Date or an ISO string
@@ -67,7 +71,10 @@ export function evaluateSource(source, ctx, snap) {
   if (!g) return { active: true, until: source.until ?? null, playbackMaxDays: null };
 
   const validity = validityState(g, ctx.now);
-  if (!validity.ok) return inactive('OUTSIDE_VALIDITY');
+  if (!validity.ok) {
+    const gone = Number.isFinite(validity.until) && ctx.now - validity.until > GONE_AFTER_MS;
+    return inactive('OUTSIDE_VALIDITY', gone ? { gone: true } : {});
+  }
   let until = validity.until;
   if (hasValue(g.schedule)) {
     const sched = scheduleState(g.schedule, ctx.now);

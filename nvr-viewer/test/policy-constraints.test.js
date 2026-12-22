@@ -123,8 +123,8 @@ test('can: grant validity, schedules and IP lists (table)', () => {
   assert.equal(can(user('u-g'), 'live.view', REF.cam11, ctx(), asleep).status, 403);
   assert.equal(outcome(can(user('u-stranger'), 'live.view', REF.cam11, ctx(), asleep)), 'NOT_FOUND');
   assert.equal(outcome(can(user('u-g'), 'live.view', REF.cam21, ctx(), asleep)), 'NOT_FOUND', 'not where the grant is');
-  assert.equal(outcome(can(user('u-g'), 'settings.write', REF.cam11, ctx(), asleep)), 'PERMISSION_DENIED',
-    'a sleeping grant without the permission: plain denial');
+  assert.equal(outcome(can(user('u-g'), 'settings.write', REF.cam11, ctx(), asleep)), 'NOT_FOUND',
+    'only sleeping grants, none with the permission: nothing (decision 2026-12-22)');
   // When another right is active here, the sleeping grant's reason is given instead of a bare denial.
   const reasons = [
     [{ validFrom: NOW + MIN }, 'OUTSIDE_VALIDITY'],
