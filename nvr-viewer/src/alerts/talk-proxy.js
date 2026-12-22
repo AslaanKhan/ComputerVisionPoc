@@ -45,12 +45,14 @@ export function createTalkProxy({ wsUrl, token, findRecorder, canTalk, logger = 
    * Handles the upgrade when the path is a talk path; returns false otherwise. The recorder is looked
    * up first (a repository may answer with a promise); a lookup that fails is refused, never left open.
    * @param {import('node:http').IncomingMessage} req @param {import('node:net').Socket} socket
-   * @param {Buffer} head @param {URL} url @param {{ org?: string|null }} [lease]  org: the caller's org, for its cap
+   * @param {Buffer} head @param {URL} url
+   * @param {{ org?: string|null, onLinked?: () => void }} [lease]  org: the caller's org, for its cap; onLinked:
+   *   called once the gateway switched protocols (the talk really started; media-access.js counts it then)
    */
   function handleUpgrade(req, socket, head, url, lease = {}) {
     const match = TALK_PATH_RE.exec(url.pathname);
     if (!match) return false;
-    Promise.resolve(findRecorder(match[1])).then((nvr) => link(req, socket, head, match, nvr, lease.org ?? null)).catch((err) => {
+    Promise.resolve(findRecorder(match[1])).then((nvr) => link(req, socket, head, match, nvr, lease.org ?? null, lease.onLinked)).catch((err) => {
       logger?.warn?.(`Talk: the recorder could not be read (${err.message}).`);
       if (!socket.destroyed) refuse(socket, '500 Internal Server Error');
     });
@@ -58,7 +60,7 @@ export function createTalkProxy({ wsUrl, token, findRecorder, canTalk, logger = 
   }
 
   /** Links an accepted talk upgrade to the gateway, or refuses it. */
-  function link(req, socket, head, match, nvr, org) {
+  function link(req, socket, head, match, nvr, org, onLinked = () => {}) {
     const channel = Number(match[2]);
     const key = String(req.headers['sec-websocket-key'] ?? '');
     if (!nvr || !canTalk(nvr)) { refuse(socket, '404 Not Found'); return; }
@@ -76,7 +78,11 @@ export function createTalkProxy({ wsUrl, token, findRecorder, canTalk, logger = 
     const onConnect = () => {
       linked = true;
       // The timeout stays until the gateway switches protocols; a refusal passes through as is.
-      upstream.once('data', (chunk) => { if (SWITCHED_RE.test(String(chunk.subarray(0, 32)))) upstream.setTimeout(0); });
+      upstream.once('data', (chunk) => {
+        if (!SWITCHED_RE.test(String(chunk.subarray(0, 32)))) return;
+        upstream.setTimeout(0);
+        onLinked();
+      });
       upstream.write(request);
       if (head?.length) upstream.write(head);
       upstream.pipe(socket);

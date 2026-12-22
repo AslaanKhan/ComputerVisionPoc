@@ -62,6 +62,24 @@ const permsOf = (target) => {
 };
 
 /**
+ * Closes a socket whose access ended, once. The app's http.Server allows half-open connections, so end()
+ * alone would leave the client's side open (a talk client could go on sending audio): the close frame is
+ * sent, then the connection is dropped as soon as it has gone out, or after CLOSE_GRACE_MS if it cannot.
+ * @param {import('node:net').Socket} socket @returns {(code: number, reason: string) => void}
+ */
+function closerOf(socket) {
+  let closing = false;
+  return (code, reason) => {
+    if (closing || socket.destroyed) return;
+    closing = true;
+    if (socket.writableEnded) { socket.destroy(); return; }
+    const drop = setTimeout(() => socket.destroy(), CLOSE_GRACE_MS);
+    drop.unref?.();
+    socket.end(closeFrame(code, reason), () => { clearTimeout(drop); socket.destroy(); });
+  };
+}
+
+/**
  * @param {{ contexts: { forRequest: (req: object) => Promise<object> },
  *   owners: ReturnType<typeof import('./list-filter.js').createSessionOwners>,
  *   audit?: { write: (entry: object) => Promise<void> }|null, logger?: { error: (m: string) => void }, now?: () => number }} deps
@@ -101,48 +119,63 @@ export function createMediaAccess({ contexts, owners, audit = null, logger = nul
       .catch((err) => logger?.error(`audit write failed for ${action}: ${err?.code ?? err?.message}`));
   }
 
-  /** Holds the socket to the access it was opened with. */
-  function leaseFor(req, context, target) {
+  /**
+   * Reserves the caller's place in limit.concurrentStreams now (so upgrades judged together cannot overshoot
+   * it) and gives hold(socket). hold returns onLinked: the proxy calls it once the upstream took the upgrade
+   * (101). Only then does the socket count as a stream (talk.start, the rechecks); a socket that closes before
+   * that frees its place and is not audited as started.
+   */
+  function reserveFor(req, context, target) {
+    const org = orgOf(context);
+    open.set(org, (open.get(org) ?? 0) + 1);
+    let freed = false;
+    const free = () => {
+      if (freed) return;
+      freed = true;
+      open.set(org, Math.max(0, (open.get(org) ?? 1) - 1));
+    };
     return (socket) => {
-      const org = orgOf(context);
-      open.set(org, (open.get(org) ?? 0) + 1);
+      // Before the proxy runs: it reads this when it links (offerGuard), even before 101.
       if (target.kind !== 'talk' && !allows(context, 'live.lowLatency', target.recorderId, target.cameraNo)) noWebrtc.add(socket);
-      const startedAt = now();
-      if (target.kind === 'talk') auditTalk(context, target, 'talk.start');
-      // The app's http.Server allows half-open connections, so end() alone would leave the client's side
-      // open (a talk client could go on sending audio). Send the close frame once, then drop the connection
-      // as soon as it has gone out, or after CLOSE_GRACE_MS if it cannot.
-      let closing = false;
-      const close = (code, reason) => {
-        if (closing || socket.destroyed) return;
-        closing = true;
-        if (socket.writableEnded) { socket.destroy(); return; }
-        const drop = setTimeout(() => socket.destroy(), CLOSE_GRACE_MS);
-        drop.unref?.();
-        socket.end(closeFrame(code, reason), () => { clearTimeout(drop); socket.destroy(); });
+      let linked = false;
+      socket.once('close', () => { if (!linked) free(); });
+      return () => {
+        if (linked || freed || socket.destroyed) return;
+        linked = true;
+        watch(req, context, target, socket, free);
       };
-      const recheck = setInterval(async () => {
-        const current = await fresh(req);
-        const no = current ? refusal(current, target) : { code: 4401, reason: 'signed out' };
-        if (no) close(no.code, no.reason);
-      }, RECHECK_MS);
-      const ends = endsAt(context, target);
-      const timer = ends === null ? null : setTimeout(() => close(4403, 'access ended'), Math.max(0, ends - now()));
-      socket.once('close', () => {
-        clearInterval(recheck);
-        if (timer) clearTimeout(timer);
-        open.set(org, Math.max(0, (open.get(org) ?? 1) - 1));
-        if (target.kind === 'talk') auditTalk(context, target, 'talk.end', { seconds: Math.round((now() - startedAt) / 1000) });
-      });
     };
   }
 
-  const PASS = Object.freeze({ ok: true, lease: () => {} });
+  /** Holds a linked socket to the access it was opened with; `free` gives its place back when it closes. */
+  function watch(req, context, target, socket, free) {
+    const startedAt = now();
+    if (target.kind === 'talk') auditTalk(context, target, 'talk.start');
+    const close = closerOf(socket);
+    const recheck = setInterval(async () => {
+      const current = await fresh(req);
+      const no = current ? refusal(current, target) : { code: 4401, reason: 'signed out' };
+      if (no) close(no.code, no.reason);
+    }, RECHECK_MS);
+    const ends = endsAt(context, target);
+    const timer = ends === null ? null : setTimeout(() => close(4403, 'access ended'), Math.max(0, ends - now()));
+    socket.once('close', () => {
+      clearInterval(recheck);
+      if (timer) clearTimeout(timer);
+      free();
+      if (target.kind === 'talk') auditTalk(context, target, 'talk.end', { seconds: Math.round((now() - startedAt) / 1000) });
+    });
+  }
+
+  const NOTHING = () => {};
+  const PASS = Object.freeze({ ok: true, hold: () => NOTHING, lease: NOTHING });
 
   return Object.freeze({
     /**
-     * @returns {Promise<{ ok: true, lease: (socket: import('node:stream').Duplex) => void, org?: string|null }
-     *   | { ok: false, status: string }>}  org: the caller's org (talk's per-org cap); none with sign-in off
+     * @returns {Promise<{ ok: true, hold: (socket: import('node:stream').Duplex) => () => void,
+     *   lease: (socket: import('node:stream').Duplex) => void, org?: string|null } | { ok: false, status: string }>}
+     *   hold(socket) gives onLinked, for the proxy to call once the upstream took the upgrade; lease(socket) is
+     *   hold(socket)() at once. org: the caller's org (talk's per-org cap); none with sign-in off
      */
     async judge(req, url) {
       const target = targetOf(url);
@@ -158,7 +191,8 @@ export function createMediaAccess({ contexts, owners, audit = null, logger = nul
       const no = refusal(context, target);
       if (no) return { ok: false, status: no.status };
       if (overLimit(context)) return { ok: false, status: '429 Too Many Requests' };
-      return { ok: true, lease: leaseFor(req, context, target), org: orgOf(context) };
+      const hold = reserveFor(req, context, target);
+      return { ok: true, hold, lease: (socket) => hold(socket)(), org: orgOf(context) };
     },
 
     /** The player page and its scripts need someone signed in (spec §9.4 step 7). */

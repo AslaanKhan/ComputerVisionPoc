@@ -169,9 +169,10 @@ export function createApp({
     }
     mediaAccess.judge(req, url).then((verdict) => {
       if (!verdict.ok) { proxy.refuseUpgrade(socket, verdict.status); return; }
-      verdict.lease(socket);
-      if (alerts?.talk?.handleUpgrade(req, socket, head, url, { org: verdict.org ?? null })) return;
-      proxy.handleUpgrade(req, socket, head, url);
+      // The stream counts (and talk is audited as started) once the upstream took it (media-access.js).
+      const onLinked = verdict.hold(socket);
+      if (alerts?.talk?.handleUpgrade(req, socket, head, url, { org: verdict.org ?? null, onLinked })) return;
+      proxy.handleUpgrade(req, socket, head, url, { onLinked });
     }).catch((err) => {
       logger.error(`upgrade ${loggablePath(url.pathname)} failed: ${err?.message ?? err}`);
       proxy.refuseUpgrade(socket, '500 Internal Server Error');

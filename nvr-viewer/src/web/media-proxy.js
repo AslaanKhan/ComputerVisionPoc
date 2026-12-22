@@ -9,6 +9,8 @@ import { closeFrame, refusesWebrtc } from './media-access.js';
 /** Only the player page and its scripts are exposed; the rest of go2rtc's API stays private. */
 const PLAYER_FILES = new Set(['stream.html', 'video-stream.js', 'video-rtc.js']);
 const WS_PATH = `${MEDIA_PUBLIC_PATH}/api/ws`;
+/** go2rtc took the upgrade: its answer starts with this status line. */
+const SWITCHED_RE = /^HTTP\/1\.[01] 101 /;
 /**
  * Stream names this app registers: live (nvr-service streamName) and recordings' play sessions
  * (recordings/playback-streams.js). Anything else could make go2rtc open arbitrary sources.
@@ -131,7 +133,11 @@ export function createMediaProxy(media, { ensureStream = async () => true, stats
     return guard;
   }
 
-  async function handleUpgrade(req, socket, head, url) {
+  /**
+   * @param {{ onLinked?: () => void }} [lease]  onLinked: called once go2rtc switched protocols (the stream
+   *   really opened; media-access.js counts it then)
+   */
+  async function handleUpgrade(req, socket, head, url, { onLinked = () => {} } = {}) {
     const src = url.searchParams.get('src') ?? '';
     if (url.pathname !== WS_PATH || !STREAM_NAME_RE.test(src)) return refuseUpgrade(socket, '404 Not Found');
     const startedAt = Date.now();
@@ -147,6 +153,7 @@ export function createMediaProxy(media, { ensureStream = async () => true, stats
     const api = new URL(target.apiUrl);
     const upstream = net.connect(Number(api.port) || 80, api.hostname, () => {
       watchLive(src, startedAt, upstream, socket);
+      upstream.once('data', (chunk) => { if (SWITCHED_RE.test(String(chunk.subarray(0, 32)))) onLinked(); });
       upstream.write(upgradeRequest(api, src, target.authorization, req.headers));
       const toUpstream = refusesWebrtc(socket) ? offerGuard(socket, upstream) : upstream;
       if (head?.length) toUpstream.write(head);
