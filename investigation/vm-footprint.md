@@ -359,3 +359,13 @@ sudo docker compose logs --since 5m nvr-viewer | grep -iE 'auto connect|waiting 
 - If NVR001 unexpectedly shows **Waiting for your approval**: check that the **From** address is the shop's internet address (the same one the logs showed for NVR001 before the deploy) and press **Approve**; it signs in on its next dial.
 
 **Rollback:** re-tag the previous image (section 4) and `docker compose up -d`. Records written by the new image stay readable by the old one (it ignores `tlsWaiting`; an approval writes `tlsPin` exactly as the old first-use pinning did).
+
+### 2026-12-22 08:43–08:50 UTC: hardened app deploy, sections 13 and 14 applied (user approved)
+- Backup: `/root/nvr-backup-20261222T084345Z/` (data volume without clips, `/opt/nvr-platform`), plus `compose.yaml.bak-20261222T084345Z` and `Caddyfile.bak-20261222T084345Z` in `/opt/nvr-platform`.
+- Image `nvr-viewer:vm-20261222b` (= `:latest`) built on the VM from `git archive 07aca51:nvr-viewer`; runs as uid 10001 (`app`), Node v24.24.0. Previous images kept: `vm-20261222` (root, Node 20, from 085e91c) and `vm-20261221`.
+- Data volume chowned to 10001:10001 (one-time, PH2). compose.yaml edited in place (PH3): nvr-viewer `cap_drop: [ALL]`, `read_only: true`, `tmpfs /tmp 64m`; every published port `0.0.0.0:`. CP Plus playback and writes lines kept. Caddyfile replaced (PH4, diff = header block only; theme-script hash checked against 07aca51's index.html).
+- `docker compose up -d` at 08:45:21–08:45:31 UTC. NVR001 signed in at 08:45:32 (certificate approved, nothing waiting); Hikvision J13218363 online straight away.
+- Checked: app uid 10001, go2rtc uid 10001, read-only root, CapDrop ALL; host ports IPv4 only (80, 443, 7000, 7660 tcp/udp, 7661, 7662); `/nvr/` 401 without login, `/lab-findings/stats` 404; Caddy's adapted config has CSP, X-Frame-Options, nosniff, Referrer-Policy (they apply to signed-in responses, not the 401); no Caddy errors; no EACCES/EROFS.
+- Build folder and build cache (485 MB) removed. Disk 23 GB free.
+- Rollback: section 13 "Rollback" with `<ts>` = 20261222T084345Z and image `nvr-viewer:vm-20261222`.
+- Gateway not changed (image `isup-gateway:vm-20261221`); its container was recreated by `up -d` only because its port bindings changed.
