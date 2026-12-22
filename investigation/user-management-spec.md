@@ -2559,7 +2559,7 @@ integrator service through them. `elevate` answers the session (`{id, writeAllow
 `{session}`. Both set the rotated session cookie when the session was the caller's own. A stale sign-in is
 `401 STEP_UP_REQUIRED`.
 
-**Support sessions and approvals, the org's side** (`#/settings/organisation`; never inside a support session:
+**Support sessions and approvals, the org's side** (`#/settings/security`, the "Support access" tab; never inside a support session:
 `403 PERMISSION_DENIED`)
 
 | Route | Request | Answer | Codes |
@@ -2568,6 +2568,24 @@ integrator service through them. `elevate` answers the session (`{id, writeAllow
 | `POST /api/orgs/:org/support-sessions/:id/end` | `{reason?}` | the session (`endedReason: 'revoked_by_org'`) | `NOT_FOUND` (ended, expired or another org's); needs `support.approve` or Owner |
 | `GET /api/orgs/:org/approval-requests?status` | – | `[request]` | `NOT_IN_PLAN` without `support.approvalRequired` |
 | `POST /api/orgs/:org/approval-requests/:id/approve`, `…/deny` | `{note?}` | the request | `NOT_FOUND` (no longer pending) |
+
+What the Support access tab (`public/js/org/support-access-page.js`, T5.8) sends and reads:
+- The tab shows to anyone holding `support.approve`, `audit.read` or `org.owner`. It sits at `#/settings/security`,
+  the page the approval email links to (`REVIEW_PAGE`).
+- The setting: `GET /api/orgs/:org` → `{id, slug, name, kind, plan, status, parent, security}`; the UI reads
+  `security.supportApprovalRequired` (off unless `true`) and `security.supportEmails` (on unless `false`).
+  Each switch sends one key: `PATCH /api/orgs/:org {security: {supportApprovalRequired: bool}}` or
+  `{security: {supportEmails: bool}}` → the org. Needs `org.settings`; the approval switch also needs the feature
+  `support.approvalRequired` (off with "Not in your plan" otherwise). A refusal puts the switch back and shows `error`.
+- Requests are read only with `support.approve`. Each item is read as `{id, status, requesterName?, payload: {mode,
+  targetUserId?, reason, minutes, write}, decidedAt, decisionNote, expiresAt, createdAt}`; `status` words: `pending`,
+  `approved`, `denied`, `used`, `expired`, `cancelled`. Approve/Deny send `{note}` only when one is typed, else `{}`.
+- Sessions: the UI shows `via` as "Platform support" or "Your integrator" (and `staffName` before it when the
+  server adds one; the org's view has no staff names today). The length is `expiresAt − startedAt`. Live means
+  `endedAt` is null and `expiresAt` is in the future; End (holders of `support.approve` or Owners) sends `{}`.
+  `endedReason` words: `ended`, `expired`, `revoked_by_platform`, `revoked_by_org`.
+- "View as" names come from `GET /api/orgs/:org/members` (only with `members.read`; without it the line says
+  "a member").
 
 **An integrator's customers** (`:org` is the integrator; `customers.manage`; not while viewing as someone)
 
@@ -2600,6 +2618,22 @@ integrator service through them. `elevate` answers the session (`{id, writeAllow
 | `GET /api/platform/support-sessions?orgId&live&limit&cursor` | – | `{items: [{…session, orgName}], nextCursor}` | `platform.orgs.read` |
 | `POST /api/platform/support-sessions` | `{orgId, mode, targetUserId?, reason (10–500), ticketRef?, minutes?, write?, approvalRequestId?, breakGlass?}` | `201 {session}` and the new session cookie, or `202 {approvalRequestId, existing}` | §11.2–§11.6 |
 | `GET /api/platform/audit?from&to&actor&action&resource&cursor&limit` | – | as the org audit, with `orgId` on each item | `platform.audit.read`, within the staff scope |
+
+What the support and staff screens (T5.7, `public/js/platform/support-dialogs.js`, `support-page.js`,
+`staff-page.js`) rely on beyond the rows above:
+- **Assumed, not built yet:** `GET /api/platform/orgs/:id/members` (`platform.impersonate`) → `[{user: {id, name?,
+  email}, role?}]` (or `{items}`), the people the "View as…" dialog offers. Platform staff are left out by the server
+  (`TARGET_IS_STAFF` if one is sent anyway); the UI also leaves out the caller.
+- Enter sends `{orgId, mode: 'enter', reason, ticketRef?, minutes}` with `minutes` one of 15, 30, 60 (default), 120,
+  240; View as sends `{orgId, mode: 'impersonate', targetUserId, reason, ticketRef?, minutes}` with 15, 30
+  (default), 60, 120. Neither sends `write`: write access is asked for later from the banner. A `202` is read as
+  waiting for the org's approval, either `{approvalRequestId, expiresAt?, existing}` or `{pending: {…}}`; the UI
+  says so and does not reload. A `201` reloads the page at `#/home`.
+- The sessions list shows `staffName` and, for View as, `targetName` when the server adds them; without them it
+  says "The staff member" / "a member". End (own session, or `platform.orgs.manage`) sends `{}`.
+- Staff: each item is read as `{userId, email, displayName?, roleKey, roleName?, orgScope: 'all'|'list', orgs:
+  [{orgId, name, includeChildren}], hasPasskey, hasTotp}`; `health` as `{superAdmins, ok, passkeysAvailable,
+  warnings: [{code, have?}]}`. Remove is `DELETE` with the body `{reason}` (3–500).
 
 ---
 
