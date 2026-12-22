@@ -28,7 +28,7 @@ const toPublicEvent = (e) => ({
  */
 export function eventRoutes({ findNvr, service, sendIsapiError, cache = createEventCache() }) {
   async function search({ res, params, url }) {
-    const nvr = findNvr(res, params.id);
+    const nvr = await findNvr(res, params.id);
     if (!nvr) return undefined;
     const query = validateEventsQuery(url.searchParams);
     if (query.error) return fail(res, 400, query.error, { code: 'VALIDATION' });

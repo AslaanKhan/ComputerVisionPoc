@@ -30,7 +30,7 @@ export function rpcRoute({ findNvr, service, sendIsapiError, enabled }) {
     access: { perm: 'platform.diagnostics', resource: PLATFORM, feature: 'tools.rpcConsole', whenOff: Object.freeze({ status: 404, code: 'NOT_FOUND', error: OFF }) },
     handler: async ({ req, res, params }) => {
       if (!enabled) return fail(res, 404, OFF, { code: 'NOT_FOUND' });
-      const nvr = findNvr(res, params.id);
+      const nvr = await findNvr(res, params.id);
       if (!nvr) return undefined;
       const body = await readJson(req);
       const method = typeof body?.method === 'string' ? body.method.trim() : '';

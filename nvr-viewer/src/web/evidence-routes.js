@@ -64,7 +64,7 @@ export function evidenceRoutes({ store, packs }) {
     const request = validatePackRequest(await readJson(req));
     if (request.error) return fail(res, 400, request.error, { code: 'VALIDATION' });
     const nvrId = params.clip.split('_')[1];
-    const pack = await packs.create({ clipId: params.clip, ...request.value, nvr: store.get(nvrId) });
+    const pack = await packs.create({ clipId: params.clip, ...request.value, nvr: await store.get(nvrId) });
     return ok(res, pack, 202);
   }
 

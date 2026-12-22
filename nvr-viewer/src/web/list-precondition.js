@@ -44,7 +44,8 @@ export async function saveList({ req, res, context, repo, items, key, noun }) {
     return fail(res, 428, `These ${noun} couldn't be saved: reload the page and try again.`, { code: 'PRECONDITION_REQUIRED' });
   }
   try {
-    const saved = await repo.replace(items, { ifMatch });
+    // A save that adds views checks the plan's limit with the request's entitlements (legacy: unlimited).
+    const saved = await repo.replace(items, { ifMatch, entitlements: context?.snap?.entitlements });
     // A save based on version n made it n + 1; reading it back could see a later save instead.
     const version = ifMatch === null ? await repo.version() : ifMatch + 1;
     setListEtag(res, version);

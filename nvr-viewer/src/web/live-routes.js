@@ -7,11 +7,11 @@ const NAME_PARTS_RE = /^nvr_(?<id>[a-f0-9]{8})_(?<cameraNo>\d{1,3})(?<type>\d{2}
 const QUALITY = Object.freeze({ '01': 'main', '02': 'sub' });
 
 /** A stream name in words: which recorder, camera and quality. */
-function describe(store, stream) {
+async function describe(store, stream) {
   const parts = NAME_PARTS_RE.exec(stream)?.groups;
   if (!parts) return {};
   return {
-    recorder: store.get(parts.id)?.name ?? null,
+    recorder: (await store.get(parts.id))?.name ?? null,
     cameraNo: Number(parts.cameraNo),
     quality: QUALITY[parts.type] ?? `stream ${Number(parts.type)}`,
   };
@@ -33,7 +33,7 @@ export function liveRoutes({ store, stats, keeper = null, warmSecs = 0, presence
       method: 'GET', pattern: /^\/api\/live-stats$/,
       access: { perm: 'platform.diagnostics', resource: PLATFORM },
       handler: async ({ res }) => ok(res, {
-        streams: stats.summary().map((row) => ({ ...row, ...describe(store, row.stream) })),
+        streams: await Promise.all(stats.summary().map(async (row) => ({ ...row, ...(await describe(store, row.stream)) }))),
         warm: { holdSecs: warmSecs, held: keeper ? keeper.status().map((h) => h.stream) : [] },
       }),
     },
@@ -44,7 +44,7 @@ export function liveRoutes({ store, stats, keeper = null, warmSecs = 0, presence
         const result = await readParsed(req, BODY_CAMERA.liveReport.parse);
         if (result.error) return fail(res, 400, result.error, { code: 'VALIDATION' });
         const id = NAME_PARTS_RE.exec(result.value.stream)?.groups.id;
-        if (!id || !store.get(id)) return fail(res, 404, 'Recorder not found.', { code: 'NOT_FOUND' });
+        if (!id || !(await store.get(id))) return fail(res, 404, 'Recorder not found.', { code: 'NOT_FOUND' });
         stats.report(result.value.stream, result.value);
         return ok(res, { recorded: true });
       },
@@ -57,7 +57,7 @@ export function liveRoutes({ store, stats, keeper = null, warmSecs = 0, presence
         if (result.error) return fail(res, 400, result.error, { code: 'VALIDATION' });
         const { stream, viewer, watching } = result.value;
         const id = NAME_PARTS_RE.exec(stream)?.groups.id;
-        if (!id || !store.get(id)) return fail(res, 404, 'Recorder not found.', { code: 'NOT_FOUND' });
+        if (!id || !(await store.get(id))) return fail(res, 404, 'Recorder not found.', { code: 'NOT_FOUND' });
         if (presence && !presence.beat(stream, viewer, watching)) return fail(res, 429, 'Too many low-delay viewers.', { code: 'BUSY' });
         return ok(res, { counted: Boolean(presence) });
       },

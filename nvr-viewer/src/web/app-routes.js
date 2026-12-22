@@ -32,8 +32,8 @@ export function appRoutes({
   allowLocalRecorders = allowLoopbackRecorders(), clips = null, clipMaxSecs, exportNotes = null,
   evidence = null, bookmarks = null, tours = null, previews = null, live, warmSecs = 0,
 }) {
-  const findNvr = (res, id) => {
-    const nvr = store.get(id);
+  const findNvr = async (res, id) => {
+    const nvr = await store.get(id);
     if (!nvr) fail(res, 404, 'Recorder not found.', { code: 'NOT_FOUND' });
     return nvr;
   };

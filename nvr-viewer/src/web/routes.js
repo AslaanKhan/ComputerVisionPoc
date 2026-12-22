@@ -115,6 +115,23 @@ async function readValidNvr(req, res, existing = null, { allowLoopback = false }
  * A recorder at another site is found by its Recorder ID alone, so two saved recorders must
  * not share one. Answers the validation error and returns true when the ID is taken.
  */
+/**
+ * Answers a recorder save the repository refused (the Postgres one checks these in the database):
+ * the plan's recorder limit (409 LIMIT_REACHED) or a device ID another recorder claimed. False for
+ * any other error, which the caller throws on.
+ */
+function recorderRefused(res, err) {
+  if (err?.code === 'LIMIT_REACHED') {
+    fail(res, 409, "This recorder couldn't be added: your plan's recorder limit has been reached. Remove one first, or ask about a bigger plan.", { code: 'LIMIT_REACHED', details: { ...err.details } });
+    return true;
+  }
+  if (err?.code === 'DEVICE_TAKEN') {
+    fail(res, 400, 'Please check the highlighted recorder details.', { code: 'VALIDATION', details: ['registrationId: already used by another recorder'] });
+    return true;
+  }
+  return false;
+}
+
 function registrationIdTaken(res, input, recorders, selfId = null) {
   if (!input.registrationId || input.host) return false;
   const other = recorders.find((n) => n.id !== selfId && !n.host && n.registrationId === input.registrationId);
@@ -165,9 +182,9 @@ export function createStreamEnsurer({ store, service, media, playback = null }) 
   return async (name) => {
     // A recording's play session is only ever registered again if it is still open.
     const session = PLAYBACK_NAME_RE.exec(name)?.groups;
-    if (session) return Boolean(playback && store.get(session.nvrId) && (await playback.ensure(name)));
+    if (session) return Boolean(playback && (await store.get(session.nvrId)) && (await playback.ensure(name)));
     const parts = STREAM_NAME_PARTS_RE.exec(name)?.groups;
-    const nvr = parts ? store.get(parts.id) : null;
+    const nvr = parts ? await store.get(parts.id) : null;
     if (!nvr) return false;
     if (await media.hasStream(name)) return true;
     return (await registerNvrStream(service, media, nvr, parts.streamId)).live;
@@ -209,7 +226,7 @@ function ptzRoutes(findNvr, ptz) {
       method: 'GET', pattern: /^\/api\/nvrs\/(?<id>[a-f0-9]{8})\/ptz$/,
       access: { perm: 'ptz.control', resource: recorderParam('id'), filter: true },
       handler: async ({ res, params, url }) => {
-        const nvr = findNvr(res, params.id);
+        const nvr = await findNvr(res, params.id);
         if (!nvr) return;
         const cameraNos = [...new Set(String(url.searchParams.get('cameras') ?? '').split(',').map(Number))]
           .filter((n) => Number.isInteger(n) && n >= 1 && n <= MAX_PTZ_CAMERAS);
@@ -221,7 +238,7 @@ function ptzRoutes(findNvr, ptz) {
       method: 'POST', pattern: /^\/api\/nvrs\/(?<id>[a-f0-9]{8})\/cameras\/(?<no>\d{1,3})\/ptz$/,
       access: { perm: 'ptz.control', resource: cameraParam('id', 'no') },
       handler: async ({ req, res, params }) => {
-        const nvr = findNvr(res, params.id);
+        const nvr = await findNvr(res, params.id);
         if (!nvr) return;
         const cameraNo = Number(params.no);
         if (cameraNo < 1 || cameraNo > MAX_PTZ_CAMERAS) return fail(res, 404, 'That camera does not exist.', { code: 'NOT_FOUND' });
@@ -290,8 +307,8 @@ export function buildRoutes({
   // Recorders at another site are logged by the Auto Connect listener (connect/disconnect) instead.
   const noteReachable = (nvr, answering) => { if (!nvr.registrationId) reachability.record(nvr, answering); };
 
-  const findNvr = (res, id) => {
-    const nvr = store.get(id);
+  const findNvr = async (res, id) => {
+    const nvr = await store.get(id);
     if (!nvr) fail(res, 404, 'Recorder not found.', { code: 'NOT_FOUND' });
     return nvr;
   };
@@ -327,7 +344,7 @@ export function buildRoutes({
       access: { perm: 'platform.diagnostics', resource: PLATFORM },
       handler: async ({ res }) => ok(res, {
         ...logStore.stats(),
-        recorders: store.list().length,
+        recorders: (await store.list()).length,
         // Only from camera lists already fetched for the page; left out until there is one.
         ...(cameraTally.summary() ? { cameras: cameraTally.summary() } : {}),
         sessions: service.sessions?.status?.() ?? null,
@@ -338,7 +355,7 @@ export function buildRoutes({
     {
       method: 'GET', pattern: /^\/api\/nvrs$/,
       access: { perm: 'recorders.read', resource: ORG, filter: true },
-      handler: async ({ res }) => ok(res, store.list().map(toPublic)),
+      handler: async ({ res }) => ok(res, (await store.list()).map(toPublic)),
     },
     {
       method: 'POST', pattern: /^\/api\/nvrs\/test$/,
@@ -356,10 +373,15 @@ export function buildRoutes({
     {
       method: 'POST', pattern: /^\/api\/nvrs$/,
       access: { perm: 'recorders.manage', resource: ORG }, // the site's, once the handler places the recorder on one (M3)
-      handler: async ({ req, res }) => {
+      handler: async ({ req, res, context }) => {
         const input = await readValidNvr(req, res, null, recorderOpts);
-        if (!input || registrationIdTaken(res, input, store.list())) return;
-        ok(res, toPublic(await store.add(input)), 201);
+        if (!input || registrationIdTaken(res, input, await store.list())) return;
+        // The plan's recorder limit is checked against the request's entitlements (legacy: unlimited).
+        const added = await store.add(input, { entitlements: context?.snap?.entitlements }).catch((err) => {
+          if (recorderRefused(res, err)) return null;
+          throw err;
+        });
+        if (added) ok(res, toPublic(added), 201);
       },
     },
     {
@@ -367,14 +389,18 @@ export function buildRoutes({
       method: 'PUT', pattern: /^\/api\/nvrs\/(?<id>[a-f0-9]{8})$/,
       access: { perm: 'recorders.manage', resource: recorderParam('id') },
       handler: async ({ req, res, params }) => {
-        const existing = findNvr(res, params.id);
+        const existing = await findNvr(res, params.id);
         if (!existing) return;
         const input = await readValidNvr(req, res, existing, recorderOpts);
-        if (!input || registrationIdTaken(res, input, store.list(), params.id)) return;
+        if (!input || registrationIdTaken(res, input, await store.list(), params.id)) return;
         const moved = identityChanged(existing, input);
-        const blocked = moved ? lifecycle.blockReason(params.id) : '';
+        const blocked = moved ? await lifecycle.blockReason(params.id) : '';
         if (blocked) return fail(res, 409, blocked, { code: 'ALERTS_CHANGED' });
-        const updated = await store.update(params.id, input);
+        const updated = await store.update(params.id, input).catch((err) => {
+          if (recorderRefused(res, err)) return false;
+          throw err;
+        });
+        if (updated === false) return undefined;
         if (!updated) return fail(res, 404, 'Recorder not found.', { code: 'NOT_FOUND' });
         if (moved) await lifecycle.forget(params.id); // its backups may belong to another device now
         service.forget(params.id);
@@ -389,7 +415,7 @@ export function buildRoutes({
       method: 'DELETE', pattern: /^\/api\/nvrs\/(?<id>[a-f0-9]{8})$/,
       access: { perm: 'recorders.manage', resource: recorderParam('id') },
       handler: async ({ res, params, url }) => {
-        const blocked = store.get(params.id) && url?.searchParams.get('force') !== '1' ? lifecycle.blockReason(params.id) : '';
+        const blocked = (await store.get(params.id)) && url?.searchParams.get('force') !== '1' ? await lifecycle.blockReason(params.id) : '';
         if (blocked) return fail(res, 409, blocked, { code: 'ALERTS_CHANGED' });
         if (!(await store.remove(params.id))) return fail(res, 404, 'Recorder not found.', { code: 'NOT_FOUND' });
         await lifecycle.forget(params.id);
@@ -405,7 +431,7 @@ export function buildRoutes({
       method: 'GET', pattern: /^\/api\/nvrs\/(?<id>[a-f0-9]{8})\/cameras$/,
       access: { perm: 'recorders.read', resource: recorderParam('id'), filter: true },
       handler: async ({ res, params }) => {
-        const nvr = findNvr(res, params.id);
+        const nvr = await findNvr(res, params.id);
         if (!nvr) return;
         try {
           const cameras = await service.listCameras(nvr);
@@ -426,7 +452,7 @@ export function buildRoutes({
       method: 'GET', pattern: /^\/api\/nvrs\/(?<id>[a-f0-9]{8})\/overview$/,
       access: { perm: 'health.view', resource: recorderParam('id') },
       handler: async ({ res, params }) => {
-        const nvr = findNvr(res, params.id);
+        const nvr = await findNvr(res, params.id);
         if (!nvr) return;
         try {
           const overview = await service.getOverview(nvr);
@@ -440,7 +466,7 @@ export function buildRoutes({
       method: 'GET', pattern: /^\/api\/nvrs\/(?<id>[a-f0-9]{8})\/settings$/,
       access: { perm: 'settings.read', resource: recorderParam('id') },
       handler: async ({ res, params }) => {
-        const nvr = findNvr(res, params.id);
+        const nvr = await findNvr(res, params.id);
         if (!nvr) return;
         try { return ok(res, await service.getSettings(nvr)); }
         catch (err) { return sendIsapiError(res, err); }
@@ -450,7 +476,7 @@ export function buildRoutes({
       method: 'PUT', pattern: /^\/api\/nvrs\/(?<id>[a-f0-9]{8})\/settings$/,
       access: { perm: 'settings.write', resource: recorderParam('id') },
       handler: async ({ req, res, params }) => {
-        const nvr = findNvr(res, params.id);
+        const nvr = await findNvr(res, params.id);
         if (!nvr) return;
         const result = validateSettings(await readJson(req));
         if (result.error) return fail(res, 400, result.error, { code: 'VALIDATION' });
@@ -462,7 +488,7 @@ export function buildRoutes({
       method: 'GET', pattern: /^\/api\/nvrs\/(?<id>[a-f0-9]{8})\/camera-config$/,
       access: { perm: 'settings.read', resource: recorderParam('id') },
       handler: async ({ res, params }) => {
-        const nvr = findNvr(res, params.id);
+        const nvr = await findNvr(res, params.id);
         if (!nvr) return;
         try { return ok(res, await service.getCameraConfigs(nvr)); }
         catch (err) { return sendIsapiError(res, err); }
@@ -473,7 +499,7 @@ export function buildRoutes({
       method: 'POST', pattern: /^\/api\/nvrs\/(?<id>[a-f0-9]{8})\/camera-search$/,
       access: { perm: 'settings.write', resource: recorderParam('id') },
       handler: async ({ res, params }) => {
-        const nvr = findNvr(res, params.id);
+        const nvr = await findNvr(res, params.id);
         if (!nvr) return;
         try { return ok(res, await service.searchCameras(nvr)); }
         catch (err) { return sendIsapiError(res, err); }
@@ -483,7 +509,7 @@ export function buildRoutes({
       method: 'PUT', pattern: /^\/api\/nvrs\/(?<id>[a-f0-9]{8})\/camera-config\/(?<channel>\d{1,3})$/,
       access: { perm: 'settings.write', resource: cameraParam('id', 'channel') },
       handler: async ({ req, res, params }) => {
-        const nvr = findNvr(res, params.id);
+        const nvr = await findNvr(res, params.id);
         if (!nvr) return;
         const result = validateCameraPatch(await readJson(req));
         if (result.error) return fail(res, 400, result.error, { code: 'VALIDATION' });
@@ -500,7 +526,7 @@ export function buildRoutes({
       method: 'POST', pattern: /^\/api\/nvrs\/(?<id>[a-f0-9]{8})\/reconnect$/,
       access: { perm: 'recorders.reconnect', resource: recorderParam('id') },
       handler: async ({ res, params }) => {
-        const nvr = findNvr(res, params.id);
+        const nvr = await findNvr(res, params.id);
         if (!nvr) return;
         try { return ok(res, service.reconnect(nvr)); }
         catch (err) { return sendIsapiError(res, err); }
@@ -512,7 +538,7 @@ export function buildRoutes({
       method: 'PUT', pattern: /^\/api\/nvrs\/(?<id>[a-f0-9]{8})\/cameras\/(?<cameraNo>\d{1,3})\/name$/,
       access: { perm: 'settings.write', resource: cameraParam('id', 'cameraNo') },
       handler: async ({ req, res, params }) => {
-        const nvr = findNvr(res, params.id);
+        const nvr = await findNvr(res, params.id);
         if (!nvr) return;
         const body = await readJson(req);
         const name = typeof body?.name === 'string' ? body.name.trim() : '';
@@ -532,7 +558,7 @@ export function buildRoutes({
       method: 'GET', pattern: /^\/api\/nvrs\/(?<id>[a-f0-9]{8})\/health$/,
       access: { perm: 'health.view', resource: recorderParam('id') },
       handler: async ({ res, params }) => {
-        const nvr = findNvr(res, params.id);
+        const nvr = await findNvr(res, params.id);
         if (!nvr) return;
         const started = Date.now();
         try {
@@ -550,8 +576,8 @@ export function buildRoutes({
       // Why a live tile got no video, when the server knows (e.g. the recorder is busy).
       method: 'GET', pattern: /^\/api\/nvrs\/(?<id>[a-f0-9]{8})\/live-problem\/(?<streamId>\d{3,5})$/,
       access: { perm: 'live.view', resource: cameraFromStream('id', 'streamId') },
-      handler: ({ res, params }) => {
-        const nvr = findNvr(res, params.id);
+      handler: async ({ res, params }) => {
+        const nvr = await findNvr(res, params.id);
         if (!nvr) return;
         ok(res, { problem: service.liveProblem?.(nvr, params.streamId) ?? null });
       },
@@ -560,7 +586,7 @@ export function buildRoutes({
       method: 'GET', pattern: /^\/api\/nvrs\/(?<id>[a-f0-9]{8})\/snapshot\/(?<streamId>\d{3,5})$/,
       access: { perm: 'live.view', resource: cameraFromStream('id', 'streamId'), also: mainStreamPerm },
       handler: async ({ res, params }) => {
-        const nvr = findNvr(res, params.id);
+        const nvr = await findNvr(res, params.id);
         if (!nvr) return;
         try {
           const jpeg = await service.getSnapshot(nvr, params.streamId, { signal: abortOnDisconnect(res) });

@@ -23,8 +23,8 @@ const sendError = (res, err) => {
 
 /** @param {{ store: object, alerts: Awaited<ReturnType<typeof import('../alerts/index.js').createAlerts>>|null }} deps */
 export function alertRoutes({ store, alerts }) {
-  const isupRecorder = (res, id) => {
-    const nvr = store.get(id);
+  const isupRecorder = async (res, id) => {
+    const nvr = await store.get(id);
     if (!nvr) { fail(res, 404, 'Recorder not found.', { code: 'NOT_FOUND' }); return null; }
     if (!alerts || !alerts.isIsup(nvr)) { fail(res, 409, 'Live alerts and talk are only for Hikvision recorders connected through the remote-site service.', { code: 'NOT_SUPPORTED' }); return null; }
     return nvr;
@@ -33,7 +33,7 @@ export function alertRoutes({ store, alerts }) {
   async function overview({ res }) {
     if (!alerts) return ok(res, { events: false, talk: false, kinds: [], recorders: [], recent: [] });
     const status = await alerts.status();
-    const recorders = store.list().filter((n) => alerts.isIsup(n)).map((n) => n.id);
+    const recorders = (await store.list()).filter((n) => alerts.isIsup(n)).map((n) => n.id);
     return ok(res, { ...status, kinds: ALERT_TYPES.map(({ key, label }) => ({ key, label })), recorders, recent: status.events ? alerts.hub.recent() : [] });
   }
 
@@ -50,9 +50,9 @@ export function alertRoutes({ store, alerts }) {
   }
 
   async function setting({ res, params }) {
-    const nvr = isupRecorder(res, params.id);
+    const nvr = await isupRecorder(res, params.id);
     if (!nvr) return undefined;
-    const s = alerts.settings.get(nvr.id);
+    const s = await alerts.settings.get(nvr.id);
     const { events } = await alerts.status();
     return ok(res, {
       available: events, reason: events ? '' : 'Live alerts are not set up on this server or the remote-site service.',
@@ -61,7 +61,7 @@ export function alertRoutes({ store, alerts }) {
   }
 
   async function triggers({ res, params }) {
-    const nvr = isupRecorder(res, params.id);
+    const nvr = await isupRecorder(res, params.id);
     if (!nvr) return undefined;
     try {
       return ok(res, { triggers: await alerts.liveAlerts.triggers(alerts.clientFor(nvr)) });
@@ -71,7 +71,7 @@ export function alertRoutes({ store, alerts }) {
   }
 
   async function change({ req, res, params }) {
-    const nvr = isupRecorder(res, params.id);
+    const nvr = await isupRecorder(res, params.id);
     if (!nvr) return undefined;
     const body = await readJson(req);
     if (typeof body?.enabled !== 'boolean') return fail(res, 400, 'Say whether alerts are on.', { code: 'VALIDATION' });
@@ -88,7 +88,7 @@ export function alertRoutes({ store, alerts }) {
   }
 
   async function talk({ res, params }) {
-    const nvr = isupRecorder(res, params.id);
+    const nvr = await isupRecorder(res, params.id);
     if (!nvr) return undefined;
     if (!(await alerts.status()).talk) return ok(res, { available: false, reason: 'Talk is not set up on this server or the remote-site service.', channels: [] });
     try {

@@ -40,11 +40,11 @@ export function previewRoutes({ findNvr, previews }) {
   };
 
   /** The recorder and camera of a picture route, or null after answering why not. */
-  const target = (res, params) => {
+  const target = async (res, params) => {
     if (checkOn(res)) return null;
     const cameraNo = readCamera(params.no);
     if (cameraNo === null) { fail(res, 400, 'Invalid camera number.', { code: 'VALIDATION' }); return null; }
-    const nvr = findNvr(res, params.id);
+    const nvr = await findNvr(res, params.id);
     return nvr ? { nvr, cameraNo } : null;
   };
 
@@ -65,7 +65,7 @@ export function previewRoutes({ findNvr, previews }) {
       method: 'GET', pattern: /^\/api\/nvrs\/(?<id>[a-f0-9]{8})\/previews\/(?<no>\d{1,4})$/,
       access: { perm: 'previews.view', resource: cameraParam('id', 'no') },
       handler: async ({ res, params, url }) => {
-        const where = target(res, params);
+        const where = await target(res, params);
         if (!where) return undefined;
         const at = readTime(url.searchParams.get('at'));
         if (at === null || at < MIN_AT) return fail(res, 400, 'Send the time as ?at=<milliseconds since 1970>.', { code: 'VALIDATION' });
@@ -86,7 +86,7 @@ export function previewRoutes({ findNvr, previews }) {
       method: 'GET', pattern: /^\/api\/nvrs\/(?<id>[a-f0-9]{8})\/previews\/(?<no>\d{1,4})\/times$/,
       access: { perm: 'previews.view', resource: cameraParam('id', 'no') },
       handler: async ({ res, params, url }) => {
-        const where = target(res, params);
+        const where = await target(res, params);
         if (!where) return undefined;
         const from = readTime(url.searchParams.get('from'));
         const to = readTime(url.searchParams.get('to'));

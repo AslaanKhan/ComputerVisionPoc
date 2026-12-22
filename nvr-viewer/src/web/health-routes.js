@@ -20,7 +20,7 @@ function abortOnDisconnect(res) {
  */
 export function healthRoutes({ findNvr, service, sendIsapiError }) {
   async function recorderHealth({ res, params }) {
-    const nvr = findNvr(res, params.id);
+    const nvr = await findNvr(res, params.id);
     if (!nvr) return undefined;
     try {
       return ok(res, await service.getRecorderHealth(nvr, { signal: abortOnDisconnect(res) }));
@@ -30,7 +30,7 @@ export function healthRoutes({ findNvr, service, sendIsapiError }) {
   }
 
   async function cameraSettings({ res, params }) {
-    const nvr = findNvr(res, params.id);
+    const nvr = await findNvr(res, params.id);
     if (!nvr) return undefined;
     const cameraNo = Number(params.camera);
     if (!Number.isInteger(cameraNo) || cameraNo < 1 || cameraNo > MAX_CAMERA_NO) {

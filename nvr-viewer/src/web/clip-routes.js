@@ -56,8 +56,8 @@ export function clipRoutes({
 }) {
   /** "nvrId:streamId" -> the live clip being started, so presses that arrive together share it. */
   const startingLive = new Map();
-  const findNvr = (res, id) => {
-    const nvr = store.get(id);
+  const findNvr = async (res, id) => {
+    const nvr = await store.get(id);
     if (!nvr) fail(res, 404, 'Recorder not found.', { code: 'NOT_FOUND' });
     return nvr;
   };
@@ -98,7 +98,7 @@ export function clipRoutes({
   }
 
   async function startLive({ req, res, params }) {
-    const nvr = findNvr(res, params.id);
+    const nvr = await findNvr(res, params.id);
     if (!nvr) return undefined;
     const request = await readParsed(req, BODY_CAMERA.liveClip.parse);
     if (request.error) return fail(res, 400, request.error, { code: 'VALIDATION' });
@@ -140,7 +140,7 @@ export function clipRoutes({
   }
 
   async function startExport({ req, res, params }) {
-    const nvr = findNvr(res, params.id);
+    const nvr = await findNvr(res, params.id);
     if (!nvr) return undefined;
     const request = await readParsed(req, BODY_CAMERA.export.parse);
     if (request.error) return fail(res, 400, request.error, { code: 'VALIDATION' });

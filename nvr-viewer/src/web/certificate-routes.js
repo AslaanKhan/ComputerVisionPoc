@@ -33,8 +33,8 @@ const certificateView = (nvr) => ({
  * @returns {import('./http-utils.js').Route[]}
  */
 export function certificateRoutes({ store, service = null }) {
-  const find = (res, id) => {
-    const nvr = store.get(id);
+  const find = async (res, id) => {
+    const nvr = await store.get(id);
     if (!nvr) fail(res, 404, 'Recorder not found.', { code: 'NOT_FOUND' });
     return nvr;
   };
@@ -43,7 +43,7 @@ export function certificateRoutes({ store, service = null }) {
       method: 'GET', pattern: /^\/api\/nvrs\/(?<id>[a-f0-9]{8})\/certificate$/,
       access: { perm: 'recorders.manage', resource: recorderParam('id') },
       handler: async ({ res, params }) => {
-        const nvr = find(res, params.id);
+        const nvr = await find(res, params.id);
         if (nvr) ok(res, certificateView(nvr));
       },
     },
@@ -52,7 +52,7 @@ export function certificateRoutes({ store, service = null }) {
       method: 'POST', pattern: /^\/api\/nvrs\/(?<id>[a-f0-9]{8})\/certificate$/,
       access: { perm: 'recorders.approveCertificate', resource: recorderParam('id') },
       handler: async ({ req, res, params }) => {
-        const nvr = find(res, params.id);
+        const nvr = await find(res, params.id);
         if (!nvr) return;
         const fingerprint = normaliseFingerprint((await readJson(req))?.fingerprint);
         if (!isAutoConnectRecorder(nvr)) {
@@ -74,7 +74,7 @@ export function certificateRoutes({ store, service = null }) {
       method: 'DELETE', pattern: /^\/api\/nvrs\/(?<id>[a-f0-9]{8})\/certificate$/,
       access: { perm: 'recorders.approveCertificate', resource: recorderParam('id') },
       handler: async ({ res, params }) => {
-        const nvr = find(res, params.id);
+        const nvr = await find(res, params.id);
         if (!nvr) return;
         if (!isAutoConnectRecorder(nvr)) {
           return fail(res, 409, 'Only a CP Plus recorder at another site has a certificate to forget.', { code: 'NOT_SUPPORTED' });

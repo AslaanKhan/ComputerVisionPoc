@@ -36,7 +36,7 @@ const cameraOf = (value) => {
  */
 export function settingsChangeRoutes({ store, changes, cameraNos }) {
   const withNvr = (handler) => async (ctx) => {
-    const nvr = store.get(ctx.params.id);
+    const nvr = await store.get(ctx.params.id);
     if (!nvr) return fail(ctx.res, 404, 'Recorder not found.', { code: 'NOT_FOUND' });
     if (!changes) return fail(ctx.res, 409, 'Changing settings is not set up on this server.', { code: 'NOT_SUPPORTED' });
     try {

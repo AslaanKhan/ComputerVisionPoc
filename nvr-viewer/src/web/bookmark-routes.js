@@ -34,13 +34,13 @@ export function bookmarkRoutes({ store, bookmarks }) {
   async function list({ res, url }) {
     const query = validateBookmarkQuery(url.searchParams);
     if (query.error) return fail(res, 400, query.error, { code: 'VALIDATION' });
-    return ok(res, { bookmarks: bookmarks.list(query.value) });
+    return ok(res, { bookmarks: await bookmarks.list(query.value) });
   }
 
   async function create({ req, res }) {
     const input = await readParsed(req, BODY_CAMERA.bookmark.parse);
     if (!input.ok) return fail(res, 400, CHECK, { code: 'VALIDATION', details: input.errors });
-    if (!store.get(input.value.nvrId)) return fail(res, 404, 'Recorder not found.', { code: 'NOT_FOUND' });
+    if (!(await store.get(input.value.nvrId))) return fail(res, 404, 'Recorder not found.', { code: 'NOT_FOUND' });
     return ok(res, await bookmarks.add(input.value), 201);
   }
 

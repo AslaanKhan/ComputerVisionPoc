@@ -33,7 +33,7 @@ const toSegment = ({ start, end, type }) => ({ start: formatClock(start), end: f
  */
 export function recordingRoutes({ findNvr, service, media, playback, sendIsapiError }) {
   async function search({ res, params, url }) {
-    const nvr = findNvr(res, params.id);
+    const nvr = await findNvr(res, params.id);
     if (!nvr) return undefined;
     const query = validateSearchQuery(url.searchParams);
     if (query.error) return fail(res, 400, query.error, { code: 'VALIDATION' });
@@ -57,7 +57,7 @@ export function recordingRoutes({ findNvr, service, media, playback, sendIsapiEr
    * `source` is "fast" (the recorder answered the month) or "fallback" (searched day by day).
    */
   async function calendar({ res, params, url }) {
-    const nvr = findNvr(res, params.id);
+    const nvr = await findNvr(res, params.id);
     if (!nvr) return undefined;
     const query = validateCalendarQuery(url.searchParams);
     if (query.error) return fail(res, 400, query.error, { code: 'VALIDATION' });
@@ -73,7 +73,7 @@ export function recordingRoutes({ findNvr, service, media, playback, sendIsapiEr
   }
 
   async function startPlayback({ req, res, params }) {
-    const nvr = findNvr(res, params.id);
+    const nvr = await findNvr(res, params.id);
     if (!nvr) return undefined;
     const request = await readParsed(req, BODY_CAMERA.playback.parse);
     if (request.error) return fail(res, 400, request.error, { code: 'VALIDATION' });
@@ -106,7 +106,7 @@ export function recordingRoutes({ findNvr, service, media, playback, sendIsapiEr
 
   /** Speed and pause of a play session that the recorder controls (CP Plus). */
   async function controlPlayback({ req, res, params }) {
-    const nvr = findNvr(res, params.id);
+    const nvr = await findNvr(res, params.id);
     if (!nvr) return undefined;
     const parts = parsePlaybackName(params.stream);
     if (!parts || parts.nvrId !== params.id) return fail(res, 404, 'That play session does not exist.', { code: 'NOT_FOUND' });
@@ -125,7 +125,7 @@ export function recordingRoutes({ findNvr, service, media, playback, sendIsapiEr
    * the recorder ended it before the end asked for, `stoppedAt` the last moment it sent.
    */
   async function playbackStatus({ res, params }) {
-    const nvr = findNvr(res, params.id);
+    const nvr = await findNvr(res, params.id);
     if (!nvr) return undefined;
     const parts = parsePlaybackName(params.stream);
     const state = parts?.nvrId === params.id ? service.playbackStatus?.(nvr, params.stream) ?? null : null;
@@ -138,7 +138,7 @@ export function recordingRoutes({ findNvr, service, media, playback, sendIsapiEr
   }
 
   async function support({ res, params }) {
-    const nvr = findNvr(res, params.id);
+    const nvr = await findNvr(res, params.id);
     if (!nvr) return undefined;
     const answer = await service.recordingSupport(nvr);
     return ok(res, { ...answer, message: answer.search ? (answer.playback ? '' : NO_PLAYBACK) : NOT_AVAILABLE });
