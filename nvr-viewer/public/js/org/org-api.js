@@ -96,6 +96,11 @@ export function createOrgApi(request) {
       const qs = params.toString();
       return request('GET', `${org(orgId)}/audit${qs ? `?${qs}` : ''}`);
     },
+    /** API keys (apiKeys.manage, a recent sign-in): the list never holds a secret; create answers {id, key} once. */
+    apiKeys: async (orgId) => itemsOf(await request('GET', `${org(orgId)}/api-keys`)),
+    createApiKey: (orgId, input) => request('POST', `${org(orgId)}/api-keys`, input),
+    revokeApiKey: (orgId, id) => request('DELETE', `${org(orgId)}/api-keys/${enc(id)}`),
+
     /** The CSV address (a plain download link). */
     auditExportUrl: (orgId, { from, to }) => `${org(orgId)}/audit/export?${new URLSearchParams({ from, to })}`,
   });

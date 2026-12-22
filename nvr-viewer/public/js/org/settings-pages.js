@@ -21,6 +21,7 @@ export const SETTINGS_PAGES = Object.freeze([
   { sub: 'roles', label: 'Roles', icon: 'identification-badge', perm: 'members.read' },
   { sub: 'audit', label: 'Audit log', icon: 'scroll', perm: 'audit.read', cap: 'audit.log' },
   { sub: 'usage', label: 'Usage', icon: 'chart-bar', perm: 'members.read' },
+  { sub: 'api-keys', label: 'API keys', icon: 'key', perm: 'apiKeys.manage', cap: 'api.keys' },
   { sub: 'security', label: 'Support access', icon: 'headset', perm: 'support.approve audit.read org.owner' },
 ]);
 
