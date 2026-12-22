@@ -2,7 +2,7 @@ import { test, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { installAuthDom, settle } from './helpers/auth-dom.js';
 import { createMockAuthServer } from './helpers/mock-auth-server.js';
-import { invitationIntro, inviteStep } from '../public/js/auth/invite-page.js';
+import { invitationIntro, inviteStep, inviteWords } from '../public/js/auth/invite-page.js';
 import { planStart, safeReturnHash, signInHash } from '../public/js/auth/auth-routes.js';
 
 const TOKEN = 'invite_token_0123456789abcdef';
@@ -107,4 +107,28 @@ test('a used or expired invitation says so', async () => {
   await settle(8);
   assert.equal(title(), 'This invitation can\'t be used');
   assert.match(dom.texts(), /Ask the person who invited you for a new one/);
+});
+
+test('a share invitation: "shared access with you", Accept, and no organisation joined', async () => {
+  const share = { ...INVITE, kind: 'share' };
+  assert.equal(invitationIntro(share), 'Ravi Mehta shared access with you in Acme, as Viewer. You won\'t join Acme: you see only what was shared.');
+  assert.deepEqual(inviteWords(share), { title: 'Ravi Mehta shared access with you', verb: 'Accept', action: 'accept', busy: 'Accepting…' });
+  assert.equal(inviteWords(INVITE).title, 'Join Acme');
+  const { server, done } = await open({ invite: share });
+  assert.equal(title(), 'Ravi Mehta shared access with you');
+  assert.doesNotMatch(dom.texts(), /join Acme as/);
+  assert.ok(button('Create account and accept'));
+  dom.find('[name="name"]').value = 'Sam Lee';
+  dom.find('[name="new-password"]').value = 'a long enough passphrase here';
+  dom.find('[name="confirm-password"]').value = 'a long enough passphrase here';
+  dom.find('form').dispatch('submit');
+  await settle(10);
+  assert.deepEqual(server.state.joined, [], 'accepting a share joins nothing');
+  assert.deepEqual(done, ['#/home']);
+});
+
+test('a share invitation for someone signed in with that email: Accept', async () => {
+  await open({ users: [ANA, SAM], signedIn: SAM.email, invite: { ...INVITE, kind: 'share' } });
+  assert.equal(title(), 'Ravi Mehta shared access with you');
+  assert.ok(button('Accept'));
 });

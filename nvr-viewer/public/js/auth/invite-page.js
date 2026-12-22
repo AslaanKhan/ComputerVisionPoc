@@ -6,6 +6,8 @@
  * - signed out, the email has an account: "Sign in to join" (sign-in comes back here);
  * - signed out, no account yet: "Create your account" (name and password), then two-step sign-in
  *   when the organisation requires it.
+ * A share invitation (kind 'share', someone shared access by email) reads the same way, but says
+ * "<sharer> shared access with you" and "Accept": accepting gives the access and joins no organisation.
  */
 import { el } from '../dom.js';
 import { LINK_PROBLEM, authErrorMessage } from './auth-copy.js';
@@ -25,10 +27,30 @@ import { showMfaSetup } from './setup-page.js';
 
 const sameEmail = (a, b) => String(a ?? '').trim().toLowerCase() === String(b ?? '').trim().toLowerCase();
 
-/** "Ravi Mehta invited you to join Acme as Viewer." @param {object} inv */
+const isShare = (inv) => inv?.kind === 'share';
+
+/**
+ * "Ravi Mehta invited you to join Acme as Viewer." or, for a share, "Ravi Mehta shared access with
+ * you in Acme, as Viewer. You won't join Acme: you see only what was shared." @param {object} inv
+ */
 export function invitationIntro(inv) {
+  const org = inv.org?.name ?? 'an organisation';
+  const as = inv.role?.name ? ` as ${inv.role.name}` : '';
+  if (isShare(inv)) {
+    const who = inv.invitedBy?.name ? `${inv.invitedBy.name} shared access with you` : 'Access was shared with you';
+    return `${who} in ${org}${as ? `,${as}` : ''}. You won't join ${org}: you see only what was shared.`;
+  }
   const who = inv.invitedBy?.name ? `${inv.invitedBy.name} invited you` : 'You\'re invited';
-  return `${who} to join ${inv.org?.name ?? 'an organisation'}${inv.role?.name ? ` as ${inv.role.name}` : ''}.`;
+  return `${who} to join ${org}${as}.`;
+}
+
+/** The page's title and its verb, for an invitation to join or a share. Pure, for tests. @param {object} inv */
+export function inviteWords(inv) {
+  if (isShare(inv)) {
+    const who = inv.invitedBy?.name ?? 'Someone';
+    return { title: `${who} shared access with you`, verb: 'Accept', action: 'accept', busy: 'Accepting…' };
+  }
+  return { title: `Join ${inv.org?.name ?? 'the organisation'}`, verb: `Join ${inv.org?.name ?? ''}`.trim(), action: 'join', busy: 'Joining…' };
 }
 
 /**
@@ -48,9 +70,10 @@ function afterAccept(deps, answer) {
 
 function joinForm(deps, token, inv) {
   const message = messageLine();
-  const submit = submitButton(`Join ${inv.org?.name ?? ''}`.trim());
+  const words = inviteWords(inv);
+  const submit = submitButton(words.verb);
   return asyncForm({
-    label: 'Join the organisation', submit, busyText: 'Joining…', children: [message.node, submit],
+    label: words.title, submit, busyText: words.busy, children: [message.node, submit],
     onSubmit: async () => {
       try {
         afterAccept(deps, await deps.authApi.acceptInvitation(token, {}));
@@ -67,7 +90,7 @@ function createForm(deps, token, inv) {
   email.input.value = inv.email ?? '';
   const name = field({ label: 'Your name', name: 'name', autocomplete: 'name', attrs: { required: '', maxlength: '100' } });
   const fields = newPasswordFields({ email: inv.email ?? '' });
-  const submit = submitButton('Create account and join');
+  const submit = submitButton(`Create account and ${inviteWords(inv).action}`);
   const form = asyncForm({
     label: 'Create your account', submit, busyText: 'Creating…',
     children: [email.node, name.node, ...fields.nodes, message.node, submit],
@@ -80,7 +103,7 @@ function createForm(deps, token, inv) {
         afterAccept(deps, await deps.authApi.acceptInvitation(token, { displayName, password: fields.password.value }));
       } catch (err) {
         showIssues(form, err);
-        message.error(err?.code === 'ACCOUNT_EXISTS' ? 'There\'s already an account with this email. Sign in to join.' : authErrorMessage(err, 'link'));
+        message.error(err?.code === 'ACCOUNT_EXISTS' ? `There's already an account with this email. Sign in to ${inviteWords(inv).action}.` : authErrorMessage(err, 'link'));
       }
     },
   });
@@ -99,7 +122,7 @@ function wrongAccount(deps, token, inv) {
     },
   });
   deps.view.show({
-    title: `Join ${inv.org?.name ?? 'the organisation'}`,
+    title: inviteWords(inv).title,
     intro: `This invitation is for ${inv.email}, but you're signed in as ${deps.me?.user?.email ?? 'someone else'}. Sign out, then sign in or create an account with ${inv.email}.`,
     body: [el('div', { className: 'auth-actions' }, [signOut])],
   });
@@ -122,7 +145,7 @@ export async function showInvite(deps, token) {
     return;
   }
   const step = inviteStep(inv, deps);
-  const title = `Join ${inv.org?.name ?? 'the organisation'}`;
+  const { title, action } = inviteWords(inv);
   if (step === 'wrong-account') { wrongAccount(deps, token, inv); return; }
   if (step === 'join') {
     deps.view.show({ title, intro: invitationIntro(inv), body: [joinForm(deps, token, inv)] });
@@ -130,7 +153,7 @@ export async function showInvite(deps, token) {
   }
   if (step === 'sign-in') {
     const go = el('button', {
-      className: 'btn btn-primary auth-submit', text: 'Sign in to join', attrs: { type: 'button' },
+      className: 'btn btn-primary auth-submit', text: `Sign in to ${action}`, attrs: { type: 'button' },
       on: { click: () => deps.go(signInHash(`#/invite?token=${encodeURIComponent(token)}`)) },
     });
     deps.view.show({ title, intro: `${invitationIntro(inv)} You already have an account with ${inv.email}.`, body: [go] });
