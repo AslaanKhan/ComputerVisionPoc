@@ -25,8 +25,9 @@ const LIVE_NAME_RE = /^nvr_(?<id>[a-f0-9]{8})_\d{3,5}$/;
  */
 function createLiveTools({ store, service, media, logger, liveStats, warmSecs }) {
   const stats = liveStats ?? createLiveStats({ logger });
-  const canKeep = (name) => {
-    const nvr = store.get(LIVE_NAME_RE.exec(name)?.groups.id ?? '');
+  // The recorder may come from Postgres (a promise): the warm keeper waits for the answer.
+  const canKeep = async (name) => {
+    const nvr = await store.get(LIVE_NAME_RE.exec(name)?.groups.id ?? '');
     return Boolean(nvr && service.keepsWarm?.(nvr));
   };
   const keeper = warmSecs > 0

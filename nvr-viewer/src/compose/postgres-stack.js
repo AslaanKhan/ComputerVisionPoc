@@ -113,7 +113,9 @@ export function createPostgresStack(input) {
   const { db, caps, orgKeys, platformOrgId, authRequired, logger } = input;
   const now = input.now ?? Date.now;
   const hasher = input.hasher ?? createPasswordHasher();
-  const roots = createPgRepositories({ db, system: caps['src/repos/recorders.pg.js'], orgKeys, logger });
+  const roots = createPgRepositories({
+    db, system: caps['src/repos/recorders.pg.js'], liveAlertsSystem: caps['src/repos/live-alerts.pg.js'], orgKeys, logger,
+  });
   const repos = scopedRepositories(roots, { ...REPOSITORY_METHODS, cameras: ['seen', 'list'] }, { now });
   const audit = createAudit({ db });
   const identityAudit = forgiving(audit, logger);

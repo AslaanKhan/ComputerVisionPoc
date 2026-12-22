@@ -15,8 +15,7 @@
 //
 // The work is done by src/migrate-json/. A script cannot name systemFor() (only the composition root
 // may, test/db-system-callers.test.js), so the database, its system capability for this file and the
-// org keys come from the composition root's openMigrateJson() once it exists; until then the script
-// stops with a clear message.
+// org keys come from the composition root's openMigrateJson() (src/server.js).
 
 import { stat } from 'node:fs/promises';
 import path from 'node:path';
@@ -97,10 +96,21 @@ export async function runMigrateJson({ argv, sys, db, orgKeys, stdout, stderr, n
 }
 
 async function main() {
-  // The composition root has no way yet to hand a script its capability (see the header).
-  process.stderr.write('migrate-json: not wired yet: the composition root must provide openMigrateJson() '
-    + '(the database, a system capability for scripts/migrate-json-to-pg.js and the org keys with the master key).\n');
-  process.exitCode = 3;
+  const { openMigrateJson } = await import('../src/server.js');
+  let opened;
+  try {
+    opened = await openMigrateJson(process.env);
+  } catch (err) {
+    process.stderr.write(`migrate-json: cannot open the database: ${err.message}\n`);
+    process.exitCode = 3;
+    return;
+  }
+  try {
+    process.exitCode = await runMigrateJson({ argv: process.argv.slice(2), sys: opened.sys, db: opened.db, orgKeys: opened.orgKeys,
+      stdout: process.stdout, stderr: process.stderr });
+  } finally {
+    await opened.close();
+  }
 }
 
 if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) await main();

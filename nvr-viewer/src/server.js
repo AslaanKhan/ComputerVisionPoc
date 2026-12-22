@@ -9,7 +9,7 @@ import { createCpplusManager } from './cpplus/manager.js';
 import { createCpplusVideo } from './cpplus/live-video.js';
 import { createSubLinkRegistry } from './cpplus/sub-links.js';
 import { createPlaybackSessions } from './cpplus/playback-sessions.js';
-import { createIsupKeySync, notifyOnChange } from './isup/key-sync.js';
+import { createIsupKeySync } from './isup/key-sync.js';
 import { createSoundRelay } from './isup/sound-relay.js';
 import { logger } from './logger.js';
 import { createMp4Jobs, STOP_GRACE_MS } from './clips/mp4-jobs.js';
@@ -35,6 +35,7 @@ import { createSessions } from './identity/sessions.js';
 import { runInScope } from './web/request-scope.js';
 import { legacySnapshot } from './web/legacy-snapshot.js';
 import { createPostgresStack } from './compose/postgres-stack.js';
+import { warnIfMigrated } from './migrate-json/marker.js';
 
 /** Docker or Podman: the network addresses seen inside are the container's own. */
 const IN_CONTAINER = existsSync('/.dockerenv') || existsSync('/run/.containerenv');
@@ -50,6 +51,7 @@ export const CAPABILITY_MODULES = Object.freeze([
   'src/identity/step-up.js', 'src/identity/throttle.js', 'src/identity/recovery.js', 'src/identity/webauthn.js',
   'src/identity/email/worker.js', 'src/crypto/org-keys.js', 'src/policy/snapshot.js', 'src/repos/recorders.pg.js',
   'src/platform/support-sessions.js', 'src/platform/approvals.js', 'src/platform/bootstrap.js',
+  'src/repos/live-alerts.pg.js', 'scripts/migrate-json-to-pg.js',
 ]);
 
 /** The platform org, the org today's data lives in (NVR_APP_LEGACY_ORG, default moreyeahs), and one with a data key. */
@@ -85,6 +87,16 @@ export async function openPostgres(env, log = logger) {
 }
 
 /**
+ * What scripts/migrate-json-to-pg.js needs (§5.3): the database, its own system capability (reason
+ * migrate-json) and the org keys with the master key. Call close() when done.
+ * @param {Record<string, string|undefined>} [env]
+ */
+export async function openMigrateJson(env = process.env) {
+  const { database, caps, orgKeys } = await openPostgres(env);
+  return { db: database.db, sys: caps['scripts/migrate-json-to-pg.js'], orgKeys, close: () => database.close() };
+}
+
+/**
  * The first-run service for scripts/bootstrap.js (§11.1): a system capability for src/platform/bootstrap.js
  * and NVR_APP_PUBLIC_URL. Call close() when done.
  * @param {Record<string, string|undefined>} [env]
@@ -102,6 +114,7 @@ async function main() {
   authMode.warnings.forEach((w) => logger.warn(w));
   // The storage switch (§2.4): Postgres opens, checks itself and builds its services before anything else.
   const pg = readStorageConfig(process.env).storage === 'postgres' ? await startPostgres(authMode) : null;
+  if (!pg) await warnIfMigrated(CONFIG.dataDir, logger);
   // Proxy trust next, so a missing secret stops the start before anything runs (NVR_APP_TRUST_PROXY).
   const proxyTrust = readProxySettings(process.env);
   if (proxyTrust.trustProxy) logger.info('Proxy trust on: requests need the proxy secret; client addresses come from X-Forwarded-For.');
@@ -122,7 +135,11 @@ async function main() {
   if (isup.enabled) logger.info(`Hikvision recorders at other sites: ISUP gateway at ${CONFIG.isupGatewayUrl}`);
   // Each ISUP recorder's own key goes to the gateway at start, after every change, and every 30 s.
   const keySync = createIsupKeySync({ isup, listRecorders: () => (pg ? savedRecorders.allForKeySync() : savedRecorders.list()), logger });
-  const store = notifyOnChange(savedRecorders, () => keySync.now());
+  // Every add, edit and removal tells the key sync at once (in Postgres mode, through any request's copy).
+  savedRecorders.onWrite(() => keySync.now());
+  const store = savedRecorders;
+  // Outside a request, CP Plus video finds a recorder of any org by its id (Postgres: a system read).
+  const deviceStore = pg ? { ...store, get: (id) => savedRecorders.getByPublicId(id) } : store;
   keySync.start();
   const cpplus = createCpplusManager({ timeoutMs: CONFIG.isapiTimeoutMs });
   // CP Plus video over the private protocol, off unless NVR_APP_CPPLUS_VIDEO=1 (then RTSP is not used for them).
@@ -130,7 +147,7 @@ async function main() {
   // connections they dial back to the listener (sub-links), matched here by ConnectID.
   const subLinks = CONFIG.cpplusVideo && CONFIG.autoConnectPort ? createSubLinkRegistry() : null;
   const cpplusVideo = CONFIG.cpplusVideo ? createCpplusVideo({
-    store, cpplus, subLinks, ffmpegBin: CONFIG.ffmpegBin, maxStreams: CONFIG.cpplusMaxStreams, subLinkTls: CONFIG.cpplusSubLinkTls, logger,
+    store: deviceStore, cpplus, subLinks, ffmpegBin: CONFIG.ffmpegBin, maxStreams: CONFIG.cpplusMaxStreams, subLinkTls: CONFIG.cpplusSubLinkTls, logger,
   }) : null;
   if (cpplusVideo && (await cpplusVideo.start())) {
     logger.info(`CP Plus recorders${subLinks ? ' (on this network and over Auto Connect)' : ' on this network'}: live video over their private protocol.`);
@@ -145,7 +162,7 @@ async function main() {
   if (CONFIG.cpplusWrites) logger.info('CP Plus settings can be changed (NVR_APP_CPPLUS_WRITES=1).');
   // Live alerts and two-way talk for ISUP recorders: off unless NVR_APP_ISUP_EVENTS / NVR_APP_ISUP_GATEWAY_WS_URL.
   const alerts = isup.enabled && (CONFIG.isupEvents || CONFIG.isupGatewayWsUrl) ? await createAlerts({
-    store, isup, isIsup: service.isIsup, settingsFile: CONFIG.alertsFile, eventsOn: CONFIG.isupEvents,
+    store, settings: pg ? repos.liveAlerts : null, isup, isIsup: service.isIsup, settingsFile: CONFIG.alertsFile, eventsOn: CONFIG.isupEvents,
     wsUrl: CONFIG.isupGatewayWsUrl, token: CONFIG.isupGatewayToken, logger,
   }) : null;
   alerts?.start();
