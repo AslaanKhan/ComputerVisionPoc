@@ -3,7 +3,7 @@
 //   GET    /api/auth/oidc/:provider/start?intent=sign-in|link -> 302 to the provider + the round-trip cookie
 //          (409 OIDC_NOT_SET_UP when that provider is off; link needs a recent sign-in: 401)
 //   GET    /api/auth/oidc/:provider/callback       -> 302 to a page of the app:
-//          #/ (signed in), #/signin?sso=mfa | mfa_setup | not_linked | failed | rate_limited,
+//          #/ (signed in), #/sign-in?sso=mfa | mfa_setup | not_linked | failed | rate_limited | not_set_up,
 //          #/account?sso=linked | link_failed&reason=email_unverified|email_mismatch|taken|already_linked|step_up|not_signed_in
 //   GET    /api/me/oidc                            -> {items: [{provider, email, linkedAt}]}
 //   DELETE /api/me/oidc/:provider                  -> 204 (step-up)
@@ -31,6 +31,9 @@ function sendOidcError(res, err) {
   if (err.retryAfter) res.setHeader('Retry-After', String(Math.max(1, Math.ceil(err.retryAfter))));
   return fail(res, err.status, err.message, { code: err.code });
 }
+
+/** The sso reason the sign-in page shows for a refusal the callback throws. */
+const CALLBACK_REASON = Object.freeze({ RATE_LIMITED: 'rate_limited', OIDC_NOT_SET_UP: 'not_set_up' });
 
 const redirect = (res, location, ...cookieValues) => {
   if (cookieValues.length > 0) setCookies(res, ...cookieValues);
@@ -72,14 +75,14 @@ export function authOidcRoutes(deps) {
       case 'mfa_setup':
         await endPresentedSession(req, deps, 'signed_in_again');
         startSession(res, cookies, out.made, now());
-        return redirect(res, page(out.status === 'done' ? '' : 'signin?sso=mfa_setup'), clear);
+        return redirect(res, page(out.status === 'done' ? '' : 'sign-in?sso=mfa_setup'), clear);
       case 'mfa':
         await endPresentedSession(req, deps, 'signed_in_again');
-        return redirect(res, page('signin?sso=mfa'), clear, cookies.mfa(out.mfaToken), cookies.clearSession());
+        return redirect(res, page('sign-in?sso=mfa'), clear, cookies.mfa(out.mfaToken), cookies.clearSession());
       case 'linked': return redirect(res, page('account?sso=linked'), clear);
       case 'link_failed': return redirect(res, page(`account?sso=link_failed&reason=${encodeURIComponent(out.reason)}`), clear);
-      case 'not_linked': return redirect(res, page('signin?sso=not_linked'), clear);
-      default: return redirect(res, page('signin?sso=failed'), clear);
+      case 'not_linked': return redirect(res, page('sign-in?sso=not_linked'), clear);
+      default: return redirect(res, page('sign-in?sso=failed'), clear);
     }
   }
 
@@ -89,8 +92,9 @@ export function authOidcRoutes(deps) {
       out = await oidc.finish({ provider: params.provider, query: url.searchParams, bundle: trip.raw(req),
         principal: context.principal, ip: context.ip, userAgent: userAgentOf(req) });
     } catch (err) {
-      if (err instanceof OidcError && err.code === 'RATE_LIMITED') return redirect(res, page('signin?sso=rate_limited'), trip.clear());
-      return sendOidcError(res, err);
+      // The browser came here from the provider: any refusal is a page of the app with the reason, not JSON.
+      if (!(err instanceof OidcError)) throw err;
+      return redirect(res, page(`sign-in?sso=${CALLBACK_REASON[err.code] ?? 'failed'}`), trip.clear());
     }
     return land(req, res, out);
   };

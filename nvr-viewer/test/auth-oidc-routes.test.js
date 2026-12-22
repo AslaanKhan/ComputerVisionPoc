@@ -113,8 +113,12 @@ test('link then sign in: the callback lands on the account page, then signs in w
 
 test('an unlinked identity or a broken round trip lands on the sign-in page with the reason', async () => {
   const unknown = await roundTrip({ claims: { sub: 'g-nobody', email: 'x@y.test', email_verified: true } });
-  assert.equal(unknown.headers.location, `${PUBLIC_URL}/#/signin?sso=not_linked`);
+  assert.equal(unknown.headers.location, `${PUBLIC_URL}/#/sign-in?sso=not_linked`);
   assert.equal(setCookie(unknown, cookies.names.session), undefined);
   const noCookie = await get(routes, '/api/auth/oidc/google/callback?code=x&state=y');
-  assert.equal(noCookie.headers.location, `${PUBLIC_URL}/#/signin?sso=failed`);
+  assert.equal(noCookie.headers.location, `${PUBLIC_URL}/#/sign-in?sso=failed`);
+  // A refusal thrown by the service is a page too, never a JSON error in the browser's address bar.
+  const offline = await get(routes, '/api/auth/oidc/microsoft/callback?code=x&state=y');
+  assert.equal(offline.statusCode, 302);
+  assert.equal(offline.headers.location, `${PUBLIC_URL}/#/sign-in?sso=not_set_up`);
 });
