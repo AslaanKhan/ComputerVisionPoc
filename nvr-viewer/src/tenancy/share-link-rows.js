@@ -90,6 +90,24 @@ export async function cameraRefsOf(q, orgId, type, id) {
   return rows[0] ? [cameraRef(orgId, rows[0].rec.trim(), rows[0].camera_no)] : null;
 }
 
+const refKey = (recorderId, cameraNo) => `${recorderId}#${cameraNo}`;
+
+/** What a view link keeps of its cameras (share_links.view_cameras). @param {{ recorderId: string, cameraNo: number }[]} refs */
+export const viewCamerasOf = (refs) => refs.map((r) => ({ nvrId: r.recorderId, cameraNo: r.cameraNo }));
+
+/**
+ * The cameras a link gives: its resource's (cameraRefsOf); for a view, only those that were in the view
+ * when the link was made (view_cameras) and still are. Null when the resource is gone.
+ * @param {{ org_id: string, resource_type: string, resource_id: string, view_cameras?: unknown }} row
+ */
+export async function linkRefsOf(q, row) {
+  const refs = await cameraRefsOf(q, row.org_id, row.resource_type, row.resource_id);
+  if (!refs || row.resource_type !== 'view') return refs;
+  const kept = new Set((Array.isArray(row.view_cameras) ? row.view_cameras : [])
+    .filter((c) => c && typeof c.nvrId === 'string' && Number.isInteger(c.cameraNo)).map((c) => refKey(c.nvrId, c.cameraNo)));
+  return refs.filter((r) => kept.has(refKey(r.recorderId, r.cameraNo)));
+}
+
 /** Refuses a resource that is not there, or (a view) has no cameras. */
 export function requireRefs(refs) {
   if (refs === null) throw new TenancyError('VALIDATION', { message: 'That camera, view, clip or evidence pack does not exist here.' });
@@ -122,7 +140,7 @@ const RESOURCE_NAME = `case l.resource_type
 export const LINK_COLUMNS = `l.id, l.org_id, l.resource_type, coalesce(l.camera_id::text, l.view_id::text, l.clip_id, l.evidence_id) as resource_id,
   ${RESOURCE_NAME} as resource_name,
   l.permissions, l.playback_from, l.playback_to, l.valid_from, l.valid_until, (l.password_phc is not null) as has_password,
-  l.max_uses, l.use_count, l.ip_allow::text[] as ip_allow, l.label, l.created_by, l.created_at, l.revoked_at`;
+  l.max_uses, l.use_count, l.ip_allow::text[] as ip_allow, l.label, l.created_by, l.created_at, l.revoked_at, l.view_cameras`;
 
 /**
  * @typedef {{ id: string, resource: { type: string, id: string, name: string|null }, permissions: string[], validFrom: string,

@@ -25,7 +25,8 @@ import { hashPassword, verifyPassword } from '../identity/passwords.js';
 import { ipSubject } from '../identity/throttle.js';
 import { checkPublicUrl } from '../identity/email/links.js';
 import {
-  LINK_COLUMNS, cameraRefsOf, createLinkSchema, guestPrincipal, hashOf, isToken, newToken, requireRefs, storedResource,
+  LINK_COLUMNS, cameraRefsOf, createLinkSchema, guestPrincipal, hashOf, isToken, linkRefsOf, newToken, requireRefs, storedResource,
+  viewCamerasOf,
   resourceColumn, toLinkView,
 } from './share-link-rows.js';
 
@@ -68,16 +69,18 @@ function assertDays(actor, from, until) {
 
 const INSERT = `insert into app.share_links (org_id, token_hash, resource_type, camera_id, view_id, clip_id,
     evidence_id, permissions, playback_from, playback_to, valid_from, valid_until, password_phc, max_uses,
-    ip_allow, label, created_by)
-  values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15::cidr[], $16, $17) returning id`;
+    ip_allow, label, created_by, view_cameras)
+  values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15::cidr[], $16, $17, $18::jsonb) returning id`;
 
 /** @returns {unknown[]} the INSERT's parameters */
-function insertParams(orgId, tokenHash, body, from, phc, createdBy) {
+function insertParams(orgId, tokenHash, body, from, phc, createdBy, refs) {
   const col = resourceColumn(body.resource.type);
   const idOf = (c) => (c === col ? body.resource.id : null);
   return [orgId, tokenHash, body.resource.type, idOf('camera_id'), idOf('view_id'), idOf('clip_id'), idOf('evidence_id'),
     body.permissions, body.playbackFrom ?? null, body.playbackTo ?? null, new Date(from).toISOString(), body.validUntil,
-    phc, body.maxUses ?? null, body.ipAllow ?? null, body.label || null, createdBy];
+    phc, body.maxUses ?? null, body.ipAllow ?? null, body.label || null, createdBy,
+    // A view link keeps the cameras checked here (assertCanGive); later tiles never reach it (linkRefsOf).
+    body.resource.type === 'view' ? JSON.stringify(viewCamerasOf(refs)) : null];
 }
 
 /**
@@ -128,7 +131,7 @@ export function createShareLinks(deps) {
       const refs = requireRefs(await cameraRefsOf(q, orgId, resource.type, resource.id));
       for (const ref of refs) assertCanGive(actor, body.permissions, ref);
       await checkLimit(q, { orgId, key: 'limit.guestLinks', entitlements: actor.snapshot.entitlements });
-      const { rows: [row] } = await q.query(INSERT, insertParams(orgId, hashOf(token), { ...body, resource }, from, phc, createdBy));
+      const { rows: [row] } = await q.query(INSERT, insertParams(orgId, hashOf(token), { ...body, resource }, from, phc, createdBy, refs));
       await audited(deps, actor, q, { action: 'share_link.create', resourceType: 'share_link', resourceId: row.id,
         details: { resource, permissions: body.permissions, validUntil: body.validUntil, hasPassword: phc !== null } });
       return row.id;
@@ -213,7 +216,7 @@ export function createShareLinks(deps) {
           and s.absolute_expires_at > $2 and l.revoked_at is null and l.valid_until > $2 and o.status = 'active'`,
       [hashOf(token), new Date(at)]);
       if (!row) return null;
-      const refs = await cameraRefsOf(q, row.org_id, row.resource_type, row.resource_id);
+      const refs = await linkRefsOf(q, row);
       if (!refs || refs.length === 0) return null;
       if (at - ms(row.last_seen_at) >= TOUCH_EVERY_MS) {
         await q.query(`update app.sessions set last_seen_at = $2,
