@@ -10,6 +10,12 @@ import { icon } from './icons.js';
 export const RECORDINGS_ENTRY = './recordings/index.js';
 const RECORDINGS_CSS = 'css/recordings.css';
 
+/** The recorders with recordings this person may play; all of them when there are none, so the page can say why. */
+export function playableRecorders(nvrs, can) {
+  const playable = nvrs.filter((n) => can('playback.view', { nvrId: n.id }));
+  return playable.length ? playable : nvrs;
+}
+
 function comingSoon() {
   return el('div', { className: 'page section-empty' }, [
     el('div', { className: 'section-empty-body' }, [

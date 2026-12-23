@@ -6,7 +6,8 @@
 import { api } from './api.js';
 import { createShell } from './shell.js';
 import { createHome } from './home.js';
-import { createRecordingsSection } from './recordings-section.js';
+import { caps } from './caps.js';
+import { createRecordingsSection, playableRecorders } from './recordings-section.js';
 import { createSettingsPage } from './settings-page.js';
 import { overviewsToLoad } from './home-model.js';
 import { FEATURE, featureOn } from './features.js';
@@ -46,7 +47,7 @@ export function createSections(deps) {
   let lab = null;
   let labApi = null;
   const recordings = createRecordingsSection($('section-recordings'), {
-    api, getNvrs: () => getState().nvrs, isReady: () => getState().nvrsLoaded, onClose: () => go('home'),
+    api, getNvrs: () => playableRecorders(getState().nvrs, caps.can), isReady: () => getState().nvrsLoaded, onClose: () => go('home'),
   });
 
   // Home: today's AI findings, read while Home is on screen and the lab server is there.

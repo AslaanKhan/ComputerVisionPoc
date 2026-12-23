@@ -3,6 +3,7 @@
  */
 import { recorderStatus } from './health.js';
 import { countCameras } from './sidebar.js';
+import { mayWatch } from './wall.js';
 
 const DOWN = new Set(['offline', 'auth']);
 /** Home lists at most this many cameras with problems; the rest are counted. */
@@ -92,14 +93,14 @@ const cameraTone = (camera, recorderDown) => {
  */
 export function cameraBoard(s) {
   return s.nvrs
-    .filter((n) => n.deviceKind !== 'camera' && s.cameras[n.id]?.length)
+    .filter((n) => n.deviceKind !== 'camera' && s.cameras[n.id]?.some(mayWatch))
     .map((n) => {
       const down = DOWN.has(s.health[n.id]?.status);
       return {
         id: n.id,
         name: n.name,
         down,
-        cameras: s.cameras[n.id].map((c) => ({ cameraNo: c.cameraNo, name: c.name, tone: cameraTone(c, down) })),
+        cameras: s.cameras[n.id].filter(mayWatch).map((c) => ({ cameraNo: c.cameraNo, name: c.name, tone: cameraTone(c, down) })),
       };
     });
 }

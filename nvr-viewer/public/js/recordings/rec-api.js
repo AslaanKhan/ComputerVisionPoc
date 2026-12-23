@@ -59,7 +59,7 @@ export function createRecordingsApi(appApi = {}) {
     recorders: () => (appApi.listNvrs ? appApi.listNvrs() : call('GET', 'api/nvrs')),
     cameras: async (id) => {
       const data = appApi.cameras ? await appApi.cameras(id) : await call('GET', `${base(id)}/cameras`);
-      return data.cameras ?? [];
+      return (data.cameras ?? []).filter((c) => c.mayPlay !== false); // some may be given live only
     },
   });
 }

@@ -1849,7 +1849,7 @@ filtered list.
 | `POST /api/nvrs` | `recorders.manage` | site | + connection feature, `limit.recorders`; the device ID must be free platform-wide (§9.7) |
 | `PUT /api/nvrs/:id` | `recorders.manage` | R | Moving to another site needs `recorders.manage` on both |
 | `DELETE /api/nvrs/:id` | `recorders.manage` | R | Audited, with a name snapshot |
-| `GET /api/nvrs/:id/cameras` | `recorders.read` | R, F | Cameras without any camera right are left out; upserts `cameras` |
+| `GET /api/nvrs/:id/cameras` | `recorders.read`, `live.view` or `playback.view` | R, F | Cameras without any camera right are left out, the rest say `mayWatch` and `mayPlay`; upserts `cameras` |
 | `GET /api/nvrs/:id/overview` | `health.view` | R | |
 | `GET /api/nvrs/:id/settings` | `settings.read` | R | |
 | `PUT /api/nvrs/:id/settings` | `settings.write` | R | + `settings.writeCpplus` for CP Plus |
@@ -1858,7 +1858,7 @@ filtered list.
 | `PUT /api/nvrs/:id/camera-config/:channel` | `settings.write` | C | |
 | `POST /api/nvrs/:id/reconnect` | `recorders.reconnect` | R | |
 | `PUT /api/nvrs/:id/cameras/:no/name` | `settings.write` | C | |
-| `GET /api/nvrs/:id/health` | `health.view` | R | |
+| `GET /api/nvrs/:id/health` | `recorders.read`, or `health.view`, `live.view` or `playback.view` on it or a camera of it | R | The error's text only with `health.view`; never a guest link |
 | `GET /api/nvrs/:id/recorder-health` | `health.view` | R | |
 | `GET /api/nvrs/:id/camera-settings/:camera` | `settings.read` | C | |
 | `GET /api/nvrs/:id/live-problem/:streamId` | `live.view` | C | |
@@ -1866,7 +1866,7 @@ filtered list.
 | `GET /api/nvrs/:id/ptz` | `ptz.control` | R, F | `cameras=` is filtered to permitted cameras |
 | `POST /api/nvrs/:id/cameras/:no/ptz` | `ptz.control` | C | Rate limit: 20 per second per user |
 | `POST /api/nvrs/:id/rpc` | `platform.diagnostics` + feature `tools.rpcConsole` + env flag | R | Audited with the command name, not its arguments |
-| `GET /api/nvrs/:id/recordings/support` | `playback.view` | R | |
+| `GET /api/nvrs/:id/recordings/support` | `playback.view` | R, or any camera of it | |
 | `GET /api/nvrs/:id/recordings` | `playback.view` | R, F | `cameras` filtered; `from` clamped to `playbackFrom` |
 | `GET /api/nvrs/:id/recordings/calendar` | `playback.view` | C | Days before `playbackFrom` are dropped |
 | `POST /api/nvrs/:id/playback` | `playback.view` | C (body) | `start >= playbackFrom`, else `403 PLAYBACK_TOO_OLD`; the session is bound to the auth session |

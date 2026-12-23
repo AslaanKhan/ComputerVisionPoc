@@ -57,13 +57,20 @@ export function autoLayout(count) {
   return LAYOUTS.find((size) => size >= count) ?? LAYOUTS[LAYOUTS.length - 1];
 }
 
+/** May this person watch the camera live? (They may hold only its recordings; an older server does not say.) */
+export const mayWatch = (camera) => camera?.mayWatch !== false;
+
+/** The camera lists by recorder, without the cameras this person may not watch live. */
+export const watchable = (camerasById) => Object.fromEntries(
+  Object.entries(camerasById).map(([id, list]) => [id, list.filter(mayWatch)]));
+
 /**
- * Every camera of every recorder: recorders in list order, then by camera number.
+ * Every camera of every recorder that may be watched: recorders in list order, then by camera number.
  * @param {{ id: string }[]} nvrs @param {Record<string, { cameraNo: number }[]>} camerasById
  * @returns {TileRef[]}
  */
 export function allCameraRefs(nvrs, camerasById) {
-  return nvrs.flatMap((nvr) => [...(camerasById[nvr.id] ?? [])]
+  return nvrs.flatMap((nvr) => (camerasById[nvr.id] ?? []).filter(mayWatch)
     .sort((a, b) => a.cameraNo - b.cameraNo)
     .map((c) => ({ nvrId: nvr.id, cameraNo: c.cameraNo })));
 }

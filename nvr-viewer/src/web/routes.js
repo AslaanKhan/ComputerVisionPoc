@@ -38,6 +38,13 @@ export const CAMERA_LIST_RATE = Object.freeze({ perSecond: 1 / 3, burst: 10 });
 
 const LOG_LIMIT_MAX = 500;
 
+/** Either makes a recorder worth showing to someone given a single camera of it. */
+const WATCH_PERMS = Object.freeze(['live.view', 'playback.view']);
+
+/** A guest link shows its cameras on its own page: the app's recorder list and health are not for it. */
+const isGuest = (context) => context.principal?.kind === 'guest';
+const refuseGuest = (res) => fail(res, 403, "You don't have permission to do this.", { code: 'PERMISSION_DENIED' });
+
 /** A main stream (stream type 01) also needs live.hd (spec §9.3). */
 const mainStreamPerm = ({ params }) => (Number(params.streamId) % 100 === 1 ? ['live.hd'] : []);
 
@@ -386,11 +393,12 @@ export function buildRoutes({
     },
     {
       method: 'GET', pattern: /^\/api\/nvrs$/,
-      access: { perm: 'recorders.read', resource: ORG, filter: true },
+      // live.view and playback.view too: one camera given shows its recorder (seesRecorder), else every page is empty.
+      access: { perm: 'recorders.read', anyOf: WATCH_PERMS, resource: ORG, filter: true },
       // uuid and siteId: what the org pages share and group by (from the policy tree; JSON mode: the public id, null).
       // Connection details only with recorders.manage; a camera-only viewer gets the name and kind (list-filter.js).
-      handler: async ({ res, context }) => ok(res, (await store.list()).filter((n) => seesRecorder(context, n.id))
-        .map((n) => recorderView(context, n))),
+      handler: async ({ res, context }) => (isGuest(context) ? refuseGuest(res)
+        : ok(res, (await store.list()).filter((n) => seesRecorder(context, n.id)).map((n) => recorderView(context, n)))),
     },
     {
       method: 'POST', pattern: /^\/api\/nvrs\/test$/,
@@ -465,7 +473,7 @@ export function buildRoutes({
     {
       method: 'GET', pattern: /^\/api\/nvrs\/(?<id>[a-f0-9]{8})\/cameras$/,
       // live.view too: a guest link holds no recorders.read, only the cameras it shares (the list is filtered).
-      access: { perm: 'recorders.read', anyOf: ['live.view'], resource: recorderParam('id'), filter: true },
+      access: { perm: 'recorders.read', anyOf: WATCH_PERMS, resource: recorderParam('id'), filter: true },
       handler: async ({ res, params, context }) => {
         if (refusedOverRate(res, cameraLists, `${rateKeyOf(context)}|${params.id}`)) return;
         const nvr = await findNvr(res, params.id);
@@ -480,9 +488,11 @@ export function buildRoutes({
           })));
           cameraTally.record(nvr.id, prepared);
           // Cameras without any camera right are left out (spec §9.3).
-          // Each with its uuid, what a share names (null in JSON mode).
+          // Each with its uuid, what a share names (null in JSON mode), and whether this person may watch it live
+          // and play its recordings: someone may hold only one of the two on a camera.
           const visible = prepared.filter((c) => seesCamera(context, nvr.id, c.cameraNo))
-            .map((c) => ({ ...c, uuid: cameraUuid(context, nvr.id, c.cameraNo) }));
+            .map((c) => ({ ...c, uuid: cameraUuid(context, nvr.id, c.cameraNo),
+              mayWatch: allows(context, 'live.view', nvr.id, c.cameraNo), mayPlay: allows(context, 'playback.view', nvr.id, c.cameraNo) }));
           ok(res, { cameras: visible, media: media.status() });
         } catch (err) {
           sendIsapiError(res, err);
@@ -597,8 +607,10 @@ export function buildRoutes({
     {
       // Always 200: the answer is a state report, and "not responding" is a valid state.
       method: 'GET', pattern: /^\/api\/nvrs\/(?<id>[a-f0-9]{8})\/health$/,
-      access: { perm: 'health.view', resource: recorderParam('id') },
-      handler: async ({ res, params }) => {
+      // Whether it answers belongs to seeing the recorder; what is wrong with it (an address, an error) to health.view.
+      access: { perm: 'recorders.read', anyOf: ['health.view', ...WATCH_PERMS], resource: recorderParam('id'), anyCamera: true },
+      handler: async ({ res, params, context }) => {
+        if (isGuest(context)) return refuseGuest(res);
         const nvr = await findNvr(res, params.id);
         if (!nvr) return;
         const started = Date.now();
@@ -609,7 +621,8 @@ export function buildRoutes({
         } catch (err) {
           const health = healthFromError(err);
           noteReachable(nvr, health.status !== 'offline');
-          ok(res, { ...health, checkedAt: Date.now() });
+          const shown = allows(context, 'health.view', params.id) ? health : { status: health.status, code: health.code };
+          ok(res, { ...shown, checkedAt: Date.now() });
         }
       },
     },

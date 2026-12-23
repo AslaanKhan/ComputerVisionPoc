@@ -223,6 +223,36 @@ test('point 4: the guest\'s lists show the shared camera (spec §9.3 F routes)',
   }
 });
 
+test('someone given one camera sees its recorder, whether it answers, and its recordings page (either right alone)', async () => {
+  const viewer = clients['acme-viewer'];
+  const { rows: [was] } = await t.admin.query('select id, role_id from app.grants where org_id = $1 and subject_user_id = $2',
+    [world.ids.orgs.beta, world.ids.users['acme-viewer']]);
+  await grantEnd("now() + interval '1 hour'");
+  try {
+    for (const perm of ['live.view', 'playback.view']) {
+      const { rows: [role] } = await t.admin.query("insert into app.roles (org_id, scope, name) values ($1, 'org', $2) returning id",
+        [world.ids.orgs.beta, `Only ${perm}`]);
+      await t.admin.query('insert into app.role_permissions (org_id, role_id, permission) values ($1, $2, $3)', [world.ids.orgs.beta, role.id, perm]);
+      await t.admin.query('update app.grants set role_id = $1 where id = $2', [role.id, was.id]);
+      const reached = async (url) => {
+        const res = await viewer('GET', url, undefined, BETA());
+        return ![401, 403, 404].includes(res.status);
+      };
+      const list = await viewer('GET', '/api/nvrs', undefined, BETA());
+      assert.equal(list.status, 200, `${perm}: ${list.text}`);
+      assert.ok(list.text.includes('b1000001'), perm);
+      // The stand-in service refuses every call after the access check, so "reached" is all there is to see.
+      assert.equal(await reached('/api/nvrs/b1000001/health'), true, `${perm}: health`);
+      assert.equal(await reached('/api/nvrs/b1000001/cameras'), true, `${perm}: cameras`);
+      assert.equal(await reached('/api/nvrs/b1000001/recordings/support'), perm === 'playback.view', `${perm}: recordings`);
+      assert.equal(await reached('/api/nvrs/b1000001/overview'), false, `${perm}: disks and details stay with health.view`);
+    }
+  } finally {
+    await t.admin.query('update app.grants set role_id = $1 where id = $2', [was.role_id, was.id]);
+    await grantEnd("now() - interval '1 minute'");
+  }
+});
+
 test('point 7: an integrator\'s owner sees its customers, never Solo; a customer org has no customers', async () => {
   const sec = clients['sec-owner'];
   const kids = await sec('GET', `/api/orgs/${world.ids.orgs.secureco}/children`);
@@ -270,7 +300,7 @@ test('point 8: a guest link reaches its one camera, in its own org, and nothing 
   for (const [url, headers] of [['/api/nvrs/a1000001/live-problem/201', {}], ['/api/nvrs/b1000001/live-problem/101', {}],
     ['/api/nvrs/a1000001/live-problem/101', { 'X-Nvr-Org': world.ids.orgs.beta }], ['/api/nvrs/a1000001/settings', {}],
     ['/api/nvrs/a1000001/recordings', {}], [`/api/orgs/${world.ids.orgs.acme}/members`, {}], ['/api/me/shared', {}],
-    ['/api/platform/orgs', {}], ['/api/clips', {}], ['/api/evidence', {}]]) {
+    ['/api/platform/orgs', {}], ['/api/clips', {}], ['/api/evidence', {}], ['/api/nvrs', {}], ['/api/nvrs/a1000001/health', {}]]) {
     const res = await guest('GET', url, undefined, headers);
     // GET /api/me/shared is SIGNED_IN, which admits a guest: it may answer, but with nothing in it.
     const empty = url === '/api/me/shared' && res.status === 200 && Array.isArray(res.body?.data) && res.body.data.length === 0;

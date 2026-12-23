@@ -208,7 +208,7 @@ export function recordingRoutes({ findNvr, service, media, playback, sendIsapiEr
   }
 
   return [
-    { method: 'GET', pattern: new RegExp(`^/api/nvrs/${ID}/recordings/support$`), access: { perm: 'playback.view', resource: recorderParam('id') }, handler: support },
+    { method: 'GET', pattern: new RegExp(`^/api/nvrs/${ID}/recordings/support$`), access: { perm: 'playback.view', resource: recorderParam('id'), anyCamera: true }, handler: support },
     { method: 'GET', pattern: new RegExp(`^/api/nvrs/${ID}/recordings$`), access: { perm: 'playback.view', resource: recorderParam('id'), filter: true }, handler: search },
     { method: 'GET', pattern: new RegExp(`^/api/nvrs/${ID}/recordings/calendar$`), access: { perm: 'playback.view', resource: cameraFromQuery('id', validateCalendarQuery) }, handler: calendar },
     { method: 'POST', pattern: new RegExp(`^/api/nvrs/${ID}/playback$`), access: { perm: 'playback.view', resource: cameraFromBody(BODY_CAMERA.playback), write: false }, handler: startPlayback },

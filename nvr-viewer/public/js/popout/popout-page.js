@@ -5,7 +5,7 @@
 import { api } from '../api.js';
 import { hydrateIcons } from '../icons.js';
 import { createGrid } from '../grid.js';
-import { ALL_VIEW_ID, allCameraRefs, autoLayout, clampPage, isMixed, pageCount, pageOf } from '../wall.js';
+import { ALL_VIEW_ID, allCameraRefs, autoLayout, clampPage, isMixed, mayWatch, pageCount, pageOf } from '../wall.js';
 import { sanitizeShape, shapeCount } from '../shapes.js';
 import { togglePaused } from '../paused.js';
 import { POPOUT_CHANNEL, parsePopout, popoutId } from './popout-model.js';
@@ -49,7 +49,7 @@ function resolve(ref) {
   const camera = state.cameras[nvr.id]?.find((c) => c.cameraNo === ref.cameraNo) ?? null;
   if (state.down.has(nvr.id)) return { status: 'down', camera, nvrName: nvr.name, token: 0 };
   if (!state.cameras[nvr.id]) return { status: 'waiting', camera: null, nvrName: nvr.name, token: 0 };
-  return { status: camera ? 'ready' : 'missing', camera, nvrName: nvr.name, token: 0 };
+  return { status: camera && mayWatch(camera) ? 'ready' : 'missing', camera, nvrName: nvr.name, token: 0 };
 }
 
 const grid = createGrid($('grid'), {
