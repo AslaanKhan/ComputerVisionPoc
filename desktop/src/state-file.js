@@ -3,6 +3,9 @@
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 
+/** The file can be locked for a moment (a virus scanner, a backup): written again after this long. */
+const RETRY_MS = 1000;
+
 /** @typedef {{ encryptString: (text: string) => Buffer, decryptString: (data: Buffer) => string }} Cipher */
 
 /** Written beside and moved into place, so a power cut leaves the old file or the new one, never half of one. */
@@ -17,10 +20,10 @@ function writeWhole(file, data) {
 const setAside = (file) => renameSync(file, `${file}.unreadable-${Date.now()}`);
 
 /**
- * @param {{ file: string, cipher: Cipher, logger?: { warn: Function } }} opts
+ * @param {{ file: string, cipher: Cipher, logger?: { warn: Function }, retryMs?: number }} opts
  * @returns {{ get: (key: string) => any, set: (key: string, value: unknown) => void }}
  */
-export function createStateFile({ file, cipher, logger = { warn() {} } }) {
+export function createStateFile({ file, cipher, logger = { warn() {} }, retryMs = RETRY_MS }) {
   let values = {};
   let written = '';
   if (existsSync(file)) {
@@ -34,15 +37,27 @@ export function createStateFile({ file, cipher, logger = { warn() {} } }) {
       setAside(file);
     }
   }
+  let retry = null;
+  /** What could not be written stays in memory and is written with the next change or a moment later. */
+  function save() {
+    clearTimeout(retry);
+    const text = JSON.stringify(values);
+    if (text === written) return;
+    try {
+      writeWhole(file, cipher.encryptString(text));
+      written = text;
+    } catch (err) {
+      logger.warn(`What the app remembers could not be written, so it is tried again: ${err.message}`);
+      retry = setTimeout(save, retryMs);
+      retry.unref?.();
+    }
+  }
   return Object.freeze({
     get: (key) => values[key],
     set(key, value) {
       const { [key]: _old, ...rest } = values;
       values = value === undefined ? rest : { ...values, [key]: value };
-      const text = JSON.stringify(values);
-      if (text === written) return;
-      writeWhole(file, cipher.encryptString(text));
-      written = text;
+      save();
     },
   });
 }

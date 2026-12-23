@@ -39,6 +39,11 @@ export function streamName(nvrId, streamId) {
   return `nvr_${nvrId}_${streamId}`;
 }
 
+/** Refused before the recorder is asked: an empty password would count there as a wrong one. */
+function assertHasPassword(nvr) {
+  if (nvr.needsPassword) throw new IsapiError('AUTH_FAILED', "This PC can no longer read this recorder's password. Choose Edit and type it again.");
+}
+
 /**
  * RTSP URL for one stream on a given platform.
  * @param {{ host: string, rtspPort: number, username: string, password: string }} nvr
@@ -47,6 +52,7 @@ export function streamName(nvrId, streamId) {
  * @returns {string}
  */
 export function buildRtspUrl(nvr, streamId, driver = hikvisionDriver) {
+  assertHasPassword(nvr);
   const auth = `${encodeURIComponent(nvr.username)}:${encodeURIComponent(nvr.password)}`;
   return `rtsp://${auth}@${formatHost(nvr.host)}:${nvr.rtspPort}${driver.rtspPath(streamId)}`;
 }
@@ -127,6 +133,7 @@ export function createNvrService({
   }
 
   const withDriver = async (nvr, task) => {
+    assertHasPassword(nvr);
     const route = routeOf(nvr);
     if (route === 'cpplus') return task(cpplusDriver, await cpplus.acquire(nvr));
     if (route === 'isup') return task(hikvisionDriver, isupClientFor(nvr));
@@ -148,6 +155,7 @@ export function createNvrService({
 
   /** The driver without opening a session/client, for static lookups (e.g. the RTSP path). */
   const driverOnly = async (nvr) => {
+    assertHasPassword(nvr);
     const route = routeOf(nvr);
     if (route === 'cpplus') return cpplusDriver;
     return route === 'isup' ? hikvisionDriver : driverFor(nvr, clientFor(nvr));

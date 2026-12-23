@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, rmdirSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
@@ -110,4 +110,19 @@ test('searching this network goes to the engine, only for someone signed in', as
   assert.equal((await api(ctx(true, null))).status, 503);
   assert.equal((await api(ctx(true, engine))).status, 200);
   assert.deepEqual(asked, [['POST', '/api/local-search', { body: {} }]]);
+});
+
+test('a file that is locked for a moment does not stop the app, and is written a little later', async (t) => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'nvr-state-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const file = path.join(dir, 'state.bin');
+  mkdirSync(`${file}.new`); // writing fails as with a locked file
+  const said = [];
+  const state = createStateFile({ file, cipher: cipher(), retryMs: 10, logger: { warn: (text) => said.push(text) } });
+  state.set('a', 1);
+  assert.equal(state.get('a'), 1);
+  assert.equal(said.length >= 1, true);
+  rmdirSync(`${file}.new`);
+  await new Promise((r) => { setTimeout(r, 80); });
+  assert.equal(createStateFile({ file, cipher: cipher() }).get('a'), 1);
 });

@@ -17,11 +17,24 @@ const withSecrets = (record, change) => ({
   ...Object.fromEntries(SECRET_FIELDS.filter((f) => typeof record[f] === 'string').map((f) => [f, change(record[f], `recorder:${record.id}:${f}`)])),
 });
 
+/** The record with its secrets opened. One that this PC's key no longer opens stays, without its password. */
+function openedRecord(record, seal) {
+  try {
+    return Object.freeze(withSecrets(record, seal.open));
+  } catch (err) {
+    if (seal === NO_SEAL) throw err;
+    return Object.freeze({ ...withSecrets(record, () => ''), needsPassword: true });
+  }
+}
+
 async function load(filePath, seal) {
   try {
     const parsed = JSON.parse(await fs.readFile(filePath, 'utf8'));
     if (!Array.isArray(parsed?.nvrs)) throw new Error('missing "nvrs" array');
-    return Object.freeze(parsed.nvrs.map((n) => Object.freeze(withSecrets(n, seal.open))));
+    const nvrs = Object.freeze(parsed.nvrs.map((n) => openedRecord(n, seal)));
+    const isLost = nvrs.some((n, i) => n.needsPassword && !parsed.nvrs[i].needsPassword);
+    if (isLost) await fs.copyFile(filePath, `${filePath}.unreadable-${Date.now()}`);
+    return nvrs;
   } catch (err) {
     if (err.code === 'ENOENT') return Object.freeze([]);
     throw new Error(`Cannot read saved recorders from ${filePath}: ${err.message}`);
@@ -100,7 +113,8 @@ function createSavedList(filePath, initial, seal) {
 /**
  * File-backed list of saved recorders. Credentials are stored in plain JSON on this
  * machine only (file mode 600 where the OS supports it); the API never returns them. With a `seal`
- * (the desktop app) the file holds them encrypted.
+ * (the desktop app) the file holds them encrypted; a record whose password no longer opens is marked
+ * `needsPassword` until it is edited (nothing signs in with it), and the file from before is copied.
  * @param {string} filePath
  * @param {{ seal?: import('../crypto/json-seal.js').JsonSeal }} [opts]
  * @returns {Promise<{ list: () => readonly NvrRecord[], get: (id: string) => NvrRecord | null,

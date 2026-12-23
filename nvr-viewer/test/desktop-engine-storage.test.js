@@ -33,8 +33,9 @@ test('with a key, recorder passwords are encrypted in the file and read back', a
 test('another key, or no key, does not open the file', async () => {
   const file = path.join(await tempDir(), 'nvrs.json');
   await (await createRecordersJson(file, { seal: createJsonSeal(newKey()) })).add(RECORDER);
-  await assert.rejects(createRecordersJson(file, { seal: createJsonSeal(newKey()) }), /decryption failed/);
   await assert.rejects(createRecordersJson(file), /NVR_APP_JSON_KEY/);
+  const [other] = (await createRecordersJson(file, { seal: createJsonSeal(newKey()) })).list();
+  assert.deepEqual([other.password, other.isupKey, other.needsPassword], ['', '', true]);
 });
 
 test('a password moved to another recorder in the file does not open', () => {

@@ -19,6 +19,16 @@ import { badNvrId, ID_RE, MAX_CHANGES, MAX_SNAPSHOTS, NVR_RE } from './settings-
  */
 function createFiles(seal) {
   const placeOf = (file) => `backup:${path.basename(file)}`;
+  /** A sealed file's content. One that this PC's key no longer opens is moved aside and counts as missing. */
+  async function opened(file, sealed, fallback) {
+    try {
+      return JSON.parse(seal.open(sealed, placeOf(file)));
+    } catch (err) {
+      if (seal === NO_SEAL) throw err;
+      await fs.rename(file, `${file}.unreadable-${Date.now()}`).catch(() => undefined);
+      return fallback;
+    }
+  }
   return Object.freeze({
     async writeJson(file, value) {
       const text = JSON.stringify(value);
@@ -28,7 +38,7 @@ function createFiles(seal) {
     async readJson(file, fallback) {
       try {
         const value = JSON.parse(await fs.readFile(file, 'utf8'));
-        return typeof value?.sealed === 'string' ? JSON.parse(seal.open(value.sealed, placeOf(file))) : value;
+        return typeof value?.sealed === 'string' ? await opened(file, value.sealed, fallback) : value;
       } catch (err) {
         if (err?.code === 'ENOENT') return fallback;
         throw err;
