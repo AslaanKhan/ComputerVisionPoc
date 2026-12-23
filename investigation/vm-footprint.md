@@ -703,6 +703,14 @@ Commits `165d47b` (GET /api/permissions leaves out features off on this server, 
 - Cleanup: build folder removed, build cache pruned (496 MB). 20 GB disk free, 6.6 GB memory available.
 - Rollback: `sudo docker tag nvr-viewer:vm-20261222e nvr-viewer:latest && sudo docker compose up -d nvr-viewer` (no data change to undo).
 
+### 15.4d Applied: the invite-list fix (2026-12-23, approved by the user)
+
+Commit `5310971` (an Owner is offered Owner and Admin when inviting). No migrations, no deploy-file changes.
+
+- Backup `/root/nvr-backup-20261223T142325Z/`, dump `daily/nvr-20261223T142326Z.dump`, `.env.bak-20261223T142325Z`, `Caddyfile.bak-20261223T142325Z` (neither file changed).
+- Image `nvr-viewer:vm-20261223b` (= `:latest`) from `git archive 5310971:nvr-viewer`; `nvr-migrate` 0 applied; healthy; NVR001 back after 10 s; the gateway (untouched) lists J13218363; `/nvr/` 200, `/nvr/api/nvrs` 401; the fixed `members-model.js` served. Build folder removed (build cache not pruned).
+- Rollback: `sudo docker tag nvr-viewer:vm-20261223a nvr-viewer:latest && sudo docker compose up -d nvr-viewer`.
+
 ### 15.5 Restore a dump, removal
 
 - **Restore a dump** (data loss in Postgres): stop nvr-viewer; `sudo docker compose stop postgres-backup`; restore the chosen `daily/…dump` into a fresh database (the roles exist already on the live cluster): as `postgres` on the socket (`sudo docker exec -i nvr-postgres …`) `dropdb nvr`, `createdb nvr`, then re-run the database part of `init.sql` (`revoke all on database nvr from public; grant connect on database nvr to nvr_owner, nvr_app, nvr_system, nvr_backup; grant create on database nvr to nvr_owner; create extension if not exists citext;`), then pipe the dump in: `sudo cat /var/lib/docker/volumes/nvr-backups/_data/daily/<file> | sudo docker exec -i nvr-postgres pg_restore -U postgres -d nvr --exit-on-error --single-transaction`; `sudo docker compose run --rm nvr-migrate`; start nvr-viewer and postgres-backup. The master key must be the one the dump was made with. There is no point-in-time recovery on this VM (spec §15.4).
