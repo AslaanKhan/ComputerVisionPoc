@@ -333,7 +333,7 @@ function viewRoutes(views) {
 export function buildRoutes({
   store, service, media, views, autoConnectPort = 0, isupPort = 0,
   reachability = createReachabilityLog(), cameraTally = createCameraTally(), ptz = createPtzControl({ service }),
-  playback = createPlaybackStreams({ media }), rpcConsole = false, lab = false, phoneLinks = () => [],
+  playback = createPlaybackStreams({ media }), rpcConsole = false, lab = false, phoneLinks = () => [], localRecorders = true,
   lifecycle = createRecorderLifecycle(), allowLocalRecorders = allowLoopbackRecorders(), playbackOwners = undefined,
   blockPrivateTargets = blockPrivateRecorders(), lookupHost = undefined,
 }) {
@@ -361,6 +361,8 @@ export function buildRoutes({
         rpcConsole: Object.freeze({ enabled: rpcConsole === true }),
         // The AI lab is internal: the page shows none of it unless this says so (public/js/features.js).
         lab: Object.freeze({ enabled: lab === true }),
+        // Off on a server on the internet: the page then points to the desktop app (public/js/app-info.js).
+        localRecorders: Object.freeze({ enabled: localRecorders !== false }),
         // This computer's network addresses, for "Show QR" on a localhost page only (see phone-links.js).
         phoneLinks: isLocalDirectRequest(req?.headers) ? phoneLinks() : [],
       }),

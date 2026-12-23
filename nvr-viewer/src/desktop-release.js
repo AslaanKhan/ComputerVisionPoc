@@ -1,0 +1,34 @@
+// The desktop app's installer, offered for download by this server (NVR_APP_DESKTOP_DIR): a folder with
+// release.json { version, file, size, sha256 } and the installer it names. scripts/dist.js in ../desktop
+// writes both. The app itself reads the same answer to see whether there is a newer version.
+import { readFile, stat } from 'node:fs/promises';
+import path from 'node:path';
+
+const VERSION_RE = /^\d{1,5}\.\d{1,5}\.\d{1,5}$/;
+const FILE_RE = /^[\w.-]{1,100}\.exe$/;
+const SHA256_RE = /^[a-f0-9]{64}$/;
+
+/**
+ * @param {{ dir: string, logger?: { warn: Function } }} opts  dir: '' offers nothing
+ * @returns {{ current: () => Promise<{ version: string, size: number, sha256: string, file: string, path: string }|null> }}
+ */
+export function createDesktopRelease({ dir, logger = null }) {
+  let said = '';
+  const warnOnce = (text) => { if (said !== text) { said = text; logger?.warn?.(text); } };
+  return Object.freeze({
+    /** The installer offered now, or null when there is none (or it is not the file release.json describes). */
+    async current() {
+      if (!dir) return null;
+      try {
+        const { version, file, size, sha256 } = JSON.parse(await readFile(path.join(dir, 'release.json'), 'utf8'));
+        if (!VERSION_RE.test(version) || !FILE_RE.test(file) || !SHA256_RE.test(sha256)) throw new Error('release.json is not complete');
+        const full = path.join(dir, file);
+        if ((await stat(full)).size !== size) throw new Error(`${file} is not the size release.json says`);
+        return Object.freeze({ version, size, sha256, file, path: full });
+      } catch (err) {
+        warnOnce(`The desktop app is not offered for download: ${err.code === 'ENOENT' ? 'no release.json or installer in NVR_APP_DESKTOP_DIR' : err.message}`);
+        return null;
+      }
+    },
+  });
+}

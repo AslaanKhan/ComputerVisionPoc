@@ -240,6 +240,16 @@ export const CONFIG = Object.freeze({
    * engine turns that off (NVR_APP_STREAMS_ON_DISK=0); on by default, as it always was.
    */
   streamsOnDisk: process.env.NVR_APP_STREAMS_ON_DISK !== '0',
+  /**
+   * Whether recorders may be added by their address ("On this network"). A server on the internet cannot reach
+   * a private network, so there the page says to use the desktop app instead (NVR_APP_LOCAL_RECORDERS=0).
+   */
+  localRecorders: process.env.NVR_APP_LOCAL_RECORDERS !== '0',
+  /** Folder with the desktop app's installer to offer for download (src/desktop-release.js); none by default. */
+  desktopDir: (process.env.NVR_APP_DESKTOP_DIR || '').trim(),
+  /** Setting recorders on this network to connect to our server (src/server-link): the desktop app's engine only. */
+  serverLink: process.env.NVR_APP_SERVER_LINK === '1',
+  serverLinksFile: path.join(dataDir, 'server-links.json'),
   /** Shorter ffmpeg probing for ISUP and CP Plus live video (NVR_APP_FAST_PROBE=1); off by default. */
   fastProbe: readFastProbe(process.env.NVR_APP_FAST_PROBE),
   /** Bookmarks on recordings, with notes. */

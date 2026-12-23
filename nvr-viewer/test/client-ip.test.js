@@ -81,12 +81,12 @@ test('readProxySettings: off by default; the secret from a *_FILE or the environ
   const readFile = (file) => { reads.push(file); return `${SECRET}\n`; };
 
   // Act / Assert
-  assert.deepEqual(readProxySettings({}, readFile), { trustProxy: false, secret: '' });
-  assert.deepEqual(readProxySettings({ NVR_APP_PROXY_SECRET_FILE: '/run/secrets/proxy_secret' }, readFile), { trustProxy: false, secret: '' });
+  assert.deepEqual(readProxySettings({}, readFile), { trustProxy: false, secret: '', strict: false });
+  assert.deepEqual(readProxySettings({ NVR_APP_PROXY_SECRET_FILE: '/run/secrets/proxy_secret' }, readFile), { trustProxy: false, secret: '', strict: false });
   assert.deepEqual(reads, [], 'the file is not read while trust is off');
   assert.deepEqual(readProxySettings({ NVR_APP_TRUST_PROXY: '1', NVR_APP_PROXY_SECRET_FILE: '/run/secrets/proxy_secret' }, readFile),
-    { trustProxy: true, secret: SECRET });
-  assert.deepEqual(readProxySettings({ NVR_APP_TRUST_PROXY: '1', NVR_APP_PROXY_SECRET: ` ${SECRET} ` }, readFile), { trustProxy: true, secret: SECRET });
+    { trustProxy: true, secret: SECRET, strict: false });
+  assert.deepEqual(readProxySettings({ NVR_APP_TRUST_PROXY: '1', NVR_APP_PROXY_SECRET: ` ${SECRET} ` }, readFile), { trustProxy: true, secret: SECRET, strict: false });
 });
 
 test('readProxySettings: trust on without a usable secret stops the start at once', () => {

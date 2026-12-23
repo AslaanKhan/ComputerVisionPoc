@@ -11,6 +11,8 @@ import { bookmarkRoutes } from './bookmark-routes.js';
 import { evidenceRoutes } from './evidence-routes.js';
 import { tourRoutes } from './tour-routes.js';
 import { certificateRoutes } from './certificate-routes.js';
+import { serverLinkRoutes } from './server-link-routes.js';
+import { desktopRoutes } from './desktop-routes.js';
 import { createReachabilityLog } from '../reachability.js';
 import { createRecorderLifecycle } from '../recorder-lifecycle.js';
 import { allowLoopbackRecorders } from '../recorder-address.js';
@@ -35,6 +37,7 @@ export function appRoutes({
   allowLocalRecorders = allowLoopbackRecorders(), clips = null, clipMaxSecs, exportNotes = null,
   evidence = null, bookmarks = null, tours = null, previews = null, live, warmSecs = 0, playbackOwners = undefined, meter = null,
   reachability = createReachabilityLog({ logger }), whoIs = null, blockPrivateTargets = undefined,
+  localRecorders = true, serverLink = null, desktopRelease = null,
 }) {
   const findNvr = async (res, id) => {
     const nvr = await store.get(id);
@@ -43,13 +46,15 @@ export function appRoutes({
   };
   return [
     ...buildRoutes({
-      store, service, media, views, autoConnectPort, isupPort, reachability, playback, rpcConsole, lab, phoneLinks,
-      lifecycle: createRecorderLifecycle({ settingsChanges, alerts }), allowLocalRecorders, playbackOwners, blockPrivateTargets,
+      store, service, media, views, autoConnectPort, isupPort, reachability, playback, rpcConsole, lab, phoneLinks, localRecorders,
+      lifecycle: createRecorderLifecycle({ settingsChanges, alerts, serverLink }), allowLocalRecorders, playbackOwners, blockPrivateTargets,
     }),
     ...clipRoutes({ store, service, clips, ensureStream, playback, clipMaxSecs, notes: exportNotes, meter }),
     ...evidenceRoutes({ store, packs: evidence, whoIs }),
     ...bookmarkRoutes({ store, bookmarks }),
     ...certificateRoutes({ store, service }),
+    ...serverLinkRoutes({ store, serverLink }),
+    ...desktopRoutes({ release: desktopRelease }),
     ...tourRoutes({ tours, views, store }),
     ...liveRoutes({ store, stats: live.stats, keeper: live.keeper, warmSecs: live.keeper ? warmSecs : 0 }),
     ...previewRoutes({ findNvr, previews }),

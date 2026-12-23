@@ -88,6 +88,9 @@ const whoIsOf = (identity) => async (userId) => (await identity.account.me(userI
  *   `meter` (Postgres mode, src/tenancy/usage-meter.js): the plan's export minutes and storage for saved video;
  *   none in JSON mode (unlimited). `reachability` (src/reachability.js): the health checks' log, when the
  *   caller reads it too (server.js: the fleet view's online status); otherwise the routes keep their own.
+ *   `localRecorders` (NVR_APP_LOCAL_RECORDERS): whether the page offers adding a recorder by its address;
+ *   `serverLink` (src/server-link): connecting a recorder to our server, on the desktop app's engine only;
+ *   `desktopRelease` (src/desktop-release.js): the desktop app's installer, for download.
  * @returns {import('node:http').Server}
  */
 export function createApp({
@@ -95,7 +98,7 @@ export function createApp({
   clips = null, clipMaxSecs, rpcConsole = false, cpplusWrites = false, lab = false, phoneLinks = () => [], liveStats = null, warmSecs = 0, previews = null,
   settingsChanges = null, alerts = null, bookmarks = null, evidence = null, exportNotes = null, tours = null,
   allowLocalRecorders = allowLoopbackRecorders(), proxyTrust = { trustProxy: false, secret: '' }, identity = null, legacyOrgId = null, audit = null,
-  meter = null, reachability = undefined,
+  meter = null, reachability = undefined, localRecorders = true, serverLink = null, desktopRelease = null,
 }) {
   const proxyGuard = createProxyGuard(proxyTrust);
   const live = createLiveTools({ store, service, media, logger, liveStats, warmSecs });
@@ -114,7 +117,7 @@ export function createApp({
   const route = createRouter(guardRoutes([...(identity ? identityRoutes(identity) : []), ...appRoutes({
     store, service, media, views, autoConnectPort, isupPort, logger, playback, ensureStream, rpcConsole, lab, phoneLinks,
     settingsChanges, alerts, allowLocalRecorders, clips, clipMaxSecs, exportNotes, evidence, bookmarks, tours, previews,
-    live, warmSecs, playbackOwners, meter, reachability, whoIs: identity ? whoIsOf(identity) : null,
+    localRecorders, serverLink, desktopRelease, live, warmSecs, playbackOwners, meter, reachability, whoIs: identity ? whoIsOf(identity) : null,
   })], { contexts, audit, logger }));
   // Media and talk upgrades are judged like routes (spec §9.4); play sessions are known by who opened them.
   const mediaAccess = createMediaAccess({ contexts, owners: playbackOwners, audit, logger });

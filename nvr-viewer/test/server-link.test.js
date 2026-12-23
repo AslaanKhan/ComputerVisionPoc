@@ -1,0 +1,127 @@
+// "Watch from anywhere": connecting a recorder on this network to our server, and putting it back.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { randomBytes } from 'node:crypto';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { createServerLink } from '../src/server-link/index.js';
+import { createJsonSeal } from '../src/crypto/json-seal.js';
+import { IsapiError } from '../src/isapi/client.js';
+import { parseXml } from '../src/isapi/parsers.js';
+
+const OURS = Object.freeze({ address: '203.0.113.5', port: 7660, deviceId: 'J13218363', key: 'made-up-key-1' });
+const NVR = Object.freeze({ id: 'aaaa1111', name: 'Shop', host: '192.168.1.9' });
+const EHOME = `<?xml version="1.0"?><Ehome version="2.0" xmlns="http://www.hikvision.com/ver20/XMLSchema"><enabled>true</enabled><addressingFormatType>hostname</addressingFormatType><hostName>old.example.test</hostName><portNo>7665</portNo><deviceID>OLD1</deviceID><registerStatus>true</registerStatus><protocolVersion>v4.0</protocolVersion><key>******</key><videoGatewayPort>8000</videoGatewayPort></Ehome>`;
+const xmlOf = (body) => ({ body: Buffer.from(body) });
+
+/** A Hikvision recorder's two documents; `takes` false keeps its old settings while answering OK. */
+function hikvision({ ehome = EHOME, takes = true, refuse = null } = {}) {
+  const state = { ehome, puts: [] };
+  const client = {
+    get: async (p) => {
+      if (p === '/ISAPI/System/Network/Ehome') return xmlOf(state.ehome);
+      if (p === '/ISAPI/System/Network/EZVIZ') return xmlOf('<EZVIZ><enabled>true</enabled><registerStatus>true</registerStatus></EZVIZ>');
+      throw new IsapiError('NOT_FOUND');
+    },
+    put: async (p, body) => { if (refuse) throw new IsapiError(refuse); state.puts.push(body); if (takes) state.ehome = body; return xmlOf('<ResponseStatus><statusCode>1</statusCode></ResponseStatus>'); },
+  };
+  return { state, service: { settingsClient: async () => ({ brand: 'hikvision', client }) } };
+}
+const DVRIP = Object.freeze({ TCPPort: 25001, RegisterServer: { DeviceID: 'NVR001', Enable: true, Servers: [{ Address: 'old.example.test', Port: 7000 }] } });
+function cpplus() {
+  const state = { table: structuredClone(DVRIP), sent: [] };
+  const client = { rpc: async (method, params) => {
+    state.sent.push([method, params]);
+    if (method === 'configManager.getConfig') return { result: true, params: { table: structuredClone(state.table) } };
+    if (method === 'DVRIP.getAutoRegisterState') return { result: true, params: { States: [{ Ip: '198.51.100.4', Port: 7000, IsOnline: true }] } };
+    if (method === 'configManager.setConfig') { state.table = params.table; return { result: true, params: { options: [] } }; }
+    return { result: false };
+  } };
+  return { state, service: { settingsClient: async () => ({ brand: 'cpplus', client }) } };
+}
+async function setup(t, service) {
+  const dir = await mkdtemp(path.join(tmpdir(), 'nvr-link-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const file = path.join(dir, 'server-links.json');
+  const seal = createJsonSeal(randomBytes(32).toString('base64'));
+  return { file, link: createServerLink({ service, file, seal }), again: () => createServerLink({ service, file, seal }) };
+}
+const ehomeOf = (xml) => parseXml(xml).Ehome;
+
+test('Hikvision: shows what is connected now and Hik-Connect, and changes nothing by looking', async (t) => {
+  const { state, service } = hikvision();
+  const { link } = await setup(t, service);
+  const got = await link.read(NVR);
+  assert.deepEqual(got.now, { enabled: true, address: 'old.example.test', port: 7665, deviceId: 'OLD1', connected: true });
+  assert.deepEqual(got.hikConnect, { enabled: true, connected: true });
+  assert.equal(got.supported, true);
+  assert.equal(got.before, null);
+  assert.equal(state.puts.length, 0);
+});
+
+test('Hikvision: connects to our server with ISUP 5.0, keeps the rest, and puts it back without a key of stars', async (t) => {
+  const { state, service } = hikvision();
+  const { link, again, file } = await setup(t, service);
+  const done = await link.connect(NVR, OURS);
+  const doc = ehomeOf(state.ehome);
+  assert.equal(String(doc.ipAddress), OURS.address);
+  assert.equal(doc.addressingFormatType, 'ipaddress');
+  assert.equal(doc.protocolVersion, 'v5.0');
+  assert.equal(doc.key, OURS.key);
+  assert.equal(String(doc.videoGatewayPort), '8000');
+  assert.equal(done.before.address, 'old.example.test');
+  assert.doesNotMatch(await readFile(file, 'utf8'), /old\.example|made-up/);
+
+  // A second try keeps the first settings, not ours; and they survive a restart of the app.
+  await link.connect(NVR, { ...OURS, port: 7661 });
+  const back = await again().putBack(NVR);
+  assert.equal(back.now.address, 'old.example.test');
+  assert.equal(back.before, null);
+  assert.doesNotMatch(state.ehome, /\*\*\*/);
+  await assert.rejects(link.putBack(NVR), { code: 'NOT_FOUND' });
+});
+
+test('Hikvision: a model without a key setting, or with other names, is not touched', async (t) => {
+  for (const ehome of ['<Ehome><enabled>false</enabled><addressingFormatType>ipaddress</addressingFormatType><portNo>7660</portNo><deviceID></deviceID></Ehome>', '<EhomeList><Ehome><id>1</id></Ehome></EhomeList>']) {
+    const { state, service } = hikvision({ ehome });
+    const { link } = await setup(t, service);
+    assert.equal((await link.read(NVR)).supported, false);
+    await assert.rejects(link.connect(NVR, OURS), { code: 'NOT_SUPPORTED' });
+    assert.equal(state.puts.length, 0);
+  }
+});
+
+test('a recorder that says yes but keeps its settings is reported, and a refusal reaches the person', async (t) => {
+  const a = await setup(t, hikvision({ takes: false }).service);
+  await assert.rejects(a.link.connect(NVR, OURS), { code: 'NOT_APPLIED' });
+  assert.equal((await a.link.read(NVR)).before.address, 'old.example.test');
+  const b = await setup(t, hikvision({ refuse: 'FORBIDDEN' }).service);
+  await assert.rejects(b.link.connect(NVR, OURS), { code: 'FORBIDDEN' });
+});
+
+test('CP Plus: replaces the one server there with the web page\'s own command, and puts it back', async (t) => {
+  const { state, service } = cpplus();
+  const { link } = await setup(t, service);
+  const { key, ...ours } = OURS;
+  const seen = await link.read(NVR);
+  assert.deepEqual(seen.now, { enabled: true, address: 'old.example.test', port: 7000, deviceId: 'NVR001', connected: true });
+  assert.equal(seen.hikConnect, null);
+  await link.connect(NVR, ours);
+  assert.deepEqual(state.table, { TCPPort: 25001, RegisterServer: { DeviceID: ours.deviceId, Enable: true, Servers: [{ Address: ours.address, Port: ours.port }] } });
+  assert.deepEqual(Object.keys(state.sent.find(([m]) => m === 'configManager.setConfig')[1]), ['name', 'table', 'options']);
+  await link.putBack(NVR);
+  assert.deepEqual(state.table, DVRIP);
+});
+
+test('nonsense is refused before the recorder is asked; one change at a time; other kinds are not offered', async (t) => {
+  const { state, service } = hikvision();
+  const { link } = await setup(t, service);
+  for (const bad of [{ address: 'a b' }, { address: 'x"/>' }, { port: 0 }, { port: '7660' }, { deviceId: 'no spaces' }, { key: 'short' }]) await assert.rejects(link.connect(NVR, { ...OURS, ...bad }), { code: 'VALIDATION' });
+  assert.equal(state.puts.length, 0);
+  const [first, second] = await Promise.allSettled([link.connect(NVR, OURS), link.connect(NVR, OURS)]);
+  assert.equal(first.status, 'fulfilled');
+  assert.equal(second.reason.code, 'BUSY');
+  await assert.rejects(link.read({ id: NVR.id, registrationId: 'X' }), { code: 'NOT_SUPPORTED' });
+  await assert.rejects(link.read({ ...NVR, deviceKind: 'camera' }), { code: 'NOT_SUPPORTED' });
+});

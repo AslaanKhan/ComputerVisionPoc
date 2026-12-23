@@ -20,6 +20,8 @@ import { readProxySettings } from './web/guard.js';
 import { readAuthMode } from './web/auth-mode.js';
 import { createPreviews } from './previews/index.js';
 import { createSettingsChangeService } from './settings-change/index.js';
+import { createServerLink } from './server-link/index.js';
+import { createDesktopRelease } from './desktop-release.js';
 import { createAlerts } from './alerts/index.js';
 import { createEvidencePacks } from './evidence/packs.js';
 import { findFont } from './evidence/watermark.js';
@@ -173,12 +175,13 @@ export async function startServer() {
   // Proxy trust next, so a missing secret stops the start before anything runs (NVR_APP_TRUST_PROXY).
   const proxyTrust = readProxySettings(process.env);
   if (proxyTrust.trustProxy) logger.info('Proxy trust on: requests need the proxy secret; client addresses come from X-Forwarded-For.');
+  const seal = createJsonSeal(process.env.NVR_APP_JSON_KEY);
   const repos = pg ? pg.stack.repos : await createJsonRepositories({
     files: {
       recorders: CONFIG.storeFile, views: CONFIG.viewsFile, tours: CONFIG.toursFile, bookmarks: CONFIG.bookmarksFile,
       exportNotesDir: CONFIG.exportNotesDir, evidenceDir: CONFIG.evidenceDir, settingsBackupsDir: CONFIG.settingsBackupsDir,
     },
-    logger, seal: createJsonSeal(process.env.NVR_APP_JSON_KEY),
+    logger, seal,
   });
   const { recorders: savedRecorders, views, tours, bookmarks, exportNotes } = repos;
   // Sound from ISUP cameras goes through a relay inside this container (see sound-relay.js).
@@ -220,6 +223,8 @@ export async function startServer() {
   // Settings changes with a backup, a read-back and undo; CP Plus only with NVR_APP_CPPLUS_WRITES=1.
   const settingsChanges = createSettingsChangeService({ service, backups: repos.settingsBackups, cpplusWrites: CONFIG.cpplusWrites, logger });
   if (CONFIG.cpplusWrites) logger.info('CP Plus settings can be changed (NVR_APP_CPPLUS_WRITES=1).');
+  // The desktop app's engine: connects a recorder of this network to our server ("Watch from anywhere").
+  const serverLink = CONFIG.serverLink && !pg ? createServerLink({ service, file: CONFIG.serverLinksFile, seal, logger }) : null;
   // Live alerts and two-way talk for ISUP recorders: off unless NVR_APP_ISUP_EVENTS / NVR_APP_ISUP_GATEWAY_WS_URL.
   const alerts = isup.enabled && (CONFIG.isupEvents || CONFIG.isupGatewayWsUrl) ? await createAlerts({
     store, settings: pg ? repos.liveAlerts : null, isup, isIsup: service.isIsup, settingsFile: CONFIG.alertsFile, eventsOn: CONFIG.isupEvents,
@@ -270,6 +275,7 @@ export async function startServer() {
     isupPort: isup.enabled ? CONFIG.isupPort : 0,
     allowedHosts: CONFIG.allowedHosts, basePath: CONFIG.basePath,
     clips, clipMaxSecs: CONFIG.clipMaxSecs, rpcConsole: CONFIG.rpcConsole, cpplusWrites: CONFIG.cpplusWrites, lab: CONFIG.lab, warmSecs: CONFIG.warmSecs, previews, settingsChanges, alerts,
+    localRecorders: CONFIG.localRecorders, serverLink, desktopRelease: createDesktopRelease({ dir: CONFIG.desktopDir, logger }),
     bookmarks, evidence, exportNotes, tours, proxyTrust, identity: pg?.stack.identity ?? null, legacyOrgId: pg?.legacyOrgId ?? null, audit: pg?.stack.audit ?? null, meter, reachability,
     // For "Show QR" on a page opened at localhost: addresses a phone on this network could open,
     // worked out per request (adapters come and go). Off unless NVR_APP_PHONE_LINKS=1.
