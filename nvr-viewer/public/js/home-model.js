@@ -116,8 +116,8 @@ export function siteSummary(s) {
   const counts = countCameras(Object.values(s.cameras).flat());
   const noun = s.nvrs.some((n) => n.deviceKind === 'camera') ? 'device' : 'recorder';
   if (down) {
-    const many = down === 1 ? `${noun} is` : `${noun}s are`;
-    return { tone: 'offline', text: `${down} of ${s.nvrs.length} ${many} not responding` };
+    const nouns = s.nvrs.length === 1 ? noun : `${noun}s`;
+    return { tone: 'offline', text: `${down} of ${s.nvrs.length} ${nouns} ${down === 1 ? 'is' : 'are'} not responding` };
   }
   if (!counts.total) return { tone: 'checking', text: `${s.nvrs.length} ${noun}${s.nvrs.length === 1 ? '' : 's'} · loading cameras…` };
   const working = counts.total - counts.offline;

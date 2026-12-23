@@ -269,10 +269,12 @@ body.wall-mode .sections { grid-column: 1; grid-row: 1; }
     overflow-x: auto; border-right: 0; border-top: 1px solid var(--line);
   }
   .app-nav .brand-mark { display: none; }
+  /* Every entry fits a 360 px phone: each as wide as its word, the room left shared out. */
   .app-nav-list { display: flex; flex: 1 0 auto; gap: 0; }
-  .app-nav-list li { flex: 1 0 64px; }
-  .app-nav-end { margin-top: 0; flex: 0 0 auto; }
-  .app-nav-link { padding: 6px 2px; }
+  .app-nav-list li { flex: 1 0 auto; min-width: 34px; }
+  .app-nav-end { margin-top: 0; }
+  .app-nav-link { padding: 6px 1px; font-size: 10px; letter-spacing: -.01em; }
+  .app-nav-more { display: none; }
   .home-status-line.state { font-size: 17px; }
   .home-counts dd { font-size: 17px; }
   body.wall-mode { grid-template-rows: minmax(0, 1fr); }

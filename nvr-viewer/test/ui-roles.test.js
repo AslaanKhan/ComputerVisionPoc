@@ -53,8 +53,10 @@ test('built-in roles open read-only', async () => {
     assert.match(dom.texts(), /Owner.*Admin.*Viewer/s);
     button('View Viewer').click();
     await settle();
-    assert.ok(switches().length > 10);
-    assert.ok(switches().every((s) => s.disabled));
+    assert.equal(switches().length, 0, 'nothing that looks pressable');
+    assert.ok(dom.findAll('.org-perm-line').length > 10);
+    assert.match(dom.texts(), /: allowed/);
+    assert.match(dom.texts(), /: not allowed/);
     assert.match(dom.texts(), /Built-in roles can't be changed/);
     assert.equal(dom.findAll('button').some((b) => b.textContent === 'Save role'), false);
   } finally {

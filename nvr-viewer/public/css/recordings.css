@@ -65,7 +65,8 @@
 .rec-stage {
   position: relative;
   width: 100%;
-  max-height: 62vh;
+  /* What is above and below the picture on this page: with it, the page fits the screen. */
+  max-height: max(300px, min(66vh, calc(100vh - 440px)));
   aspect-ratio: 16 / 9;
   border-radius: var(--radius, 6px);
   background: var(--video-bg, #0d0e0f);
@@ -236,7 +237,10 @@
 
 /* Month calendar beside the day (month-calendar.js): days with recordings are filled, today is ringed. */
 .rec-main { display: grid; grid-template-columns: minmax(0, 1fr) 248px; gap: 16px; align-items: start; }
-.rec-main > .rec-body[hidden] + .rec-cal { grid-column: 1 / -1; justify-self: start; }
+.rec-side { display: flex; flex-direction: column; gap: 14px; min-width: 0; }
+.rec-day-tools { display: flex; flex-direction: column; gap: 14px; }
+.rec-body[hidden] + .rec-side { grid-column: 1 / -1; justify-self: start; }
+.rec-body[hidden] + .rec-side .rec-day-tools, .rec-day-tools[hidden] { display: none; }
 .rec-cal {
   display: flex; flex-direction: column; gap: 8px; padding: 10px;
   border: 1px solid var(--line, #d9dad5); border-radius: var(--radius, 6px); background: var(--raised, #fff);

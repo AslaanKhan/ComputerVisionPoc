@@ -108,7 +108,7 @@ export function mountRecordings(container, { api: appApi = {}, nvrs = [], onClos
     onChanged: () => { if (state.view === 'bookmarks') bookmarks.load(); },
   });
   const single = el('section', { className: 'rec-single' }, [
-    stage, controls.row, dayMarks.strip, timeline.element, legend(), dayMarks.panel, saved.exportRow,
+    stage, controls.row, dayMarks.strip, timeline.element, saved.exportRow,
   ]);
   const many = el('section', { className: 'rec-many', attrs: { hidden: '' } });
   const body = el('div', { className: 'rec-body' }, [single, many]);
@@ -117,7 +117,9 @@ export function mountRecordings(container, { api: appApi = {}, nvrs = [], onClos
     load: (month) => api.calendar(state.nvrId, state.cameraNo, month),
     onPick: (date) => pickDate(date),
   });
-  const main = el('div', { className: 'rec-main' }, [body, calendar.element]);
+  // Beside the video, so the picture, the day bar and what goes with them fit one screen.
+  const dayTools = el('div', { className: 'rec-day-tools' }, [dayMarks.panel, legend()]);
+  const main = el('div', { className: 'rec-main' }, [body, el('aside', { className: 'rec-side', attrs: { 'aria-label': 'Calendar and marks' } }, [calendar.element, dayTools])]);
   // Events: the recorder's own log for the chosen day and camera.
   const events = createEventsPanel({
     getContext: () => ({
@@ -305,6 +307,7 @@ export function mountRecordings(container, { api: appApi = {}, nvrs = [], onClos
     const to = formatClock(start + DAY_SECS - 1);
     const all = state.cameraNo === ALL;
     single.hidden = all;
+    dayTools.hidden = all;
     saved.update();
     many.hidden = !all;
     if (all) { loadOverview(start, from, to, mine); return true; }

@@ -1,7 +1,8 @@
 /**
  * One role in the roles editor (spec §13): its name, description and a switch per permission,
  * grouped by area. A permission the plan lacks shows "Not in your plan"; one the editor doesn't
- * hold shows "You don't have this yourself"; both are disabled. Built-in roles open read-only.
+ * hold shows "You don't have this yourself"; both are disabled. A role that can't be changed here
+ * (built-in, or no right to edit) shows a tick or a dash per permission: nothing that looks pressable.
  */
 import { el } from '../dom.js';
 import { icon } from '../icons.js';
@@ -37,6 +38,18 @@ function permissionSwitch(perm, checked, state) {
   ]);
 }
 
+/** One permission of a role that can only be read: whether the role allows it. */
+function permissionLine(perm, held) {
+  return el('div', { className: `org-perm org-perm-line${held ? ' is-held' : ''}` }, [
+    held ? icon('check', { size: 14 }) : el('span', { className: 'org-perm-none', text: '–', attrs: { 'aria-hidden': 'true' } }),
+    el('span', { className: 'org-perm-text' }, [
+      el('span', { text: perm.description || perm.key }),
+      el('span', { className: 'visually-hidden', text: held ? ': allowed' : ': not allowed' }),
+    ]),
+    el('code', { className: 'org-perm-key', text: perm.key }),
+  ]);
+}
+
 /**
  * @param {{ role: { name?: string, description?: string, permissions?: string[], builtin?: boolean }|null,
  *   catalogue: object[], mine: Set<string>|null, readOnly: boolean, heading: string,
@@ -56,7 +69,8 @@ export function createRoleEditor({ role, catalogue, mine, readOnly, heading, onS
 
   const groups = groupPermissions(catalogue).map((g) => el('fieldset', { className: 'org-perm-group' }, [
     el('legend', { text: g.name }),
-    ...g.items.map((p) => permissionSwitch(p, held.has(p.key), switchState(p, { readOnly, mine }))),
+    ...g.items.map((p) => (readOnly ? permissionLine(p, held.has(p.key))
+      : permissionSwitch(p, held.has(p.key), switchState(p, { readOnly, mine })))),
   ]));
   const save = el('button', { className: 'btn btn-primary', text: 'Save role', attrs: { type: 'submit' } });
   const note = readOnly

@@ -21,7 +21,7 @@ test('siteSummary says how many cameras send video, or which recorders do not an
   const allGood = base({ cameras: { [nvrA.id]: [cam(1, true)], [nvrB.id]: [cam(1, true)] } });
   assert.deepEqual(siteSummary(allGood), { tone: 'online', text: 'All 2 cameras are sending video' });
   const down = base({ health: { [nvrA.id]: { status: 'offline' }, [nvrB.id]: { status: 'online' } } });
-  assert.deepEqual(siteSummary(down), { tone: 'offline', text: '1 of 2 recorder is not responding' });
+  assert.deepEqual(siteSummary(down), { tone: 'offline', text: '1 of 2 recorders is not responding' });
   assert.equal(siteSummary(base({ nvrsLoaded: false })).tone, 'checking');
   assert.equal(siteSummary(base({ nvrs: [] })).text, 'No recorders yet');
 });

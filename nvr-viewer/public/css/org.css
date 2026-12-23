@@ -59,7 +59,8 @@ body[data-support] { height: calc(100% - var(--support-h)); margin-top: var(--su
 .org-switch-plan:empty { display: none; }
 @media (max-width: 720px) {
   /* The rail is a bar along the bottom: the switcher is one more entry in it, with no plan line. */
-  .org-switch { flex: 0 0 72px; width: 72px; margin-right: 4px; padding: 4px 2px; }
+  .org-switch { flex: 0 0 52px; width: 52px; margin-right: 2px; padding: 4px 2px; }
+  .org-switch-name { font-size: 10px; }
   .org-switch-plan { display: none; }
 }
 
@@ -173,6 +174,11 @@ body[data-support] { height: calc(100% - var(--support-h)); margin-top: var(--su
 .org-perm .diag-switch-label { overflow-wrap: anywhere; }
 .org-perm.is-off .diag-switch { cursor: default; color: var(--text-3); }
 .org-perm.is-off .diag-switch-track { opacity: .55; }
+.org-perm-line { flex-wrap: nowrap; justify-content: flex-start; color: var(--text-3); }
+.org-perm-line.is-held { color: var(--text); }
+.org-perm-line .icon { flex: none; color: var(--ok, var(--accent)); }
+.org-perm-none { flex: none; width: 14px; text-align: center; }
+.org-perm-text { min-width: 0; overflow-wrap: anywhere; }
 .org-perm-meta { display: inline-flex; align-items: baseline; gap: 8px; margin-left: 44px; min-width: 0; }
 .org-perm-key { font-family: var(--font-mono); font-size: 11px; color: var(--text-3); display: none; }
 :root[data-admin] .org-perm-key { display: inline; } /* the permission's code, for installers ("Show technical tools") */
