@@ -1,0 +1,11 @@
+# The Windows desktop app: its signed installer is offered to people signed in here, and recorders are
+# added by address only in that app (this server is not on their network).
+name: nvr-platform
+
+services:
+  nvr-viewer:
+    environment:
+      NVR_APP_DESKTOP_DIR: /desktop-app
+      NVR_APP_LOCAL_RECORDERS: "0"
+    volumes:
+      - ./desktop-app:/desktop-app:ro

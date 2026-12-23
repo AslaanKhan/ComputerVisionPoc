@@ -731,6 +731,17 @@ Commit `5310971` (an Owner is offered Owner and Admin when inviting). No migrati
 - **More test data until the user asks for its removal:** member TEST Invited (MoreYeahs and TEST Org), roles "Live", "Recordings" and "Live, recordings" (made by giving access). TEST Org's rules (2FA for everyone, support approval) were switched on and off again.
 - **Known:** when many streams start in the same second the Hikvision recorder sometimes misses one; the player asks again by itself. Seven cameras (3, 6, 12, 14, 23, 24, 28) send no video from the recorder.
 
+### 15.4g The desktop app offered for download (2026-12-23, approved by the user)
+
+Image `nvr-viewer:vm-20261223g` (`70d21444381d`, = `:latest`) from `git archive e448d78:nvr-viewer` (branch `feat/desktop-app`). No migration (schema 34), same CSP hash.
+
+- **New on the VM:** `/opt/nvr-platform/desktop-app/` (755; `NVR-Viewer-Setup-1.0.1.exe`, 148 MB, and `release.json` with its signature; 644, root) and `compose.desktop-app.yaml`, appended to `COMPOSE_FILE` in `.env`. It mounts that folder read-only and sets `NVR_APP_DESKTOP_DIR` and `NVR_APP_LOCAL_RECORDERS=0`.
+- **Backups:** `/root/nvr-backup-20261223T180031Z/`, dump `daily/nvr-20261223T180041Z.dump`, `.env.bak-20261223T180031Z`, `Caddyfile.bak-20261223T180031Z` (Caddyfile not changed). Build folder removed.
+- **Checks:** healthy in 8 s; both recorders online; without a session the offer and the download answer 401; downloaded through the website as TEST Viewer, SHA-256 identical to the file built.
+- **CP Plus NVR001, "Watch from anywhere" on the real recorder:** Auto Connect ID changed to its serial number and put back, from the PC on its network; off the server for 11 s, back with the same settings.
+- **A newer version:** raise the version in `desktop/package.json`, `npm run dist`, copy both files from `desktop/dist/release/` into the folder, the installer first and `release.json` last. No restart needed. The signing key stays on the PC only.
+- **Undo:** `sudo cp -p .env.bak-20261223T180031Z .env && sudo docker tag nvr-viewer:vm-20261223f nvr-viewer:latest && sudo docker compose up -d nvr-viewer`; removal: also delete the folder and the overlay file.
+
 ### 15.5 Restore a dump, removal
 
 - **Restore a dump** (data loss in Postgres): stop nvr-viewer; `sudo docker compose stop postgres-backup`; restore the chosen `daily/…dump` into a fresh database (the roles exist already on the live cluster): as `postgres` on the socket (`sudo docker exec -i nvr-postgres …`) `dropdb nvr`, `createdb nvr`, then re-run the database part of `init.sql` (`revoke all on database nvr from public; grant connect on database nvr to nvr_owner, nvr_app, nvr_system, nvr_backup; grant create on database nvr to nvr_owner; create extension if not exists citext;`), then pipe the dump in: `sudo cat /var/lib/docker/volumes/nvr-backups/_data/daily/<file> | sudo docker exec -i nvr-postgres pg_restore -U postgres -d nvr --exit-on-error --single-transaction`; `sudo docker compose run --rm nvr-migrate`; start nvr-viewer and postgres-backup. The master key must be the one the dump was made with. There is no point-in-time recovery on this VM (spec §15.4).
