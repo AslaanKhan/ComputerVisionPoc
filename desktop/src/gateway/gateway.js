@@ -359,6 +359,8 @@ export function createGateway({
       pairing.start().catch(() => undefined);
       return port;
     },
+    /** The engine is up (it starts after the windows): its recorders are read at once. */
+    async engineStarted() { await readLocal(); await pairing.checkAll(); },
     close() {
       pairing.stop();
       httpServer.closeAllConnections();

@@ -4,7 +4,7 @@ import http from 'node:http';
 import https from 'node:https';
 
 /** Request headers that go on. Everything else (cookies, the page's origin, sec-*) stays here. */
-const REQUEST_HEADERS = Object.freeze(['content-type', 'accept', 'accept-language', 'if-match', 'if-none-match', 'range', 'if-range']);
+const REQUEST_HEADERS = Object.freeze(['content-type', 'accept', 'accept-language', 'if-match', 'if-none-match', 'range', 'if-range', 'x-nvr-org']);
 const SOCKET_HEADERS = Object.freeze(['sec-websocket-key', 'sec-websocket-version', 'sec-websocket-extensions', 'sec-websocket-protocol']);
 /** Answer headers that belong to one connection, or that the page must not get. */
 const DROPPED_HEADERS = new Set(['connection', 'keep-alive', 'transfer-encoding', 'upgrade', 'set-cookie', 'strict-transport-security', 'alt-svc']);

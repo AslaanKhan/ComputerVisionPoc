@@ -145,3 +145,9 @@ test('someone with no recorder on this PC adds no requests to the server', async
   assert.deepEqual(placeOf((await w.call('GET', '/api/nvrs')).data), { [S1]: 'server', [S2]: 'server' });
   assert.equal((await w.call('POST', '/api/nvrs', { body: { host: '192.168.1.7' } })).status, 503);
 });
+
+test('an organisation page says which organisation it means', async (t) => {
+  const w = await startWorld(t);
+  await w.call('GET', '/api/org/members', { headers: { 'x-nvr-org': 'org7' } });
+  assert.equal(w.server.asked.at(-1).headers['x-nvr-org'], 'org7');
+});
