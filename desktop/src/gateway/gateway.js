@@ -214,6 +214,8 @@ export function createGateway({
     return to.forward(req, res, url.pathname, { body: text, headerChange: to === server ? headerChange : undefined });
   }
 
+  const canOnServer = (perm) => Boolean(account.capabilities()?.orgPerms?.includes(perm));
+
   async function status() {
     const [there, here] = await Promise.all([
       server.call('GET', '/api/status').catch(() => null), engine()?.call('GET', '/api/status').catch(() => null),
@@ -222,7 +224,7 @@ export function createGateway({
     const a = there?.json?.data ?? null;
     const b = here?.json?.data ?? null;
     const media = { ...(a?.media ?? b?.media), running: Boolean(a?.media?.running || b?.media?.running) };
-    return ok({ ...b, ...a, media, localRecorders: { enabled: true }, phoneLinks: [info().serverUrl], desktop: { ...info(), serverReached } });
+    return ok({ ...b, ...a, media, localRecorders: { enabled: true }, phoneLinks: [info().serverUrl], desktop: { ...info(), serverReached, canAddToServer: canOnServer('recorders.manage') } });
   }
 
   // --- routes --------------------------------------------------------------------------------------
@@ -341,7 +343,7 @@ export function createGateway({
     server, engine, pairing, ok, fail, readLocal,
     localRecorder: (id) => localNvrs.find((n) => n.id === id) ?? null,
     capabilities: () => withLocalRecorders(account.capabilities(), shownLocalIds()),
-    canOnServer: (perm) => Boolean(account.capabilities()?.orgPerms?.includes(perm)),
+    canOnServer,
     localRecorders: () => localNvrs,
   });
 

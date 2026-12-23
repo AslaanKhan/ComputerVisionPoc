@@ -9,6 +9,7 @@ import { createBackend } from './gateway/backend.js';
 import { createCookieJar } from './gateway/cookie-jar.js';
 import { createGateway, TOKEN_COOKIE } from './gateway/gateway.js';
 import { createDesktopApi } from './desktop-api.js';
+import { createPublisher } from './publish.js';
 import { createEngineHost } from './engine/host.js';
 import { createLeftoverEnder } from './engine/leftover.js';
 import { createLogFile } from './log-file.js';
@@ -61,7 +62,7 @@ async function start() {
   let windows = null;
   // While developing, "start with Windows" would start Electron without the app.
   const login = { get: () => app.getLoginItemSettings().openAtLogin, set: (openAtLogin) => { if (app.isPackaged) app.setLoginItemSettings({ openAtLogin }); } };
-  const desktopApi = createDesktopApi({ info, engineState: host.state, login, openWindow: () => windows?.show() });
+  const desktopApi = createDesktopApi({ info, engineState: host.state, login, openWindow: () => windows?.show(), publish: createPublisher({ memory, serverUrl: config.url }) });
   const gateway = createGateway({
     server, jar, engine: host.backend, memory, info, desktopApi, logger,
     serveFile: createPages({ publicDir: path.join(VIEWER_DIR, 'public'), createStaticHandler }),

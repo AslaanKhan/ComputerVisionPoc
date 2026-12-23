@@ -14,7 +14,7 @@ export function createDesktopApi({ info, engineState, login, openWindow, updates
     const parts = url.pathname.slice('/api/desktop/'.length).split('/').filter(Boolean);
     const key = `${req.method} ${parts.join('/')}`;
     if (key === 'GET state') {
-      const recorders = signedIn ? gateway.localRecorders().map((n) => ({ id: n.id, name: n.name, host: n.host, serverId: pairing.serverOf(n.id) })) : [];
+      const recorders = signedIn ? gateway.localRecorders().map((n) => ({ ...n, serverId: pairing.serverOf(n.id) })) : [];
       return ok({ ...info(), startWithWindows: login.get(), engine: engineState(), update: updates?.state() ?? null, recorders });
     }
     if (!signedIn) return fail(401, 'UNAUTHENTICATED', 'Sign in to continue.');
