@@ -188,3 +188,40 @@ test('"This PC": start with Windows is saved, a refusal turns the switch back, u
   assert.equal(updateText({ stage: 'downloading', version: '1.3.0', percent: 40 }), 'Downloading version 1.3.0… 40%');
   assert.equal(updateText(null), '');
 });
+
+test('replacing another ISUP service: its key cannot be kept, and that is said first', () => {
+  const other = { ...HIK, now: { ...HIK.now, enabled: true, address: '198.51.100.9', port: 7660 } };
+  assert.match(changeLines(other).join(' '), /ISUP key for 198\.51\.100\.9:7660 can't be read/);
+  assert.doesNotMatch(changeLines({ ...HIK, now: { ...HIK.now, enabled: false, address: '' } }).join(' '), /can't be read/);
+});
+
+test('an entry left on our server can be removed from the window', async () => {
+  const sent = [];
+  const client = { connection: async () => ({ ...HIK, serverId: 'cccc0001', unfinished: true }), putBack: async (...a) => { sent.push(a); } };
+  const { dialog, closed } = await openWith(client);
+  assert.match(texts(dialog), /still listed on our server/);
+  buttonOf(dialog, 'Finish removing').click();
+  await settle();
+  assert.deepEqual(sent, [['aaaa0001', {}]]);
+  buttonOf(dialog, 'Done').click();
+  await closed;
+});
+
+test('connected for another organisation: the reason, and the recorder alone can still be put back', async () => {
+  const sent = [];
+  const client = { connection: async () => ({ ...HIK, before: HIK.now, serverId: 'cccc0001' }), putBack: async (_id, options) => {
+    sent.push(options);
+    if (!options.recorderOnly) throw Object.assign(new Error('Switch to Shops, then put it back.'), { code: 'OTHER_ORG' });
+  } };
+  const { dialog, closed } = await openWith(client);
+  buttonOf(dialog, 'Put it back…').click();
+  buttonOf(dialog, 'Put it back').click();
+  await settle();
+  assert.match(texts(dialog), /Switch to Shops/);
+  buttonOf(dialog, 'Put back the recorder only').click();
+  await settle();
+  assert.deepEqual(sent, [{}, { recorderOnly: true }]);
+  assert.match(texts(dialog), /earlier settings again.*still listed on our server/);
+  buttonOf(dialog, 'Done').click();
+  await closed;
+});

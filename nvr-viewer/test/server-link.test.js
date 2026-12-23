@@ -1,7 +1,7 @@
 // "Watch from anywhere": connecting a recorder on this network to our server, and putting it back.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, readdir, rm } from 'node:fs/promises';
 import { randomBytes } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -40,12 +40,12 @@ function cpplus() {
   } };
   return { state, service: { settingsClient: async () => ({ brand: 'cpplus', client }) } };
 }
-async function setup(t, service) {
+async function setup(t, service, serialOf) {
   const dir = await mkdtemp(path.join(tmpdir(), 'nvr-link-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
   const file = path.join(dir, 'server-links.json');
   const seal = createJsonSeal(randomBytes(32).toString('base64'));
-  return { file, link: createServerLink({ service, file, seal }), again: () => createServerLink({ service, file, seal }) };
+  return { file, dir, link: createServerLink({ service, file, seal, serialOf }), again: (key = seal) => createServerLink({ service, file, seal: key, serialOf }) };
 }
 const ehomeOf = (xml) => parseXml(xml).Ehome;
 
@@ -134,4 +134,28 @@ test('nonsense is refused before the recorder is asked; one change at a time; ot
   assert.equal(second.reason.code, 'BUSY');
   await assert.rejects(link.read({ id: NVR.id, registrationId: 'X' }), { code: 'NOT_SUPPORTED' });
   await assert.rejects(link.read({ ...NVR, deviceKind: 'camera' }), { code: 'NOT_SUPPORTED' });
+});
+
+test('one recorder\'s earlier settings are never written to another that now has its address', async (t) => {
+  let serial = 'SERIAL-A';
+  const { state, service } = hikvision();
+  const { link } = await setup(t, service, async () => serial);
+  await link.connect(NVR, OURS);
+  serial = 'SERIAL-B';
+  await assert.rejects(link.putBack(NVR), { code: 'NOT_SAME' });
+  assert.equal(state.puts.length, 1);
+  assert.equal(await link.hasKept(NVR.id), true, 'still kept');
+  serial = 'SERIAL-A';
+  assert.equal((await link.putBack(NVR)).wasChanged, true);
+  assert.equal(await link.hasKept(NVR.id), false);
+});
+
+test('kept settings that no longer open are put aside, and the rest goes on', async (t) => {
+  const { service } = hikvision();
+  const { link, again, dir } = await setup(t, service);
+  await link.connect(NVR, OURS);
+  const other = again(createJsonSeal(randomBytes(32).toString('base64')));
+  assert.equal((await other.read(NVR)).before, null);
+  await other.forget(NVR.id);
+  assert.ok((await readdir(dir)).some((name) => name.includes('unreadable')));
 });

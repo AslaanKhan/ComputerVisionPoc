@@ -1,5 +1,5 @@
 // "Watch from anywhere": what the window says, worked out from what the recorder is connected to now.
-// Pure, no page: { kind: 'isup'|'autoConnect', now, hikConnect, before, supported, address, port, serverId, isOurs, canAdd }.
+// Pure, no page: { kind: 'isup'|'autoConnect', now, hikConnect, before, supported, address, port, serverId, isOurs, unfinished, canAdd }.
 
 const at = (link) => (link?.address ? `${link.address}${link.port ? `:${link.port}` : ''}` : '');
 
@@ -21,7 +21,9 @@ export function changeLines({ kind, now, hikConnect, address, port }) {
       hikConnect?.enabled === false ? '' : 'Hik-Connect may stop on this recorder. This window checks it again afterwards.']
     : [replaces ? `Auto Connect goes to our server (${target}). This recorder keeps one connection, so ${replaces} is disconnected.` : `Auto Connect is turned on and goes to our server (${target}).`,
       "The recorder's user name and password are saved on our server, encrypted, so it can show the video."];
-  return [...lines, 'The settings from before are kept on this PC first. You can put them back here at any time.'].filter(Boolean);
+  // Recorders never show an ISUP key, so it cannot be kept.
+  const keyLost = kind === 'isup' && replaces ? `The ISUP key for ${replaces} can't be read from the recorder. If you go back to it later, type that key on the recorder again: have it at hand before you go on.` : '';
+  return [...lines, keyLost, 'The settings from before are kept on this PC first. You can put them back here at any time.'].filter(Boolean);
 }
 
 /** Why it can't be done now, or ''. */

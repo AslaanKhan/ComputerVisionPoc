@@ -8,7 +8,7 @@ import { fail, ok, readJson } from './http-utils.js';
 import { recorderParam } from './resolvers.js';
 
 const STATUS = Object.freeze({
-  VALIDATION: 400, NOT_FOUND: 404, NOT_SUPPORTED: 409, BUSY: 409, REJECTED: 409, NOT_APPLIED: 409, AUTH_FAILED: 409, FORBIDDEN: 409, UNREACHABLE: 504, TIMEOUT: 504,
+  VALIDATION: 400, NOT_FOUND: 404, NOT_SUPPORTED: 409, BUSY: 409, REJECTED: 409, NOT_APPLIED: 409, NOT_SAME: 409, AUTH_FAILED: 409, FORBIDDEN: 409, UNREACHABLE: 504, TIMEOUT: 504,
 });
 const NO_RIGHTS = "The recorder's user isn't allowed to change its settings. Use the recorder's admin user, or give this user permission to change settings.";
 

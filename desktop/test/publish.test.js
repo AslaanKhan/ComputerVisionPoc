@@ -16,13 +16,16 @@ async function setup(t, { link = LINK, connect = () => [200, { ...LINK, before: 
   w.engine.routes[`POST /api/nvrs/${L1}/server-link`] = connect;
   w.engine.routes[`DELETE /api/nvrs/${L1}/server-link`] = { now: LINK.now };
   w.server.routes['GET /api/status'] = { isup: { enabled: true, port: 7660 }, autoConnect: { enabled: true, port: 7000 } };
-  w.server.routes['POST /api/nvrs'] = () => [201, { id: NEW }];
-  w.server.routes[`DELETE /api/nvrs/${NEW}`] = () => [200, {}];
+  const onServer = new Map();
+  const add = ({ body }) => { onServer.set(NEW, { id: NEW, name: body.name, updatedAt: '1', registrationId: body.registrationId }); return [201, { id: NEW }]; };
+  w.server.routes['GET /api/nvrs'] = () => [200, [...onServer.values()]];
+  w.server.routes['POST /api/nvrs'] = add;
+  w.server.routes[`DELETE /api/nvrs/${NEW}`] = () => { onServer.delete(NEW); return [200, {}]; };
   await w.gateway.readLocal();
   const publish = createPublisher({ memory: w.memory, serverUrl: 'https://203.0.113.5/nvr/' });
   const ask = async (method, more = '', body = {}) => publish({ req: { method }, gateway: w.gateway, body: async () => body }, [L1, 'connection', ...(more ? [more] : [])]);
   const sent = (side, method, path) => w[side].asked.filter((a) => a.method === method && a.path === path);
-  return { ...w, ask, sent };
+  return { ...w, ask, sent, onServer, add };
 }
 
 test('the Recorder ID comes from the serial number, and keys are fit for ISUP', () => {
@@ -107,4 +110,78 @@ test('someone who may not add recorders on the server, or an ID in use, changes 
   x.server.routes['POST /api/nvrs'] = () => [400, { success: false, code: 'VALIDATION', details: { issues: [{ path: ['registrationId'], message: 'already used by another recorder' }] } }];
   assert.match((await x.ask('POST', '', { confirm: true })).json.error, /already on our server/);
   for (const side of [w, x]) assert.equal(side.sent('engine', 'POST', `/api/nvrs/${L1}/server-link`).length, 0);
+});
+
+const LOST = () => [502, { success: false, error: 'Bad gateway.' }];
+
+test('a lost answer after the server added it: the same entry is used, and none is left behind', async (t) => {
+  const w = await setup(t);
+  w.server.routes['POST /api/nvrs'] = (c) => { w.add(c); return LOST(); };
+  assert.equal((await w.ask('POST', '', { confirm: true })).status, 200);
+  assert.equal(w.memory.get('published')[L1].serverId, NEW);
+  assert.equal(w.onServer.size, 1);
+});
+
+test('a lost answer before the server added it changes nothing, and trying again works', async (t) => {
+  const w = await setup(t);
+  w.server.routes['POST /api/nvrs'] = LOST;
+  const got = await w.ask('POST', '', { confirm: true });
+  assert.equal(got.status, 503);
+  assert.match(got.json.error, /nothing was changed/);
+  assert.equal(w.sent('engine', 'POST', `/api/nvrs/${L1}/server-link`).length, 0);
+  w.server.routes['POST /api/nvrs'] = w.add;
+  assert.equal((await w.ask('POST', '', { confirm: true })).status, 200);
+});
+
+test('an answer lost together with the connection: the entry found later can be removed', async (t) => {
+  const w = await setup(t);
+  const list = w.server.routes['GET /api/nvrs'];
+  w.server.routes['POST /api/nvrs'] = (c) => { w.add(c); w.server.routes['GET /api/nvrs'] = LOST; return LOST(); };
+  assert.equal((await w.ask('POST', '', { confirm: true })).status, 503);
+  w.server.routes['GET /api/nvrs'] = list;
+  assert.equal((await w.ask('GET')).json.data.unfinished, true);
+  assert.equal((await w.ask('DELETE')).json.data.removed, true);
+  assert.equal(w.onServer.size, 0);
+  assert.equal((await w.ask('GET')).json.data.unfinished, false);
+});
+
+test("someone else's entry with this ID is never taken for ours", async (t) => {
+  const w = await setup(t);
+  w.onServer.set('dddd0001', { id: 'dddd0001', name: 'Theirs', updatedAt: '1', registrationId: 'J13218363' });
+  assert.match((await w.ask('POST', '', { confirm: true })).json.error, /already on our server/);
+  assert.equal(w.sent('server', 'POST', '/api/nvrs').length, 0);
+});
+
+test('the entry could not be removed: said, and finished later; one an admin removed is forgotten', async (t) => {
+  const w = await setup(t);
+  await w.ask('POST', '', { confirm: true });
+  const remove = w.server.routes[`DELETE /api/nvrs/${NEW}`];
+  w.server.routes[`DELETE /api/nvrs/${NEW}`] = LOST;
+  assert.match((await w.ask('DELETE')).json.error, /earlier settings are back, but its entry is still on our server/);
+  w.engine.routes[`DELETE /api/nvrs/${L1}/server-link`] = () => [404, { success: false, code: 'NOT_FOUND' }];
+  assert.equal((await w.ask('GET')).json.data.unfinished, true);
+  w.server.routes[`DELETE /api/nvrs/${NEW}`] = remove;
+  assert.equal((await w.ask('DELETE')).status, 200);
+
+  await w.ask('POST', '', { confirm: true });
+  w.onServer.clear();
+  assert.equal((await w.ask('GET')).json.data.serverId, null);
+  assert.deepEqual(w.memory.get('published'), {});
+});
+
+test('put back from another organisation, or without the right: the recorder is not touched, unless only it is asked for', async (t) => {
+  const w = await setup(t);
+  await w.ask('POST', '', { confirm: true });
+  const me = w.memory.get('me');
+  const restores = () => w.sent('engine', 'DELETE', `/api/nvrs/${L1}/server-link`).length;
+  w.memory.set('me', { ...me, orgs: [{ id: 'org1', name: 'Shops' }], capabilities: { ...OWNER_DOC, org: { id: 'org2' } } });
+  const other = await w.ask('DELETE');
+  assert.equal(other.json.code, 'OTHER_ORG');
+  assert.match(other.json.error, /Switch to Shops/);
+  w.memory.set('me', { ...me, capabilities: { ...OWNER_DOC, orgPerms: ['live.view'] } });
+  assert.equal((await w.ask('DELETE')).json.code, 'PERMISSION_DENIED');
+  assert.equal(restores(), 0);
+  assert.equal((await w.ask('DELETE', '', { recorderOnly: true })).json.data.removed, false);
+  assert.equal(restores(), 1);
+  assert.equal(w.onServer.size, 1, 'left for someone who may remove it');
 });

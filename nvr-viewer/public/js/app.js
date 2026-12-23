@@ -1,3 +1,4 @@
+import { removeOrAsk } from './remove-recorder.js';
 import { api } from './api.js';
 import { hydrateIcons } from './icons.js';
 import { createGrid } from './grid.js';
@@ -233,25 +234,6 @@ function openRecorderDetails(nvr) {
   setState({ drawer: { kind: 'recorder', nvrId: nvr.id } });
   fleet.loadOverview(nvr.id);
   sections.go('live');
-}
-
-/**
- * Removes a recorder. While Live alerts still have its event settings changed the server says
- * so; removing it anyway leaves those settings changed on the recorder.
- */
-async function removeOrAsk(nvr) {
-  try {
-    await api.removeNvr(nvr.id);
-  } catch (err) {
-    if (err.code !== 'ALERTS_CHANGED') throw err;
-    const anyway = await confirmDialog({
-      title: `Remove ${nvr.name} anyway?`,
-      text: `${err.message} Removing it now leaves "Notify surveillance center" switched on for the chosen events on the recorder.`,
-      confirmLabel: 'Remove anyway', danger: true,
-    });
-    if (!anyway) throw Object.assign(new Error('Not removed.'), { code: 'CANCELLED' });
-    await api.removeNvr(nvr.id, true);
-  }
 }
 
 async function removeNvr(nvr) {

@@ -3,12 +3,14 @@
 import { el } from '../dom.js';
 import { icon } from '../icons.js';
 import { confirmDialog } from '../ui-kit.js';
-import { api } from '../api.js';
+import { removeOrAsk } from '../remove-recorder.js';
 import { desktopApi } from './desktop-api.js';
 import { openPublish } from './publish-dialog.js';
 
 /** The part that talks to recorders here starts after the windows: asked again until it runs. */
 const ENGINE_RETRY_MS = 3000;
+/** How often a download's progress is read. */
+const DOWNLOAD_LOOK_MS = 1000;
 
 const button = (text, onClick, { iconName, className = 'btn btn-sm' } = {}) => el('button', { className, attrs: { type: 'button' }, on: { click: onClick } }, [iconName ? icon(iconName, { size: 14 }) : null, text].filter(Boolean));
 
@@ -41,7 +43,7 @@ export function pcSettings(info, { onChanged = () => {}, onEdit = () => {}, clie
   async function remove(nvr) {
     const isOk = await confirmDialog({ title: `Remove ${nvr.name} from this PC?`, text: `Its password and earlier settings kept on this PC are deleted.${nvr.serverId ? ' It stays on our server and plays through it.' : ''} If you used “Watch from anywhere” and want the earlier settings back, choose “Put it back” first.`, confirmLabel: 'Remove from this PC', danger: true });
     if (!isOk) return;
-    try { await api.removeNvr(nvr.id); } catch (err) { status.textContent = err.message; return; }
+    try { await removeOrAsk(nvr); } catch (err) { status.textContent = err.message; return; }
     changed();
   }
 
@@ -49,7 +51,7 @@ export function pcSettings(info, { onChanged = () => {}, onEdit = () => {}, clie
     if (!items.length) { recorders.replaceChildren(el('p', { className: 'muted', text: 'No recorder is kept on this PC. Add one on this network and its video comes straight here.' })); return; }
     recorders.replaceChildren(el('ul', { className: 'settings-list' }, items.map((nvr) => el('li', { className: 'settings-item pc-recorder' }, [
       icon('hard-drives', { size: 20 }),
-      el('div', { className: 'settings-item-text' }, [el('strong', { text: nvr.name }), el('span', { className: 'muted', text: nvr.serverId ? 'Also on our server' : 'Only on this PC' })]),
+      el('div', { className: 'settings-item-text' }, [el('strong', { text: nvr.name }), el('span', { className: 'muted', text: `${nvr.serverId ? 'Also on our server' : 'Only on this PC'}${nvr.needsPassword || nvr.loginRefused ? '. Its password must be typed again: choose Edit' : ''}` })]),
       el('div', { className: 'pc-recorder-actions' }, [
         nvr.deviceKind === 'camera' ? null : button(nvr.serverId ? 'Connection…' : 'Watch from anywhere…', () => openPublish(nvr, { onChanged: changed }), { iconName: 'globe-simple' }),
         button('Edit…', () => onEdit(nvr)), button('Remove…', () => remove(nvr)),
@@ -57,12 +59,15 @@ export function pcSettings(info, { onChanged = () => {}, onEdit = () => {}, clie
     ]))));
   }
 
+  let following = null;
   function renderUpdate(update) {
+    clearTimeout(following);
+    if (update?.stage === 'downloading') following = setTimeout(load, DOWNLOAD_LOOK_MS);
     updateLine.hidden = !update;
     if (!update) return;
     const run = (action) => async () => { try { renderUpdate(await action()); } catch (err) { status.textContent = err.message; } };
     updateLine.replaceChildren(
-      update.stage === 'available' ? button('Install and restart', run(client.installUpdate), { iconName: 'download-simple', className: 'btn btn-primary btn-sm' }) : button('Check for updates', run(client.checkUpdate), { iconName: 'arrows-clockwise' }),
+      update.stage === 'downloading' ? el('span', { className: 'add-spinner', attrs: { 'aria-hidden': 'true' } }) : update.stage === 'available' ? button('Install and restart', run(client.installUpdate), { iconName: 'download-simple', className: 'btn btn-primary btn-sm' }) : button('Check for updates', run(client.checkUpdate), { iconName: 'arrows-clockwise' }),
       el('span', { className: 'muted', text: updateText(update) }),
     );
   }

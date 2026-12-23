@@ -225,7 +225,9 @@ export async function startServer() {
   const settingsChanges = createSettingsChangeService({ service, backups: repos.settingsBackups, cpplusWrites: CONFIG.cpplusWrites, logger });
   if (CONFIG.cpplusWrites) logger.info('CP Plus settings can be changed (NVR_APP_CPPLUS_WRITES=1).');
   // The desktop app's engine: connects a recorder of this network to our server ("Watch from anywhere").
-  const serverLink = CONFIG.serverLink && !pg ? createServerLink({ service, file: CONFIG.serverLinksFile, seal, logger }) : null;
+  const serverLink = CONFIG.serverLink && !pg ? createServerLink({
+    service, file: CONFIG.serverLinksFile, seal, logger, serialOf: async (nvr) => String((await service.getOverview(nvr))?.device?.serialNumber ?? '').trim(),
+  }) : null;
   const localSearch = CONFIG.localSearch && !pg ? createLocalSearch({ store, logger }) : null;
   // Live alerts and two-way talk for ISUP recorders: off unless NVR_APP_ISUP_EVENTS / NVR_APP_ISUP_GATEWAY_WS_URL.
   const alerts = isup.enabled && (CONFIG.isupEvents || CONFIG.isupGatewayWsUrl) ? await createAlerts({

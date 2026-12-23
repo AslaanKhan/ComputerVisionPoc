@@ -1,7 +1,7 @@
 // "Watch from anywhere" (the desktop app's engine only, NVR_APP_SERVER_LINK=1): sets a recorder on this
 // network to connect to our server. The recorder's settings from before are kept (encrypted) before
 // anything is changed, checked after, and can be put back.
-import { readFile } from 'node:fs/promises';
+import { readFile, rename } from 'node:fs/promises';
 import { IsapiError } from '../isapi/client.js';
 import { writeJsonAtomic } from '../repos/json-file.js';
 import { cpplusLink } from './cpplus-link.js';
@@ -13,15 +13,27 @@ const HOST_RE = /^(?=.{1,128}$)[A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?$/;
 const DEVICE_ID_RE = /^[A-Za-z0-9_-]{1,32}$/;
 const KEY_RE = /^[\x21-\x7e]{8,32}$/;
 
-/** The settings kept from before each change, by recorder. @param {string} file @param {import('../crypto/json-seal.js').JsonSeal} seal */
-function createKept(file, seal) {
+/**
+ * The settings kept from before each change, by recorder. A file that no longer opens (Windows lost the
+ * key) is moved aside, never deleted, so the rest of the app goes on without it.
+ * @param {string} file @param {import('../crypto/json-seal.js').JsonSeal} seal @param {{ warn: Function }} logger
+ */
+function createKept(file, seal, logger) {
   let queue = Promise.resolve();
   const read = async () => {
+    let raw;
     try {
-      return JSON.parse(seal.open(JSON.parse(await readFile(file, 'utf8')).kept, PLACE));
+      raw = await readFile(file, 'utf8');
     } catch (err) {
       if (err?.code === 'ENOENT') return {};
       throw err;
+    }
+    try {
+      return JSON.parse(seal.open(JSON.parse(raw).kept, PLACE));
+    } catch (err) {
+      logger.warn(`The recorders' earlier connection settings can no longer be read, so their file was put aside: ${err.message}`);
+      await rename(file, `${file}.unreadable-${Date.now()}`).catch(() => undefined);
+      return {};
     }
   };
   const change = (edit) => {
@@ -46,11 +58,12 @@ function checkedTarget(body, kind) {
 }
 
 /**
- * @param {{ service: { settingsClient: Function }, file: string, seal: import('../crypto/json-seal.js').JsonSeal,
+ * @param {{ service: { settingsClient: Function }, serialOf?: (nvr: object) => Promise<string>, file: string, seal: import('../crypto/json-seal.js').JsonSeal,
  *   logger?: { info: Function, warn: Function }, now?: () => number }} deps
+ *   serialOf: the recorder's own serial number, which says whether it is still the same one
  */
-export function createServerLink({ service, file, seal, logger = { info() {}, warn() {} }, now = Date.now }) {
-  const kept = createKept(file, seal);
+export function createServerLink({ service, file, seal, serialOf = async () => '', logger = { info() {}, warn() {} }, now = Date.now }) {
+  const kept = createKept(file, seal, logger);
   const busy = new Set();
 
   async function open(nvr) {
@@ -89,7 +102,7 @@ export function createServerLink({ service, file, seal, logger = { info() {}, wa
       await link.check(document);
       const changed = link.withServer(document, to);
       // A second try must not take our own settings for the ones from before.
-      if (!(await kept.get(nvr.id))) await kept.put(nvr.id, { at: now(), kind: link.kind, document, shown: (await link.describe(document)).now });
+      if (!(await kept.get(nvr.id))) await kept.put(nvr.id, { at: now(), kind: link.kind, serial: await serialOf(nvr), document, shown: (await link.describe(document)).now });
       await link.write(changed);
       const after = await link.read();
       if (!link.isSet(after, to)) throw new IsapiError('NOT_APPLIED', "The recorder took the change but still shows its old settings. Nothing else was done; you can put it back.");
@@ -102,6 +115,8 @@ export function createServerLink({ service, file, seal, logger = { info() {}, wa
       const before = await kept.get(nvr.id);
       if (!before) throw new IsapiError('NOT_FOUND', 'There are no earlier settings kept for this recorder.');
       const link = await open(nvr);
+      // The entry may have been given another address: one recorder's settings never go to another.
+      if (before.serial && (await serialOf(nvr)) !== before.serial) throw new IsapiError('NOT_SAME', 'Another recorder answers at this address, so nothing was changed. Enter the address of the recorder that was connected, then try again.');
       // Never changed (a user without the right to change settings, say): nothing to write, and it would refuse this too.
       const current = await link.read();
       const isUnchanged = link.isSame(current, before.document);
@@ -110,8 +125,11 @@ export function createServerLink({ service, file, seal, logger = { info() {}, wa
       if (!link.isSame(after, before.document)) throw new IsapiError('NOT_APPLIED', 'The recorder did not take its earlier settings back. They are still kept, so you can try again.');
       await kept.drop(nvr.id);
       logger.info(`${nvr.name || nvr.id}: its earlier connection settings are back.`);
-      return view(link, nvr, after);
+      return { ...(await view(link, nvr, after)), wasChanged: !isUnchanged };
     }),
+
+    /** Whether earlier settings are kept for it. @param {string} id @returns {Promise<boolean>} */
+    hasKept: async (id) => (await kept.get(id)) !== null,
 
     /** A removed recorder's kept settings go with it. */
     forget: (id) => kept.drop(id),

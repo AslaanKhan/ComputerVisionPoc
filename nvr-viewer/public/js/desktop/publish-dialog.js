@@ -10,6 +10,8 @@ import { blockedReason, changeLines, hikConnectAfter, nowLines, shortFingerprint
 const POLL_MS = 4000;
 /** After this long the window stops asking; the recorder may still connect later. */
 const GIVE_UP_MS = 5 * 60_000;
+/** Why the server's entry can't be removed by this person now; the recorder itself still can be put back. */
+const ENTRY_PROBLEMS = new Set(['OTHER_ORG', 'PERMISSION_DENIED']);
 const gate = oneAtATime();
 
 const para = (text, className = 'confirm-text') => el('p', { className, text });
@@ -47,7 +49,7 @@ export function openPublish(recorder, { onChanged = () => {}, client = desktopAp
       show([working('Reading what the recorder is connected to now. This changes nothing.')], [closeButton('Cancel')]);
       try {
         const seen = await client.connection(recorder.id);
-        if (seen.before) showConnected(seen); else showOffer(seen);
+        if (seen.before) showConnected(seen); else if (seen.unfinished) showUnfinished(); else showOffer(seen);
       } catch (err) {
         show([problem(err.message)], [closeButton(), button('Try again', 'btn-primary', start)]);
       }
@@ -82,7 +84,8 @@ export function openPublish(recorder, { onChanged = () => {}, client = desktopAp
       } catch (err) {
         onChanged();
         const now = await client.connection(recorder.id).catch(() => null);
-        if (now && !now.before) showOffer(now, err.message);
+        if (now?.unfinished) showUnfinished(err.message);
+        else if (now && !now.before) showOffer(now, err.message);
         else show([problem(err.message)], [closeButton(), putBackButton()]);
       }
     }
@@ -132,19 +135,26 @@ export function openPublish(recorder, { onChanged = () => {}, client = desktopAp
       show([facts(nowLines(seen).map(({ label, value }) => [label, value])), para(from)], [putBackButton(), closeButton(), ...(seen.serverId ? [button('Check the connection', 'btn-primary', () => follow(seen.hikConnect))] : [])]);
     }
 
+    /** The recorder has its own settings, but the entry made for it is still on our server. */
+    function showUnfinished(message = '') {
+      show([...(message ? [problem(message)] : []), para('The recorder has its earlier settings, but it is still listed on our server, where it no longer connects. Remove it there to finish.')],
+        [closeButton(), button('Finish removing', 'btn-primary', () => putBack())]);
+    }
+
     const putBackButton = () => button('Put it back…', 'btn-quiet', askPutBack);
     function askPutBack() {
       show([para("The recorder gets its earlier connection settings back, and it leaves our server for everyone who watches it there. It stays on this PC. A Hikvision recorder that used ISUP with another service may need that service's key typed in again.")],
-        [closeButton('Cancel'), button('Put it back', 'btn-danger', putBack)]);
+        [closeButton('Cancel'), button('Put it back', 'btn-danger', () => putBack())]);
     }
-    async function putBack() {
+    async function putBack(options = {}) {
       show([working('Putting the earlier settings back…')], []);
       try {
-        await client.putBack(recorder.id);
+        await client.putBack(recorder.id, options);
         onChanged();
-        show([el('p', { className: 'home-ok' }, [icon('check-circle', { size: 16 }), 'The recorder has its earlier settings again'])], [button('Done', 'btn-primary', close)]);
+        show([el('p', { className: 'home-ok' }, [icon('check-circle', { size: 16 }), 'The recorder has its earlier settings again']), ...(options.recorderOnly ? [para('It is still listed on our server. Someone who manages recorders there can remove it.')] : [])], [button('Done', 'btn-primary', close)]);
       } catch (err) {
-        show([problem(err.message)], [closeButton(), button('Try again', 'btn-primary', putBack)]);
+        const only = ENTRY_PROBLEMS.has(err.code) ? button('Put back the recorder only', 'btn-quiet', () => putBack({ recorderOnly: true })) : null;
+        show([problem(err.message)], [closeButton(), only, button('Try again', 'btn-primary', () => putBack(options))].filter(Boolean));
       }
     }
 

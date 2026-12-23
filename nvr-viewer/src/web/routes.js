@@ -447,7 +447,7 @@ export function buildRoutes({
         });
         if (updated === false) return undefined;
         if (!updated) return fail(res, 404, 'Recorder not found.', { code: 'NOT_FOUND' });
-        if (moved) await lifecycle.forget(params.id); // its backups may belong to another device now
+        if (moved) await lifecycle.moved(params.id); // its backups may belong to another device now
         service.forget(params.id);
         reachability.forget(params.id);
         cameraTally.forget(params.id);
@@ -460,8 +460,11 @@ export function buildRoutes({
       method: 'DELETE', pattern: /^\/api\/nvrs\/(?<id>[a-f0-9]{8})$/,
       access: { perm: 'recorders.manage', resource: recorderParam('id') },
       handler: async ({ res, params, url }) => {
-        const blocked = (await store.get(params.id)) && url?.searchParams.get('force') !== '1' ? await lifecycle.blockReason(params.id) : '';
+        const isAsked = (await store.get(params.id)) && url?.searchParams.get('force') !== '1';
+        const blocked = isAsked ? await lifecycle.blockReason(params.id) : '';
         if (blocked) return fail(res, 409, blocked, { code: 'ALERTS_CHANGED' });
+        const connected = isAsked ? await lifecycle.removalReason(params.id) : '';
+        if (connected) return fail(res, 409, connected, { code: 'STILL_CONNECTED' });
         if (!(await store.remove(params.id))) return fail(res, 404, 'Recorder not found.', { code: 'NOT_FOUND' });
         await lifecycle.forget(params.id);
         service.forget(params.id);
