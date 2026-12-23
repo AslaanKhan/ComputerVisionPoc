@@ -235,6 +235,7 @@ test('the catalogues: permissions with description and entitled; features withou
   assert.deepEqual(Object.keys(audit).sort(), ['description', 'entitled', 'feature', 'key', 'level', 'sensitive', 'write']);
   assert.equal(typeof audit.description, 'string');
   assert.ok(perms.every((p) => !p.key.startsWith('platform.')));
+  assert.ok(!perms.some((p) => p.key === 'lab.use'), 'the AI lab is platform-only: not offered to a business org');
   assert.equal(perms.find((p) => p.key === 'live.view').entitled, true);
   const features = (await viewerC.call('GET', '/api/features')).body.data;
   assert.ok(features.some((f) => f.key === 'settings.writeCpplus' && f.requires.includes('settings.write')));

@@ -69,7 +69,7 @@ export function createPlatformCore({ caps, audit, outbox, orgKeys, publicUrl }) 
 }
 
 /** The tenancy services and their routes (§6, §7). */
-function tenancyRoutes({ db, caps, audit, platformAudit }) {
+function tenancyRoutes({ db, caps, audit, platformAudit, offHere }) {
   const deps = { db, audit };
   const sites = createSitesService(deps);
   return [
@@ -81,7 +81,7 @@ function tenancyRoutes({ db, caps, audit, platformAudit }) {
     ...groupRoutes({ groups: createGroupsService(deps) }),
     ...grantRoutes({ grants: createGrantsService(deps), shared: createSharedWithMe({ db }) }),
     ...auditRoutes({ auditLog: createAuditLog(deps), platformAudit }),
-    ...permissionRoutes(),
+    ...permissionRoutes({ offHere }),
   ];
 }
 
@@ -108,7 +108,8 @@ function platformRoutes({ db, audit, core, identity, publicUrl, passkeysAvailabl
  * @param {{ db: import('../db/tx.js').Db, caps: Record<string, any>, audit: object, outbox: object,
  *   core: ReturnType<typeof createPlatformCore>, identity: object, recovery: object|null, publicUrl: string,
  *   passkeysAvailable: boolean, fleetStatus?: (publicIds: string[]) => Promise<Map<string, boolean>>|null,
- *   now: () => number, delivers?: boolean }} input  delivers: a real mail provider (else links are shown to the admin)
+ *   now: () => number, delivers?: boolean, offHere?: ReadonlySet<string> }} input  delivers: a real mail provider (else links
+ *   are shown to the admin); offHere: features this server does not run (src/features/server-off.js)
  * @returns {{ routes: import('../web/http-utils.js').Route[], sources: Function[] }}
  */
 export function createOrgServices(input) {
@@ -123,7 +124,7 @@ export function createOrgServices(input) {
   });
   const apiKeys = createApiKeys({ db, sys: caps['src/identity/api-keys.js'], throttle: identity.throttle, audit, now });
   const routes = [
-    ...tenancyRoutes({ db, caps, audit, platformAudit }),
+    ...tenancyRoutes({ db, caps, audit, platformAudit, offHere: input.offHere }),
     ...platformRoutes({ ...input, platformAudit }),
     ...apiKeyRoutes({ apiKeys }),
     ...invitationRoutes({ invitations, cookies: identity.cookies, now }),

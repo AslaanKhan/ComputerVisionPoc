@@ -18,16 +18,18 @@ import { platformHandlers, platformState } from './mock-platform.js';
 import { extraHandlers, extraState } from './mock-org-extras.js';
 import { INTEGRATOR, customerHandlers, customersState, integratorCaps } from './mock-org-customers.js';
 import { transferHandlers, transferState } from './mock-org-transfer.js';
-import { ORG_PERMISSION_KEYS, PERMISSIONS as REAL_PERMISSIONS } from '../../src/policy/permissions.js';
+import { permissionCatalogue } from '../../src/web/permission-routes.js';
+import { serverOffFeatures } from '../../src/features/server-off.js';
+import { FEATURES } from '../../src/features/catalogue.js';
 
-// The org permissions as GET /api/permissions gives them (src/web/permission-routes.js), from the real
-// catalogue so the two cannot drift; `entitled` is false for the features this org's plan leaves out.
-const FEATURES_OFF = new Set(['live.talk', 'api.keys', 'integrator.customers', 'ai.lab']); // the business plan's gaps here
-export const PERMISSIONS = Object.freeze(ORG_PERMISSION_KEYS.map((key) => {
-  const p = REAL_PERMISSIONS[key];
-  return Object.freeze({ key, level: p.level, feature: p.feature, write: p.isWrite, sensitive: p.isSensitive,
-    entitled: !p.feature || !FEATURES_OFF.has(p.feature), description: p.description });
-}));
+// The org permissions as GET /api/permissions gives them to a business org (src/web/permission-routes.js), by
+// the server's own function so the two cannot drift: the AI lab's permission is left out (platform-only, and
+// off on a deployed server); `entitled` is false for the features this org's plan leaves out.
+const FEATURES_ON = new Set(Object.keys(FEATURES).filter((k) => !['live.talk', 'api.keys', 'integrator.customers'].includes(k)));
+export const PERMISSIONS = Object.freeze(permissionCatalogue(
+  { org: { kind: 'business' }, entitlements: new Map([...FEATURES_ON].map((k) => [k, { enabled: true }])) },
+  { offHere: serverOffFeatures({}) },
+));
 const ALL = PERMISSIONS.filter((p) => p.entitled).map((p) => p.key);
 const VIEWER = ['recorders.read', 'live.view', 'live.hd', 'live.lowLatency', 'live.audio', 'playback.view', 'previews.view',
   'events.view', 'exports.read', 'bookmarks.read', 'views.read', 'alerts.view'];

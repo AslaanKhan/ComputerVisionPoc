@@ -24,6 +24,7 @@ import { authOidcRoutes } from '../web/auth-oidc-routes.js';
 import { createAudit } from '../audit/audit.js';
 import { expireApprovals } from '../platform/approvals.js';
 import { createOrgServices, createPlatformCore } from './org-services.js';
+import { serverOffFeatures } from '../features/server-off.js';
 import { createShareLinks } from '../tenancy/share-links.js';
 import { createGuestCookies, guestSource, shareRoutes } from '../web/share-routes.js';
 import { guestRoutes } from '../web/guest-routes.js';
@@ -127,7 +128,7 @@ function withOrgServices(built, input) {
   const { identity } = built;
   const org = createOrgServices({
     ...input, identity, recovery: built.recovery ?? null, passkeysAvailable: Boolean(built.webauthn?.available),
-    fleetStatus: input.fleetStatus ?? null,
+    fleetStatus: input.fleetStatus ?? null, offHere: serverOffFeatures(input.env ?? {}),
   });
   return Object.freeze({
     ...identity,
