@@ -12,6 +12,8 @@ import { watchLivePlayer } from '../live-player.js';
 import { ENDED_TEXT, SIGNED_IN_TEXT, guestCameras, guestEnd, untilText } from './guest-model.js';
 
 const CHECK_MS = 30_000;
+/** setTimeout's longest wait (about 24.8 days); a longer one fires at once. */
+const MAX_TIMER_MS = 2 ** 31 - 1;
 const APP_NAME = 'NVR Viewer';
 
 function frame(doc) {
@@ -137,7 +139,9 @@ export async function startGuest({ request = createRequest(), doc = document, no
     : [el('p', { className: 'guest-note', text: 'There is nothing to show on this link right now.' })]));
   view.title.focus?.({ preventScroll: true });
 
-  if (end) handles.push(['t', timers.setTimeout(ended, Math.max(0, end - now()))]);
+  // Longer than a timer can hold (it would fire at once): the check below ends the page instead.
+  const wait = end ? Math.max(0, end - now()) : Infinity;
+  if (wait <= MAX_TIMER_MS) handles.push(['t', timers.setTimeout(ended, wait)]);
   // A withdrawn link ends its guests within 30 s (spec §9.8): ask again on the same rhythm.
   handles.push(['i', timers.setInterval(async () => {
     try {

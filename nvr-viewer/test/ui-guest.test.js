@@ -163,6 +163,21 @@ function guestTimers() {
   };
 }
 
+test('guest view: a link open for 30 days sets no end timer (it would fire at once); the check still ends it', async () => {
+  const env = await setup({}, '#/guest');
+  try {
+    const until = NOW + 30 * 86_400_000;
+    env.org.state.guestCaps = { mode: 'guest', user: null, orgPerms: [], cameraPerms: { 'c3d4e5f6:1': ['live.view'] }, recorderPerms: {}, constraints: { playbackMaxDays: 0, until } };
+    env.org.state.guestLink = { kind: 'camera', label: 'Lobby', expiresAt: new Date(until).toISOString() };
+    const timers = guestTimers();
+    await startGuest({ request: env.request, doc: globalThis.document, now: () => NOW, timers });
+    assert.deepEqual(timers.calls.timeouts, []);
+    assert.equal(timers.calls.intervals[0].ms, 30_000);
+  } finally {
+    env.dom.restore();
+  }
+});
+
 test('guest view: only the link\'s camera, live, with its end; no sign-in redirect when it ends', async () => {
   const env = await setup({}, '#/guest');
   try {

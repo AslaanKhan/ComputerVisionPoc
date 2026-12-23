@@ -21,6 +21,11 @@ const PLAYBACK_SRC = /^nvr_(?<pid>[a-f0-9]{8})_pb_(?<ch>\d{1,3})_\d{9,11}_[a-f0-
 const SIGNED_IN = new Set(['user', 'guest', 'apiKey']);
 /** How often an open socket's principal is judged again. */
 export const RECHECK_MS = 30_000;
+/**
+ * setTimeout's longest wait (about 24.8 days): a longer one fires at once. Access that ends later than that
+ * (a session lasts 30 days) needs no timer: the recheck closes the socket within RECHECK_MS of the end.
+ */
+const MAX_TIMER_MS = 2 ** 31 - 1;
 /** How long a close frame may take to go out before the connection is dropped anyway. */
 export const CLOSE_GRACE_MS = 2_000;
 const MAX_REASON_BYTES = 120;
@@ -164,7 +169,8 @@ export function createMediaAccess({ contexts, owners, audit = null, logger = nul
       if (no) close(no.code, no.reason);
     }, RECHECK_MS);
     const ends = endsAt(context, target);
-    const timer = ends === null ? null : setTimeout(() => close(4403, 'access ended'), Math.max(0, ends - now()));
+    const wait = ends === null ? Infinity : Math.max(0, ends - now());
+    const timer = wait > MAX_TIMER_MS ? null : setTimeout(() => close(4403, 'access ended'), wait);
     socket.once('close', () => {
       clearInterval(recheck);
       if (timer) clearTimeout(timer);

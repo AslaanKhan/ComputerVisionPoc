@@ -127,6 +127,16 @@ test('a decision that ends (until) closes the socket then', async (t) => {
   assert.equal(socket.ended, true);
 });
 
+test('access that ends in 30 days does not close the video now (a longer wait than a timer can hold)', async () => {
+  // Real timers: Node fires one longer than about 24.8 days at once, which mocked timers do not show.
+  const access = createMediaAccess({ contexts: contextsOf({ perms: ['live.view'], until: Date.now() + 30 * 86_400_000 }).contexts, owners: createSessionOwners() });
+  const verdict = await access.judge(req, LIVE_SUB);
+  const socket = fakeSocket();
+  verdict.lease(socket);
+  await new Promise((resolve) => { setTimeout(resolve, 20); });
+  assert.equal(socket.ended, false);
+});
+
 test('the legacy principal goes through as today, with no lease and no count', async () => {
   const access = createMediaAccess({ contexts: contextsOf({ kind: 'legacy', limit: 0 }).contexts, owners: createSessionOwners() });
   const verdict = await access.judge(req, LIVE_MAIN);
