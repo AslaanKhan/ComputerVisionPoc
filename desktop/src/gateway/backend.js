@@ -103,6 +103,14 @@ export function createBackend({ base, name, ca = null, jar = null, headers: extr
       return { status: res.statusCode, headers: res.headers, json };
     },
 
+    /** A file from there, as a stream; an answer other than the file itself is an error. */
+    async download(path) {
+      const res = await open('GET', path, { accept: 'application/octet-stream' });
+      if (res.statusCode === 200) return res;
+      res.resume();
+      throw new Error(`${name} did not give the file (HTTP ${res.statusCode})`);
+    },
+
     /** Sends the page's request on as it is, and the answer back as it comes (files, live events). */
     async forward(req, res, path, { body, headerChange = (h) => h } = {}) {
       const gone = new AbortController();

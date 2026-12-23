@@ -62,7 +62,7 @@ export function legacyPolicyVersion(snap) {
  *   orgPerms: string[], platformPerms: string[],
  *   recorderPerms: Record<string, string[]>, cameraPerms: Record<string, string[]>,
  *   visible: { recorders: string[] } | null,
- *   constraints: { playbackMaxDays: number|null, until: number|null },
+ *   constraints: { playbackMaxDays: number|null, until: number|null, playbackOpen: string[] },
  *   blocked?: 'IP_NOT_ALLOWED',  only when the org refuses this request outright (its IP list)
  * }} CapabilityDocument
  *   platformPerms: an addition to §8.5 (the platform permissions usable here; [] for everyone but staff).
@@ -101,7 +101,7 @@ export function buildCapabilities({ principal, snap, ctx, versions, user = null,
     recorderPerms: rights.recorderPerms,
     cameraPerms: rights.cameraPerms,
     visible: rights.visible,
-    constraints: constraintsOf(rights.allows, snap, ctx.now, legacy),
+    constraints: { ...constraintsOf(rights.allows, snap, ctx.now, legacy), playbackOpen: rights.playbackOpen },
     ...blockedPart(principal, snap, ctx, legacy),
   };
 }
@@ -143,7 +143,7 @@ function collectRights(principal, snap, ctx) {
   const allows = [];
   const held = (perm, ref) => {
     const d = can(principal, perm, ref, ctx, snap);
-    if (d.allow) allows.push({ perm, d });
+    if (d.allow) allows.push({ perm, ref, d });
     return d.allow || d.code === 'STEP_UP_REQUIRED';
   };
   const orgId = snap.org.id;
@@ -167,7 +167,13 @@ function collectRights(principal, snap, ctx) {
     if (extra.length) { cameraPerms[`${rec.nvrId}:${c.cameraNo}`] = extra; visible.add(rec.nvrId); }
   }
   const everything = principal.kind === 'legacy' || onOrg.has('recorders.read');
-  return { orgPerms, recorderPerms, cameraPerms, allows, held,
+  // Recorders whose every recording they may play, from a right on that recorder (one held on the whole org
+  // is in orgPerms, and playbackMaxDays is then its limit). A more generous right elsewhere never counts here.
+  const playbackOpen = recorders.map((r) => [r.publicId ?? r.id, r.id])
+    .filter(([nvrId]) => recorderPerms[nvrId]?.includes('playback.view'))
+    .filter(([, recorderId]) => allows.some(({ perm, ref, d }) => perm === 'playback.view' && ref?.recorderId === recorderId && d.obligations.playbackFrom === null && d.obligations.playbackTo === undefined))
+    .map(([nvrId]) => nvrId);
+  return { orgPerms, recorderPerms, cameraPerms, allows, held, playbackOpen,
     visible: everything ? null : { recorders: recorders.map((r) => r.publicId ?? r.id).filter((id) => visible.has(id)) } };
 }
 

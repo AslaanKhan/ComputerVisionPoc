@@ -49,13 +49,17 @@ export function withLocalRecorders(doc, ids) {
 /**
  * Whether this person may use `perm` on every camera of a server recorder, with no time limits. Only then
  * may its video come straight from the recorder: anything narrower is for our server to enforce.
+ * `playbackMaxDays` is the most generous limit anywhere, so it says nothing about one recorder unless the
+ * right is held on the whole organisation; `playbackOpen` names the recorders without a limit (a server
+ * that does not send it: those recordings come through the server).
  * @param {object|null} doc @param {string} recorderId @param {string} perm
  */
 export function mayGoDirect(doc, recorderId, perm) {
   if (!doc || doc.support || doc.blocked) return false;
-  const everyCamera = doc.orgPerms?.includes(perm) || doc.recorderPerms?.[recorderId]?.includes(perm);
-  if (!everyCamera) return false;
-  const { until = null, playbackMaxDays = null } = doc.constraints ?? {};
+  const isOrgWide = Boolean(doc.orgPerms?.includes(perm));
+  if (!isOrgWide && !doc.recorderPerms?.[recorderId]?.includes(perm)) return false;
+  const { until = null, playbackMaxDays = null, playbackOpen = [] } = doc.constraints ?? {};
   if (until !== null) return false;
-  return perm !== 'playback.view' || playbackMaxDays === null;
+  if (perm !== 'playback.view') return true;
+  return isOrgWide ? playbackMaxDays === null : playbackOpen.includes(recorderId);
 }

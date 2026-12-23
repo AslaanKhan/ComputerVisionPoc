@@ -1,5 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import http from 'node:http';
+import { mayGoDirect } from '../src/gateway/capabilities.js';
 import { TOKEN_COOKIE } from '../src/gateway/gateway.js';
 import { L1, L2, OWNER_DOC, S1, S2, SESSION, startWorld } from './helpers/world.js';
 
@@ -174,4 +176,59 @@ test('a stream the recorder opens but cannot play here comes through the server 
   assert.equal(await w.live(`nvr_${S2}_101`), 'server');
   delete w.engine.state.says;
   assert.equal(await w.live(`nvr_${S2}_102`), 'engine', 'only that stream');
+});
+
+// --- found by the review ---------------------------------------------------------------------------
+
+const until = async (is) => { for (let i = 0; i < 200 && !is(); i += 1) await new Promise((r) => { setTimeout(r, 10); }); return is(); };
+
+test('a refused login is not tried again by itself, only after the recorder was edited', async (t) => {
+  const w = await startWorld(t);
+  const checks = () => w.engine.paths().filter((p) => p === `GET /api/nvrs/${L2}/health`).length;
+  w.engine.routes[`GET /api/nvrs/${L2}/health`] = { status: 'auth' };
+  await w.gateway.pairing.checkAll();
+  const after = checks();
+  await w.gateway.pairing.checkAll();
+  await w.gateway.pairing.checkAll();
+  assert.equal(checks(), after);
+  assert.equal(w.gateway.pairing.isRefused(L2), true);
+  assert.equal(w.gateway.pairing.isDirect(S2), false);
+  w.engine.routes['GET /api/nvrs'] = [{ id: L2, name: 'Office here', updatedAt: '2' }];
+  w.engine.routes[`GET /api/nvrs/${L2}/health`] = { status: 'online' };
+  await w.gateway.readLocal();
+  await w.gateway.pairing.checkAll();
+  assert.equal(w.gateway.pairing.isDirect(S2), true);
+});
+
+test('recordings limited on one recorder come through the server, whatever is allowed elsewhere', () => {
+  const doc = (more) => ({ ...OWNER_DOC, orgPerms: [], recorderPerms: { [S1]: ['playback.view'], [S2]: ['playback.view'] }, constraints: { until: null, playbackMaxDays: null, ...more } });
+  assert.equal(mayGoDirect(doc({ playbackOpen: [S1] }), S1, 'playback.view'), true);
+  assert.equal(mayGoDirect(doc({ playbackOpen: [S1] }), S2, 'playback.view'), false);
+  assert.equal(mayGoDirect(doc(), S1, 'playback.view'), false, 'a server that does not say');
+  assert.equal(mayGoDirect(OWNER_DOC, S1, 'playback.view'), true);
+});
+
+test('a right taken away on the server also ends video that comes straight from the recorder', async (t) => {
+  const w = await startWorld(t, { rightsMs: 20 });
+  const open = () => new Promise((resolve) => {
+    const req = http.request({ host: '127.0.0.1', port: w.port, path: `/media/api/ws?src=nvr_${S2}_101`, headers: { cookie: `${TOKEN_COOKIE}=${w.gateway.token}`, connection: 'Upgrade', upgrade: 'websocket', 'sec-websocket-key': 'AAAAAAAAAAAAAAAAAAAAAA==', 'sec-websocket-version': '13' } });
+    req.on('upgrade', (_res, socket) => { socket.on('error', () => {}); socket.resume(); resolve(socket); });
+    req.end();
+  });
+  const socket = await open();
+  await new Promise((r) => { setTimeout(r, 80); });
+  assert.equal(socket.destroyed, false, 'goes on while it is allowed');
+  w.server.routes['GET /api/me/capabilities'] = { ...OWNER_DOC, orgPerms: ['live.view'] };
+  assert.equal(await until(() => socket.destroyed || socket.readableEnded), true, 'no longer full quality');
+  socket.destroy();
+});
+
+test('in no organisation any more, or refused the list: nothing of the server is used or shown', async (t) => {
+  const w = await startWorld(t);
+  w.server.routes['GET /api/me/capabilities'] = () => [404, { success: false, code: 'NO_ORG' }];
+  await w.call('GET', '/api/me/capabilities');
+  assert.equal(w.memory.get('me').capabilities, null);
+  w.server.routes['GET /api/nvrs'] = () => [403, { success: false, code: 'PERMISSION_DENIED' }];
+  assert.deepEqual((await w.call('GET', '/api/nvrs')).data.map((n) => n.desktop?.place), ['pc', 'pc']);
+  assert.deepEqual(w.memory.get('nvrs'), []);
 });

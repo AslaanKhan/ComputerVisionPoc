@@ -94,7 +94,7 @@ export function engineRoutes() {
 }
 
 /** A signed-in app: server, engine and gateway, all on this computer's loopback. */
-export async function startWorld(t, { doc = OWNER_DOC, engineOn = true, signIn = true, waitForEngine = false, values = {} } = {}) {
+export async function startWorld(t, { doc = OWNER_DOC, engineOn = true, signIn = true, waitForEngine = false, values = {}, rightsMs } = {}) {
   const server = await startSide('server', serverRoutes(doc), { needsSession: true });
   const engine = await startSide('engine', engineRoutes());
   const saved = new Map(Object.entries(values));
@@ -106,7 +106,7 @@ export async function startWorld(t, { doc = OWNER_DOC, engineOn = true, signIn =
   const gateway = createGateway({
     server: serverBackend, jar, engine: () => (running.engine ? engineBackend : null), waitForEngine, memory, info: () => ({ version: '1.0.0', serverUrl: 'https://example.test/nvr/' }),
     serveFile: async (res, p) => { if (p !== '/') return false; res.writeHead(200).end('page'); return true; },
-    validators: { views: validateViews, tours: validateTours },
+    validators: { views: validateViews, tours: validateTours }, rightsMs,
   });
   const port = await gateway.listen();
   const call = async (method, path, { body: b, headers = {}, cookie = `${TOKEN_COOKIE}=${gateway.token}` } = {}) => {

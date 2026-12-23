@@ -18,6 +18,8 @@ import {
 const ENGINE_WAIT_MS = 8000;
 /** A stream that failed directly is tried directly again after this. */
 const DIRECT_AGAIN_MS = 5 * 60_000;
+/** While video comes straight from a recorder our server is asked this often whether it still may. */
+const RIGHTS_MS = 60_000;
 export const TOKEN_COOKIE = 'nvr_desktop';
 const LOOPBACK = '127.0.0.1';
 const MAX_BODY_BYTES = 4 * 1024 * 1024;
@@ -53,7 +55,7 @@ const parse = (text) => { try { return text ? JSON.parse(text) : {}; } catch { r
  *   validators: { views: Function, tours: Function },
  *   waitForEngine?: boolean,
  *   desktopApi?: ((ctx: object) => Promise<{ status: number, json: any }|null>)|null,
- *   info: () => object, token?: string, logger?: { warn: Function, error: Function }, pairingOptions?: object,
+ *   info: () => object, token?: string, logger?: { warn: Function, error: Function }, pairingOptions?: object, rightsMs?: number,
  * }} deps
  *   engine: the engine on this PC, or null while it is not running; waitForEngine: it is starting now, so
  *   requests about recorders wait for engineStarted() (at most ENGINE_WAIT_MS); info: what /api/status says about the
@@ -61,7 +63,7 @@ const parse = (text) => { try { return text ? JSON.parse(text) : {}; } catch { r
  */
 export function createGateway({
   server, jar, engine, memory, serveFile, validators, desktopApi = null, waitForEngine = false, info, token = randomBytes(32).toString('base64url'),
-  logger = { warn() {}, error() {} }, pairingOptions = {},
+  logger = { warn() {}, error() {} }, pairingOptions = {}, rightsMs = RIGHTS_MS,
 }) {
   let localIds = Object.freeze([]);
   let localNvrs = Object.freeze([]);
@@ -73,7 +75,7 @@ export function createGateway({
   const pairing = createPairing({ server, engine, memory, ...pairingOptions });
   const shownLocalIds = () => localIds.filter((id) => !pairing.serverOf(id));
   const isLocal = (id) => localIds.includes(id);
-  const account = createAccount({ server, memory, jar, shownLocalIds, onServer: (reached) => { serverReached = reached; } });
+  const account = createAccount({ server, memory, jar, shownLocalIds, onServer: (reached) => { serverReached = reached; }, onRights: () => endDirectNotAllowed() });
   const lists = Object.fromEntries(['views', 'tours'].map((key) => [key, createPcList({
     key, server, memory, serverOf: pairing.serverOf, isLocal: (id) => isLocal(id) && !pairing.serverOf(id), validate: validators[key],
   })]));
@@ -111,6 +113,7 @@ export function createGateway({
     if (got?.json?.success) {
       localNvrs = Object.freeze(got.json.data);
       localIds = Object.freeze(localNvrs.map((n) => n.id));
+      pairing.noteLocal(localNvrs);
     }
     return localNvrs;
   }
@@ -120,10 +123,12 @@ export function createGateway({
     serverReached = got !== null;
     if (got?.status === 401) return got;
     // Not answering, or a passing fault: the list as last read, so this PC's direct ones stay on screen.
-    const serverNvrs = got?.json?.success ? got.json.data : memory.get('nvrs') ?? [];
-    if (got?.json?.success) memory.set('nvrs', serverNvrs);
+    // A refusal is an answer: nothing of the server's is shown then.
+    const isPassing = !got || got.status >= 500 || got.status === 429;
+    const serverNvrs = got?.json?.success ? got.json.data : isPassing ? memory.get('nvrs') ?? [] : [];
+    if (!isPassing) memory.set('nvrs', serverNvrs);
     if (got && !got.json?.success && got.status < 500 && !here.length) return got;
-    if (got?.json?.success) pairing.seen(serverNvrs, here);
+    if (!isPassing) pairing.seen(serverNvrs, here);
     return { ...ok(mergedRecorders({ serverNvrs, localNvrs: here, pairing })), headers: got?.headers };
   }
 
@@ -330,6 +335,21 @@ export function createGateway({
     setTimeout(() => failedDirect.delete(name), DIRECT_AGAIN_MS).unref?.();
   }
 
+  /** Sockets whose video comes straight from a recorder our server knows, with what that needs. */
+  const directSockets = new Map();
+  function noteDirect(socket, serverId, perms) {
+    directSockets.set(socket, { serverId, perms });
+    socket.on('close', () => directSockets.delete(socket));
+  }
+  /** A right taken away on our server also ends video that does not pass through it. */
+  function endDirectNotAllowed() {
+    const doc = account.isSignedIn() ? account.capabilities() : null;
+    directSockets.forEach(({ serverId, perms }, socket) => {
+      if (!perms.every((perm) => mayGoDirect(doc, serverId, perm))) socket.destroy();
+    });
+  }
+  let rightsTimer = null;
+
   /** Live video and talk: the engine for this PC's recorders, else the server; direct first where it may be. */
   async function join(req, socket, head) {
     socket.on('error', () => socket.destroy());
@@ -339,11 +359,17 @@ export function createGateway({
     const stream = streamParts(url.searchParams.get('src'));
     const id = stream?.id ?? recorderPath(url.pathname)?.id;
     if (isLocal(id)) {
+      // A play session of a recorder that is on our server too, opened directly.
+      const behind = stream?.isPlayback ? pairing.serverOf(id) : null;
+      if (behind) noteDirect(socket, behind, ['playback.view']);
       if (!(await engine()?.upgrade(req, socket, head, url.pathname + url.search))) refuse(socket, '502 Bad Gateway');
       return undefined;
     }
     const localId = stream && !stream.isPlayback && !failedDirect.has(stream.name) ? directFor(id, livePerms(stream.part)) : null;
-    if (localId && await engine()?.upgrade(req, socket, head, (url.pathname + url.search).replace(id, localId), { onProblem: () => directFailed(stream.name) })) return undefined;
+    if (localId && await engine()?.upgrade(req, socket, head, (url.pathname + url.search).replace(id, localId), { onProblem: () => directFailed(stream.name) })) {
+      noteDirect(socket, id, livePerms(stream.part));
+      return undefined;
+    }
     if (localId) pairing.markDown(localId);
     if (!(await server.upgrade(req, socket, head, url.pathname + url.search))) refuse(socket, '502 Bad Gateway');
     return undefined;
@@ -364,6 +390,8 @@ export function createGateway({
     localRecorder: (id) => localNvrs.find((n) => n.id === id) ?? null,
     capabilities: () => withLocalRecorders(account.capabilities(), shownLocalIds()),
     canOnServer,
+    orgId: account.orgId,
+    orgName: account.orgName,
     localRecorders: () => localNvrs,
   });
 
@@ -379,12 +407,15 @@ export function createGateway({
       port = await tryPort(wanted).catch(() => tryPort(0));
       await readLocal();
       pairing.start().catch(() => undefined);
+      rightsTimer = setInterval(() => { if (directSockets.size) account.readCapabilities().catch(() => undefined); }, rightsMs);
+      rightsTimer.unref?.();
       return port;
     },
     /** The engine is up (it starts after the windows): its recorders are read at once. */
     async engineStarted() { await readLocal(); await pairing.checkAll(); engineCame(); },
     close() {
       pairing.stop();
+      clearInterval(rightsTimer);
       httpServer.closeAllConnections();
       joinedSockets.forEach((socket) => socket.destroy());
       return new Promise((resolve) => { httpServer.close(() => resolve()); });

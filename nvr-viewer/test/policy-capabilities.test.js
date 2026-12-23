@@ -23,7 +23,7 @@ test('legacy (auth off): everything the server allows today, so the UI is unchan
   assert.deepEqual(d.orgPerms, ORG_PERMISSION_KEYS.filter((k) => k !== 'lab.use' && k !== 'support.approve'));
   assert.deepEqual(d.platformPerms, [...PLATFORM_PERMISSION_KEYS]);
   assert.deepEqual([d.recorderPerms, d.cameraPerms, d.visible, d.support, d.user], [{}, {}, null, null, null]);
-  assert.deepEqual(d.constraints, { playbackMaxDays: null, until: null });
+  assert.deepEqual(d.constraints, { playbackMaxDays: null, until: null, playbackOpen: [] });
   assert.equal(d.features['ai.lab'], false);
   assert.equal(d.featureWhyOff['ai.lab'], 'NOT_IN_PLAN');
   assert.equal(d.version, legacyPolicyVersion(snap));
@@ -93,6 +93,14 @@ test('constraints: until is the next change (a window closing, a grant starting)
   const onlyLater = doc(user('u-g'), snapshot({ grants: [later, grant('user', 'u-g', cam(1), 'viewer')] }));
   assert.equal(onlyLater.constraints.until, NOW + 3 * DAY);
   assert.deepEqual(onlyLater.visible, { recorders: ['a1b2c3d4'] }, 'the sleeping grant shows nothing yet');
+});
+
+test('constraints.playbackOpen: a limited recorder is not hidden behind an unlimited one', () => {
+  const on = (id, extra) => grant('user', 'u-g', { type: 'recorder', id }, 'viewer', extra);
+  const d = doc(user('u-g'), snapshot({ grants: [on('rec-1', { playbackMaxDays: 7 }), on('rec-2')],
+    entitlementInput: { overrides: [{ featureKey: 'limit.playbackDays', enabled: true, limitValue: null }] } }));
+  assert.equal(d.constraints.playbackMaxDays, null, 'the most generous anywhere');
+  assert.deepEqual(d.constraints.playbackOpen, ['b2c3d4e5']);
 });
 
 test('break-glass: a red banner for the staff member, and a notice for the org\'s own people', () => {
