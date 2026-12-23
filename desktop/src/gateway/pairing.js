@@ -25,6 +25,9 @@ export function createPairing({ server, engine, memory, now = Date.now, checkMs 
   let serials = Object.freeze({ ...(memory.get('serials') ?? {}) });
   const direct = new Map();
   const failedAt = new Map();
+  /** Local recorders' saved versions, and the version whose login was refused: it is not tried again by itself. */
+  let versions = new Map();
+  const refused = new Map();
   let matching = null;
   let timer = null;
 
@@ -42,7 +45,13 @@ export function createPairing({ server, engine, memory, now = Date.now, checkMs 
     if (now() - (failedAt.get(key) ?? -Infinity) < RETRY_MS) return '';
     const answer = await backend.call('GET', `/api/nvrs/${nvr.id}/overview`).catch(() => null);
     const serial = cleanSerial(answer?.json?.data?.device?.serialNumber);
-    if (!serial) { failedAt.set(key, now()); return ''; }
+    if (!serial) {
+      // A wrong login is never repeated by itself: several lock the recorder's user.
+      const isRefused = answer?.json?.code === 'AUTH_FAILED';
+      if (isRefused && side === 'pc') refused.set(nvr.id, nvr.updatedAt);
+      failedAt.set(key, isRefused ? Infinity : now());
+      return '';
+    }
     serials = Object.freeze({ ...Object.fromEntries(Object.entries(serials).filter(([k]) => !k.startsWith(`${side}:${nvr.id}:`))), [key]: serial });
     memory.set('serials', serials);
     return serial;
@@ -69,9 +78,15 @@ export function createPairing({ server, engine, memory, now = Date.now, checkMs 
   }
 
   /** Whether this PC reaches a local recorder now. */
+  const isRefused = (localId) => refused.has(localId) && refused.get(localId) === versions.get(localId);
+
   async function check(localId) {
+    if (isRefused(localId)) return false;
+    const version = versions.get(localId);
     const answer = await engine()?.call('GET', `/api/nvrs/${localId}/health`).catch(() => null);
-    const is = answer?.json?.data?.status === 'online';
+    const status = answer?.json?.data?.status;
+    if (status === 'auth') refused.set(localId, version); else refused.delete(localId);
+    const is = status === 'online';
     const was = direct.get(localId);
     direct.set(localId, is);
     if (was !== is) onChange();
@@ -81,6 +96,10 @@ export function createPairing({ server, engine, memory, now = Date.now, checkMs 
   const checkAll = () => Promise.all(Object.values(pairs).map(check));
 
   return Object.freeze({
+    /** This PC's recorders as saved now: one that was edited is tried again. @param {readonly { id: string, updatedAt?: string }[]} localNvrs */
+    noteLocal(localNvrs) { versions = new Map(localNvrs.map((n) => [n.id, n.updatedAt])); },
+    /** Its login was refused, so it is left alone until someone edits it. @param {string} localId */
+    isRefused,
     /** Told both lists each time they are read: forgets pairs that no longer exist and looks for new ones. */
     seen(serverNvrs, localNvrs) {
       const here = new Set(localNvrs.map((n) => n.id));
@@ -94,6 +113,8 @@ export function createPairing({ server, engine, memory, now = Date.now, checkMs 
       setPairs({ ...pairs, [serverId]: localId });
       await check(localId);
     },
+    /** The server's entry is gone: the local one stands on its own again. @param {string} serverId */
+    leave(serverId) { const { [serverId]: _gone, ...rest } = pairs; setPairs(rest); },
     /** The local recorder behind a server one, or null. @param {string} serverId */
     localOf: (serverId) => pairs[serverId] ?? null,
     /** The server recorder a local one stands behind, or null. @param {string} localId */

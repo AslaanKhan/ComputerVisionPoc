@@ -3,6 +3,7 @@
 // accepts sessions opened by the Auto Connect listener, keyed by the device registration id.
 import { connectDirect } from './session.js';
 import { IsapiError } from '../isapi/client.js';
+import { authPauseMs } from '../auth-pause.js';
 import { logger as defaultLogger } from '../logger.js';
 import { shortId } from './log-limit.js';
 
@@ -12,15 +13,17 @@ const DEFAULT_SDK_PORT = 25_001;
 const sdkPortOf = (nvr) => Number(nvr.sdkPort) || DEFAULT_SDK_PORT;
 
 /**
- * @param {{ timeoutMs?: number, logger?: typeof defaultLogger }} [opts]
+ * @param {{ timeoutMs?: number, logger?: typeof defaultLogger, now?: () => number }} [opts]
  */
-export function createCpplusManager({ timeoutMs, logger = defaultLogger } = {}) {
+export function createCpplusManager({ timeoutMs, logger = defaultLogger, now = Date.now } = {}) {
   /** @type {Map<string, { version: string, session: import('./session.js').CpplusSession }>} */
   const live = new Map();
   /** @type {Map<string, import('./session.js').CpplusSession>} registrationId -> Auto Connect session */
   const registered = new Map();
   /** @type {Map<string, Promise<import('./session.js').CpplusSession>>} "id:version" -> login in progress */
   const connecting = new Map();
+  /** @type {Map<string, { version: string, refusals: number, until: number, error: Error }>} recorder id -> its refused login */
+  const refused = new Map();
 
   /** Opens a fresh session and logs in; the caller owns its lifetime. */
   async function openOnce(nvr) {
@@ -34,9 +37,26 @@ export function createCpplusManager({ timeoutMs, logger = defaultLogger } = {}) 
     }
   }
 
+  /** Signs in, unless the recorder refused this same login a short while ago: asking again would lock its user. */
+  async function signIn(nvr) {
+    const before = refused.get(nvr.id)?.version === nvr.updatedAt ? refused.get(nvr.id) : null;
+    if (before && now() < before.until) throw before.error;
+    try {
+      const session = await openOnce(nvr);
+      refused.delete(nvr.id);
+      return session;
+    } catch (err) {
+      if (err?.code === 'AUTH_FAILED') {
+        const refusals = (before?.refusals ?? 0) + 1;
+        refused.set(nvr.id, { version: nvr.updatedAt, refusals, until: now() + authPauseMs(refusals), error: err });
+      }
+      throw err;
+    }
+  }
+
   /** Builds a kept-alive session for a saved recorder, evicting it on close. */
   async function connectKept(nvr) {
-    const session = await openOnce(nvr);
+    const session = await signIn(nvr);
     session.startKeepAlive();
     session.on('close', () => {
       if (live.get(nvr.id)?.session === session) live.delete(nvr.id);
@@ -119,6 +139,7 @@ export function createCpplusManager({ timeoutMs, logger = defaultLogger } = {}) 
     release(id) {
       live.get(id)?.session.close();
       live.delete(id);
+      refused.delete(id);
     },
 
     /** Snapshot of live sessions, for diagnostics. */

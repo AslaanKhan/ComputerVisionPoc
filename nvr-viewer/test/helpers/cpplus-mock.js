@@ -103,7 +103,7 @@ function upgrade(socket, rest) {
  *   binaryReply: answers other binary frames on the main session (e.g. the 0xa5 month query): returns
  *   the answer, or null and writes later with its second argument
  */
-export async function startMockRecorder({ refuseAck = false, refuseStart = false, replyDelayMs = 0, rpcReply = null, binaryReply = null } = {}) {
+export async function startMockRecorder({ refuseLogin = false, refuseAck = false, refuseStart = false, replyDelayMs = 0, rpcReply = null, binaryReply = null } = {}) {
   const calls = [];
   /** Every f4 body the main session received, as text (field order and endings). */
   const rawF4 = [];
@@ -140,7 +140,7 @@ export async function startMockRecorder({ refuseAck = false, refuseStart = false
           secure.write(Buffer.concat([h, body]));
         } else {
           loginCount += 1;
-          const h = header32(0xb0); h[8] = 0x00; h[9] = 0x08; h.writeUInt32LE(SESSION_ID, 16); h[29] = 5;
+          const h = header32(0xb0); h[8] = refuseLogin ? 0x01 : 0x00; h[9] = refuseLogin ? 0x00 : 0x08; h.writeUInt32LE(SESSION_ID, 16); h[29] = 5;
           secure.write(h);
         }
         return;

@@ -1,3 +1,4 @@
+import { authPauseMs } from '../auth-pause.js';
 import { httpRequest, RequestError } from '../http/request.js';
 import { formatHost } from '../http/host.js';
 import { buildAuthorization, headerValues, newCnonce, parseChallenge, pickChallenge } from './digest.js';
@@ -81,6 +82,7 @@ export function createIsapiClient({
   let nonceCount = 0;
   let queue = Promise.resolve();
   let blocked = null; // { until: number, code: IsapiErrorCode }
+  let refusals = 0; // logins refused in a row
 
   const authorization = (method, uri) => {
     nonceCount += 1;
@@ -127,9 +129,13 @@ export function createIsapiClient({
     try {
       const res = await send(method, path, body, contentType);
       blocked = null;
+      refusals = 0;
       return res;
     } catch (err) {
-      const pause = err instanceof IsapiError ? cooldowns[err.code] : undefined;
+      const isRefused = err instanceof IsapiError && err.code === 'AUTH_FAILED';
+      if (isRefused) refusals += 1;
+      const base = err instanceof IsapiError ? cooldowns[err.code] : undefined;
+      const pause = base && isRefused ? authPauseMs(refusals, base) : base;
       if (pause) blocked = { until: now() + pause, code: err.code };
       throw err;
     }
