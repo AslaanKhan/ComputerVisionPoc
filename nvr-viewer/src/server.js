@@ -65,6 +65,9 @@ export const CAPABILITY_MODULES = Object.freeze([
 const ORG_IDS = `select o.id, o.kind, o.slug, exists (select 1 from app.org_keys k where k.org_id = o.id) as keyed
   from app.orgs o where o.kind = 'platform' or o.slug = $1 order by o.created_at`;
 
+/** The orgs without a data key. */
+const KEYLESS_ORGS = 'select o.id from app.orgs o where not exists (select 1 from app.org_keys k where k.org_id = o.id) order by o.created_at, o.id';
+
 /** Every org, oldest first: the startup work runs once in each. */
 const ALL_ORGS = 'select id from app.orgs order by created_at, id';
 
@@ -80,6 +83,23 @@ export async function startupScopes(sys, entitlements) {
   return Object.freeze(ids.map((id) => Object.freeze({
     scope: Object.freeze({ orgIds: Object.freeze([id]), writeOrgId: id, userId: null, requestId: 'startup' }), entitlements,
   })));
+}
+
+/**
+ * Gives every org without a data key its first one.
+ * @param {import('./db/tx.js').SystemDb} sys  the composition root's capability (policy-load)
+ * @param {Pick<import('./crypto/org-keys.js').OrgKeys, 'ensureForOrg'>} orgKeys
+ * @returns {Promise<number>} how many were missing
+ */
+export async function addMissingOrgKeys(sys, orgKeys, log = logger) {
+  const ids = await sys.system('policy-load', async (q) => (await q.query(KEYLESS_ORGS)).rows.map((r) => r.id));
+  let made = 0;
+  for (const id of ids) {
+    if (!await orgKeys.ensureForOrg(id)) continue;
+    made += 1;
+    log.info(`Made the missing data key of org ${id}.`);
+  }
+  return made;
 }
 
 /**
@@ -103,6 +123,8 @@ export async function openPostgres(env, log = logger) {
   });
   const warnings = await runStartupChecks({ app, orgKeys, keyedOrgId: orgs.find((o) => o.keyed)?.id ?? null });
   warnings.forEach((w) => log.warn(w));
+  // Orgs made before 2026-12-23 in the platform console have no data key. Only once the master key is known good.
+  if (orgs.some((o) => o.keyed)) await addMissingOrgKeys(root, orgKeys, log);
   const ids = {
     platformOrgId: orgs.find((o) => o.kind === 'platform')?.id ?? null,
     legacyOrgId: orgs.find((o) => o.slug === legacySlug)?.id ?? null,

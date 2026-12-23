@@ -20,7 +20,7 @@ import { checkLimit } from '../tenancy/limits.js';
 import { TenancyError, fromDeny, parseInput, rethrowDb } from '../tenancy/errors.js';
 import { uuid } from '../tenancy/validate.js';
 import { deny } from '../policy/decision.js';
-import { NO_AUDIT, ORG_COLUMNS, checkPlatformDeps, orgSlug, readOrg, refuse, toOrg } from './common.js';
+import { NO_AUDIT, ORG_COLUMNS, checkOrgKeys, checkPlatformDeps, orgSlug, readOrg, refuse, toOrg } from './common.js';
 import { requireOrgPlan, requireParent } from './orgs.js';
 import { checkOverrideInput, overrideWrites, writeOverrides } from './overrides.js';
 import { createOwnerInvitation } from './owner-invitation.js';
@@ -98,10 +98,12 @@ async function limitsAboveParent(q, planKey, own) {
 
 /**
  * @param {import('./common.js').PlatformDeps & { publicUrl?: string,
+ *   orgKeys: { createForOrg: (q: import('../db/tx.js').Queryable, orgId: string) => Promise<unknown> },
  *   invitations?: { inviteOwner: typeof createOwnerInvitation } }} deps  sys: the capability of this module
  */
 export function createIntegratorService(deps) {
   checkPlatformDeps(deps);
+  checkOrgKeys(deps);
   const run = (fn) => deps.sys.system('platform-console', fn);
   const inviteOwner = deps.invitations?.inviteOwner ?? createOwnerInvitation;
 
@@ -137,6 +139,8 @@ export function createIntegratorService(deps) {
         const org = await q.query(`insert into app.orgs (slug, name, kind, plan_key, parent_org_id, created_by)
             values ($1, $2, $3, $4, $5, $6) returning ${ORG_COLUMNS}`,
         [body.slug, body.name, body.kind, body.plan, parentId, actor.principal.userId]).then((r) => toOrg(r.rows[0]), (err) => rethrowDb(err));
+        // In this transaction: without its data key an org cannot store or receive a recorder's login.
+        await deps.orgKeys.createForOrg(q, org.id);
         const invitation = await inviteOwner(q, { deps, actor, org, email: body.ownerEmail });
         await orgAudit(deps, actor, q, { orgId: orgIdOf(actor), action: 'customers.create', resourceType: 'org',
           resourceId: org.id, details: { name: org.name, plan: org.planKey, invitationId: invitation.id } });

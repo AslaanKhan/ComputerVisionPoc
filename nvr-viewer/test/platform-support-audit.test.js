@@ -31,7 +31,7 @@ before(async () => {
   const audit = createAudit({ db: t.db });
   const notify = { enqueue: async (_q, n) => { mail.push(n); } };
   staffSessions = createSupportSessions({ sys: t.systemFor('src/platform/support-sessions.js'), audit, notify });
-  integrators = createIntegratorService({ sys: t.systemFor('src/platform/integrators.js'), audit, notify,
+  integrators = createIntegratorService({ orgKeys: { createForOrg: async () => {} }, sys: t.systemFor('src/platform/integrators.js'), audit, notify,
     publicUrl: 'https://nvr.example.test' });
   orgSupport = createOrgSupport({ db: t.db, audit });
   auditLog = createAuditLog({ db: t.db, audit });

@@ -93,16 +93,16 @@ function tenancyRoutes({ db, caps, audit, platformAudit, offHere }) {
 }
 
 /** The platform console's routes (T12): orgs, features, staff, support, integrators, org-side support. */
-function platformRoutes({ db, audit, core, identity, publicUrl, passkeysAvailable, fleetStatus, platformAudit }) {
+function platformRoutes({ db, audit, core, orgKeys, identity, publicUrl, passkeysAvailable, fleetStatus, platformAudit }) {
   const { deps } = core;
   return allPlatformRoutes({
-    orgs: createPlatformOrgs({ ...deps('orgs.js'), publicUrl }),
+    orgs: createPlatformOrgs({ ...deps('orgs.js'), publicUrl, orgKeys }),
     deletion: core.deletion,
     features: createFeaturesService(deps('features.js')),
     staff: createStaffService({ ...deps('staff.js'), passkeysAvailable }),
     audit: platformAudit,
     sessions: core.sessions,
-    integrators: createIntegratorService({ ...deps('integrators.js'), publicUrl }),
+    integrators: createIntegratorService({ ...deps('integrators.js'), publicUrl, orgKeys }),
     fleet: createFleetService({ sys: deps('fleet.js').sys, status: fleetStatus }),
     orgSupport: createOrgSupport({ db, audit, sys: deps('org-support.js').sys }),
     approvals: createOrgApprovals({ db, audit }),
@@ -113,7 +113,7 @@ function platformRoutes({ db, audit, core, identity, publicUrl, passkeysAvailabl
 /**
  * Every org and platform route, and the API-key principal source (a Bearer header).
  * @param {{ db: import('../db/tx.js').Db, caps: Record<string, any>, audit: object, outbox: object,
- *   core: ReturnType<typeof createPlatformCore>, identity: object, recovery: object|null, publicUrl: string,
+ *   core: ReturnType<typeof createPlatformCore>, orgKeys: import('../crypto/org-keys.js').OrgKeys, identity: object, recovery: object|null, publicUrl: string,
  *   passkeysAvailable: boolean, fleetStatus?: (publicIds: string[]) => Promise<Map<string, boolean>>|null,
  *   now: () => number, delivers?: boolean, offHere?: ReadonlySet<string> }} input  delivers: a real mail provider (else links
  *   are shown to the admin); offHere: features this server does not run (src/features/server-off.js)

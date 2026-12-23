@@ -35,6 +35,11 @@ export const orgSlug = z.string()
 export const NO_AUDIT = Object.freeze({ write: async () => {} });
 export const NO_NOTIFY = Object.freeze({ enqueue: async () => {} });
 
+/** The services that make orgs need the org keys: an org is never made without its data key. */
+export function checkOrgKeys(deps) {
+  if (typeof deps.orgKeys?.createForOrg !== 'function') throw new TypeError('a service that makes orgs needs orgKeys');
+}
+
 /** @param {PlatformDeps} deps */
 export function checkPlatformDeps(deps) {
   // Only that a capability object is present: the source guard allows system() solely as a direct call.

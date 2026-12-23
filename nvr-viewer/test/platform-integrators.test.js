@@ -21,7 +21,7 @@ const auth = {};
 before(async () => {
   t = await openTestDb();
   world = await buildTenancy(t);
-  service = createIntegratorService({ sys: t.systemFor('src/platform/integrators.js'), publicUrl: 'https://nvr.example.test',
+  service = createIntegratorService({ orgKeys: { createForOrg: async () => {} }, sys: t.systemFor('src/platform/integrators.js'), publicUrl: 'https://nvr.example.test',
     audit: { write: (e) => { audit.push(e); } } });
   for (const name of ['sec-owner', 'super', 'my-owner']) {
     auth[name] = (await t.admin.query(`insert into app.sessions (token_hash, kind, user_id, auth_at, security_version,

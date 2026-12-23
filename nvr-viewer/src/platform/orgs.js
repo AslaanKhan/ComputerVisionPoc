@@ -12,7 +12,7 @@ import { readSnapshot } from '../policy/snapshot.js';
 import { checkLimit, limitOf } from '../tenancy/limits.js';
 import { parseInput, rethrowDb } from '../tenancy/errors.js';
 import { uuid } from '../tenancy/validate.js';
-import { ORG_COLUMNS, checkPlatformDeps, orgSlug, scopeSql, platformAudit, readOrg, refuse, requirePlatform, toOrg } from './common.js';
+import { ORG_COLUMNS, checkOrgKeys, checkPlatformDeps, orgSlug, scopeSql, platformAudit, readOrg, refuse, requirePlatform, toOrg } from './common.js';
 import { createOwnerInvitation } from './owner-invitation.js';
 import { listOrgMembers } from './org-members.js';
 
@@ -123,11 +123,13 @@ export async function requireParent(q, parentId, now) {
 
 /**
  * @param {import('./common.js').PlatformDeps & { publicUrl?: string,
+ *   orgKeys: { createForOrg: (q: import('../db/tx.js').Queryable, orgId: string) => Promise<unknown> },
  *   invitations?: { inviteOwner: typeof createOwnerInvitation } }} deps
  *   invitations: the identity lane's invitations service once it exists; until then a stub writes the row.
  */
 export function createOrgsService(deps) {
   checkPlatformDeps(deps);
+  checkOrgKeys(deps);
   const run = (fn) => deps.sys.system('platform-console', fn);
   const inviteOwner = deps.invitations?.inviteOwner ?? createOwnerInvitation;
 
@@ -182,6 +184,8 @@ export function createOrgsService(deps) {
             values ($1, $2, $3, $4, $5, $6) returning ${ORG_COLUMNS}`,
         [body.slug, body.name, body.kind, body.plan, parentId, actor.principal.userId])
           .then((r) => toOrg(r.rows[0]), (err) => rethrowDb(err));
+        // In this transaction: without its data key an org cannot store or receive a recorder's login.
+        await deps.orgKeys.createForOrg(q, org.id);
         const invitation = await inviteOwner(q, { deps, actor, org, email: body.ownerEmail });
         await platformAudit(deps, actor, q, { orgId: org.id, action: 'platform.org.create', resourceType: 'org',
           resourceId: org.id, details: { kind: org.kind, plan: org.planKey, parentOrgId: parentId,

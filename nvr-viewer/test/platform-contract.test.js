@@ -38,7 +38,7 @@ const code = async (promise) => promise.then(() => 'OK', (err) => err.code ?? er
 const sys = (file) => t.systemFor(`src/platform/${file}`);
 
 test('1: the org\'s members for "View as…": people only (no staff), in the staff member\'s scope', async () => {
-  const orgs = createOrgsService({ sys: sys('orgs.js'), publicUrl: 'https://nvr.example.test', audit });
+  const orgs = createOrgsService({ orgKeys: { createForOrg: async () => {} }, sys: sys('orgs.js'), publicUrl: 'https://nvr.example.test', audit });
   const page = await orgs.members(await actor('support'), world.ids.orgs.acme);
   const emails = page.items.map((m) => m.email).sort();
   assert.deepEqual(emails, ['acme-admin@x.test', 'acme-contractor@x.test', 'acme-guard@x.test', 'acme-operator@x.test',

@@ -17,7 +17,7 @@ const PUBLIC_URL = 'https://nvr.example.test/app';
 before(async () => {
   t = await openTestDb();
   world = await buildTenancy(t);
-  service = createOrgsService({ sys: t.systemFor('src/platform/orgs.js'), publicUrl: PUBLIC_URL,
+  service = createOrgsService({ orgKeys: { createForOrg: async () => {} }, sys: t.systemFor('src/platform/orgs.js'), publicUrl: PUBLIC_URL,
     audit: { write: (e) => { audit.push(e); } }, notify: { enqueue: async (_q, n) => { mail.push(n); } } });
 });
 after(async () => { await t?.close(); });

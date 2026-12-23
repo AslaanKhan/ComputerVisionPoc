@@ -60,9 +60,9 @@ before(async () => {
     recorders: createRecordersPg({ db: t.db, system: t.systemFor('src/repos/recorders.pg.js'), orgKeys }),
     bookmarks: createBookmarksPg({ db: t.db }), evidence: createEvidencePg({ db: t.db }),
     views: createViewsPg({ db: t.db }), tours: createToursPg({ db: t.db }),
-    platformOrgs: createPlatformOrgs({ sys: t.systemFor('src/platform/orgs.js') }),
+    platformOrgs: createPlatformOrgs({ sys: t.systemFor('src/platform/orgs.js'), orgKeys }),
     sessions: createSupportSessions({ sys: t.systemFor('src/platform/support-sessions.js') }),
-    integrators: createIntegratorService({ sys: t.systemFor('src/platform/integrators.js') }),
+    integrators: createIntegratorService({ sys: t.systemFor('src/platform/integrators.js'), orgKeys }),
     fleet: createFleetService({ sys: t.systemFor('src/platform/fleet.js') }),
   });
 });

@@ -41,6 +41,7 @@ const UNKNOWN_KEK = 'data key wrapped by an unknown master key';
  * @typedef {{ kekId: string, version: number, key: KeyObject }} MasterKey as loadMasterKey returns it
  * @typedef {{
  *   createForOrg: (q: Queryable, orgId: string) => Promise<{ version: number }>,
+ *   ensureForOrg: (orgId: string) => Promise<boolean>,
  *   rotate: (orgId: string) => Promise<{ version: number }>,
  *   encryptField: (orgId: string, place: FieldPlace, value: string|Uint8Array) => Promise<Buffer>,
  *   decryptField: (orgId: string, place: FieldPlace, blob: Uint8Array) => Promise<Buffer>,
@@ -181,6 +182,16 @@ export function createOrgKeys({ db, masterKey, store = pgOrgKeyStore, cache, ttl
     return addKey(q, orgId, FIRST_VERSION);
   };
 
+  /** Gives an org made without a data key its first one. @returns {Promise<boolean>} whether it was missing */
+  const ensureForOrg = async (orgId) => {
+    checkOrgId(orgId);
+    return db.system('crypto', async (q) => {
+      if (await store.latestVersion(q, orgId) !== null) return false;
+      await addKey(q, orgId, FIRST_VERSION);
+      return true;
+    });
+  };
+
   /**
    * Adds key version n+1. New values use it; old values keep decrypting with theirs. Re-encrypting
    * old values and retiring the old version is the background job's work (spec §3.10).
@@ -222,5 +233,5 @@ export function createOrgKeys({ db, masterKey, store = pgOrgKeyStore, cache, ttl
     currentVersions.delete(orgId);
   };
 
-  return Object.freeze({ createForOrg, rotate, encryptField, decryptField, forgetKeys });
+  return Object.freeze({ createForOrg, ensureForOrg, rotate, encryptField, decryptField, forgetKeys });
 }
