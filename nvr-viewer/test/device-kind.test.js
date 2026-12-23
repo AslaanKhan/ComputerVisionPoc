@@ -121,6 +121,19 @@ test('cpplus recorder: a refused or timed-out camera-state call keeps the record
   assert.ok(!notFoundOnRecorder.calls.includes('devVideoInput.getCollect'), 'a recorder model never lists own inputs');
 });
 
+test('cpplus recorder: one that stops answering while its cameras are listed fails the list (no made-up names or cameras)', async () => {
+  const lostAt = (name) => fakeSession({
+    ...RECORDER_REPLIES,
+    'configManager.getConfig': (p) => {
+      if (p.name === name) throw new IsapiError('TIMEOUT');
+      return RECORDER_REPLIES['configManager.getConfig'](p);
+    },
+  });
+  for (const name of ['RemoteChannel', 'ChannelTitle']) {
+    await assert.rejects(cpplusDriver.listCameras(lostAt(name)), (err) => err.code === 'TIMEOUT', name);
+  }
+});
+
 test('cpplus camera: "method not found" on the camera list falls back to its own inputs', async () => {
   // Arrange
   const session = fakeSession({

@@ -3,7 +3,7 @@
 // recorder over its outbound Auto Connect channel behind CGNAT, where CGI/RTSP cannot.
 import { IsapiError } from '../isapi/client.js';
 import { isValidStreamId } from '../isapi/parsers.js';
-import { splitStreamId } from './shared.js';
+import { isSoft, splitStreamId } from './shared.js';
 import { readCameraConfigs, updateCameraConfig } from './cpplus-cameras.js';
 import { secureCall } from '../cpplus/secure.js';
 import { searchCameras } from './cpplus-discovery.js';
@@ -26,6 +26,12 @@ const rpcParams = async (session, method, params = null, extra = {}) => {
     throw Object.assign(new IsapiError('BAD_RESPONSE', `${method}: ${message.error.message || message.error.code}`), { rpcError: message.error });
   }
   return message.params ?? {};
+};
+
+/** No parameters when the recorder refused the call; a lost or silent recorder still throws. */
+const emptyIfRefused = (err) => {
+  if (isSoft(err)) return {};
+  throw err;
 };
 
 /** Writes a configManager config and throws if the recorder rejects it. */
@@ -85,7 +91,11 @@ export const cpplusDriver = Object.freeze({
    * @param {CpplusSession} session
    */
   async listCameras(session) {
-    const remote = await rpcParams(session, 'configManager.getConfig', { name: 'RemoteChannel' }).catch(() => ({}));
+    // Without an answer the list would be made up (16 cameras, no names) and kept as the recorder's own:
+    // only a refusal is worked around here; a recorder that stopped answering fails the list.
+    let silent = null;
+    const remote = await rpcParams(session, 'configManager.getConfig', { name: 'RemoteChannel' })
+      .catch((err) => { if (!isSoft(err)) silent = err; return {}; });
     const channelCount = Array.isArray(remote.table) ? remote.table.length : 16;
     const channels = Array.from({ length: channelCount }, (_, i) => i);
     let stateError = null;
@@ -94,8 +104,9 @@ export const cpplusDriver = Object.freeze({
     // Recorder path first; only a rejected call on a device that is clearly not a recorder
     // (method missing, or a camera model) switches to the device's own video inputs.
     if (stateError && await isOwnInputsDevice(session, stateError.rpcError)) return listOwnInputs(session);
+    if (silent) throw silent;
     const states = Array.isArray(stateResp.states) ? stateResp.states : [];
-    const titleResp = await rpcParams(session, 'configManager.getConfig', { name: 'ChannelTitle' }).catch(() => ({}));
+    const titleResp = await rpcParams(session, 'configManager.getConfig', { name: 'ChannelTitle' }).catch(emptyIfRefused);
     const titles = titlesFrom(titleResp.table);
     const encodeResp = await rpcParams(session, 'configManager.getConfig', { name: 'Encode' }).catch(() => ({}));
     const encode = Array.isArray(encodeResp.table) ? encodeResp.table : [];
