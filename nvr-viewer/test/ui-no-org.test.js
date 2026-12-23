@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { createRequest } from '../public/js/api.js';
 import { createCaps, NO_ORG_DOC } from '../public/js/caps.js';
 import { createOrgApi } from '../public/js/org/org-api.js';
-import { noOrgView, sharedRecordersText, startNoOrg } from '../public/js/org/no-org.js';
+import { noOrgView, noOrgWords, sharedRecordersText, startNoOrg } from '../public/js/org/no-org.js';
 import { startOrg } from '../public/js/org/org-start.js';
 import { createMockAuthServer } from './helpers/mock-auth-server.js';
 import { createMockOrgServer } from './helpers/mock-org-server.js';
@@ -73,6 +73,18 @@ test('no-org view: loading, nothing shared, a failure; in an org it does nothing
     assert.match(dom.texts(noOrgView(new Error('Offline.'))), /Couldn't load what is shared with you\. Offline\./);
     assert.equal(sharedRecordersText([{ name: 'Gate', cameras: [1, 2] }, { name: 'Yard' }]), 'Gate (2 cameras), Yard');
     assert.equal(startNoOrg({ caps: { current: () => ({ org: { id: 'o1' } }) }, api: {} }), null);
+  } finally {
+    dom.restore();
+  }
+});
+
+test('an organisation closed to them: the page says which and why', () => {
+  const dom = installAuthDom();
+  try {
+    assert.match(dom.texts(noOrgView([], { name: 'Acme', why: 'suspended' })), /Acme is suspended/);
+    assert.match(noOrgWords({ name: 'Acme', why: 'pending_deletion' }).title, /^Acme has been deleted$/);
+    assert.match(noOrgWords({ name: 'Acme', why: 'member_suspended' }).title, /^Your access to Acme is paused$/);
+    assert.match(noOrgWords(null).title, /not in an organisation yet/);
   } finally {
     dom.restore();
   }

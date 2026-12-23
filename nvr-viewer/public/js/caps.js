@@ -81,6 +81,7 @@ export function createCaps({ load, watch = watchPolicy, now = Date.now, setTimer
   let unwatch = null;
   let observer = null;
   let watched = null;
+  let gone = null;
   const listeners = new Set();
 
   function scheduleUntil() {
@@ -103,9 +104,22 @@ export function createCaps({ load, watch = watchPolicy, now = Date.now, setTimer
     listeners.forEach((fn) => fn(doc));
   }
 
+  /** The org they were in is closed to them (removed from it, it was suspended or deleted): told once. */
+  function lost() {
+    if (!doc?.org || !gone) return;
+    const tell = gone;
+    gone = null;
+    tell();
+  }
+
+  function take(next) {
+    if (next?.org?.status && next.org.status !== 'active' && !next.support) lost();
+    else set(next);
+  }
+
   /** Reads the document again; a failed read keeps the one there is. */
   function reload() {
-    loading ??= Promise.resolve().then(load).then((next) => set(next), () => undefined).finally(() => { loading = null; });
+    loading ??= Promise.resolve().then(load).then(take, (err) => { if (err?.status === 404) lost(); }).finally(() => { loading = null; });
     return loading;
   }
 
@@ -119,10 +133,12 @@ export function createCaps({ load, watch = watchPolicy, now = Date.now, setTimer
    * Starts with the document /api/me carried, or reads it. A signed-in person in no organisation yet
    * (only things shared with them) has no document: `noOrg` starts with NO_ORG_DOC, which allows nothing,
    * so every org control stays hidden; a later policy change reads the real one if they join an org.
-   * @param {object} [first] @param {{ noOrg?: boolean }} [opts]
+   * @param {object} [first] @param {{ noOrg?: boolean, onGone?: () => void }} [opts]
+   *   onGone: the org the page is in is closed to them now
    * @returns {Promise<void>}
    */
-  async function start(first, { noOrg = false } = {}) {
+  async function start(first, { noOrg = false, onGone = null } = {}) {
+    gone = onGone;
     unwatch ??= watch(onPolicy);
     if (first) set(first, { resetPolicy: true });
     else if (noOrg) set(NO_ORG_DOC);

@@ -39,7 +39,7 @@ export function startOrg({ caps, request, session }) {
   const api = createOrgApi(request);
   const deps = { api, caps, meId: session.me?.user?.id };
   // In no organisation (only shares): no switcher, and Home says so (no-org.js).
-  if (caps.current()?.noOrg) startNoOrg({ caps, api });
+  if (caps.current()?.noOrg) startNoOrg({ caps, api, closed: session.me?.closedOrg ?? null });
   else startOrgSwitcher({ api, caps, me: session.me });
   startSettingsPages({ caps, makePage: (sub, root) => lazyPage(sub, root, deps) });
   // Staff only: customers never load the console's code.

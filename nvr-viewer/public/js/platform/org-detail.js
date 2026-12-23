@@ -146,7 +146,7 @@ export function createOrgDetail(root, { api, caps, orgId, parentName = null, onB
 
   async function deleteOrg() {
     message.clear();
-    if (await deleteOrgDialog({ api, org })) await refresh(`${org.name} is being deleted. It can be restored for 30 days.`);
+    if (await deleteOrgDialog({ api, org })) await refresh(`${org.name} is deleted: nobody can use it any more. You can still restore it for 30 days, here or under “Deleted” in the list.`);
   }
 
   async function restoreDeleted() {

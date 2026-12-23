@@ -44,7 +44,12 @@ export class PasswordChangeError extends Error {
 
 const ORGS_SQL = `select o.id, o.name, o.kind, r.name as role
   from app.memberships m join app.orgs o on o.id = m.org_id join app.roles r on r.id = m.role_id
-  where m.user_id = $1 and m.status = 'active' and o.status <> 'deleted' order by o.name, o.id`;
+  where m.user_id = $1 and m.status = 'active' and o.status not in ('pending_deletion', 'deleted') order by o.name, o.id`;
+
+/** An org of theirs that is closed to them now, and why: suspended, being deleted, or their own membership paused. */
+const CLOSED_ORG_SQL = `select o.name, case when o.status <> 'active' then o.status else 'member_suspended' end as why
+  from app.memberships m join app.orgs o on o.id = m.org_id
+  where m.user_id = $1 and (o.status <> 'active' or m.status = 'suspended') order by o.name, o.id limit 1`;
 
 const STAFF_SQL = `select r.name as role from app.platform_staff ps join app.roles r on r.id = ps.platform_role_id
   where ps.user_id = $1 and ps.revoked_at is null`;
@@ -93,6 +98,15 @@ export function createAccount({ sys, sessions, hasher, throttle, notify = () => 
     const orgs = Object.freeze(rows.map((o) => Object.freeze({ id: o.id, name: o.name, kind: o.kind, role: o.role, isActive: o.id === active })));
     const staff = (await q.query(STAFF_SQL, [userId])).rows[0];
     return Object.freeze({ user, orgs, ...(staff ? { staff: Object.freeze({ role: staff.role }) } : {}) });
+  });
+
+  /**
+   * For someone with no org they can use: the one closed to them, so the page can say what happened.
+   * @param {string} userId @returns {Promise<Readonly<{ name: string, why: 'suspended'|'pending_deletion'|'member_suspended' }>|null>}
+   */
+  const closedOrgOf = (userId) => sys.system('auth', async (q) => {
+    const row = (await q.query(CLOSED_ORG_SQL, [userId])).rows[0];
+    return row ? Object.freeze({ name: row.name, why: row.why }) : null;
   });
 
   /**
@@ -188,5 +202,5 @@ export function createAccount({ sys, sessions, hasher, throttle, notify = () => 
     await sys.system('auth', (q) => outbox.enqueue(q, mail));
   };
 
-  return Object.freeze({ me, updateProfile, changePassword, staffScope, supportOf, breakGlassOf, notice });
+  return Object.freeze({ me, closedOrgOf, updateProfile, changePassword, staffScope, supportOf, breakGlassOf, notice });
 }

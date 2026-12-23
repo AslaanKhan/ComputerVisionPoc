@@ -17,6 +17,9 @@
 .plat-tree > li { border-top: 1px solid var(--line); }
 .plat-tree > li:first-child { border-top: 0; }
 .plat-tree-children { margin-left: 30px; border-left: 2px solid var(--line); padding-left: 10px; }
+.plat-deleted { margin-top: 12px; padding-top: 10px; border-top: 1px solid var(--line); }
+.plat-deleted > summary { color: var(--text-2); font-weight: 600; cursor: pointer; }
+.plat-deleted > p { margin: 8px 0 4px; }
 .plat-org-row {
   display: grid; grid-template-columns: 20px minmax(0, 1fr) auto; align-items: center; gap: 10px; padding: 8px 2px;
 }

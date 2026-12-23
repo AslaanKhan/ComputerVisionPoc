@@ -92,7 +92,7 @@ export function meRoutes(deps) {
   const { account, sessions } = deps;
   /**
    * The page is opening and the session's org gives nothing any more (left a support session, removed from the
-   * org): back to an org of their own, or the page would be empty until the next sign-in. Only here, when a
+   * org, the org suspended or deleted): back to an org of their own, or the page would be empty until the next sign-in. Only here, when a
    * page loads: an open page never changes org under the person's hands.
    */
   const homeAgain = async (context) => {
@@ -106,9 +106,11 @@ export function meRoutes(deps) {
     const doc = await account.me(context.principal.userId, context.session?.activeOrgId ?? null);
     if (!doc) return fail(res, 401, 'Sign in to continue.', { code: 'UNAUTHENTICATED' });
     const capabilities = await documentFor(deps, context, context.snap?.org.id ?? null);
-    const home = capabilities ? null : await homeAgain(context);
+    // Only staff in a support session may be in an org that is not active.
+    if (capabilities && (capabilities.org.status === 'active' || context.principal.support)) return ok(res, { ...doc, capabilities });
+    const home = await homeAgain(context);
     if (home) return ok(res, { ...await account.me(context.principal.userId, home.orgId), capabilities: home.capabilities });
-    return ok(res, { ...doc, capabilities });
+    return ok(res, { ...doc, capabilities: null, closedOrg: await account.closedOrgOf(context.principal.userId) });
   };
   const patchMe = async ({ req, res, context }) => {
     const patch = await parseBody(req, res, ProfilePatch);

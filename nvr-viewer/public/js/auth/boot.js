@@ -17,7 +17,8 @@ async function startCaps(session) {
   const [{ caps }, { setStorageScope }] = await Promise.all([import('../caps.js'), import('../storage-scope.js')]);
   // /api/me says capabilities: null when the person is in no organisation (only shares): no document.
   const noOrg = Boolean(session.me) && session.me.capabilities === null;
-  await caps.start(session.me?.capabilities, { noOrg });
+  // Later, the org is closed to them while the page is open: a fresh load opens another of theirs, or says why.
+  await caps.start(session.me?.capabilities, { noOrg, onGone: () => location.reload() });
   setStorageScope(caps.current()?.org?.id); // the wall this browser remembers is kept per organisation
   caps.observe(document.body);
   return caps;

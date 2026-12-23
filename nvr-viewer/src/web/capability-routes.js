@@ -56,6 +56,8 @@ export async function documentFor({ account, policy }, context, orgId) {
   if (!snapshot) return null;
   const inSupport = current && Boolean(context.principal.support);
   const member = !context.principal.support && activeMemberOf(snapshot, me.user.id);
+  // A suspended member keeps nothing here, their own grants included (policy/rights.js).
+  if (!inSupport && snapshot.membership?.status === 'suspended') return null;
   if (!inSupport && !member && !liveGrantHere(snapshot, context.policyCtx.now)) return null;
   // The org's own active members are told of a break-glass entry (§11.6); people it shares with and staff
   // in a support session are not.

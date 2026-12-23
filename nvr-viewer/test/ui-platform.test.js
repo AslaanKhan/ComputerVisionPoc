@@ -258,3 +258,27 @@ test('an org being deleted offers Restore, not Suspend; a live one offers Delete
     env.dom.restore();
   }
 });
+
+test('a deleted organisation leaves the list as soon as one is back on it, and waits under "Deleted"', async () => {
+  const env = await openOrg('Acme');
+  try {
+    const { dom, org, page } = env;
+    org.state.platformOrgs = org.state.platformOrgs.map((o) => (o.id === 'o1' ? { ...o, status: 'pending_deletion', deletionDueAt: '2027-01-21T10:00:00.000Z' } : o));
+    const back = async () => { location.hash = '#/platform'; await page.enter(); await settle(10); };
+    const fold = () => dom.findAll('details').find((d) => /^Deleted \(/.test(dom.texts(d)));
+    const inList = () => dom.findAll('a').filter((a) => a.textContent === 'Acme' && !fold()?.contains(a)).length;
+    await back();
+    assert.equal(inList(), 0, 'not among the live ones');
+    assert.match(dom.texts(fold()), /Deleted \(1\).*Acme.*Erased on 21 Jan/s);
+
+    org.state.platformOrgs = org.state.platformOrgs.map((o) => (o.id === 'o1' ? { ...o, status: 'active', deletionDueAt: null } : o));
+    location.hash = platformOrgHash('o1');
+    await page.enter();
+    await settle(10);
+    await back();
+    assert.equal(inList(), 1, 'restored: back in the list');
+    assert.equal(fold(), undefined);
+  } finally {
+    env.dom.restore();
+  }
+});
