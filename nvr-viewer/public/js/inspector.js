@@ -1,3 +1,4 @@
+import { placeText } from './app-info.js';
 import { el, facts } from './dom.js';
 import { icon } from './icons.js';
 import { bitrate, bytes, clockDrift, nvrLocalTime, onlineState, pad2, resolution, timeOfDay } from './format.js';
@@ -130,6 +131,7 @@ export function renderRecorder(body, meta, {
     ['Status', el('span', { className: `state ${status.tone}`, attrs: { title: status.title }, text: status.label })],
     ['Last answered', lastSeenAt ? mono(timeOfDay(lastSeenAt)) : ''],
     [isStandalone ? 'Video' : 'Cameras', working],
+    ['Video comes', placeText(nvr)],
     // The address is sent only to whoever manages the recorder (recorders.manage).
     ...(isAdmin && nvr.rtspPort !== undefined ? [
       ['Address', mono(addressLabel(nvr))],

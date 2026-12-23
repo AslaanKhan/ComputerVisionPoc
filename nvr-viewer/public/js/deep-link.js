@@ -78,6 +78,9 @@ export function phoneAdvice(pageHref, lanLinks) {
   if (page && !isLoopbackHost(host)) {
     return { kind: 'ok', text: "Scan it with the phone's camera. If this app asks for a login, use the same one as here.", bases: [page] };
   }
+  const online = (Array.isArray(lanLinks) ? lanLinks : []).map(cleanBase).filter((b) => b.startsWith('https://'));
+  // The desktop app: the phone opens our server's own page, with the same sign-in.
+  if (online.length) return { kind: 'ok', text: "Scan it with the phone's camera and sign in as you do here. Recorders kept only on this PC can't be opened on a phone.", bases: online };
   const bases = [...new Set((Array.isArray(lanLinks) ? lanLinks : []).map(cleanBase).filter(Boolean))];
   const text = bases.length
     ? `This page is open at ${host || 'this computer'}, an address only this computer knows, so a phone can't open it. Use this computer's network address instead (the phone must be on the same network):`

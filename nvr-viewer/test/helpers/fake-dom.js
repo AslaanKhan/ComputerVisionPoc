@@ -29,6 +29,7 @@ export class FakeElement {
     this.attributes = new Map();
     this.children = [];
     this.childNodes = [];
+    this.strings = []; // plain text given to append(), beside the elements
     this.listeners = new Map();
     this.style = {};
     this.dataset = {};
@@ -45,8 +46,8 @@ export class FakeElement {
   addEventListener(type, fn) { this.listeners.set(type, [...(this.listeners.get(type) ?? []), fn]); }
   removeEventListener(type, fn) { this.listeners.set(type, (this.listeners.get(type) ?? []).filter((f) => f !== fn)); }
   dispatch(type, event = {}) { (this.listeners.get(type) ?? []).forEach((fn) => fn({ preventDefault() {}, stopPropagation() {}, target: this, ...event })); }
-  append(...nodes) { nodes.forEach((n) => { if (typeof n === 'object' && n) { n.parent = this; this.children.push(n); } }); }
-  replaceChildren(...nodes) { this.children = []; this.append(...nodes); }
+  append(...nodes) { nodes.forEach((n) => { if (typeof n === 'object' && n) { n.parent = this; this.children.push(n); } else if (typeof n === 'string') this.strings.push(n); }); }
+  replaceChildren(...nodes) { this.children = []; this.strings = []; this.append(...nodes); }
   after(...nodes) {
     if (!this.parent) return;
     const at = this.parent.children.indexOf(this) + 1;

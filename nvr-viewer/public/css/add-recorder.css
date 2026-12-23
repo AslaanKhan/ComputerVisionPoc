@@ -19,6 +19,9 @@
 .add-where { margin: 0; padding: 0; border: 0; min-width: 0; }
 .add-where legend { padding: 0; margin-bottom: 8px; font-weight: 600; font-size: 12.5px; }
 .add-where-options { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.add-desktop-hint { display: flex; gap: 8px; margin: 10px 0 0; color: var(--text-2); font-size: 12.5px; line-height: 1.45; }
+.add-desktop-hint[hidden], .add-choice[hidden] { display: none; }
+.add-desktop-hint .icon { flex: none; margin-top: 1px; }
 .add-choice {
   position: relative;
   display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 10px; align-items: start;

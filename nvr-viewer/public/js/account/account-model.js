@@ -17,6 +17,7 @@ const firstMatch = (list, text) => list.find(([re]) => re.test(text))?.[1] ?? ''
 /** "Chrome on Windows", from a User-Agent. @param {string} userAgent */
 export function describeDevice(userAgent) {
   const ua = String(userAgent ?? '');
+  if (/^NVR-Viewer-Desktop\//.test(ua)) return 'NVR Viewer app on Windows';
   const browser = firstMatch(BROWSERS, ua);
   const system = firstMatch(SYSTEMS, ua);
   if (browser && system) return `${browser} on ${system}`;

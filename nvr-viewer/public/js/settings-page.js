@@ -8,6 +8,8 @@ import { recorderRows } from './home-model.js';
 import { isAdmin, onAdminChange, setAdmin } from './admin.js';
 import { showShortcutsHelp } from './shortcuts.js';
 import { lowDelaySwitch } from './low-delay-switch.js';
+import { loadAppInfo, placeText } from './app-info.js';
+import { desktopDownload } from './desktop/download-block.js';
 
 const BRANDS = Object.freeze({ hikvision: 'Hikvision', cpplus: 'CP Plus', dahua: 'CP Plus / Dahua' });
 
@@ -18,7 +20,7 @@ export function whereLabel(nvr, overview) {
   const hidden = nvr.host === undefined && nvr.registrationId === undefined;
   const where = hidden ? (nvr.connection === 'direct' ? '' : 'connects from another site')
     : nvr.host || `connects from another site (ID ${nvr.registrationId || '—'})`;
-  return [brand, where].filter(Boolean).join(' · ');
+  return [brand, where, placeText(nvr)].filter(Boolean).join(' · ');
 }
 
 function adminSwitch() {
@@ -41,11 +43,19 @@ function adminSwitch() {
 
 /**
  * @param {HTMLElement} root
- * @param {{ onAdd: () => void, onMenu: (nvr: object, anchor: HTMLElement) => void }} handlers
+ * @param {{ onAdd: () => void, onMenu: (nvr: object, anchor: HTMLElement) => void,
+ *   onRecordersChanged?: () => void, onEdit?: (nvr: object) => void }} handlers  the last two: for the desktop app's own recorders
  */
-export function createSettingsPage(root, { onAdd, onMenu }) {
+export function createSettingsPage(root, { onAdd, onMenu, onRecordersChanged = () => {}, onEdit = () => {} }) {
   const list = el('div', { className: 'settings-recorders' });
   let signature = '';
+  // In a browser: where to get the desktop app. In the app: this PC's own settings.
+  const pcSlot = el('div', { className: 'settings-pc' });
+  loadAppInfo().then(async (info) => {
+    const block = info.desktop ? (await import('./desktop/pc-settings.js')).pcSettings(info.desktop, { onChanged: onRecordersChanged, onEdit }) : await desktopDownload();
+    if (block) pcSlot.replaceChildren(block);
+    if (info.desktop) root.querySelector('#settings-browser-title').textContent = 'On this screen';
+  }).catch(() => undefined);
 
   root.replaceChildren(el('div', { className: 'page settings' }, [
     el('section', { className: 'home-block', attrs: { 'aria-labelledby': 'settings-recorders-title' } }, [
@@ -55,7 +65,7 @@ export function createSettingsPage(root, { onAdd, onMenu }) {
       ]),
       list,
     ]),
-    el('section', { className: 'home-block', attrs: { 'aria-labelledby': 'settings-browser-title' } }, [
+    el('div', { className: 'settings-side' }, [pcSlot, el('section', { className: 'home-block', attrs: { 'aria-labelledby': 'settings-browser-title' } }, [
       el('div', { className: 'home-block-head' }, [el('h2', { text: 'This browser', attrs: { id: 'settings-browser-title' } })]),
       adminSwitch(),
       lowDelaySwitch(),
@@ -63,7 +73,7 @@ export function createSettingsPage(root, { onAdd, onMenu }) {
         el('button', { className: 'btn btn-sm', attrs: { type: 'button' }, on: { click: showShortcutsHelp } }, [icon('keyboard', { size: 14 }), 'Keyboard shortcuts']),
         el('p', { className: 'muted', text: 'Layouts, pages, full screen and pause, from the keyboard on Live.' }),
       ]),
-    ]),
+    ])]),
   ]));
 
   function render(s) {

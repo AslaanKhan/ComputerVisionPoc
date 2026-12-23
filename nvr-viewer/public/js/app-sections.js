@@ -42,7 +42,7 @@ export function createSections(deps) {
     onView: thenLive(deps.onView),
     onLab: (sub = '') => go('lab', sub),
   });
-  const settings = createSettingsPage($('section-settings'), { onAdd: deps.onAdd, onMenu: deps.onMenu });
+  const settings = createSettingsPage($('section-settings'), { onAdd: deps.onAdd, onMenu: deps.onMenu, onRecordersChanged: deps.onRecordersChanged, onEdit: deps.onEdit });
   /** The AI Lab hub and the lab server's reads: loaded only where the AI lab is on (loadLab). */
   let lab = null;
   let labApi = null;

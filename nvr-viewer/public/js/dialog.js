@@ -9,6 +9,7 @@ import {
 import { updateNvr } from './add-api.js';
 import { renderFound, renderResult, renderSetup } from './add-render.js';
 import { wireQrScan } from './qr-scan-apply.js';
+import { appInfoFrom, loadAppInfo } from './app-info.js';
 
 const AUTO_CLOSE_MS = 1800;
 // brand: which recorder "at another site" (CP Plus logs in; Hikvision uses an ISUP key), or
@@ -38,6 +39,7 @@ function queryUi() {
     setupIsupPort: $('add-setup-isup-port'), brandPick: $('add-brand'), keyHelp: $('f-isup-key-help'),
     makeKey: $('add-make-key'), brandHelp: $('add-brand-help'),
     primary: $('add-primary'), back: $('add-back'), skip: $('add-skip'), check: $('add-check'),
+    localHelp: $('add-local-help'), remoteHelp: $('add-remote-help'), desktopHint: $('add-desktop-hint'), desktopLink: $('add-desktop-link'),
     cancel: $('cancel-btn'), close: $('close-btn'), scan: $('add-scan-btn'), scanResult: $('add-scan-result'),
   });
 }
@@ -63,6 +65,7 @@ export function createNvrDialog({ onSaved }) {
   const ui = queryUi();
   const { form } = ui;
   let state = INITIAL;
+  let info = appInfoFrom(null);
   let run = 0; // bumps on open/close so late answers from an old attempt are ignored
   let closeTimer = null;
 
@@ -83,6 +86,7 @@ export function createNvrDialog({ onSaved }) {
     });
     form.querySelectorAll('[data-where]').forEach((node) => { node.hidden = node.dataset.where !== where; });
     form.querySelectorAll('[data-add-only]').forEach((node) => { node.hidden = isEdit(); }); // e.g. Scan QR code
+    renderPlaces();
     renderBrand();
     ui.found.hidden = !(state.found && step === 'name' && !isEdit());
     ui.passHelp.hidden = !isEdit();
@@ -94,6 +98,29 @@ export function createNvrDialog({ onSaved }) {
     ui.primary.textContent = primaryLabel();
     [ui.primary, ui.back, ui.skip, ui.check, ui.scan].forEach((b) => { b.disabled = busy; });
     form.setAttribute('aria-busy', String(busy));
+  }
+
+  /** Which of the two places can be picked: not "this network" on a server on the internet (the desktop app can). */
+  function renderPlaces() {
+    const offered = { local: info.localRecorders || state.where === 'local', remote: !info.desktop || info.desktop.canAddToServer || state.where === 'remote' };
+    form.querySelectorAll('input[name="where"]').forEach((radio) => { radio.closest('.add-choice').hidden = !offered[radio.value]; });
+    ui.desktopHint.hidden = info.localRecorders || isEdit();
+    if (!info.desktop) return;
+    ui.localHelp.textContent = 'Straight to this PC, and kept only on it';
+    ui.remoteHelp.textContent = 'It connects to our server, for everyone allowed';
+  }
+
+  /** Learns once where this page runs; a new recorder then starts at a place that is offered. */
+  async function loadInfo() {
+    const token = run;
+    info = await loadAppInfo();
+    if (token !== run) return;
+    if (!isEdit() && state.where === 'local' && !info.localRecorders) {
+      form.elements.where.value = 'remote';
+      setState({ where: 'remote' });
+      loadSetup();
+      focusStep();
+    } else render(state.step);
   }
 
   /** Brand choice, login or ISUP key, and the matching setup steps, for a recorder at another site. */
@@ -232,8 +259,8 @@ export function createNvrDialog({ onSaved }) {
     const remote = state.where === 'remote';
     ui.doneTitle.textContent = title;
     ui.doneText.textContent = remote
-      ? `"${saved.name}" will show its cameras as soon as the recorder connects to this app. That can take a minute after you turn the setting on.`
-      : isEdit() ? `"${saved.name}" is up to date.` : `"${saved.name}" is now in your list.`;
+      ? `"${saved.name}" will show its cameras as soon as the recorder connects to ${info.desktop ? 'our server' : 'this app'}. That can take a minute after you turn the setting on.`
+      : isEdit() ? `"${saved.name}" is up to date.` : `"${saved.name}" is now in your list${info.desktop ? ', on this PC only' : ''}.`;
     hideResult();
     setState({ step: 'done', busy: false });
     focusStep();
@@ -303,6 +330,7 @@ export function createNvrDialog({ onSaved }) {
   ui.back.addEventListener('click', () => { hideResult(); setState({ step: 'connect' }); focusStep(); });
   ui.cancel.addEventListener('click', close);
   ui.close.addEventListener('click', close);
+  ui.desktopLink.addEventListener('click', close);
   ui.dialog.addEventListener('close', () => { clearTimeout(closeTimer); run += 1; });
   ui.advanced.addEventListener('toggle', () => render(state.step));
   [ui.connect, ui.name, ui.done].forEach((section) => section.addEventListener('animationend', (e) => {
@@ -347,7 +375,7 @@ export function createNvrDialog({ onSaved }) {
       run += 1;
       form.reset();
       if (editing) fillForm(form, nvr);
-      const where = editing ? whereOf(nvr) : 'local';
+      const where = editing ? whereOf(nvr) : info.localRecorders ? 'local' : 'remote';
       form.elements.where.value = where;
       clearFieldErrors(form);
       hideResult();
@@ -362,6 +390,7 @@ export function createNvrDialog({ onSaved }) {
       render();
       ui.dialog.showModal();
       if (where === 'remote') loadSetup();
+      loadInfo();
       focusStep();
     },
   });

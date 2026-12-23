@@ -1,0 +1,30 @@
+// Calls only the desktop app answers (/api/desktop/…), and the server's offer of the app itself.
+import { envelopeError, OFFLINE_MESSAGE } from '../api.js';
+import { authFetch } from '../auth/auth-fetch.js';
+
+async function call(method, path, body) {
+  let res;
+  try {
+    res = await authFetch(path, { method, ...(body === undefined ? {} : { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }) });
+  } catch {
+    throw Object.assign(new Error(OFFLINE_MESSAGE), { code: 'OFFLINE' });
+  }
+  const json = await res.json().catch(() => null);
+  if (!json?.success) throw envelopeError(res, json);
+  return json.data;
+}
+const connection = (id) => `api/desktop/recorders/${encodeURIComponent(id)}/connection`;
+
+export const desktopApi = Object.freeze({
+  /** The installer this server offers: { version, size, sha256 }, or null. */
+  release: () => call('GET', 'api/desktop-app'),
+  state: () => call('GET', 'api/desktop/state'),
+  saveSettings: (settings) => call('PUT', 'api/desktop/settings', settings),
+  openWindow: () => call('POST', 'api/desktop/window', {}),
+  checkUpdate: () => call('POST', 'api/desktop/updates/check', {}),
+  installUpdate: () => call('POST', 'api/desktop/updates/install', {}),
+  connection: (id) => call('GET', connection(id)),
+  connect: (id, input) => call('POST', connection(id), { ...input, confirm: true }),
+  connectionProgress: (id) => call('GET', `${connection(id)}/progress`),
+  putBack: (id) => call('DELETE', connection(id), {}),
+});

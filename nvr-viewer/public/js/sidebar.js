@@ -1,3 +1,4 @@
+import { placeShort, placeText } from './app-info.js';
 import { el } from './dom.js';
 import { icon } from './icons.js';
 import { onlineState, pad2 } from './format.js';
@@ -104,7 +105,7 @@ function recorderRow(nvr, view, expanded) {
       icon(expanded ? 'caret-down' : 'caret-right', { size: 14 }),
       el('span', { className: 'nvr-text' }, [
         el('span', { className: 'nvr-item-name', text: nvr.name }),
-        el('span', { className: `state ${status.tone}`, attrs: { title: status.title }, text: status.label }),
+        el('span', { className: `state ${status.tone}`, attrs: { title: [status.title, placeText(nvr)].filter(Boolean).join(' · ') }, text: [status.label, placeShort(nvr)].filter(Boolean).join(' · ') }),
       ]),
     ]),
     el('button', {
@@ -119,7 +120,7 @@ function recorderRow(nvr, view, expanded) {
 function signature(view) {
   return JSON.stringify([
     view.loaded, view.filter, view.focusedKey, view.isAdmin, [...view.collapsed], [...view.onWall],
-    view.nvrs.map((n) => [n.id, n.name, view.healthOf(n.id)?.status,
+    view.nvrs.map((n) => [n.id, n.name, placeText(n), view.healthOf(n.id)?.status,
       (view.camerasById[n.id] ?? null)?.map((c) => [c.cameraNo, c.name, c.online, c.ipAddress, c.protocol,
         view.abilitiesOf ? view.abilitiesOf({ nvrId: n.id, cameraNo: c.cameraNo }) : null])]),
   ]);

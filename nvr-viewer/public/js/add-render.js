@@ -5,6 +5,7 @@ import { icon } from './icons.js';
 import { describeFound } from './add-copy.js';
 import { readRemoteAccess } from './add-api.js';
 import { isLoopbackHost } from './loopback.js';
+import { serverHost } from './app-info.js';
 
 /** Renders the status box under the form: pending, success or error with tips. */
 export function renderResult(box, kind, title, lines = []) {
@@ -33,7 +34,7 @@ export function renderFound(box, info, address) {
  * @returns {Promise<boolean>} true when this app takes Hikvision (ISUP) connections
  */
 export async function renderSetup(ui) {
-  const host = location.hostname;
+  const host = await serverHost();
   const isLoopback = isLoopbackHost(host);
   ui.setupHosts.forEach((node) => {
     node.textContent = isLoopback ? "this app's internet address (ask your installer)" : host;

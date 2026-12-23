@@ -156,7 +156,7 @@
               <i data-icon="hard-drives" data-size="18"></i>
               <span class="add-choice-text">
                 <strong>On this network</strong>
-                <small>Or reachable by its address</small>
+                <small id="add-local-help">Or reachable by its address</small>
               </span>
             </label>
             <label class="add-choice">
@@ -164,10 +164,11 @@
               <i data-icon="broadcast" data-size="18"></i>
               <span class="add-choice-text">
                 <strong>At another site</strong>
-                <small>It connects to this app</small>
+                <small id="add-remote-help">It connects to this app</small>
               </span>
             </label>
           </div>
+          <p id="add-desktop-hint" class="add-desktop-hint" hidden><i data-icon="monitor-play"></i><span>Is the recorder on your own network? This website can't reach it there. <a href="#/settings" id="add-desktop-link">Use the desktop app</a>, or set the recorder to connect here as below.</span></p>
         </fieldset>
 
         <fieldset id="add-brand" class="add-where add-brand" data-where="remote" hidden>

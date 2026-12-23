@@ -282,6 +282,12 @@ function remoteSiteItems(nvr) {
   ];
 }
 
+/** The desktop app: connects a recorder of this PC to our server, or puts it back. */
+async function publishRecorder(nvr) {
+  const { openPublish } = await import('./desktop/publish-dialog.js');
+  await openPublish({ id: nvr.desktop.localId, name: nvr.name }, { onChanged: () => fleet.refresh() });
+}
+
 /** The "⋯" menu of a recorder row. */
 function recorderMenu(nvr, anchor) {
   const configurable = canConfigure(nvr);
@@ -297,6 +303,7 @@ function recorderMenu(nvr, anchor) {
     { label: 'Details', icon: 'info', onSelect: () => openRecorderDetails(nvr) },
     isCamera ? null : { label: 'Health and settings', icon: 'pulse', perm: 'health.view', cap: 'health.recorder', nvrId: nvr.id, onSelect: () => openRecorderHealth(nvr, api) },
     ...remoteSiteItems(nvr),
+    nvr.desktop && !isCamera ? { label: nvr.desktop.place === 'pc' ? 'Watch from anywhere…' : 'Connection to our server…', icon: 'globe-simple', onSelect: () => publishRecorder(nvr) } : null,
     isCamera ? null : { label: 'Cameras', icon: 'video-camera', perm: 'settings.read', nvrId: nvr.id, disabled: !configurable, reason, onSelect: () => camerasDialog.open(nvr, namesOf(nvr.id), { editReason: cameraEditReason(nvr) }) },
     isCamera && !configurable ? null : { label: 'Settings', icon: 'gear-six', perm: 'settings.read', nvrId: nvr.id, disabled: !configurable, reason, onSelect: () => settingsDialog.open(nvr) },
     { label: isCamera ? 'Edit camera…' : 'Edit recorder…', icon: 'plugs', perm: 'recorders.manage', nvrId: nvr.id, onSelect: () => nvrDialog.open(nvr) },
@@ -528,6 +535,8 @@ const sections = createSections({
   loadOverview: (id) => fleet.loadOverview(id),
   onAdd: () => nvrDialog.open(),
   onMenu: recorderMenu,
+  onRecordersChanged: () => fleet.refresh(),
+  onEdit: (nvr) => nvrDialog.open(nvr),
   onShowRecorder: (id) => {
     const refs = allRefs().filter((r) => r.nvrId === id);
     if (refs.length) setWall(withOnly(state.wall, refs));
