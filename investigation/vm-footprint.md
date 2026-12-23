@@ -717,6 +717,19 @@ Commit `5310971` (an Owner is offered Owner and Admin when inviting). No migrati
 - **Settings test:** camera 1 brightness 50 -> 51 -> 50 on J13218363 and on NVR001; every setting read back as before. The change records stay in the app's settings history.
 - **Test data in the app until the user asks for its removal:** TEST Org, members TEST Admin, TEST Viewer and TEST Guard, roles "TEST No access", "TEST Live one" and "TEST Recordings one". Audit rows stay.
 
+### 15.4f Viewer updates (2026-12-23, approved by the user: "resolve everything please and deploy once everything is done")
+
+| Image | Commit | What |
+|---|---|---|
+| `vm-20261223c` (`8a8761b55b9c`) | `e5489ff` | Members' video fix, invite and give access per place, usage counts, small fixes. Migration 0034 (one nullable column on `app.invitations`), schema at 34 |
+| `vm-20261223d` (`ae71e7b752f6`) | `386681c` | Right cameras and recorder status for someone given only live or only recordings. No migration |
+| `vm-20261223e` (`3913e91e8bfe`, = `latest`) | `3b2e412` | Plain words and no dead buttons for the same people. Screen files only |
+
+- **Backups:** `/root/nvr-backup-20261223T151456Z/` and `/root/nvr-backup-20261223T153206Z/`, dumps `daily/nvr-20261223T151456Z.dump` and `daily/nvr-20261223T153206Z.dump`, `.env.bak-20261223T151456Z`, `Caddyfile.bak-20261223T151456Z`. Build folders removed.
+- **Undo:** in `/opt/nvr-platform`: `sudo docker tag nvr-viewer:vm-20261223b nvr-viewer:latest && sudo docker compose up -d nvr-viewer`. The new column can stay.
+- **More test data until the user asks for its removal:** member TEST Invited (MoreYeahs and TEST Org), roles "Live", "Recordings" and "Live, recordings" (made by giving access). TEST Org's rules (2FA for everyone, support approval) were switched on and off again.
+- **Known:** when many streams start in the same second the Hikvision recorder sometimes misses one; the player asks again by itself. Seven cameras (3, 6, 12, 14, 23, 24, 28) send no video from the recorder.
+
 ### 15.5 Restore a dump, removal
 
 - **Restore a dump** (data loss in Postgres): stop nvr-viewer; `sudo docker compose stop postgres-backup`; restore the chosen `daily/…dump` into a fresh database (the roles exist already on the live cluster): as `postgres` on the socket (`sudo docker exec -i nvr-postgres …`) `dropdb nvr`, `createdb nvr`, then re-run the database part of `init.sql` (`revoke all on database nvr from public; grant connect on database nvr to nvr_owner, nvr_app, nvr_system, nvr_backup; grant create on database nvr to nvr_owner; create extension if not exists citext;`), then pipe the dump in: `sudo cat /var/lib/docker/volumes/nvr-backups/_data/daily/<file> | sudo docker exec -i nvr-postgres pg_restore -U postgres -d nvr --exit-on-error --single-transaction`; `sudo docker compose run --rm nvr-migrate`; start nvr-viewer and postgres-backup. The master key must be the one the dump was made with. There is no point-in-time recovery on this VM (spec §15.4).
