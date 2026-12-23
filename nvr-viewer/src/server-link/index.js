@@ -102,8 +102,11 @@ export function createServerLink({ service, file, seal, logger = { info() {}, wa
       const before = await kept.get(nvr.id);
       if (!before) throw new IsapiError('NOT_FOUND', 'There are no earlier settings kept for this recorder.');
       const link = await open(nvr);
-      await link.restore(before.document);
-      const after = await link.read();
+      // Never changed (a user without the right to change settings, say): nothing to write, and it would refuse this too.
+      const current = await link.read();
+      const isUnchanged = link.isSame(current, before.document);
+      if (!isUnchanged) await link.restore(before.document);
+      const after = isUnchanged ? current : await link.read();
       if (!link.isSame(after, before.document)) throw new IsapiError('NOT_APPLIED', 'The recorder did not take its earlier settings back. They are still kept, so you can try again.');
       await kept.drop(nvr.id);
       logger.info(`${nvr.name || nvr.id}: its earlier connection settings are back.`);

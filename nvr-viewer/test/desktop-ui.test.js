@@ -170,11 +170,12 @@ test('the download is offered only when this server has the app', async () => {
 test('"This PC": start with Windows is saved, a refusal turns the switch back, updates are said plainly', async () => {
   const { pcSettings, updateText } = await import('../public/js/desktop/pc-settings.js');
   const saved = [];
+  let asked = 0;
   const client = {
-    state: async () => ({ startWithWindows: false, engine: { running: false, reason: 'It is starting.' }, update: { stage: 'available', version: '1.3.0' }, recorders: [{ id: 'aaaa0001', name: 'Shed', serverId: null }] }),
+    state: async () => ({ startWithWindows: false, engine: { running: asked++ > 0, reason: asked > 1 ? '' : 'It is starting.' }, update: { stage: 'available', version: '1.3.0' }, recorders: [{ id: 'aaaa0001', name: 'Shed', serverId: null }] }),
     saveSettings: async (s) => { saved.push(s); if (saved.length > 1) throw new Error('No.'); return s; },
   };
-  const block = pcSettings(appInfoFrom({ desktop: DESKTOP }).desktop, { client });
+  const { node: block } = pcSettings(appInfoFrom({ desktop: DESKTOP }).desktop, { client });
   await settle();
   assert.match(texts(block), /can't be reached now.*It is starting\./);
   assert.ok(buttonOf(block, 'Install and restart'));

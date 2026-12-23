@@ -64,7 +64,7 @@ async function start() {
   const login = { get: () => app.getLoginItemSettings().openAtLogin, set: (openAtLogin) => { if (app.isPackaged) app.setLoginItemSettings({ openAtLogin }); } };
   const desktopApi = createDesktopApi({ info, engineState: host.state, login, openWindow: () => windows?.show(), publish: createPublisher({ memory, serverUrl: config.url }) });
   const gateway = createGateway({
-    server, jar, engine: host.backend, memory, info, desktopApi, logger,
+    server, jar, engine: host.backend, waitForEngine: true, memory, info, desktopApi, logger,
     serveFile: createPages({ publicDir: path.join(VIEWER_DIR, 'public'), createStaticHandler }),
     validators: { views: validateViews, tours: validateTours },
   });

@@ -7,6 +7,9 @@ import { api } from '../api.js';
 import { desktopApi } from './desktop-api.js';
 import { openPublish } from './publish-dialog.js';
 
+/** The part that talks to recorders here starts after the windows: asked again until it runs. */
+const ENGINE_RETRY_MS = 3000;
+
 const button = (text, onClick, { iconName, className = 'btn btn-sm' } = {}) => el('button', { className, attrs: { type: 'button' }, on: { click: onClick } }, [iconName ? icon(iconName, { size: 14 }) : null, text].filter(Boolean));
 
 /** What the update line says. @param {object|null} update @returns {string} */
@@ -21,6 +24,7 @@ export function updateText(update) {
 /**
  * @param {import('../app-info.js').DesktopInfo} info
  * @param {{ onChanged?: () => void, onEdit?: (nvr: object) => void, client?: typeof desktopApi }} [deps]
+ * @returns {{ node: HTMLElement, refresh: () => Promise<void> }}
  */
 export function pcSettings(info, { onChanged = () => {}, onEdit = () => {}, client = desktopApi } = {}) {
   const status = el('p', { className: 'muted', attrs: { role: 'status' } });
@@ -63,6 +67,7 @@ export function pcSettings(info, { onChanged = () => {}, onEdit = () => {}, clie
     );
   }
 
+  let retry = null;
   async function load() {
     try {
       const s = await client.state();
@@ -71,11 +76,13 @@ export function pcSettings(info, { onChanged = () => {}, onEdit = () => {}, clie
       engine.textContent = `Recorders on this network can't be reached now: that part of the app is starting or stopped. ${s.engine.reason}`.trim();
       renderRecorders(s.recorders);
       renderUpdate(s.update);
+      clearTimeout(retry);
+      if (!s.engine.running) retry = setTimeout(load, ENGINE_RETRY_MS);
     } catch (err) { status.textContent = err.message; }
   }
   load();
 
-  return el('section', { className: 'home-block', attrs: { 'aria-labelledby': 'settings-pc-title' } }, [
+  const node = el('section', { className: 'home-block', attrs: { 'aria-labelledby': 'settings-pc-title' } }, [
     el('div', { className: 'home-block-head' }, [el('h2', { text: 'This PC', attrs: { id: 'settings-pc-title' } }), el('span', { className: 'muted', text: `Version ${info.version}` })]),
     engine,
     el('div', { className: 'settings-row' }, [
@@ -87,4 +94,5 @@ export function pcSettings(info, { onChanged = () => {}, onEdit = () => {}, clie
     el('p', { className: 'muted', text: "Kept only on this PC, for whoever signs in on it. Watching them directly isn't noted in the server's activity log." }),
     recorders, status,
   ]);
+  return { node, refresh: load };
 }

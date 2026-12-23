@@ -50,11 +50,19 @@ export function createSettingsPage(root, { onAdd, onMenu, onRecordersChanged = (
   const list = el('div', { className: 'settings-recorders' });
   let signature = '';
   // In a browser: where to get the desktop app. In the app: this PC's own settings.
+  let refreshPc = () => {};
+  let seenNvrs = '';
   const pcSlot = el('div', { className: 'settings-pc' });
   loadAppInfo().then(async (info) => {
-    const block = info.desktop ? (await import('./desktop/pc-settings.js')).pcSettings(info.desktop, { onChanged: onRecordersChanged, onEdit }) : await desktopDownload();
-    if (block) pcSlot.replaceChildren(block);
-    if (info.desktop) root.querySelector('#settings-browser-title').textContent = 'On this screen';
+    if (!info.desktop) {
+      const offer = await desktopDownload();
+      if (offer) pcSlot.replaceChildren(offer);
+      return;
+    }
+    const pc = (await import('./desktop/pc-settings.js')).pcSettings(info.desktop, { onChanged: onRecordersChanged, onEdit });
+    refreshPc = pc.refresh;
+    pcSlot.replaceChildren(pc.node);
+    root.querySelector('#settings-browser-title').textContent = 'On this screen';
   }).catch(() => undefined);
 
   root.replaceChildren(el('div', { className: 'page settings' }, [
@@ -77,6 +85,8 @@ export function createSettingsPage(root, { onAdd, onMenu, onRecordersChanged = (
   ]));
 
   function render(s) {
+    const nvrs = JSON.stringify(s.nvrs);
+    if (nvrs !== seenNvrs) { seenNvrs = nvrs; refreshPc(); }
     const rows = recorderRows(s);
     // Tooltips (how fast the recorder answered) change with every check: not worth a rebuild.
     const sig = JSON.stringify([rows.map(({ title, ...rest }) => rest), s.nvrs, s.nvrsLoaded]);

@@ -151,3 +151,17 @@ test('an organisation page says which organisation it means', async (t) => {
   await w.call('GET', '/api/org/members', { headers: { 'x-nvr-org': 'org7' } });
   assert.equal(w.server.asked.at(-1).headers['x-nvr-org'], 'org7');
 });
+
+test('while the app starts, questions about recorders wait for the engine instead of calling them lost', async (t) => {
+  const w = await startWorld(t, { signIn: false, waitForEngine: true, values: { pairs: { [S2]: L2 } } });
+  const signedIn = await w.call('POST', '/api/auth/sign-in', { body: { email: 'someone@example.com', password: 'made-up' } });
+  assert.equal(signedIn.status, 200, 'signing in does not wait');
+  await w.call('GET', '/api/me');
+  const asked = w.call('GET', '/api/nvrs');
+  const early = await Promise.race([asked.then(() => 'answered'), new Promise((r) => { setTimeout(() => r('waiting'), 100); })]);
+  assert.equal(early, 'waiting');
+  await w.startEngine();
+  const list = (await asked).data;
+  assert.deepEqual(list.find((n) => n.id === S2).desktop, { place: 'both', localId: L2, direct: true });
+  assert.ok(list.some((n) => n.id === L1));
+});

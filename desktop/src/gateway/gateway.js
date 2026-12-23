@@ -14,6 +14,8 @@ import {
   directPerms, livePerms, mergedRecorders, recorderPath, renameIn, streamParts,
 } from './recorders.js';
 
+/** How long requests wait for the engine when the app starts. */
+const ENGINE_WAIT_MS = 8000;
 export const TOKEN_COOKIE = 'nvr_desktop';
 const LOOPBACK = '127.0.0.1';
 const MAX_BODY_BYTES = 4 * 1024 * 1024;
@@ -47,19 +49,24 @@ const parse = (text) => { try { return text ? JSON.parse(text) : {}; } catch { r
  *   memory: { get: (key: string) => any, set: (key: string, value: unknown) => void },
  *   serveFile: (res: import('node:http').ServerResponse, pathname: string) => Promise<boolean>,
  *   validators: { views: Function, tours: Function },
+ *   waitForEngine?: boolean,
  *   desktopApi?: ((ctx: object) => Promise<{ status: number, json: any }|null>)|null,
  *   info: () => object, token?: string, logger?: { warn: Function, error: Function }, pairingOptions?: object,
  * }} deps
- *   engine: the engine on this PC, or null while it is not running; info: what /api/status says about the
+ *   engine: the engine on this PC, or null while it is not running; waitForEngine: it is starting now, so
+ *   requests about recorders wait for engineStarted() (at most ENGINE_WAIT_MS); info: what /api/status says about the
  *   app; desktopApi: answers /api/desktop/… (start with Windows, updates, connecting a recorder to the server)
  */
 export function createGateway({
-  server, jar, engine, memory, serveFile, validators, desktopApi = null, info, token = randomBytes(32).toString('base64url'),
+  server, jar, engine, memory, serveFile, validators, desktopApi = null, waitForEngine = false, info, token = randomBytes(32).toString('base64url'),
   logger = { warn() {}, error() {} }, pairingOptions = {},
 }) {
   let localIds = Object.freeze([]);
   let localNvrs = Object.freeze([]);
   let serverPolicy = '';
+  let engineCame = () => {};
+  // The windows open before the engine runs: without this wait its recorders would first look lost.
+  const engineFirst = waitForEngine ? new Promise((resolve) => { engineCame = resolve; setTimeout(resolve, ENGINE_WAIT_MS).unref?.(); }) : Promise.resolve();
   let serverReached = null;
   const pairing = createPairing({ server, engine, memory, ...pairingOptions });
   const shownLocalIds = () => localIds.filter((id) => !pairing.serverOf(id));
@@ -263,6 +270,7 @@ export function createGateway({
       const answer = await desktopApi?.({ ...ctx, signedIn, body: () => readJsonBody(req), gateway: api });
       return send(res, answer ?? fail(404, 'NOT_FOUND', 'Not found.'));
     }
+    if (signedIn && !NEEDS_NO_SESSION.test(url.pathname)) await engineFirst;
     if (EXACT[key]) return send(res, await EXACT[key](ctx));
     if (PASSED[key]) return PASSED[key](ctx);
     if (req.method === 'GET' && JOINED[url.pathname]) return send(res, await joined(url, JOINED[url.pathname]));
@@ -316,6 +324,7 @@ export function createGateway({
     socket.on('error', () => socket.destroy());
     const url = new URL(req.url ?? '/', `http://${LOOPBACK}`);
     if (!allowed(req) || !account.isSignedIn()) return refuse(socket, '403 Forbidden');
+    await engineFirst;
     const stream = streamParts(url.searchParams.get('src'));
     const id = stream?.id ?? recorderPath(url.pathname)?.id;
     if (isLocal(id)) {
@@ -362,7 +371,7 @@ export function createGateway({
       return port;
     },
     /** The engine is up (it starts after the windows): its recorders are read at once. */
-    async engineStarted() { await readLocal(); await pairing.checkAll(); },
+    async engineStarted() { await readLocal(); await pairing.checkAll(); engineCame(); },
     close() {
       pairing.stop();
       httpServer.closeAllConnections();

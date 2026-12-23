@@ -100,6 +100,16 @@ test('a recorder that says yes but keeps its settings is reported, and a refusal
   await assert.rejects(b.link.connect(NVR, OURS), { code: 'FORBIDDEN' });
 });
 
+test('after a refused change nothing is left to put back, also when the recorder refuses every write', async (t) => {
+  const { state, service } = hikvision({ refuse: 'FORBIDDEN' });
+  const { link } = await setup(t, service);
+  await assert.rejects(link.connect(NVR, OURS), { code: 'FORBIDDEN' });
+  const back = await link.putBack(NVR);
+  assert.equal(back.now.address, 'old.example.test');
+  assert.equal(back.before, null);
+  assert.equal(state.ehome, EHOME);
+});
+
 test('CP Plus: replaces the one server there with the web page\'s own command, and puts it back', async (t) => {
   const { state, service } = cpplus();
   const { link } = await setup(t, service);

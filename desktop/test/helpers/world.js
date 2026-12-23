@@ -94,7 +94,7 @@ export function engineRoutes() {
 }
 
 /** A signed-in app: server, engine and gateway, all on this computer's loopback. */
-export async function startWorld(t, { doc = OWNER_DOC, engineOn = true, signIn = true, values = {} } = {}) {
+export async function startWorld(t, { doc = OWNER_DOC, engineOn = true, signIn = true, waitForEngine = false, values = {} } = {}) {
   const server = await startSide('server', serverRoutes(doc), { needsSession: true });
   const engine = await startSide('engine', engineRoutes());
   const saved = new Map(Object.entries(values));
@@ -102,8 +102,9 @@ export async function startWorld(t, { doc = OWNER_DOC, engineOn = true, signIn =
   const jar = createCookieJar({ onChange: (c) => memory.set('cookies', c) });
   const serverBackend = createBackend({ base: server.base, name: 'Our server', jar, timeoutMs: 2000 });
   const engineBackend = createBackend({ base: engine.base, name: 'The engine', headers: { 'x-nvr-proxy-secret': 's' }, timeoutMs: 2000 });
+  const running = { engine: engineOn && !waitForEngine };
   const gateway = createGateway({
-    server: serverBackend, jar, engine: () => (engineOn ? engineBackend : null), memory, info: () => ({ version: '1.0.0', serverUrl: 'https://example.test/nvr/' }),
+    server: serverBackend, jar, engine: () => (running.engine ? engineBackend : null), waitForEngine, memory, info: () => ({ version: '1.0.0', serverUrl: 'https://example.test/nvr/' }),
     serveFile: async (res, p) => { if (p !== '/') return false; res.writeHead(200).end('page'); return true; },
     validators: { views: validateViews, tours: validateTours },
   });
@@ -134,7 +135,8 @@ export async function startWorld(t, { doc = OWNER_DOC, engineOn = true, signIn =
     await call('POST', '/api/auth/sign-in', { body: { email: 'someone@example.com', password: 'made-up' } });
     await call('GET', '/api/me');
     await call('GET', '/api/nvrs');
-    if (engineOn) for (let i = 0; i < 100 && !gateway.pairing.isDirect(S2); i += 1) await new Promise((r) => { setTimeout(r, 10); });
+    if (running.engine) for (let i = 0; i < 100 && !gateway.pairing.isDirect(S2); i += 1) await new Promise((r) => { setTimeout(r, 10); });
   }
-  return { server, engine, gateway, memory, call, live, port, jar };
+  const startEngine = () => { running.engine = true; return gateway.engineStarted(); };
+  return { server, engine, startEngine, gateway, memory, call, live, port, jar };
 }
