@@ -753,6 +753,7 @@ Image `nvr-viewer:vm-20261224a` (`9526f8357e55`, = `:latest`) from `git archive 
 - **Checks:** both recorders online (CP Plus back in 10 s); live video from both over the domain; read-only permission sweep gives the same answers on the domain and the IP; the 1.0.1 code accepts the 1.0.2 release; a separate copy of the app on the domain: sign-in page and all help checks fine. Not tried: a real 1.0.1 → 1.0.2 install; a recorder set to dial the name instead of the IP.
 - **Risk:** the VM has no Elastic IP. A stop and start in AWS gives it another address, and the domain and both recorders then point at the old one.
 - **Undo:** in `/opt/nvr-platform`: `sudo cp -p .env.bak-20261223T194058Z .env && sudo cp -p Caddyfile.bak-20261223T194058Z Caddyfile && sudo docker tag nvr-viewer:vm-20261223g nvr-viewer:latest && sudo docker compose up -d nvr-viewer caddy`. App: put `release-1.0.1.json` back as `desktop-app/release.json`. Apps already on 1.0.2 need the domain, so undo the site only if none is.
+- **Fix, 20:10 UTC the same day:** image `nvr-viewer:vm-20261224b` (`d5203612a358`, = `:latest`) from commit `02b0c8b`. With `vm-20261224a` every signed-out page reloaded without end in a browser (it asked `/api/status`, which needs a session); **do not go back to `vm-20261224a`**, use `vm-20261223g`. Only nvr-viewer was recreated. Checked in a real browser on the domain: each signed-out page loads once.
 
 ### 15.5 Restore a dump, removal
 
