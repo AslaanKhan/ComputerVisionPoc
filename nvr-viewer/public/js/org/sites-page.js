@@ -50,7 +50,7 @@ export function createSitesPage(root, { api, caps }) {
   const orgId = () => caps.current()?.org?.id;
   const canManageSites = () => caps.can('sites.manage') && caps.feature('org.sites');
   const canShare = () => caps.can('grants.manage') && caps.feature('sharing.grants');
-  const page = (children) => root.replaceChildren(el('div', { className: 'page org-page' }, children));
+  const page = (children) => root.replaceChildren(el('div', { className: 'page org-page org-cards' }, children));
 
   async function load() {
     [sites, recorders] = await Promise.all([api.sites(orgId()), api.recorders()]);
@@ -105,7 +105,7 @@ export function createSitesPage(root, { api, caps }) {
       ] : []),
     ];
     const titleId = uniqueId('org-site-title');
-    return el('section', { className: 'home-block org-site', attrs: { 'aria-labelledby': titleId } }, [
+    return el('section', { className: 'home-block org-site org-card', attrs: { 'aria-labelledby': titleId } }, [
       el('div', { className: 'home-block-head' }, [
         el('div', { className: 'org-site-head' }, [
           el('h2', { text: site.name, attrs: { id: titleId } }),

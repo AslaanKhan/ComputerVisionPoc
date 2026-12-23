@@ -66,11 +66,12 @@ export function createRoleEditor({ role, catalogue, mine, readOnly, heading, onS
   const form = el('form', { className: 'org-role-form', attrs: { novalidate: '', 'aria-label': heading } }, [
     el('div', { className: 'home-block-head' }, [
       el('h2', { text: heading }),
-      el('button', { className: 'btn btn-quiet btn-sm', attrs: { type: 'button' }, on: { click: onBack } }, [icon('caret-left', { size: 14 }), el('span', { text: 'All roles' })]),
+      el('button', { className: 'btn btn-quiet btn-sm org-roles-back', attrs: { type: 'button' }, on: { click: onBack } }, [icon('caret-left', { size: 14 }), el('span', { text: 'All roles' })]),
     ]),
     note,
     el('div', { className: 'org-role-fields' }, [name.node, about.node]),
-    ...groups,
+    // The groups flow into as many columns as fit, so a role reads on one screen instead of a long scroll.
+    el('div', { className: 'org-perm-groups' }, groups),
     message.node,
     el('div', { className: 'dialog-actions org-role-actions' }, [
       readOnly ? null : save,

@@ -65,8 +65,7 @@ body[data-support] { height: calc(100% - var(--support-h)); margin-top: var(--su
 
 /* ---------- Settings tabs ---------- */
 .org-tabs {
-  display: flex; flex-wrap: wrap; gap: 2px 4px; padding: 14px 24px 0; overflow-x: auto; scrollbar-width: none;
-  max-width: calc(920px + 48px);
+  display: flex; flex-wrap: nowrap; gap: 2px 4px; padding: 14px 24px 0; overflow-x: auto; scrollbar-width: none;
 }
 .org-tab {
   display: inline-flex; align-items: center; gap: 6px; flex: none;
@@ -78,8 +77,29 @@ body[data-support] { height: calc(100% - var(--support-h)); margin-top: var(--su
 .org-tab:focus-visible { outline-offset: -2px; }
 .org-tabs + .page { padding-top: 14px; }
 .org-page-host > .page, .org-page { padding-top: 14px; }
-.org-page { display: grid; gap: 16px; max-width: 920px; }
+.org-page { display: grid; gap: 16px; max-width: var(--page-max); }
+
+/* ---------- Wide screens: the pages listed down the left, the open page fills the rest ----------
+   Settings and the platform console have a dozen pages: a row of tabs wrapped onto two lines and the pages
+   were held to 920px, leaving half a 1920px screen empty. From 1100px the list stands in its own column
+   (sticky, so it stays while a long page scrolls) and the page takes the remaining width up to --page-max. */
+@media (min-width: 1100px) {
+  .section:has(> .org-tabs) { display: grid; grid-template-columns: 208px minmax(0, 1fr); align-content: start; container-type: size; }
+  .section > .org-tabs {
+    grid-column: 1; grid-row: 1 / span 40; align-self: start; position: sticky; top: 0;
+    flex-direction: column; gap: 2px; min-height: 100cqh; padding: 20px 10px 24px 16px; overflow: visible;
+    border-right: 1px solid var(--line);
+  }
+  .section > .org-tabs ~ * { grid-column: 2; min-width: 0; }
+  .section > .org-tabs ~ .page, .section > .org-tabs ~ .org-page-host > .page, .section > .org-tabs ~ .org-page-host > .org-page { padding-top: 20px; }
+  .section > .org-tabs .org-tab { height: 34px; padding: 0 10px; font-size: 13px; }
+}
 .org-denied-title { font-size: 13.5px; font-weight: 650; }
+/* Pages of like cards (sites, shares by place): as many across as fit, the page's own block across the top. */
+.org-cards { grid-template-columns: repeat(auto-fill, minmax(min(460px, 100%), 1fr)); align-items: start; }
+.org-cards > :not(.org-card) { grid-column: 1 / -1; }
+/* Usage: the limits lead, what the plan leaves out beside them. */
+@media (min-width: 1280px) { .org-usage { grid-template-columns: minmax(0, 2fr) minmax(300px, 1fr); align-items: start; } }
 
 /* ---------- Tables (members, audit): rows become cards on a narrow screen ---------- */
 .org-table-wrap { min-width: 0; }
@@ -130,6 +150,22 @@ body[data-support] { height: calc(100% - var(--support-h)); margin-top: var(--su
 .org-role-row { grid-template-columns: 24px minmax(0, 1fr) auto auto; }
 .org-role-form { display: grid; gap: 14px; }
 .org-role-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; }
+/* Roles: the list, and the open role beside it on a wide screen (roles-page.js). */
+.org-roles { display: grid; gap: 16px; align-items: start; }
+.org-roles-none:empty { display: none; }
+.org-role-row[aria-current="true"] { background: var(--accent-soft); border-radius: var(--radius); }
+.org-role-row[aria-current="true"] strong { color: var(--accent); }
+@media (max-width: 1279px) {
+  .org-roles.is-open > .org-roles-list { display: none; } /* the role replaces the list; "All roles" goes back */
+}
+@media (min-width: 1280px) {
+  .org-roles { grid-template-columns: minmax(280px, 340px) minmax(0, 1fr); }
+  .org-roles-list { position: sticky; top: 16px; }
+  .org-roles-back { display: none; }
+}
+/* The permission groups flow into columns: about 47 switches read on one screen, not five. */
+.org-perm-groups { columns: 3 300px; column-gap: 14px; }
+.org-perm-groups > .org-perm-group { break-inside: avoid; margin-bottom: 14px; }
 .org-perm-group { display: grid; gap: 2px; margin: 0; padding: 10px 12px 12px; border: 1px solid var(--line); border-radius: var(--radius); min-width: 0; }
 .org-perm-group legend { padding: 0 4px; font-size: 12.5px; font-weight: 650; color: var(--text-2); }
 .org-perm { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 2px 12px; padding: 5px 0; min-width: 0; }
@@ -138,7 +174,8 @@ body[data-support] { height: calc(100% - var(--support-h)); margin-top: var(--su
 .org-perm.is-off .diag-switch { cursor: default; color: var(--text-3); }
 .org-perm.is-off .diag-switch-track { opacity: .55; }
 .org-perm-meta { display: inline-flex; align-items: baseline; gap: 8px; margin-left: 44px; min-width: 0; }
-.org-perm-key { font-family: var(--font-mono); font-size: 11px; color: var(--text-3); }
+.org-perm-key { font-family: var(--font-mono); font-size: 11px; color: var(--text-3); display: none; }
+:root[data-admin] .org-perm-key { display: inline; } /* the permission's code, for installers ("Show technical tools") */
 .org-perm-why { font-size: 11.5px; color: var(--warn); font-weight: 600; white-space: nowrap; }
 .org-role-actions { justify-content: flex-start; }
 

@@ -1,6 +1,7 @@
 /**
  * Roles (#/settings/roles, spec §13): the built-in roles (read-only, "Copy") and the org's own,
- * and the editor for one role. Changes keep to §7.3: a role never holds what the plan lacks or
+ * and the editor for one role. On a wide screen the list stays on the left and the open role fills the
+ * rest (the first one opens by itself); on a narrow one the role replaces the list, with "All roles" back. Changes keep to §7.3: a role never holds what the plan lacks or
  * what the editor doesn't hold (the server checks again). A save made while someone else changed
  * the role is refused (409 STALE) and said so; a role still given can't be deleted (409 ROLE_IN_USE).
  */
@@ -29,11 +30,14 @@ export function createRolesPage(root, { api, caps }) {
   const message = messageLine();
   let roles = [];
   let catalogue = null;
+  /** The role open beside the list: its id, 'new' while making one, or null. */
+  let openId = null;
 
   const orgId = () => caps.current()?.org?.id;
   const canEdit = () => caps.can('roles.manage') && caps.feature('roles.custom');
   const mine = () => (caps.current()?.orgPerms ? new Set(caps.current().orgPerms) : null);
   const page = (children) => root.replaceChildren(el('div', { className: 'page org-page' }, children));
+  const wide = () => Boolean(globalThis.matchMedia?.('(min-width: 1280px)')?.matches);
 
   async function load() {
     const [list, perms] = await Promise.all([api.roles(orgId()), catalogue ? Promise.resolve(catalogue) : api.permissions()]);
@@ -62,7 +66,7 @@ export function createRolesPage(root, { api, caps }) {
     }, [icon('dots-three')]);
     more.addEventListener('click', () => toggleMenu(more, items, { label }));
     const count = (role.permissions ?? []).length;
-    return el('li', { className: 'settings-item org-role-row' }, [
+    return el('li', { className: 'settings-item org-role-row', attrs: openId === role.id ? { 'aria-current': 'true' } : {} }, [
       icon(role.builtin ? 'shield-check' : 'identification-badge', { size: 20 }),
       el('div', { className: 'settings-item-text' }, [
         el('strong', { text: role.name }),
@@ -73,13 +77,13 @@ export function createRolesPage(root, { api, caps }) {
     ]);
   }
 
-  function showList(note) {
+  function listBlock() {
     const add = el('button', {
       className: 'btn btn-primary btn-sm', attrs: { type: 'button', 'data-perm': 'roles.manage', 'data-cap': 'roles.custom' }, on: { click: () => openNew() },
     }, [icon('plus', { size: 14 }), el('span', { text: 'New role' })]);
     const builtin = roles.filter((r) => r.builtin);
     const own = roles.filter((r) => !r.builtin);
-    page([el('section', { className: 'home-block', attrs: { 'aria-labelledby': 'org-roles-title' } }, [
+    return el('section', { className: 'home-block org-roles-list', attrs: { 'aria-labelledby': 'org-roles-title' } }, [
       el('div', { className: 'home-block-head' }, [el('h2', { text: 'Roles', attrs: { id: 'org-roles-title' } }), add]),
       message.node,
       el('h3', { className: 'home-subhead', text: 'Built-in' }),
@@ -87,20 +91,33 @@ export function createRolesPage(root, { api, caps }) {
       el('h3', { className: 'home-subhead', text: 'Your own' }),
       own.length ? el('ul', { className: 'settings-list' }, own.map(roleRow))
         : el('p', { className: 'muted', text: 'None yet. Copy a built-in role, or make a new one.' }),
-    ])]);
+    ]);
+  }
+
+  /** The list, and beside it the open role (or, on a wide screen, the first one). */
+  function layout(editor) {
+    page([el('div', { className: `org-roles${editor ? ' is-open' : ''}` }, [listBlock(), editor ?? el('div', { className: 'org-roles-none' })])]);
+  }
+
+  /** @param {string} [note] @param {string|null} [keepId] the role to keep open beside the list on a wide screen */
+  function showList(note, keepId = null) {
+    const keep = wide() ? roles.find((r) => r.id === keepId) ?? roles[0] : null;
+    if (keep) openRole(keep, { focus: false });
+    else { openId = null; layout(null); }
     if (note) message.info(note);
   }
 
-  function showEditor({ role, heading, readOnly, onSave, onCopy }) {
-    page([createRoleEditor({ role, catalogue, mine: mine(), readOnly, heading, onSave, onBack: () => showList(), onCopy })]);
-    root.querySelector('input:not([disabled])')?.focus();
+  function showEditor({ role, heading, readOnly, onSave, onCopy, focus = true }) {
+    layout(createRoleEditor({ role, catalogue, mine: mine(), readOnly, heading, onSave, onBack: () => showList(), onCopy }));
+    if (focus) root.querySelector('.org-role input:not([disabled])')?.focus();
   }
 
-  function openRole(role) {
+  function openRole(role, { focus = true } = {}) {
+    openId = role.id;
     const readOnly = role.builtin || !canEdit();
     showEditor({
       role, heading: role.name, readOnly,
-      onCopy: canEdit() ? () => openCopy(role) : undefined,
+      onCopy: canEdit() ? () => openCopy(role) : undefined, focus,
       onSave: async (input) => {
         try {
           await api.updateRole(orgId(), role.id, input, role.updatedAt);
@@ -108,12 +125,13 @@ export function createRolesPage(root, { api, caps }) {
           throw Object.assign(new Error(roleErrorMessage(err), { cause: err }), { code: err.code });
         }
         await load();
-        showList(`Saved ${input.name}.`);
+        showList(`Saved ${input.name}.`, role.id);
       },
     });
   }
 
   function openNew(start = { name: '', description: '', permissions: [] }) {
+    openId = 'new';
     showEditor({
       role: start, heading: 'New role', readOnly: false,
       onSave: async (input) => {
@@ -123,7 +141,7 @@ export function createRolesPage(root, { api, caps }) {
           throw new Error(roleErrorMessage(err), { cause: err });
         }
         await load();
-        showList(`Made ${input.name}.`);
+        showList(`Made ${input.name}.`, roles.find((r) => r.name === input.name)?.id ?? null);
       },
     });
   }

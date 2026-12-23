@@ -32,7 +32,7 @@ export function createSharingPage(root, { api, caps }) {
   let grants = [];
   let roles = [];
   const org = () => caps.current()?.org ?? {};
-  const page = (children) => root.replaceChildren(el('div', { className: 'page org-page' }, children));
+  const page = (children) => root.replaceChildren(el('div', { className: 'page org-page org-cards' }, children));
 
   async function load() {
     [grants, roles] = await Promise.all([api.grants(org().id), api.roles(org().id)]);
@@ -72,7 +72,7 @@ export function createSharingPage(root, { api, caps }) {
   function resourceBlock({ resource, grants: list }) {
     const titleId = uniqueId('share-res');
     const words = resourceWords(resource ?? {});
-    return el('section', { className: 'home-block', attrs: { 'aria-labelledby': titleId } }, [
+    return el('section', { className: 'home-block org-card', attrs: { 'aria-labelledby': titleId } }, [
       el('div', { className: 'home-block-head' }, [el('h2', { text: words.charAt(0).toUpperCase() + words.slice(1), attrs: { id: titleId } })]),
       el('ul', { className: 'settings-list' }, list.map(grantRow)),
     ]);

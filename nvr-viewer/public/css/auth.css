@@ -83,8 +83,8 @@ body[data-auth="page"] > :not(.auth-view):not(dialog):not(.menu) { display: none
 
 /* ---------- The account page ---------- */
 .account-grid {
-  display: grid; gap: 16px; align-items: start; max-width: 1120px;
-  grid-template-columns: repeat(auto-fill, minmax(min(360px, 100%), 1fr));
+  display: grid; gap: 16px; align-items: start; max-width: var(--page-max);
+  grid-template-columns: repeat(auto-fill, minmax(min(440px, 100%), 1fr));
 }
 .account-page-message { margin-bottom: 12px; }
 .account-lead { font-size: 12.5px; }

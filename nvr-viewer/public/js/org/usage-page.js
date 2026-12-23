@@ -45,7 +45,7 @@ export function featuresOff(doc, byKey) {
  */
 export function createUsagePage(root, { api, caps }) {
   let byKey = null;
-  const page = (children) => root.replaceChildren(el('div', { className: 'page org-page' }, children));
+  const page = (children) => root.replaceChildren(el('div', { className: 'page org-page org-usage' }, children));
 
   async function enter() {
     page([el('p', { className: 'muted', text: 'Loading…' })]);

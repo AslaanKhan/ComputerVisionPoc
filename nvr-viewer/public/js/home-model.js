@@ -77,6 +77,33 @@ export function problemList(s) {
   return { items: all.slice(0, MAX_PROBLEMS), more: Math.max(0, all.length - MAX_PROBLEMS) };
 }
 
+/** A camera's dot: sending video, not sending, or not known (its recorder is silent, or not asked yet). */
+const cameraTone = (camera, recorderDown) => {
+  if (recorderDown || typeof camera.online !== 'boolean') return 'checking';
+  return camera.online ? 'online' : 'warn';
+};
+
+/**
+ * Every camera at a glance, by recorder: names and states only, from what the app already knows.
+ * Asks the recorders nothing. Single cameras are left out (the recorder table shows them), and so
+ * are recorders whose cameras have not been read yet.
+ * @param {{ nvrs: object[], cameras: Record<string, object[]>, health: Record<string, object> }} s
+ * @returns {{ id: string, name: string, down: boolean, cameras: { cameraNo: number, name: string, tone: string }[] }[]}
+ */
+export function cameraBoard(s) {
+  return s.nvrs
+    .filter((n) => n.deviceKind !== 'camera' && s.cameras[n.id]?.length)
+    .map((n) => {
+      const down = DOWN.has(s.health[n.id]?.status);
+      return {
+        id: n.id,
+        name: n.name,
+        down,
+        cameras: s.cameras[n.id].map((c) => ({ cameraNo: c.cameraNo, name: c.name, tone: cameraTone(c, down) })),
+      };
+    });
+}
+
 /**
  * The one sentence at the top of Home.
  * @param {{ nvrs: object[], nvrsLoaded: boolean, cameras: Record<string, object[]>, health: Record<string, object> }} s

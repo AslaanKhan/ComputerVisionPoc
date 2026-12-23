@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  MAX_PROBLEMS, OVERVIEW_MAX_AGE_MS, overviewsToLoad, problemList, recorderRows, siteSummary, storageOf,
+  cameraBoard, MAX_PROBLEMS, OVERVIEW_MAX_AGE_MS, overviewsToLoad, problemList, recorderRows, siteSummary, storageOf,
 } from '../public/js/home-model.js';
 
 const nvrA = Object.freeze({ id: 'aaaaaaaa', name: 'Main office' });
@@ -88,4 +88,26 @@ test('overviewsToLoad asks only answering recorders, rarely, and never twice at 
   assert.deepEqual(overviewsToLoad(loading, {}, now), []);
   const readElsewhere = { ...s, overview: { [nvrA.id]: { state: 'ready', data: {} } } };
   assert.deepEqual(overviewsToLoad(readElsewhere, {}, now), [], 'details already read count as recent');
+});
+
+test('cameraBoard lists every camera by recorder, and marks the cameras of a silent recorder unknown', () => {
+  // Arrange
+  const s = base({ health: { [nvrA.id]: { status: 'online' }, [nvrB.id]: { status: 'offline' } } });
+
+  // Act
+  const [a, b] = cameraBoard(s);
+
+  // Assert
+  assert.deepEqual(a, {
+    id: nvrA.id, name: 'Main office', down: false,
+    cameras: [{ cameraNo: 1, name: 'Cam 1', tone: 'online' }, { cameraNo: 2, name: 'Gate', tone: 'warn' }],
+  });
+  assert.equal(b.down, true);
+  assert.deepEqual(b.cameras.map((c) => c.tone), ['checking']);
+});
+
+test('cameraBoard leaves out single cameras and recorders whose cameras are not loaded yet', () => {
+  const single = Object.freeze({ id: 'cccccccc', name: 'Door', deviceKind: 'camera' });
+  const s = base({ nvrs: [nvrA, nvrB, single], cameras: { [nvrA.id]: [cam(1, true)], [single.id]: [cam(1, true)] } });
+  assert.deepEqual(cameraBoard(s).map((g) => g.id), [nvrA.id]);
 });

@@ -1,13 +1,13 @@
 /**
  * Home: the state of the whole site at a glance. Recorders with their cameras and storage, what
- * needs attention, saved views, and (on the local lab server) what the AI lab saw today.
+ * needs attention, saved views, every camera's state, and (on the local lab server) what the AI lab saw today.
  * Rebuilt only when what it shows changes, so focus and scroll stay put while polls arrive.
  */
 import { el } from './dom.js';
 import { icon } from './icons.js';
 import { bytes } from './format.js';
 import { layoutFigure } from './layout-menu.js';
-import { problemList, recorderRows, siteSummary } from './home-model.js';
+import { cameraBoard, problemList, recorderRows, siteSummary } from './home-model.js';
 import { renderLabToday } from './home-lab.js';
 
 const NEAR_FULL = 0.98;
@@ -116,6 +116,34 @@ function viewsBlock(views, h) {
   ])));
 }
 
+const TONE_WORD = Object.freeze({ online: 'Sending video', warn: 'No video', checking: 'Not known' });
+
+function boardTile(nvrId, camera, h) {
+  const word = TONE_WORD[camera.tone];
+  return el('li', {}, [
+    el('button', {
+      className: `home-tile ${camera.tone}`,
+      attrs: { type: 'button', title: `${camera.name}: ${word.toLowerCase()}. Open on Live`, 'aria-label': `${camera.name}, ${word.toLowerCase()}. Open on Live` },
+      on: { click: () => h.onCamera({ nvrId, cameraNo: camera.cameraNo }) },
+    }, [
+      el('span', { className: `dot ${camera.tone}` }),
+      el('span', { className: 'home-tile-name', text: camera.name }),
+      camera.tone === 'warn' ? el('span', { className: 'home-tile-note', text: 'No video' }) : null,
+    ]),
+  ]);
+}
+
+/** Every camera by recorder, names and states only: no video, so the recorders are asked nothing. */
+function boardBlock(groups, h) {
+  return groups.map((g) => el('div', { className: 'home-board-group' }, [
+    groups.length > 1 || g.down ? el('h3', { className: 'home-subhead' }, [
+      g.name,
+      g.down ? el('span', { className: 'state offline', text: 'Not responding' }) : null,
+    ]) : null,
+    el('ul', { className: 'home-board', attrs: { 'aria-label': `Cameras of ${g.name}` } }, g.cameras.map((c) => boardTile(g.id, c, h))),
+  ]));
+}
+
 const block = (title, id, children, extra = null) => el('section', { className: 'home-block', attrs: { 'aria-labelledby': id } }, [
   el('div', { className: 'home-block-head' }, [el('h2', { text: title, attrs: { id } }), extra]),
   ...children,
@@ -134,8 +162,9 @@ export function createHome(root, handlers) {
     const summary = siteSummary(s);
     const rows = recorderRows(s);
     const problems = problemList(s);
+    const board = cameraBoard(s);
     // Tooltips (how fast a recorder answered) change with every check: not worth a rebuild.
-    const sig = JSON.stringify([summary, rows.map(({ title, ...rest }) => rest), problems, s.views, Boolean(lab)]);
+    const sig = JSON.stringify([summary, rows.map(({ title, ...rest }) => rest), problems, board, s.views, Boolean(lab)]);
     if (sig === signature) return;
     signature = sig;
     root.replaceChildren(el('div', { className: 'page home' }, [
@@ -147,15 +176,21 @@ export function createHome(root, handlers) {
         ]),
       ]),
       el('div', { className: 'home-grid' }, [
-        el('div', { className: 'home-main' }, [
+        el('div', { className: 'home-recorders' }, [
           block('Recorders', 'home-recorders-title', [recorderTable(rows, handlers)],
             button('Add', 'plus', handlers.onAdd, 'btn btn-quiet btn-sm', { 'data-perm': 'recorders.manage' })),
+        ]),
+        el('div', { className: 'home-problems' }, [
           block('Needs attention', 'home-problems-title', [problemsBlock(problems, handlers)]),
         ]),
         el('div', { className: 'home-side' }, [
           block('Saved views', 'home-views-title', [viewsBlock(s.views, handlers)]),
           lab ? labSlot : null,
         ]),
+        board.length ? el('div', { className: 'home-cameras' }, [
+          block('Cameras', 'home-cameras-title', boardBlock(board, handlers),
+            button('Watch all', 'squares-four', () => handlers.onView('all'), 'btn btn-quiet btn-sm')),
+        ]) : null,
       ]),
     ]));
   }
