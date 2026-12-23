@@ -107,18 +107,30 @@ export function buildGo2rtcConfig(listen, { username, password }, { fastProbe = 
 }
 
 /**
+ * go2rtc runs "ffmpeg" from the PATH. When this app has its own copy (the desktop app), its folder comes
+ * first there. Undefined leaves the environment as it is.
+ * @param {string} ffmpegBin @param {NodeJS.ProcessEnv} [env] @returns {NodeJS.ProcessEnv|undefined}
+ */
+export function envWithFfmpeg(ffmpegBin, env = process.env) {
+  if (!ffmpegBin || !path.isAbsolute(ffmpegBin)) return undefined;
+  const name = Object.keys(env).find((k) => k.toUpperCase() === 'PATH') ?? 'PATH'; // Windows writes "Path"
+  return { ...env, [name]: [path.dirname(ffmpegBin), env[name]].filter(Boolean).join(path.delimiter) };
+}
+
+/**
  * Starts (or attaches to) a local go2rtc and registers camera streams with it.
  * @param {{ binPath: string, apiUrl: string, configPath: string, credentials?: Credentials,
  *           request?: typeof httpRequest, spawnFn?: typeof spawn, logger?: typeof defaultLogger, fastProbe?: boolean,
- *           webrtc?: import('./webrtc-config.js').WebrtcSettings|null, streamsOnDisk?: boolean }} options
+ *           webrtc?: import('./webrtc-config.js').WebrtcSettings|null, streamsOnDisk?: boolean, ffmpegBin?: string }} options
  *   webrtc: low-delay live video; status() then says `lowLatency: true` while go2rtc runs
  *   streamsOnDisk: go2rtc writes every stream it is given into its config file, with the recorder's password
  *   in the address. False makes that file read-only first, so streams live in go2rtc's memory only.
  */
 export function createMediaServer({
   binPath, apiUrl, configPath, credentials = randomCredentials(),
-  request = httpRequest, spawnFn = spawn, logger = defaultLogger, fastProbe = false, webrtc = null, streamsOnDisk = true,
+  request = httpRequest, spawnFn = spawn, logger = defaultLogger, fastProbe = false, webrtc = null, streamsOnDisk = true, ffmpegBin = '',
 }) {
+  const env = envWithFfmpeg(ffmpegBin);
   let child = null;
   let running = false;
   let reason = 'Media server not started yet.';
@@ -191,7 +203,7 @@ export function createMediaServer({
         return status();
       }
       await writeConfig();
-      child = spawnFn(binPath, ['-config', configPath], { stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
+      child = spawnFn(binPath, ['-config', configPath], { stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true, ...(env ? { env } : {}) });
       child.stdout?.on('data', (d) => logger.info(`[go2rtc] ${redactUrls(String(d).trim())}`));
       child.stderr?.on('data', (d) => logger.warn(`[go2rtc] ${redactUrls(String(d).trim())}`));
       child.on('error', (err) => {

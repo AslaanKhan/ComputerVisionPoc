@@ -4,7 +4,7 @@ import { mkdtemp, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { EventEmitter } from 'node:events';
-import { buildGo2rtcConfig, createMediaServer, redactUrls } from '../src/media/go2rtc.js';
+import { buildGo2rtcConfig, createMediaServer, envWithFfmpeg, redactUrls } from '../src/media/go2rtc.js';
 
 const quiet = { info() {}, warn() {}, error() {} };
 const API = 'http://127.0.0.1:1984';
@@ -117,6 +117,13 @@ test('go2rtc output has camera passwords removed before logging', async () => {
   child.stderr.emit('data', Buffer.from('error rtsp://admin:pw@1.2.3.4/x'));
   assert.ok(lines.some((l) => l.includes('rtsp://***@1.2.3.4')));
   assert.ok(!lines.some((l) => l.includes('pw@')));
+});
+
+test('go2rtc finds the ffmpeg this app brings along, also in a folder with spaces', () => {
+  const bin = path.resolve('some folder', 'ffmpeg.exe');
+  assert.deepEqual(envWithFfmpeg(bin, { Path: 'X', A: '1' }), { Path: `${path.dirname(bin)}${path.delimiter}X`, A: '1' });
+  assert.equal(envWithFfmpeg('ffmpeg', { PATH: 'X' }), undefined, 'the one on the PATH is used as before');
+  assert.equal(envWithFfmpeg('', {}), undefined);
 });
 
 test('a still picture of a running stream comes from go2rtc, small, with its password', async () => {

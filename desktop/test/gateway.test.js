@@ -165,3 +165,13 @@ test('while the app starts, questions about recorders wait for the engine instea
   assert.deepEqual(list.find((n) => n.id === S2).desktop, { place: 'both', localId: L2, direct: true });
   assert.ok(list.some((n) => n.id === L1));
 });
+
+test('a stream the recorder opens but cannot play here comes through the server the next time', async (t) => {
+  const w = await startWorld(t);
+  assert.equal(await w.live(`nvr_${S2}_101`), 'engine');
+  w.engine.state.says = '{"type":"error","value":"no"}';
+  await w.live(`nvr_${S2}_101`);
+  assert.equal(await w.live(`nvr_${S2}_101`), 'server');
+  delete w.engine.state.says;
+  assert.equal(await w.live(`nvr_${S2}_102`), 'engine', 'only that stream');
+});

@@ -241,6 +241,7 @@ export async function startServer() {
     fastProbe: CONFIG.fastProbe,
     webrtc: CONFIG.webrtc,
     streamsOnDisk: CONFIG.streamsOnDisk,
+    ffmpegBin: CONFIG.ffmpegBin,
   });
 
   const mediaStatus = await media.start();

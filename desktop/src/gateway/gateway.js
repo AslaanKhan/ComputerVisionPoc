@@ -16,6 +16,8 @@ import {
 
 /** How long requests wait for the engine when the app starts. */
 const ENGINE_WAIT_MS = 8000;
+/** A stream that failed directly is tried directly again after this. */
+const DIRECT_AGAIN_MS = 5 * 60_000;
 export const TOKEN_COOKIE = 'nvr_desktop';
 const LOOPBACK = '127.0.0.1';
 const MAX_BODY_BYTES = 4 * 1024 * 1024;
@@ -319,6 +321,15 @@ export function createGateway({
 
   const refuse = (socket, line) => { if (!socket.destroyed) socket.end(`HTTP/1.1 ${line}\r\nConnection: close\r\nContent-Length: 0\r\n\r\n`); };
 
+  /** Streams this PC could open but not play: through the server for a while, so trying again shows a picture. */
+  const failedDirect = new Set();
+  function directFailed(name) {
+    if (failedDirect.has(name)) return;
+    failedDirect.add(name);
+    logger.warn(`${name}: the recorder's own video did not play here; it comes through the server for now.`);
+    setTimeout(() => failedDirect.delete(name), DIRECT_AGAIN_MS).unref?.();
+  }
+
   /** Live video and talk: the engine for this PC's recorders, else the server; direct first where it may be. */
   async function join(req, socket, head) {
     socket.on('error', () => socket.destroy());
@@ -331,8 +342,8 @@ export function createGateway({
       if (!(await engine()?.upgrade(req, socket, head, url.pathname + url.search))) refuse(socket, '502 Bad Gateway');
       return undefined;
     }
-    const localId = stream && !stream.isPlayback ? directFor(id, livePerms(stream.part)) : null;
-    if (localId && await engine()?.upgrade(req, socket, head, (url.pathname + url.search).replace(id, localId))) return undefined;
+    const localId = stream && !stream.isPlayback && !failedDirect.has(stream.name) ? directFor(id, livePerms(stream.part)) : null;
+    if (localId && await engine()?.upgrade(req, socket, head, (url.pathname + url.search).replace(id, localId), { onProblem: () => directFailed(stream.name) })) return undefined;
     if (localId) pairing.markDown(localId);
     if (!(await server.upgrade(req, socket, head, url.pathname + url.search))) refuse(socket, '502 Bad Gateway');
     return undefined;

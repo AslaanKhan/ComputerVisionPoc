@@ -19,6 +19,20 @@ export class UnreachableError extends Error {
   constructor(message, cause = '') { super(message); this.name = 'UnreachableError'; this.code = 'OFFLINE'; this.cause = cause; }
 }
 
+const PROBLEM = '"type":"error"';
+const WATCHED_BYTES = 4096;
+/** The video server says what is wrong in one of its first, plain messages; video soon exceeds what is looked at. */
+function watchForProblem(far, head, onProblem) {
+  let text = head?.toString('latin1') ?? '';
+  const look = (chunk) => {
+    text += chunk.toString('latin1', 0, WATCHED_BYTES);
+    const isProblem = text.includes(PROBLEM);
+    if (isProblem || text.length >= WATCHED_BYTES) far.off('data', look);
+    if (isProblem) onProblem();
+  };
+  if (text.includes(PROBLEM)) onProblem(); else far.on('data', look);
+}
+
 /** Node's codes for a certificate that is not the pinned server's. */
 const isCertificateProblem = (code) => /CERT|SELF_SIGNED|UNABLE_TO_VERIFY|UNABLE_TO_GET_ISSUER|ERR_TLS/.test(String(code));
 
@@ -108,10 +122,11 @@ export function createBackend({ base, name, ca = null, jar = null, headers: extr
 
     /**
      * Joins the page's WebSocket to one there.
+     * onProblem: told once when the other side opens the stream but then says it cannot play it.
      * @returns {Promise<boolean>} true once it opened; false when it was refused or did not answer (the
      *   page's socket is untouched then, so another place can be tried)
      */
-    upgrade(req, socket, head, path) {
+    upgrade(req, socket, head, path, { onProblem = null } = {}) {
       return new Promise((resolve) => {
         const out = lib.request(urlOf(path), {
           agent: false, ...(ca ? { ca } : {}),
@@ -127,6 +142,7 @@ export function createBackend({ base, name, ca = null, jar = null, headers: extr
           socket.write(`HTTP/1.1 101 Switching Protocols\r\n${lines.join('\r\n')}\r\n\r\n`);
           if (farHead?.length) socket.write(farHead);
           if (head?.length) far.write(head);
+          if (onProblem) watchForProblem(far, farHead, onProblem);
           far.pipe(socket).pipe(far);
           far.on('error', () => socket.destroy());
           socket.on('error', () => far.destroy());

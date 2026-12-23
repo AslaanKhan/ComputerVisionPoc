@@ -13,10 +13,10 @@ export function recorderPath(pathname) {
   return m ? { id: m[1], rest: m[2] ?? '' } : null;
 }
 
-/** @param {string} name @returns {{ id: string, part: string, isPlayback: boolean }|null} */
+/** @param {string} name @returns {{ name: string, id: string, part: string, isPlayback: boolean }|null} */
 export function streamParts(name) {
   const m = STREAM.exec(String(name ?? ''));
-  return m ? { id: m[1], part: m[2], isPlayback: m[2].startsWith('pb_') } : null;
+  return m ? { name: m[0], id: m[1], part: m[2], isPlayback: m[2].startsWith('pb_') } : null;
 }
 
 /** The permissions a stream or still picture needs. @param {string} streamId */

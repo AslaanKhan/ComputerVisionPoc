@@ -44,7 +44,7 @@ export async function startSide(name, routes, { needsSession = false } = {}) {
     if (state.socketsRefused) { socket.end('HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\n\r\n'); return; }
     const accept = createHash('sha1').update(`${req.headers['sec-websocket-key']}258EAFA5-E914-47DA-95CA-C5AB0DC85B11`).digest('base64');
     socket.write(`HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ${accept}\r\n\r\n`);
-    const text = Buffer.from(name);
+    const text = Buffer.from(state.says ?? name);
     socket.write(Buffer.concat([Buffer.from([0x81, text.length]), text]));
   });
   await new Promise((r) => { server.listen(0, '127.0.0.1', r); });
