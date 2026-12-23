@@ -12,18 +12,20 @@ import { TenancyError, parseInput } from './errors.js';
 import { uuid } from './validate.js';
 
 const ORG_PERMS = new Set(ORG_PERMISSION_KEYS);
-const permissions = z.array(z.string().refine((p) => ORG_PERMS.has(p), { message: 'Not an org permission.' }))
+/** A list of org permissions, without repeats, in order. */
+export const permissionList = z.array(z.string().refine((p) => ORG_PERMS.has(p), { message: 'Not an org permission.' }))
   .max(ORG_PERMISSION_KEYS.length).transform((list) => [...new Set(list)].sort());
 const name = plainName(60);
 const description = z.string().trim().max(300);
 
-const createSchema = z.strictObject({ name, description: description.optional(), permissions });
+const createSchema = z.strictObject({ name, description: description.optional(), permissions: permissionList });
 const patchSchema = z.strictObject({
-  name: name.optional(), description: description.optional(), permissions: permissions.optional(),
+  name: name.optional(), description: description.optional(), permissions: permissionList.optional(),
 }).refine((v) => Object.values(v).some((x) => x !== undefined), { message: 'Nothing to change.' });
 const optionsSchema = z.strictObject({ ifMatch: z.string().optional() });
 
-const UNIQUE = Object.freeze({ roles_org_id_name_key: 'NAME_TAKEN' });
+/** The database's unique constraint on role names, as the error it means. */
+export const ROLE_UNIQUE = Object.freeze({ roles_org_id_name_key: 'NAME_TAKEN' });
 
 async function insertPermissions(q, orgId, roleId, perms) {
   if (perms.length === 0) return;
@@ -46,14 +48,31 @@ async function usage(q, orgId, roleId) {
   const { rows } = await q.query(`select
       (select count(*)::int from app.memberships where org_id = $1 and role_id = $2) as members,
       (select count(*)::int from app.grants where org_id = $1 and role_id = $2 and revoked_at is null) as grants,
-      (select count(*)::int from app.invitations where org_id = $1 and role_id = $2
+      (select count(*)::int from app.invitations where org_id = $1
+         and (role_id = $2 or access @> jsonb_build_array(jsonb_build_object('roleId', $2::uuid::text)))
          and accepted_at is null and revoked_at is null and expires_at > now()) as invitations`, [orgId, roleId]);
   return rows[0];
 }
 
+/** Makes a custom role in the caller's transaction, with every check. @returns {Promise<import('./delegation.js').RoleView>} */
+export async function createRoleIn(deps, actor, q, body) {
+  authorize(actor, 'roles.manage');
+  assertEntitled(actor, body.permissions);
+  assertCanGive(actor, body.permissions);
+  const orgId = orgIdOf(actor);
+  const { rows } = await q.query(`insert into app.roles as r (org_id, name, description, scope)
+    values ($1, $2, $3, 'org')
+    returning r.id, r.org_id, r.key, r.name, r.description, r.is_builtin, ${UPDATED_AT_SQL} as updated_at`,
+  [orgId, body.name, body.description ?? '']);
+  await insertPermissions(q, orgId, rows[0].id, body.permissions);
+  await audited(deps, actor, q, { action: 'role.create', resourceType: 'role', resourceId: rows[0].id,
+    details: { name: body.name, permissions: body.permissions } });
+  return toRoleView(rows[0], body.permissions);
+}
+
 async function patchRole(deps, actor, roleId, body, { ifMatch }) {
   const orgId = orgIdOf(actor);
-  return runInOrg(deps, actor, { write: true, unique: UNIQUE }, async (q) => {
+  return runInOrg(deps, actor, { write: true, unique: ROLE_UNIQUE }, async (q) => {
     const role = await lockCustomRole(q, orgId, roleId);
     if (ifMatch !== undefined && ifMatch !== role.updatedAt) throw new TenancyError('STALE');
     const next = body.permissions ?? role.permissions;
@@ -101,27 +120,15 @@ export function createRolesService(deps) {
     async create(actor, input) {
       const body = parseInput(createSchema, input);
       authorize(actor, 'roles.manage');
-      assertEntitled(actor, body.permissions);
-      assertCanGive(actor, body.permissions);
-      const orgId = orgIdOf(actor);
-      return runInOrg(deps, actor, { write: true, unique: UNIQUE }, async (q) => {
-        const { rows } = await q.query(`insert into app.roles as r (org_id, name, description, scope)
-          values ($1, $2, $3, 'org')
-          returning r.id, r.org_id, r.key, r.name, r.description, r.is_builtin, ${UPDATED_AT_SQL} as updated_at`,
-        [orgId, body.name, body.description ?? '']);
-        await insertPermissions(q, orgId, rows[0].id, body.permissions);
-        await audited(deps, actor, q, { action: 'role.create', resourceType: 'role', resourceId: rows[0].id,
-          details: { name: body.name, permissions: body.permissions } });
-        return toRoleView(rows[0], body.permissions);
-      });
+      return runInOrg(deps, actor, { write: true, unique: ROLE_UNIQUE }, (q) => createRoleIn(deps, actor, q, body));
     },
 
     /**
      * @param {{ ifMatch?: string }} [options]  ifMatch: the updatedAt the caller last saw (else STALE)
      * @returns {Promise<import('./delegation.js').RoleView>}
      */
-    async patch(actor, roleId, input, options = {}) {
-      parseInput(uuid, roleId);
+    async patch(actor, givenRoleId, input, options = {}) {
+      const roleId = parseInput(uuid, givenRoleId);
       const body = parseInput(patchSchema, input);
       const opts = parseInput(optionsSchema, options);
       authorize(actor, 'roles.manage');
@@ -129,8 +136,8 @@ export function createRolesService(deps) {
     },
 
     /** Deletes a custom role nobody uses; revoked grants and finished invitations with it go too. */
-    async remove(actor, roleId) {
-      parseInput(uuid, roleId);
+    async remove(actor, givenRoleId) {
+      const roleId = parseInput(uuid, givenRoleId);
       authorize(actor, 'roles.manage');
       const orgId = orgIdOf(actor);
       await runInOrg(deps, actor, { write: true }, async (q) => {

@@ -58,3 +58,55 @@ body[data-auth="guest"] > :not(.guest-view):not(dialog):not(.menu) { display: no
 .org-group-access { display: grid; gap: 6px; justify-items: start; margin-top: 6px; }
 .org-group-access > .share-access { justify-self: stretch; }
 .org-group-access .share-access-text { font-size: 12.5px; }
+
+/* "Invite and give access" (access-dialog.js): who and the summary on the left, the places on the right. The
+   places scroll in their own box, so the summary and the buttons stay in view. */
+.org-dialog.access-dialog { width: min(1040px, calc(100vw - 24px)); }
+.access-dialog .dialog-body { gap: 12px; max-height: calc(100dvh - 32px); overflow: auto; }
+.access-layout { display: grid; grid-template: "who where" auto "sum where" minmax(0, 1fr) / 290px minmax(0, 1fr); gap: 14px 20px; min-width: 0; }
+.access-who { grid-area: who; display: grid; gap: 12px; align-content: start; min-width: 0; }
+.access-who .org-checklist { max-height: 110px; }
+.access-where { grid-area: where; display: grid; gap: 8px; align-content: start; min-width: 0; }
+.access-where-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 12px; min-height: 34px; }
+.access-where .share-sub, .access-summary .share-sub, .access-where .share-hint, .access-copied { margin: 0; }
+.access-bulk { grid-template-columns: auto minmax(120px, 170px); align-items: center; gap: 8px; }
+.access-places { display: grid; gap: 8px; min-width: 0; }
+.access-find { height: 32px; padding: 0 10px; border: 1px solid var(--line-2); border-radius: var(--radius); background: var(--raised); color: var(--text); font: inherit; }
+.access-scroll { height: min(440px, calc(100dvh - 300px)); min-height: 220px; overflow-y: auto; border: 1px solid var(--line); border-radius: var(--radius); padding: 4px 6px; }
+.access-list { display: grid; margin: 0; padding: 0; list-style: none; }
+.access-node > .access-list { padding-left: 20px; }
+.access-row { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 8px; min-height: 36px; }
+.access-toggle { flex: none; width: 24px; height: 24px; padding: 0; }
+.access-place { flex: 1 1 180px; min-width: 0; min-height: 28px; cursor: pointer; }
+.access-place > input, .access-place > .icon { flex: none; }
+.access-name { color: var(--text); overflow-wrap: anywhere; }
+.access-hint, .access-copied { font-size: 12px; }
+.access-none { margin: 8px; }
+.access-set { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.org-dialog .access-set .access-what { width: 172px; flex: none; }
+.access-limits { min-width: 0; max-width: 210px; }
+.access-limits > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.access-actions { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 4px 12px; margin: 2px 0 8px 32px; padding: 8px 10px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--raised); }
+.access-action { flex-wrap: wrap; font-size: 12.5px; }
+.access-summary { grid-area: sum; display: grid; gap: 6px; align-content: start; padding: 10px 12px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--raised); }
+.access-summary-lines { display: grid; gap: 6px; max-height: 200px; overflow-y: auto; font-size: 12.5px; }
+.access-summary-lines p { margin: 0; overflow-wrap: anywhere; }
+@media (max-width: 760px) {
+  .access-layout { grid-template: "who" auto "where" auto "sum" auto / minmax(0, 1fr); }
+  .access-scroll { height: auto; min-height: 0; max-height: 58dvh; }
+  .access-node > .access-list { padding-left: 12px; }
+  .access-set { flex: 1 1 100%; padding-left: 32px; }
+  .org-dialog .access-set .access-what { width: auto; flex: 1 1 140px; }
+  .access-actions { margin-left: 0; }
+}
+
+/* "See what they see" (access-view.js). */
+.org-dialog.access-view { width: min(620px, calc(100vw - 24px)); }
+.access-view .dialog-body { max-height: calc(100dvh - 32px); overflow: auto; }
+.access-view-list { display: grid; margin: 0; padding: 0; list-style: none; border: 1px solid var(--line); border-radius: var(--radius); }
+.access-view-place { display: grid; gap: 3px; padding: 10px 12px; border-top: 1px solid var(--line); overflow-wrap: anywhere; }
+.access-view-place:first-child { border-top: 0; }
+.access-view-from { display: grid; gap: 2px; margin: 0; padding: 0; list-style: none; font-size: 12px; }
+.access-view-from > li { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 8px; }
+.access-view-place details { font-size: 12px; }
+.access-view-place summary { cursor: pointer; color: var(--text-2); }

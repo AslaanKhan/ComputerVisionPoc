@@ -41,6 +41,7 @@ export function invitationIntro(inv) {
     return `${who} in ${org}${as ? `,${as}` : ''}. You won't join ${org}: you see only what was shared.`;
   }
   const who = inv.invitedBy?.name ? `${inv.invitedBy.name} invited you` : 'You\'re invited';
+  if (inv.placesOnly) return `${who} to join ${org}. You'll see only the places chosen for you.`;
   return `${who} to join ${org}${as}.`;
 }
 

@@ -19,22 +19,23 @@ const scheduleWindow = z.strictObject({
 export const scheduleSchema = z.strictObject({ tz: timeZone, windows: z.array(scheduleWindow).min(1).max(MAX_WINDOWS) });
 
 const when = z.iso.datetime({ offset: true });
-const fields = {
+/** The limits a grant may carry (dates, weekly hours, networks, age of recordings) and its note. */
+export const conditionFields = Object.freeze({
   validFrom: when.nullable().optional(),
   validUntil: when.nullable().optional(),
   schedule: scheduleSchema.nullable().optional(),
   ipAllow: cidrList.nullable().optional(),
   playbackMaxDays: z.number().int().min(1).max(MAX_PLAYBACK_DAYS).nullable().optional(),
   note: z.string().trim().max(300).nullable().optional(),
-};
+});
 
 const subject = z.strictObject({ type: z.enum(['user', 'group', 'org']), id: uuid });
-const resource = z.strictObject({ type: z.enum(['org', 'site', 'recorder', 'camera']), id: uuid });
+export const grantResource = z.strictObject({ type: z.enum(['org', 'site', 'recorder', 'camera']), id: uuid });
 
-export const createGrantSchema = z.strictObject({ subject, resource, roleId: uuid, ...fields });
-export const patchGrantSchema = z.strictObject({ roleId: uuid.optional(), ...fields })
+export const createGrantSchema = z.strictObject({ subject, resource: grantResource, roleId: uuid, ...conditionFields });
+export const patchGrantSchema = z.strictObject({ roleId: uuid.optional(), ...conditionFields })
   .refine((v) => Object.values(v).some((x) => x !== undefined), { message: 'Nothing to change.' });
-export const grantFilterSchema = z.strictObject({ resource: resource.optional(), subject: subject.optional() });
+export const grantFilterSchema = z.strictObject({ resource: grantResource.optional(), subject: subject.optional() });
 
 /** Input field -> grants column, for the fields a patch may set. */
 export const GRANT_COLUMNS = Object.freeze({
@@ -49,6 +50,16 @@ export const GRANT_CASTS = Object.freeze({
 
 /** A field value as a query parameter. */
 export const toParam = (key, value) => (key === 'schedule' && value !== null ? JSON.stringify(value) : value);
+
+/**
+ * The limits of a grant as someone may read them: its networks and note are for those who manage shares
+ * (as the list of grants is); others are told only that there is a network limit.
+ * @param {object} g @param {readonly string[]} fields @param {boolean} all  may they manage shares?
+ */
+export function limitsFor(g, fields, all) {
+  const shown = all ? fields : fields.filter((k) => k !== 'ipAllow' && k !== 'note');
+  return { ...Object.fromEntries(shown.map((k) => [k, g[k] ?? null])), ...(!all && g.ipAllow?.length ? { ipRestricted: true } : {}) };
+}
 
 /** Does a validity window end after it starts (when both ends are given)? */
 export const validWindow = (from, until) => !from || !until || Date.parse(until) > Date.parse(from);

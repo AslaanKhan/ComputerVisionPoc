@@ -142,8 +142,8 @@ export function createApiKeys(deps) {
     return Object.freeze({ id, key: `nvrk_${prefix}_${secret}` });
   }
 
-  async function revoke(actor, id) {
-    parseInput(uuid, id);
+  async function revoke(actor, givenId) {
+    const id = parseInput(uuid, givenId);
     authorize(actor, 'apiKeys.manage');
     await runInOrg(deps, actor, { write: true }, async (q) => {
       const { rows } = await q.query(`update app.api_keys set revoked_at = now() where org_id = $1 and id = $2

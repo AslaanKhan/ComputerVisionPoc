@@ -33,8 +33,8 @@ export function createMemberResetLinks(deps) {
    * @param {import('../tenancy/actor.js').Actor} actor @param {string} userId
    * @returns {Promise<{ link: string, expiresAt: number }>}
    */
-  async function issue(actor, userId) {
-    parseInput(uuid, userId);
+  async function issue(actor, givenUserId) {
+    const userId = parseInput(uuid, givenUserId);
     authorize(actor, 'members.manage');
     const actorUserId = userIdOf(actor);
     if (!actorUserId) throw new TenancyError('PERMISSION_DENIED');

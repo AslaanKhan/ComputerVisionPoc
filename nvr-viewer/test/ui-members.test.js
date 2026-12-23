@@ -179,8 +179,11 @@ test('members: a viewer without members.manage sees no selects and no invitation
   }
 });
 
+// Without the plan's sharing, Invite is the plain role-and-groups form (the full screen: ui-access.test.js).
+const PLAIN = { features: { 'sharing.grants': false } };
+
 test('invite: sends email and role; without an email service the admin gets the link with Copy', async () => {
-  const { dom, org } = await mountMembers();
+  const { dom, org } = await mountMembers(PLAIN);
   try {
     dom.findAll('button').find((b) => b.getAttribute('data-perm') === 'members.manage').click();
     await settle();
@@ -200,7 +203,7 @@ test('invite: sends email and role; without an email service the admin gets the 
 });
 
 test('invite: an Owner is offered Owner and Admin, though the plan leaves some of their permissions out', async () => {
-  const { dom } = await mountMembers({ orgPerms: [...PERMISSIONS.filter((p) => p.entitled).map((p) => p.key)] });
+  const { dom } = await mountMembers({ ...PLAIN, orgPerms: [...PERMISSIONS.filter((p) => p.entitled).map((p) => p.key)] });
   try {
     dom.findAll('button').find((b) => b.getAttribute('data-perm') === 'members.manage').click();
     await settle();
@@ -212,7 +215,7 @@ test('invite: an Owner is offered Owner and Admin, though the plan leaves some o
 });
 
 test('invite: a bad address keeps the dialog open with the reason', async () => {
-  const { dom, org } = await mountMembers();
+  const { dom, org } = await mountMembers(PLAIN);
   try {
     dom.findAll('button').find((b) => b.getAttribute('data-perm') === 'members.manage').click();
     await settle();

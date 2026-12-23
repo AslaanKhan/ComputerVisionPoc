@@ -296,13 +296,13 @@ test('invite: the group picker adds groupIds when groups are chosen', async () =
   const { dom, org } = await mount(createMembersPage, '#/settings/members');
   try {
     dom.findAll('button').find((b) => b.getAttribute('data-perm') === 'members.manage').click();
-    await settle();
+    await settle(15);
     const dialog = lastDialog(dom);
     dialog.querySelector('input').value = 'sam@acme.test';
     dialog.querySelectorAll('input').find((i) => i.value === 'g1').checked = true;
     await submit(dom, dialog);
-    assert.deepEqual(org.log.find((l) => l.method === 'POST').body, { email: 'sam@acme.test', roleId: 'r-viewer', groupIds: ['g1'] });
-    assert.match(dom.texts(), /Viewer · Managers/);
+    assert.deepEqual(org.log.find((l) => l.method === 'POST').body, { email: 'sam@acme.test', groupIds: ['g1'], access: [] }, 'only what the group gives');
+    assert.match(dom.texts(), /Chosen places only · Managers/);
   } finally {
     dom.restore();
   }

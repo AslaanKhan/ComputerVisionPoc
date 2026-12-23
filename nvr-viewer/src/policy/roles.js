@@ -40,6 +40,9 @@ const LIVE_RECORDINGS = [
   'recorders.read', 'live.view', 'live.hd', 'live.audio', 'playback.view', 'previews.view', 'exports.read',
 ];
 
+/** The role of a member who has only what is shared with them (grants): it gives nothing across the org. */
+export const PLACES_ONLY = 'places_only';
+
 function checkedSet(perms, scope) {
   for (const key of perms) {
     if (getPermission(key).scope !== scope) throw new Error(`role permission ${key} is not ${scope} scope`);
@@ -72,6 +75,7 @@ export const ORG_ROLES = Object.freeze({
   installer: orgRole('installer', 'Installer', INSTALLER),
   live_only: orgRole('live_only', 'Live only', LIVE_ONLY),
   live_recordings: orgRole('live_recordings', 'Live and recordings', LIVE_RECORDINGS),
+  [PLACES_ONLY]: orgRole(PLACES_ONLY, 'Chosen places only', []),
 });
 
 // Writing while impersonating stays with Super Admin only (decision 2026-12-22).

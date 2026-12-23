@@ -140,8 +140,8 @@ export function createShareLinks(deps) {
   }
 
   /** Withdraws a link; its guest sessions end. */
-  async function revoke(actor, id) {
-    parseInput(uuid, id);
+  async function revoke(actor, givenId) {
+    const id = parseInput(uuid, givenId);
     authorize(actor, 'shareLinks.manage');
     await runInOrg(deps, actor, { write: true }, async (q) => {
       const { rows } = await q.query(`update app.share_links set revoked_at = now()

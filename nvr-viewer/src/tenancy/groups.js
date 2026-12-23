@@ -95,8 +95,8 @@ export function createGroupsService(deps) {
     },
 
     /** @returns {Promise<GroupView>} */
-    async patch(actor, groupId, input) {
-      parseInput(uuid, groupId);
+    async patch(actor, givenGroupId, input) {
+      const groupId = parseInput(uuid, givenGroupId);
       const body = parseInput(patchSchema, input);
       authorize(actor, 'groups.manage');
       return runInOrg(deps, actor, { write: true, unique: UNIQUE }, async (q) => {
@@ -111,8 +111,8 @@ export function createGroupsService(deps) {
     },
 
     /** Deletes a group; its memberships and grants go with it. */
-    async remove(actor, groupId) {
-      parseInput(uuid, groupId);
+    async remove(actor, givenGroupId) {
+      const groupId = parseInput(uuid, givenGroupId);
       authorize(actor, 'groups.manage');
       await runInOrg(deps, actor, { write: true }, async (q) => {
         const group = await readGroup(q, orgIdOf(actor), groupId, { lock: true });
@@ -123,8 +123,8 @@ export function createGroupsService(deps) {
     },
 
     /** Sets the group's members (all must be members of the org). */
-    async setMembers(actor, groupId, input) {
-      parseInput(uuid, groupId);
+    async setMembers(actor, givenGroupId, input) {
+      const groupId = parseInput(uuid, givenGroupId);
       const body = parseInput(membersSchema, input);
       authorize(actor, 'groups.manage');
       return setMembers(deps, actor, groupId, body.userIds);

@@ -9,7 +9,10 @@ import { createRolesService } from '../tenancy/roles.js';
 import { createSitesService } from '../tenancy/sites.js';
 import { createGroupsService } from '../tenancy/groups.js';
 import { createGrantsService } from '../tenancy/grants.js';
+import { createAccessService } from '../tenancy/access.js';
+import { createEffectiveAccess } from '../tenancy/effective-access.js';
 import { createSharedWithMe } from '../tenancy/shared.js';
+import { createUsageService } from '../tenancy/usage.js';
 import { createAuditLog } from '../audit/query.js';
 import { createMfaSummary } from '../identity/mfa-summary.js';
 import { createInvitations } from '../identity/invitations.js';
@@ -35,7 +38,9 @@ import { siteRoutes } from '../web/site-routes.js';
 import { recorderSiteRoutes } from '../web/recorder-site-routes.js';
 import { groupRoutes } from '../web/group-routes.js';
 import { grantRoutes } from '../web/grant-routes.js';
+import { accessRoutes } from '../web/access-routes.js';
 import { auditRoutes } from '../web/audit-routes.js';
+import { usageRoutes } from '../web/usage-routes.js';
 import { permissionRoutes } from '../web/permission-routes.js';
 import { apiKeyRoutes } from '../web/apikey-routes.js';
 import { invitationRoutes } from '../web/invitation-routes.js';
@@ -80,7 +85,9 @@ function tenancyRoutes({ db, caps, audit, platformAudit, offHere }) {
     ...recorderSiteRoutes({ sites }), // PUT /api/nvrs/:id/site: a recorder moved to another site of its org
     ...groupRoutes({ groups: createGroupsService(deps) }),
     ...grantRoutes({ grants: createGrantsService(deps), shared: createSharedWithMe({ db }) }),
+    ...accessRoutes({ access: createAccessService(deps), effective: createEffectiveAccess(deps) }),
     ...auditRoutes({ auditLog: createAuditLog(deps), platformAudit }),
+    ...usageRoutes({ usage: createUsageService(deps) }),
     ...permissionRoutes({ offHere }),
   ];
 }

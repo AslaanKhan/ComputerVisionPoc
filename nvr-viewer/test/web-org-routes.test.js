@@ -24,6 +24,8 @@ import { groupRoutes } from '../src/web/group-routes.js';
 import { grantRoutes } from '../src/web/grant-routes.js';
 import { auditRoutes } from '../src/web/audit-routes.js';
 import { permissionRoutes } from '../src/web/permission-routes.js';
+import { createUsageService } from '../src/tenancy/usage.js';
+import { usageRoutes } from '../src/web/usage-routes.js';
 
 let app; let org; let owner; let viewer; let ownerC; let viewerC; let platformCalls;
 
@@ -41,6 +43,7 @@ function laneRoutes({ t }) {
     ...grantRoutes({ grants: createGrantsService(deps), shared: createSharedWithMe({ db: t.db }) }),
     ...auditRoutes({ auditLog: createAuditLog({ db: t.db, audit }),
       platformAudit: { list: async (actor, filters) => { platformCalls.push({ actor, filters }); return { items: [], nextCursor: null }; } } }),
+    ...usageRoutes({ usage: createUsageService(deps) }),
     ...permissionRoutes(),
   ];
 }
@@ -73,6 +76,22 @@ test('the org: read by a member, patched with org.settings (supportEmails too); 
   const other = await seedOrg(app.t.admin, { slug: 'elsewhere' });
   assert.equal((await ownerC.call('GET', `/api/orgs/${other}`)).body.code, 'NOT_FOUND');
   assert.equal((await ownerC.call('PATCH', o(), { bogus: 1 })).body.code, 'VALIDATION');
+});
+
+test('usage: what the org uses of each limit now; a viewer without members.read and another org are refused', async () => {
+  const count = async (sql) => Number((await app.t.admin.query(sql, [org])).rows[0].n);
+  const got = await ownerC.call('GET', o('/usage'));
+  assert.equal(got.status, 200, JSON.stringify(got.body));
+  const { used } = got.body.data;
+  assert.equal(used['limit.recorders'], await count('select count(*) as n from app.recorders where org_id = $1'));
+  assert.equal(used['limit.members'], await count("select count(*) as n from app.memberships where org_id = $1 and status = 'active'"));
+  assert.ok(used['limit.members'] >= 2);
+  assert.equal(used['limit.exportMinutesMonth'], 0);
+  assert.equal(used['limit.storageGb'], 0);
+  assert.equal(Object.hasOwn(used, 'limit.customerOrgs'), false, 'not visible from the org, so never shown as 0');
+  assert.equal((await viewerC.call('GET', o('/usage'))).status, 403);
+  const other = await seedOrg(app.t.admin, { slug: 'usage-elsewhere' });
+  assert.equal((await ownerC.call('GET', `/api/orgs/${other}/usage`)).status, 404);
 });
 
 test('members: the UI shape with mfa and lastActiveAt; a role change; the last Owner stays', async () => {

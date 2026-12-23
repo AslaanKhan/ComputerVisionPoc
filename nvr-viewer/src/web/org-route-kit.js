@@ -30,10 +30,11 @@ const isObject = (v) => typeof v === 'object' && v !== null && !Array.isArray(v)
  * The JSON object of the request (the service checks its fields), or null after 400 VALIDATION in the
  * standard shape, details.issues [{path, message}] (§12.9).
  * @param {import('node:http').IncomingMessage} req @param {import('node:http').ServerResponse} res
+ * @param {{ maxBytes?: number }} [limit]  see readJson
  * @returns {Promise<Record<string, unknown>|null>}
  */
-export async function objectBody(req, res) {
-  const body = await readJson(req);
+export async function objectBody(req, res, limit) {
+  const body = await readJson(req, limit);
   if (isObject(body)) return body;
   fail(res, 400, NOT_AN_OBJECT, { code: 'VALIDATION', details: { issues: [{ path: '', message: NOT_AN_OBJECT }] } });
   return null;

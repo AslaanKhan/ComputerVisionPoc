@@ -77,7 +77,7 @@ test('permissions: getPermission throws on an unknown key (a programming error)'
 test('roles: org templates use only known org permissions; keys are unique and well formed', () => {
   const keys = Object.keys(ORG_ROLES);
   assert.deepEqual(keys, ['owner', 'admin', 'operator', 'viewer', 'guard', 'installer', 'live_only',
-    'live_recordings']);
+    'live_recordings', 'places_only']);
   for (const key of keys) {
     const role = ORG_ROLES[key];
     assert.match(key, ROLE_KEY_RE);
@@ -111,6 +111,7 @@ test('roles: the smaller templates match §7.3', () => {
   assert.ok(has('installer', ['recorders.manage', 'settings.restore', 'sites.manage']));
   assert.deepEqual([...ORG_ROLES.live_only.perms].sort(), ['live.audio', 'live.view', 'recorders.read']);
   assert.equal(ORG_ROLES.live_recordings.perms.size, 7);
+  assert.equal(ORG_ROLES.places_only.perms.size, 0, 'places_only gives nothing by itself');
 });
 
 test('roles: platform roles hold only platform permissions; entering rights are org permissions', () => {

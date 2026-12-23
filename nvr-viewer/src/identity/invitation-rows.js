@@ -6,6 +6,8 @@ import { notFound } from '../tenancy/actor.js';
 import { assertCanGive, readRole } from '../tenancy/delegation.js';
 import { TenancyError } from '../tenancy/errors.js';
 import { grantResourceRef } from '../tenancy/grant-shape.js';
+import { PLACES_ONLY } from '../policy/roles.js';
+import { assertMayTouch, describeAccess } from './invitation-places.js';
 
 /** How long an invitation link works. */
 export const INVITE_DAYS = 7;
@@ -34,7 +36,7 @@ export const isToken = (token) => typeof token === 'string' && TOKEN.test(token)
 
 const iso = (d) => new Date(d).toISOString();
 
-const VIEW_SQL = `select i.id, i.email::text as email, i.role_id, r.name as role_name, i.created_at, i.expires_at,
+const VIEW_SQL = `select i.id, i.email::text as email, i.role_id, r.name as role_name, i.access, i.created_at, i.expires_at,
     coalesce((select json_agg(json_build_object('id', g.id, 'name', g.name) order by lower(g.name), g.id)
       from app.groups g where g.org_id = i.org_id and g.id = any(i.group_ids)), '[]'::json) as groups
   from app.invitations i join app.roles r on r.id = i.role_id
@@ -42,27 +44,36 @@ const VIEW_SQL = `select i.id, i.email::text as email, i.role_id, r.name as role
 
 /**
  * @typedef {{ id: string, email: string, role: { id: string, name: string },
- *   groups: { id: string, name: string }[], createdAt: string, expiresAt: string }} InvitationView
+ *   groups: { id: string, name: string }[], access?: object[], createdAt: string, expiresAt: string }} InvitationView
+ *   access: the places it gives (invitation-places.js describeAccess); left out for one made with a role only
  */
 
 /** @returns {InvitationView} */
-const toView = (row) => Object.freeze({
+const toView = (row, access) => Object.freeze({
   id: row.id, email: row.email, role: Object.freeze({ id: row.role_id, name: row.role_name }),
   groups: Object.freeze(row.groups.map((g) => Object.freeze({ id: g.id, name: g.name }))),
-  createdAt: iso(row.created_at), expiresAt: iso(row.expires_at),
+  ...(access ? { access } : {}), createdAt: iso(row.created_at), expiresAt: iso(row.expires_at),
 });
 
-/** The org's pending (not accepted, not withdrawn, not expired) invitations, newest first. */
-export async function listPending(q, orgId) {
-  const { rows } = await q.query(`${VIEW_SQL} and i.expires_at > now() order by i.created_at desc, i.id`, [orgId]);
-  return Object.freeze(rows.map(toView));
+async function toViews(q, orgId, rows, all) {
+  const access = await describeAccess(q, orgId, rows, all);
+  return rows.map((row, i) => toView(row, access[i]));
 }
 
-/** One pending invitation (expired ones too: resend revives them), or NOT_FOUND. */
-export async function readPending(q, orgId, id) {
+/**
+ * The org's pending (not accepted, not withdrawn, not expired) invitations, newest first.
+ * @param {boolean} all  may the reader manage shares? Without it, no networks or notes (grant-shape.js limitsFor)
+ */
+export async function listPending(q, orgId, all) {
+  const { rows } = await q.query(`${VIEW_SQL} and i.expires_at > now() order by i.created_at desc, i.id`, [orgId]);
+  return Object.freeze(await toViews(q, orgId, rows, all));
+}
+
+/** One pending invitation (expired ones too: resend revives them), or NOT_FOUND; all: as in listPending. */
+export async function readPending(q, orgId, id, all) {
   const { rows } = await q.query(`${VIEW_SQL} and i.id = $2`, [orgId, id]);
   if (!rows[0]) throw notFound();
-  return toView(rows[0]);
+  return (await toViews(q, orgId, rows, all))[0];
 }
 
 /** The org's name and the inviter's display name, for the email. */
@@ -112,14 +123,16 @@ export async function assertGroups(actor, q, orgId, groupIds) {
 
 /**
  * Locks a pending invitation and checks the actor outranks its role (an Admin cannot touch an
- * invitation to Owner). @returns {Promise<{ id: string, role_id: string, expired: boolean }>}
+ * invitation to Owner), nor any place it gives. @returns {Promise<{ id: string, role_id: string, group_ids: string[],
+ *   access: object[]|null, expired: boolean }>}
  */
 export async function lockOutranked(actor, q, orgId, id) {
-  const { rows: [row] } = await q.query(`select id, role_id, expires_at <= now() as expired from app.invitations
+  const { rows: [row] } = await q.query(`select id, role_id, group_ids, access, expires_at <= now() as expired from app.invitations
     where org_id = $1 and id = $2 and accepted_at is null and revoked_at is null for update`, [orgId, id]);
   if (!row) throw notFound();
   const role = await readRole(q, orgId, row.role_id);
   if (role) assertCanGive(actor, role.permissions);
+  await assertMayTouch(actor, q, orgId, row.access);
   return row;
 }
 
@@ -133,11 +146,11 @@ export async function replacePending(actor, q, orgId, email) {
 }
 
 /** @returns {Promise<string>} the new invitation's id */
-export async function insertInvitation(q, { orgId, email, roleId, groupIds, tokenHash, invitedBy }) {
+export async function insertInvitation(q, { orgId, email, roleId, groupIds, access = null, tokenHash, invitedBy }) {
   const { rows: [row] } = await q.query(`insert into app.invitations
-      (org_id, email, role_id, group_ids, token_hash, invited_by, expires_at)
-    values ($1, $2, $3, $4::uuid[], $5, $6, now() + make_interval(days => $7)) returning id`,
-  [orgId, email, roleId, groupIds, tokenHash, invitedBy, INVITE_DAYS]);
+      (org_id, email, role_id, group_ids, token_hash, invited_by, expires_at, access)
+    values ($1, $2, $3, $4::uuid[], $5, $6, now() + make_interval(days => $7), $8::jsonb) returning id`,
+  [orgId, email, roleId, groupIds, tokenHash, invitedBy, INVITE_DAYS, access === null ? null : JSON.stringify(access)]);
   return row.id;
 }
 
@@ -153,7 +166,7 @@ export async function renewToken(q, id, tokenHash) {
  */
 export async function findLive(q, tokenHash, { lock = false } = {}) {
   const { rows: [row] } = await q.query(`select i.id, i.org_id, i.email::text as email, i.role_id, i.group_ids,
-      i.invited_by, i.expires_at, o.name as org_name, r.name as role_name,
+      i.access, i.invited_by, i.expires_at, o.name as org_name, r.name as role_name, r.key as role_key,
       coalesce((o.security->>'require2fa') = 'true', false) as require_mfa,
       (select u.display_name from app.users u where u.id = i.invited_by) as inviter_name,
       (select u.id from app.users u where u.email = i.email) as account_id
@@ -171,6 +184,8 @@ export const toPublicView = (row) => Object.freeze({
   email: row.email,
   role: Object.freeze({ id: row.role_id, name: row.role_name }),
   expiresAt: iso(row.expires_at),
+  // They see only what was chosen for them (the role gives nothing across the org).
+  ...(row.role_key === PLACES_ONLY ? { placesOnly: true } : {}),
   accountExists: row.account_id !== null,
   requireMfa: row.require_mfa === true,
 });

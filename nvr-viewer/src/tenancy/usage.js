@@ -9,8 +9,9 @@
 // pending*: what saves still running have reserved (the meter keeps those places), counted as used.
 // Each must be called once per file; the counters do not know which files they have seen.
 
+import { authorize, checkDeps, orgIdOf, runInOrg } from './actor.js';
 import { TenancyError } from './errors.js';
-import { limitOf } from './limits.js';
+import { countUsed, limitOf } from './limits.js';
 
 /** limit.storageGb is in decimal gigabytes. */
 export const GB = 1e9;
@@ -96,7 +97,7 @@ export async function removeStorage(q, { orgId, bytes }) {
 }
 
 /**
- * The metered limits with their use, as GET /api/orgs/:org/usage shows them ({max, used}; max null = unlimited).
+ * The metered limits with their use, ({max, used}; max null = unlimited).
  * @returns {Promise<Record<string, { max: number|null, used: number }>>}
  */
 export async function usageSummary(q, { orgId, entitlements, now }) {
@@ -106,4 +107,26 @@ export async function usageSummary(q, { orgId, entitlements, now }) {
     'limit.storageGb': { max: limitOf(entitlements, 'limit.storageGb'),
       used: toGb(await readCounter(q, orgId, 'storage_bytes', 'all')) },
   };
+}
+
+/**
+ * GET /api/orgs/:org/usage: how much of each limit the org uses now, by limit key. Limits that are not an
+ * amount used (days kept) or are not counted here (open streams, customer orgs) are left out.
+ * @param {import('./actor.js').Deps} deps
+ */
+export function createUsageService(deps) {
+  checkDeps(deps);
+  return Object.freeze({
+    /** @param {import('./actor.js').Actor} actor @returns {Promise<Record<string, number>>} */
+    async current(actor) {
+      authorize(actor, 'members.read');
+      const orgId = orgIdOf(actor);
+      // Nothing is written; app.count_views only counts for the org the transaction may write.
+      return runInOrg(deps, actor, { write: true }, async (q) => {
+        const metered = await usageSummary(q, { orgId, entitlements: actor.snapshot.entitlements, now: actor.ctx.now });
+        const summed = Object.fromEntries(Object.entries(metered).map(([key, { used }]) => [key, used]));
+        return Object.freeze({ ...(await countUsed(q, orgId)), ...summed });
+      });
+    },
+  });
 }

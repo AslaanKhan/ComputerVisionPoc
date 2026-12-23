@@ -14,6 +14,7 @@ import { uniqueId } from '../dialog-helpers.js';
 import { checklist } from './checklist.js';
 import { formDialog } from './org-dialog.js';
 import { accessLine, giveGroupAccess, grantsOfGroup, mayGrant } from '../share/group-access.js';
+import { openAccessDialog } from '../share/access-dialog.js';
 import { editGrant, removeGrant } from '../share/share-dialog.js';
 
 const MEMBERS_SHOWN = 4;
@@ -40,9 +41,9 @@ const sameSet = (a, b) => a.length === b.length && a.every((x) => b.includes(x))
 
 /**
  * @param {HTMLElement} root
- * @param {{ api: ReturnType<typeof import('./org-api.js').createOrgApi>, caps: object }} deps
+ * @param {{ api: ReturnType<typeof import('./org-api.js').createOrgApi>, caps: object, meId?: string }} deps
  */
-export function createGroupsPage(root, { api, caps }) {
+export function createGroupsPage(root, { api, caps, meId }) {
   const message = messageLine();
   let groups = [];
   let members = [];
@@ -118,7 +119,9 @@ export function createGroupsPage(root, { api, caps }) {
     const more = el('button', {
       className: 'icon-btn', attrs: { type: 'button', 'aria-haspopup': 'menu', 'aria-expanded': 'false', 'aria-label': label, title: 'More' },
     }, [icon('dots-three')]);
-    more.addEventListener('click', () => toggleMenu(more, [{ label: 'Delete…', icon: 'trash', danger: true, onSelect: () => remove(group) }], { label }));
+    more.addEventListener('click', () => toggleMenu(more, [
+      ...(mayGrant(caps) ? [{ label: 'Set all access…', icon: 'share-network', onSelect: shareAct(() => openAccessDialog({ api, caps, meId, who: { type: 'group', id: group.id } }), `${group.name}: access saved.`) }] : []),
+      { label: 'Delete…', icon: 'trash', danger: true, onSelect: () => remove(group) }], { label }));
     const count = group.memberCount ?? inGroup.length;
     return el('li', { className: 'settings-item org-group-row' }, [
       icon('users', { size: 20 }),

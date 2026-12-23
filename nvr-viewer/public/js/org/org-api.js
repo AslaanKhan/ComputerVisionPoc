@@ -71,6 +71,9 @@ export function createOrgApi(request) {
     /** The feature catalogue (names, categories, units) for the active org; platform-only ones left out. */
     featureCatalogue: async () => itemsOf(await request('GET', 'api/features')),
 
+    /** How much of each limit the org uses now: { 'limit.recorders': 2, … }. */
+    usage: async (orgId) => (await request('GET', `${org(orgId)}/usage`))?.used ?? {},
+
     /** The org itself: name and security settings. */
     org: (orgId) => request('GET', org(orgId)),
     updateOrg: (orgId, input) => request('PATCH', org(orgId), input),
@@ -87,6 +90,13 @@ export function createOrgApi(request) {
     revokeGrant: (orgId, id) => request('DELETE', `${org(orgId)}/grants/${enc(id)}`),
     /** Share with an account outside the org by its email: a grant, or an invitation to sign up first. */
     shareEmail: (orgId, input) => request('POST', `${org(orgId)}/share-email`, input),
+
+    /** The sites, recorders and cameras that can be chosen, from the database (no recorder is asked). */
+    places: (orgId) => request('GET', `${org(orgId)}/places`),
+    /** Role, new shares and shares to take away for a member or a group, all or nothing: → {subject, grants, added, revoked}. */
+    giveAccess: (orgId, input) => request('POST', `${org(orgId)}/access`, input),
+    /** What a member may do here and where each right comes from (rights only). */
+    memberAccess: (orgId, userId) => request('GET', `${org(orgId)}/members/${enc(userId)}/access`),
 
     links: async (orgId) => itemsOf(await request('GET', `${org(orgId)}/share-links`)),
     /** → {id, url}; the url is shown once. */

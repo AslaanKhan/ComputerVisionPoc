@@ -13,6 +13,7 @@ import { fail, invalid, ok, schemaInvalid } from './mock-envelope.js';
 import { tenancyHandlers, tenancyState } from './mock-org-tenancy.js';
 import { orgSupportHandlers, orgSupportState } from './mock-org-support.js';
 import { sharingHandlers, sharingState } from './mock-org-sharing.js';
+import { accessHandlers, invitationAccess } from './mock-org-access.js';
 import { linksHandlers, linksState } from './mock-org-links.js';
 import { platformHandlers, platformState } from './mock-platform.js';
 import { extraHandlers, extraState } from './mock-org-extras.js';
@@ -74,9 +75,9 @@ function auditItems(count) {
 
 /**
  * @param {{ auth: { fetch: Function }, orgPerms?: string[], platformPerms?: string[], support?: object|null, features?: Record<string, boolean>,
- *   emailed?: boolean, policy?: string }} opts
+ *   emailed?: boolean, policy?: string, extraRoles?: string[] }} opts  extraRoles: more built-in roles, by key
  */
-export function createMockOrgServer({ auth, orgPerms = ALL, platformPerms = [], support = null, features = {}, emailed = false, policy = 'p1', noOrg = false } = {}) {
+export function createMockOrgServer({ auth, orgPerms = ALL, platformPerms = [], support = null, features = {}, emailed = false, policy = 'p1', noOrg = false, extraRoles = [] } = {}) {
   const state = {
     policy,
     noOrg, // signed in, but in no organisation (only shares): /api/me says capabilities: null
@@ -86,7 +87,7 @@ export function createMockOrgServer({ auth, orgPerms = ALL, platformPerms = [], 
       o3: { id: 'o3', name: 'Beta Stores', kind: 'business', plan: 'pro', status: 'active' } },
     orgPerms: [...orgPerms],
     support,
-    roles: ROLES.map((r) => ({ ...r })),
+    roles: [...ROLES.map((r) => ({ ...r })), ...extraRoles.map((k) => builtin(`r-${k}`, k, ORG_ROLES[k].name, [...ORG_ROLES[k].perms]))],
     members: [
       member('u-ana@example.com', 'Ana Khan', 'ana@example.com', 'r-owner'),
       member('u2', 'Ravi Mehta', 'ravi@acme.test', 'r-admin', { mfa: false, groups: [{ id: 'g1', name: 'Managers' }] }),
@@ -119,7 +120,7 @@ export function createMockOrgServer({ auth, orgPerms = ALL, platformPerms = [], 
       'live.views': true, 'live.tours': true, ...(state.activeOrg === INTEGRATOR ? integratorCaps().features : {}), ...features },
     featureWhyOff: { 'live.talk': 'NOT_IN_PLAN' },
     limits: state.activeOrg === INTEGRATOR ? { ...integratorCaps().limits, ...(state.customerMax === undefined ? {} : { 'limit.customerOrgs': { max: state.customerMax } }) }
-      : { 'limit.members': { max: 25, used: state.members.length }, 'limit.guestLinks': { max: state.guestLinkMax ?? 10, used: 1 }, 'limit.guestLinkDays': { max: 30 } },
+      : { 'limit.members': { max: 25 }, 'limit.guestLinks': { max: state.guestLinkMax ?? 10 }, 'limit.guestLinkDays': { max: 30 } },
     orgPerms: state.orgPerms, platformPerms: state.platformPerms, recorderPerms: {}, cameraPerms: {}, visible: null,
     constraints: { playbackMaxDays: null, until: null },
     ...(state.guestCaps ?? {}), // a guest link's document (mode 'guest'), when a test sets one
@@ -162,22 +163,23 @@ export function createMockOrgServer({ auth, orgPerms = ALL, platformPerms = [], 
     ['DELETE', /^api\/orgs\/o\d\/members\/([^/]+)$/, (m) => { state.members = state.members.filter((x) => x.user.id !== decodeURIComponent(m[1])); return { status: 204, body: null }; }],
     ['POST', /^api\/orgs\/o\d\/members\/([^/]+)\/reset-link$/, () => ok({ link: 'http://nvr.test/#/reset?token=reset_token_from_admin_0123456789', expiresAt: Date.parse('2026-12-23T10:00:00Z') })],
     ['GET', /^api\/orgs\/o\d\/invitations$/, () => ok({ items: state.invitations, nextCursor: null })],
-    ['POST', /^api\/orgs\/o\d\/invitations$/, (m, { email, roleId, groupIds = [] }) => {
+    ['POST', /^api\/orgs\/o\d\/invitations$/, (m, { email, roleId, groupIds = [], access }) => {
       // invitations.js createSchema: every field's issue at once; then a role not in the org (no field).
       const issues = [
         ...(/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(String(email ?? '').trim()) ? [] : [{ path: 'email', message: email ? 'Type a valid email address.' : 'This is required.' }]),
-        ...(roleId ? [] : [{ path: 'roleId', message: 'This is required.' }]),
+        ...(roleId || access ? [] : [{ path: 'roleId', message: 'This is required.' }]),
       ];
       if (issues.length) return schemaInvalid(issues);
-      const r = findRole(roleId);
+      const r = roleId ? findRole(roleId) : { id: 'r-places_only', name: ORG_ROLES.places_only.name };
       if (!r) return fail(400, 'VALIDATION', 'That role does not exist here.');
       const groups = groupIds.map((id) => state.groups.find((g) => g.id === id)).filter(Boolean).map((g) => ({ id: g.id, name: g.name }));
-      const inv = { id: `i${++state.nextId}`, email, role: { id: r.id, name: r.name }, groups, createdAt: '2026-12-22T10:00:00.000Z', expiresAt: '2026-12-29T10:00:00.000Z' };
+      const inv = { id: `i${++state.nextId}`, email, role: { id: r.id, name: r.name }, groups, ...(access ? { access: invitationAccess(state, access) } : {}), createdAt: '2026-12-22T10:00:00.000Z', expiresAt: '2026-12-29T10:00:00.000Z' };
       state.invitations = [...state.invitations, inv];
       return ok(invitationAnswer(inv), 201);
     }],
     ['POST', /^api\/orgs\/o\d\/invitations\/([^/]+)\/resend$/, (m) => ok(invitationAnswer(state.invitations.find((i) => i.id === m[1])))],
     ['DELETE', /^api\/orgs\/o\d\/invitations\/([^/]+)$/, (m) => { state.invitations = state.invitations.filter((i) => i.id !== m[1]); return { status: 204, body: null }; }],
+    ['GET', /^api\/orgs\/o\d\/usage$/, () => (state.usageFails ? fail(503, 'UNAVAILABLE', 'Try again.') : ok({ used: { 'limit.members': state.members.length, 'limit.guestLinks': 1 } }))],
     ['GET', /^api\/orgs\/o\d\/roles$/, () => ok({ items: state.roles })],
     ['POST', /^api\/orgs\/o\d\/roles$/, (m, body) => {
       const issues = roleIssues(body, { creating: true });
@@ -229,6 +231,7 @@ export function createMockOrgServer({ auth, orgPerms = ALL, platformPerms = [], 
     ...platformHandlers(state),
     ...orgSupportHandlers(state),
     ...sharingHandlers(state),
+    ...accessHandlers(state),
     ...linksHandlers(state),
     ...customerHandlers(state),
     ...transferHandlers(state),

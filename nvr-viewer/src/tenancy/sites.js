@@ -80,8 +80,8 @@ export function createSitesService(deps) {
     },
 
     /** address: null clears it. @returns {Promise<SiteView>} */
-    async patch(actor, siteId, input) {
-      parseInput(uuid, siteId);
+    async patch(actor, givenSiteId, input) {
+      const siteId = parseInput(uuid, givenSiteId);
       const body = parseInput(patchSchema, input);
       authorize(actor, 'sites.manage');
       return runInOrg(deps, actor, { write: true, unique: UNIQUE }, async (q) => {
@@ -97,8 +97,8 @@ export function createSitesService(deps) {
     },
 
     /** Deletes an empty site (its grants go with it). */
-    async remove(actor, siteId) {
-      parseInput(uuid, siteId);
+    async remove(actor, givenSiteId) {
+      const siteId = parseInput(uuid, givenSiteId);
       authorize(actor, 'sites.manage');
       await runInOrg(deps, actor, { write: true }, async (q) => {
         const site = await readSite(q, orgIdOf(actor), siteId);
@@ -113,9 +113,9 @@ export function createSitesService(deps) {
      * Moves a recorder to another site of the org: recorders.manage on both sites.
      * @returns {Promise<{ id: string, siteId: string }>}
      */
-    async moveRecorder(actor, recorderId, toSiteId) {
-      parseInput(uuid, recorderId);
-      parseInput(uuid, toSiteId);
+    async moveRecorder(actor, givenRecorderId, givenToSiteId) {
+      const recorderId = parseInput(uuid, givenRecorderId);
+      const toSiteId = parseInput(uuid, givenToSiteId);
       return moveRecorder(deps, actor, recorderId, toSiteId);
     },
   });

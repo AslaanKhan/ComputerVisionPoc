@@ -11,6 +11,7 @@ import { plainName } from '../identity/names.js';
 import { readSnapshot } from '../policy/snapshot.js';
 import { checkLimit, limitOf } from '../tenancy/limits.js';
 import { parseInput, rethrowDb } from '../tenancy/errors.js';
+import { uuid } from '../tenancy/validate.js';
 import { ORG_COLUMNS, checkPlatformDeps, orgSlug, scopeSql, platformAudit, readOrg, refuse, requirePlatform, toOrg } from './common.js';
 import { createOwnerInvitation } from './owner-invitation.js';
 import { listOrgMembers } from './org-members.js';
@@ -20,7 +21,6 @@ const DEFAULT_PAGE = 50;
 /** Orgs made here never get the platform's own plan. */
 const INTERNAL_PLAN = 'internal';
 
-const uuid = z.uuid();
 const listSchema = z.strictObject({
   q: z.string().trim().max(100).optional(),
   kind: z.enum(['platform', 'personal', 'business', 'integrator']).optional(),

@@ -17,6 +17,7 @@ import { frozenSet } from '../policy/frozen.js';
 import { getPermission } from '../policy/permissions.js';
 import { readSnapshot } from '../policy/snapshot.js';
 import { parseInput } from '../tenancy/errors.js';
+import { uuid } from '../tenancy/validate.js';
 import { NO_AUDIT, checkPlatformDeps, notify, platformAudit, readOrg, refuse, requirePlatform, scopeSql } from './common.js';
 
 export const LIMITS = Object.freeze({
@@ -29,9 +30,9 @@ const MIN = 60e3;
 
 const reason = z.string().trim().min(10).max(500);
 export const startSchema = z.strictObject({
-  orgId: z.uuid(), mode: z.enum(['enter', 'impersonate']), targetUserId: z.uuid().optional(), reason,
+  orgId: uuid, mode: z.enum(['enter', 'impersonate']), targetUserId: uuid.optional(), reason,
   ticketRef: z.string().trim().min(1).max(80).optional(), minutes: z.number().int().min(1).optional(),
-  write: z.boolean().optional(), approvalRequestId: z.uuid().optional(), breakGlass: z.boolean().optional(),
+  write: z.boolean().optional(), approvalRequestId: uuid.optional(), breakGlass: z.boolean().optional(),
 }).superRefine((v, ctx) => {
   if (v.mode === 'impersonate' && !v.targetUserId) ctx.addIssue({ code: 'custom', path: ['targetUserId'], message: 'Choose the person to view as.' });
   if (v.mode === 'enter' && v.targetUserId) ctx.addIssue({ code: 'custom', path: ['targetUserId'], message: 'Only for "view as".' });
@@ -39,10 +40,10 @@ export const startSchema = z.strictObject({
 });
 // The banner asks for 1-200 characters (spec §12.9); a start needs a real reason (10+).
 export const elevateReason = z.string().trim().min(1).max(500);
-const elevateSchema = z.strictObject({ reason: elevateReason, approvalRequestId: z.uuid().optional() });
+const elevateSchema = z.strictObject({ reason: elevateReason, approvalRequestId: uuid.optional() });
 const endSchema = z.strictObject({ reason: z.string().trim().max(500).optional() });
-const listSchema = z.strictObject({ orgId: z.uuid().optional(), live: z.boolean().optional(),
-  limit: z.number().int().min(1).max(200).optional(), cursor: z.uuid().optional() });
+const listSchema = z.strictObject({ orgId: uuid.optional(), live: z.boolean().optional(),
+  limit: z.number().int().min(1).max(200).optional(), cursor: uuid.optional() });
 
 const COLUMNS = `s.id, s.staff_user_id, s.org_id, s.mode, s.target_user_id, s.reason, s.ticket_ref, s.write_allowed,
   s.write_elevated_at, s.approval_request_id, s.break_glass, s.auth_session_id, s.started_at, s.expires_at,

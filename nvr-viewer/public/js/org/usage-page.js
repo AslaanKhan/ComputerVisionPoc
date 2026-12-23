@@ -1,8 +1,8 @@
 /**
  * Usage (#/settings/usage, spec §13 "usage against limits"): the organisation's plan, how much of each
  * limit it uses, and the features it doesn't have, each with the reason in plain words ("Not in your
- * plan", "Switched off for now", "Not included by your integrator"). Read from the capability document
- * and the feature catalogue; nothing here changes anything.
+ * plan", "Switched off for now", "Not included by your integrator"). The limits come from the capability
+ * document, the counts from GET /api/orgs/:org/usage; nothing here changes anything.
  */
 import { el } from '../dom.js';
 import { planName } from './org-switcher.js';
@@ -51,7 +51,15 @@ export function createUsagePage(root, { api, caps }) {
     page([el('p', { className: 'muted', text: 'Loading…' })]);
     try {
       if (!byKey) byKey = new Map((await api.featureCatalogue()).map((f) => [f.key, f]));
-      render(caps.current());
+      const doc = caps.current();
+      let used = {};
+      let note = '';
+      try {
+        used = await api.usage(doc?.org?.id);
+      } catch {
+        note = 'How much you use couldn\'t be read just now. These are your limits.';
+      }
+      render(doc, used, note);
     } catch (err) {
       page([el('p', { className: 'auth-message error', text: err.message })]);
     }
@@ -70,13 +78,15 @@ export function createUsagePage(root, { api, caps }) {
     ]);
   }
 
-  function render(doc) {
-    const limits = Object.entries(doc?.limits ?? {});
+  function render(doc, used, note) {
+    const limits = Object.entries(doc?.limits ?? {})
+      .map(([key, limit]) => [key, Number.isFinite(used[key]) ? { ...limit, used: used[key] } : limit]);
     const off = featuresOff(doc, byKey);
     page([
       el('section', { className: 'home-block', attrs: { 'aria-labelledby': 'org-usage-title' } }, [
         el('div', { className: 'home-block-head' }, [el('h2', { text: 'Usage', attrs: { id: 'org-usage-title' } })]),
         el('p', { className: 'muted', text: doc?.org?.plan ? `${doc.org.name} is on the ${planName(doc.org.plan)} plan.` : '' }),
+        note ? el('p', { className: 'auth-message error', text: note }) : null,
         limits.length ? el('ul', { className: 'org-limits' }, limits.map(limitRow)) : el('p', { className: 'muted', text: 'Your plan sets no limits.' }),
       ]),
       off.length ? el('section', { className: 'home-block', attrs: { 'aria-labelledby': 'org-off-title' } }, [

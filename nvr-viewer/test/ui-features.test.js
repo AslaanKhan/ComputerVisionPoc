@@ -293,6 +293,10 @@ test('usage: limits and what the plan lacks, in plain words', async () => {
     assert.match(text, /Acme is on the Business plan/);
     assert.match(text, /Members.*3 of 25/s);
     assert.match(text, /Not in your plan.*Two-way talk/s);
+    env.org.state.usageFails = true;
+    await page.enter();
+    await settle();
+    assert.match(env.dom.texts(), /How much you use couldn't be read.*Up to 25/s, 'the limits still show');
   } finally {
     env.dom.restore();
   }

@@ -7,7 +7,11 @@ import { networkOf } from '../policy/cidr.js';
 /** At most this many ranges in an org IP list or a grant's ipAllow. */
 export const MAX_IP_RANGES = 32;
 
-export const uuid = z.uuid();
+/**
+ * An id, always in lower case as the database and the policy engine write it: ids are compared with === and
+ * kept in jsonb. Use what parseInput returns, never the text that came in.
+ */
+export const uuid = z.uuid().toLowerCase();
 
 /**
  * Is `s` an IPv4 or IPv6 address, or such an address with a prefix length in range (10.0.0.0/8)?

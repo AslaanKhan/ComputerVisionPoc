@@ -1,6 +1,11 @@
 import { isAccessDeclaration } from './access-constants.js';
 
 const MAX_JSON_BYTES = 64 * 1024;
+/**
+ * For a list of places with their limits ("give access", an invitation): the largest list the services take,
+ * MAX_PLACES (tenancy/access-shape.js) with every limit at its longest, is about 1.2 MB (measured).
+ */
+export const ACCESS_BODY = Object.freeze({ maxBytes: 2 * 1024 * 1024 });
 
 export class BodyError extends Error {}
 
@@ -46,10 +51,11 @@ const readBodies = new WeakMap();
  * Reads a JSON request body with a size limit. A second read of the same request gets the same
  * answer (or the same error).
  * @param {import('node:http').IncomingMessage} req
+ * @param {{ maxBytes?: number }} [limit]  a larger body, for a route that needs one
  * @returns {Promise<unknown>}
  */
-export function readJson(req) {
-  if (!readBodies.has(req)) readBodies.set(req, parseBody(req));
+export function readJson(req, { maxBytes = MAX_JSON_BYTES } = {}) {
+  if (!readBodies.has(req)) readBodies.set(req, parseBody(req, maxBytes));
   return readBodies.get(req);
 }
 
@@ -69,13 +75,13 @@ export function readParsed(req, parse) {
   return byParser.get(parse);
 }
 
-/** @param {import('node:http').IncomingMessage} req @returns {Promise<unknown>} */
-async function parseBody(req) {
+/** @param {import('node:http').IncomingMessage} req @param {number} maxBytes @returns {Promise<unknown>} */
+async function parseBody(req, maxBytes) {
   const chunks = [];
   let size = 0;
   for await (const chunk of req) {
     size += chunk.length;
-    if (size > MAX_JSON_BYTES) throw new BodyError('Request body is too large.');
+    if (size > maxBytes) throw new BodyError('Request body is too large.');
     chunks.push(chunk);
   }
   if (!size) return {};

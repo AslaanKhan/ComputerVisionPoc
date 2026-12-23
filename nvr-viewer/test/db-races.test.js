@@ -13,6 +13,8 @@ import { migrate, listMigrations, MIGRATION_LOCK_ID } from '../src/db/migrate.js
 import { openTenancyDb, makeOrg, actorFor, addMember, roleId } from './helpers/tenancy-fixture.js';
 import { checkLimit } from '../src/tenancy/limits.js';
 import { createMembersService } from '../src/tenancy/members.js';
+import { createAccessService } from '../src/tenancy/access.js';
+import { createGrantsService } from '../src/tenancy/grants.js';
 
 const URL_ = process.env.NVR_TEST_DB_URL;
 const skip = URL_ ? false : 'needs real Postgres: npm run test:pg';
@@ -145,4 +147,95 @@ test('two Owners stepping down at the same time: one succeeds, the other gets LA
   } finally {
     await t.close();
   }
+});
+
+/** An org, one member of it, the services, and how a call ended: 'ok' or its error code. */
+async function accessWorld(slug, fn) {
+  const t = await openTenancyDb();
+  try {
+    const w = await makeOrg(t, slug, { plan: 'enterprise' });
+    const [guard, viewer] = [await roleId(t.admin, 'guard'), await roleId(t.admin, 'viewer')];
+    const [owner, admin] = [await actorFor(t, w.org, w.owner), await actorFor(t, w.org, w.admin)];
+    const outcome = (p) => p.then(() => 'ok', (err) => err.code ?? String(err));
+    const active = async (id) => (await t.admin.query('select id from app.grants where subject_user_id = $1 and revoked_at is null', [id])).rows;
+    const place = (i) => ({ resource: { type: 'camera', id: w.cameras[i] }, roleId: guard });
+    await fn({ t, w, viewer, owner, admin, outcome, active, place,
+      access: createAccessService({ db: t.db }), grants: createGrantsService({ db: t.db }), members: createMembersService({ db: t.db }) });
+  } finally {
+    await t.close();
+  }
+}
+
+/** Holds a row lock in one connection until every call started by `start` waits for it, then lets them all go. */
+async function heldBack(t, sql, params, start, waiting) {
+  const holder = new pg.Client({ connectionString: t.url });
+  await holder.connect();
+  try {
+    await holder.query('begin');
+    await holder.query(sql, params);
+    const calls = start();
+    for (let i = 0; ; i += 1) {
+      const { rows: [{ n }] } = await t.admin.query(`select count(*)::int n from pg_stat_activity
+        where datname = current_database() and wait_event_type = 'Lock'`);
+      if (n >= waiting) break;
+      assert.ok(i < 500, `${n} of ${waiting} calls wait for the lock`);
+      await new Promise((r) => { setTimeout(r, 10); });
+    }
+    await holder.query('commit');
+    return await Promise.all(calls);
+  } finally {
+    await holder.end();
+  }
+}
+const MEMBER_LOCK = 'select 1 from app.memberships where org_id = $1 and user_id = $2 for update';
+
+test('two people save the same "give access" screen at once: one is saved, the other is told it changed', { skip }, async () => {
+  await accessWorld('race-access', async ({ t, w, viewer, owner, admin, outcome, active, place, access }) => {
+    const give = (actor, seen, more = {}) => outcome(access.give(actor, { subject: { type: 'user', id: w.viewer }, access: [place(0)], seen, ...more }));
+    const seen = { roleId: viewer, grantIds: [] };
+    const added = await heldBack(t, MEMBER_LOCK, [w.org, w.viewer], () => [give(owner, seen), give(admin, seen)], 2);
+    assert.deepEqual(added.sort(), ['STALE', 'ok']);
+    const [one] = await active(w.viewer);
+    // Without `seen` (an API caller), replacing the same share twice still replaces it once.
+    const replaced = await heldBack(t, MEMBER_LOCK, [w.org, w.viewer], () => [give(owner, undefined, { revoke: [one.id] }), give(admin, undefined, { revoke: [one.id] })], 2);
+    assert.deepEqual(replaced.sort(), ['STALE', 'ok']);
+    assert.equal((await active(w.viewer)).length, 1);
+  });
+});
+
+test('a share taken away by its own route while the screen replaces it: STALE, and nothing is added', { skip }, async () => {
+  await accessWorld('race-revoke', async ({ t, w, owner, admin, outcome, active, place, access, grants }) => {
+    const made = await grants.create(owner, { subject: { type: 'user', id: w.viewer }, ...place(0) });
+    const holder = new pg.Client({ connectionString: t.url });
+    await holder.connect();
+    try {
+      await holder.query('begin');
+      await holder.query('update app.grants set revoked_at = now() where id = $1', [made.id]);
+      const giving = outcome(access.give(admin, { subject: { type: 'user', id: w.viewer }, access: [place(1)], revoke: [made.id] }));
+      await new Promise((r) => { setTimeout(r, 200); });
+      await holder.query('commit');
+      assert.equal(await giving, 'STALE');
+    } finally {
+      await holder.end();
+    }
+    assert.deepEqual(await active(w.viewer), []);
+  });
+});
+
+test('a member removed while they are being given access is left with no share, by either route', { skip }, async () => {
+  await accessWorld('race-remove', async ({ t, w, owner, admin, outcome, active, place, access, grants, members }) => {
+    // An Admin without grants.crossOrg: a share made after the removal would be one outside the org.
+    const inside = { ...admin, snapshot: { ...admin.snapshot, membership: { ...admin.snapshot.membership,
+      perms: new Set([...admin.snapshot.membership.perms].filter((p) => p !== 'grants.crossOrg')) } } };
+    const ways = [(subject) => access.give(inside, { subject, access: [place(0)] }), (subject) => grants.create(inside, { subject, ...place(0) })];
+    for (const [i, way] of [...ways, ...ways].entries()) {
+      const id = await addMember(t.admin, w.org, `gone${i}@race-remove.test`, 'viewer');
+      const give = () => outcome(way({ type: 'user', id }));
+      const remove = () => outcome(members.remove(owner, id));
+      const results = await heldBack(t, MEMBER_LOCK, [w.org, id], () => (i < 2 ? [give(), remove()] : [remove(), give()]), 2);
+      assert.ok(results.includes('ok'), String(results));
+      assert.deepEqual(await active(id), [], `round ${i}: ${results}`);
+      assert.equal((await t.admin.query('select 1 from app.memberships where user_id = $1', [id])).rows.length, 0);
+    }
+  });
 });

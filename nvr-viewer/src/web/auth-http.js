@@ -14,8 +14,8 @@ const BUSY_RETRY_SECONDS = 5;
  * @param {import('zod').ZodType<T>} schema
  * @returns {Promise<T|null>}
  */
-export async function parseBody(req, res, schema) {
-  const parsed = schema.safeParse(await readJson(req));
+export async function parseBody(req, res, schema, limit) {
+  const parsed = schema.safeParse(await readJson(req, limit));
   if (parsed.success) return parsed.data;
   fail(res, 400, 'Some of the details are missing or not valid.', { code: 'VALIDATION', details: { issues: plainIssues(parsed.error) } });
   return null;

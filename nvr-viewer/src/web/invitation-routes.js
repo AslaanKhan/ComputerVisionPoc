@@ -2,6 +2,8 @@
 // the access declarations here are what access.js checks first.
 //   GET    /api/orgs/:org/invitations             -> [{id, email, role, groups, createdAt, expiresAt}]
 //   POST   /api/orgs/:org/invitations {email, roleId, groupIds?} -> 201 {…invitation, emailed, link?}
+//          or {email, roleId?, groupIds?, access: [{resource, roleId | permissions, …limits}]}: the places they get
+//          when they join, as in access-routes.js (grants.manage too); without roleId, nothing across the org
 //   POST   /api/orgs/:org/invitations/:id/resend  -> {…invitation, emailed, link?}
 //   DELETE /api/orgs/:org/invitations/:id         -> 204
 //   GET    /api/invitations/:token                -> the public page's view          (public, rate-limited)
@@ -9,7 +11,7 @@
 // Accepting as a new account signs it in (the session cookie) in the invited org; signed in, the
 // session moves to that org.
 import { z } from 'zod';
-import { ok } from './http-utils.js';
+import { ACCESS_BODY, ok } from './http-utils.js';
 import { PUBLIC } from './access-constants.js';
 import { ORG } from './resolvers.js';
 import { busyAware, noContent, parseBody, requireOrigin, userAgentOf } from './auth-http.js';
@@ -69,7 +71,7 @@ export function invitationRoutes({ invitations, cookies, now = Date.now }) {
       handler: orgRoute(async ({ res, context }) => ok(res, await invitations.list(actorOf(context)))) },
     { method: 'POST', pattern: LIST, access: MANAGE,
       handler: orgRoute(async ({ req, res, context }) => {
-        const body = await parseBody(req, res, Create);
+        const body = await parseBody(req, res, Create, ACCESS_BODY);
         if (!body) return undefined;
         return ok(res, await invitations.create(actorOf(context), body), 201);
       }) },

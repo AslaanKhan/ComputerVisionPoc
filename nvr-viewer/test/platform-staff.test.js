@@ -125,3 +125,10 @@ test('update and revoke: scope changes, the two-Super-Admin floor, ending live s
   assert.equal(back.roleKey, 'auditor', 'a former staff member can be granted again');
   assert.ok(audit.some((e) => e.action === 'platform.staff.revoke' && e.details.reason.startsWith('left the company')));
 });
+
+test('one\'s own id in capitals is still oneself', async () => {
+  const sup = await actor('super');
+  const self = user('super').toUpperCase();
+  assert.equal(await code(service.update(sup, self, { note: 'mine' })), 'PERMISSION_DENIED');
+  assert.equal(await code(service.revoke(sup, self, { reason: 'leaving' })), 'PERMISSION_DENIED');
+});

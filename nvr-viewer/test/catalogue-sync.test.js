@@ -60,7 +60,7 @@ test('sync: a fresh database is seeded and platform_state is bumped once', async
   assert.equal(await count('app.plans', 'is_builtin'), PLAN_KEYS.length);
   assert.equal(await count('app.plan_features'), PLAN_KEYS.length * FEATURE_KEYS.length);
   assert.equal(await count('app.permissions'), PERMISSION_KEYS.length);
-  assert.equal(await count('app.roles', 'is_builtin and org_id is null'), 13);
+  assert.equal(await count('app.roles', 'is_builtin and org_id is null'), 14);
   const owner = await count('app.role_permissions rp join app.roles r on r.id = rp.role_id', "r.key = 'owner'");
   assert.equal(owner, ORG_ROLES.owner.perms.size);
   const feature = (await t.admin.query(`select requires, platform_only from app.features where key = 'ai.lab'`)).rows[0];

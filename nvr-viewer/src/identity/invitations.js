@@ -14,6 +14,10 @@
 //     a session is made there: a 'setup' session (TOTP only) when the org requires 2FA.
 // The invitation is spent in the same transaction as the membership, so a link joins once.
 //
+// An invitation can also carry places with their own access (invitation-access.js, migration 0034): `access`,
+// given as grants in the accepting transaction with the inviter's rights at that moment. With `access` the org
+// role may be left out: the person then has only the chosen places.
+//
 // The same page and routes take a share invitation (share-email.js, deps.shares): someone given access
 // to part of the org by email before they had an account. Accepting one makes the account (or takes the
 // signed-in one) but joins nothing; once that has committed, the grant is given as the sharer.
@@ -26,9 +30,12 @@
 // resend makes a new token (a new id). The link is returned whenever nothing was emailed, which is always
 // while there is no mail provider (delivers: false, the dev mailer).
 import { z } from 'zod';
-import { audited, authorize, checkDeps, orgIdOf, runInOrg, userIdOf } from '../tenancy/actor.js';
+import { can } from '../policy/can.js';
+import { audited, authorize, checkDeps, orgIdOf, orgRef, runInOrg, userIdOf } from '../tenancy/actor.js';
 import { checkLimit } from '../tenancy/limits.js';
 import { TenancyError, parseInput } from '../tenancy/errors.js';
+import { accessListSchema } from '../tenancy/access-shape.js';
+import { ROLE_UNIQUE } from '../tenancy/roles.js';
 import { uuid } from '../tenancy/validate.js';
 import { checkPasswordPolicy } from './password-policy.js';
 import { hashPassword } from './passwords.js';
@@ -37,6 +44,7 @@ import { tokenLink } from './email/links.js';
 import { stableMailId } from './email/outbox.js';
 import { NO_AUDIT } from './sign-in.js';
 import { DISPLAY_NAME_MAX, withoutControl } from './names.js';
+import { assertMayResend, giveInvitedAccess, prepareAccess, setInviter } from './invitation-access.js';
 import {
   INVITE_DAYS, assertGroups, assertNotMember, assertNotSelf, findLive, giveableRole, hasTotp, hashOf, insertInvitation,
   invitationError, isToken, joinOrg, listPending, lockOutranked, mailNames, newToken, readPending,
@@ -44,6 +52,9 @@ import {
 } from './invitation-rows.js';
 
 export { INVITE_DAYS } from './invitation-rows.js';
+
+/** What an audit row says of the places: which, and the role on each. */
+const accessForAudit = (access) => access.map(({ resource, roleId }) => ({ ...resource, roleId }));
 
 const DAY = 86_400_000;
 const MINUTE = 60_000;
@@ -55,8 +66,11 @@ const MAX_GROUPS = 50;
 
 const createSchema = z.strictObject({
   email: z.string().trim().toLowerCase().pipe(z.email().max(254)),
-  roleId: uuid,
+  roleId: uuid.optional(),
   groupIds: z.array(uuid).max(MAX_GROUPS).default([]).transform((ids) => [...new Set(ids)]),
+  access: accessListSchema.optional(),
+}).superRefine((v, ctx) => {
+  if (!v.roleId && !v.access) ctx.addIssue({ code: 'custom', path: ['roleId'], message: 'This is required.' });
 });
 // The account's display name column holds 1-DISPLAY_NAME_MAX characters (names.js).
 const newAccountSchema = z.strictObject({
@@ -92,6 +106,7 @@ export function createInvitations(deps) {
     const r = await throttle.hit({ key, limit, windowMs });
     if (!r.allowed) throw invitationError('RATE_LIMITED', { retryAfter: r.retryAfter ?? 1 });
   };
+  const managesShares = (actor) => can(actor.principal, 'grants.manage', orgRef(actor), actor.ctx, actor.snapshot).allow;
   const inviterOf = (actor) => {
     const userId = userIdOf(actor);
     if (!userId) throw new TenancyError('PERMISSION_DENIED');
@@ -113,6 +128,14 @@ export function createInvitations(deps) {
     return delivers ? { emailed: true } : { emailed: false, link };
   }
 
+  /** The checked role and places; access null for an invitation made with a role only, as older clients send it. */
+  async function whatIsGiven(actor, q, orgId, { roleId, groupIds, access }) {
+    if (access) return prepareAccess(tenancy, actor, q, { orgId, roleId, groupIds, access });
+    const role = await giveableRole(actor, q, orgId, roleId);
+    await assertGroups(actor, q, orgId, groupIds);
+    return { roleId: role.id, access: null };
+  }
+
   async function create(actor, input) {
     const body = parseInput(createSchema, input);
     authorize(actor, 'members.manage');
@@ -120,24 +143,23 @@ export function createInvitations(deps) {
     const invitedBy = inviterOf(actor);
     await limited(`invite:${orgId}`, perDay, DAY);
     const token = newToken();
-    const made = await runInOrg(tenancy, actor, { write: true }, async (q) => {
+    const made = await runInOrg(tenancy, actor, { write: true, unique: ROLE_UNIQUE }, async (q) => {
       await assertNotSelf(q, invitedBy, body.email);
       await assertNotMember(q, orgId, body.email);
-      const role = await giveableRole(actor, q, orgId, body.roleId);
-      await assertGroups(actor, q, orgId, body.groupIds);
+      const { roleId, access } = await whatIsGiven(actor, q, orgId, body);
       await replacePending(actor, q, orgId, body.email);
       await checkLimit(q, { orgId, key: 'limit.members', entitlements: actor.snapshot.entitlements });
-      const id = await insertInvitation(q, { orgId, email: body.email, roleId: role.id, groupIds: body.groupIds,
+      const id = await insertInvitation(q, { orgId, email: body.email, roleId, groupIds: body.groupIds, access,
         tokenHash: hashOf(token), invitedBy });
       await audited(tenancy, actor, q, { action: 'invitation.create', resourceType: 'invitation', resourceId: id,
-        details: { email: body.email, roleId: role.id, groupIds: body.groupIds } });
-      return { view: await readPending(q, orgId, id), names: await mailNames(q, orgId, invitedBy) };
+        details: { email: body.email, roleId, groupIds: body.groupIds, ...(access ? { access: accessForAudit(access) } : {}) } });
+      return { view: await readPending(q, orgId, id, managesShares(actor)), names: await mailNames(q, orgId, invitedBy) };
     });
     return Object.freeze({ ...made.view, ...(await deliver(made.view, made.names, token)) });
   }
 
-  async function resend(actor, id) {
-    parseInput(uuid, id);
+  async function resend(actor, givenId) {
+    const id = parseInput(uuid, givenId);
     authorize(actor, 'members.manage');
     const orgId = orgIdOf(actor);
     const invitedBy = inviterOf(actor);
@@ -147,15 +169,19 @@ export function createInvitations(deps) {
       const row = await lockOutranked(actor, q, orgId, id);
       // An expired invitation was not counted; reviving it counts again.
       if (row.expired) await checkLimit(q, { orgId, key: 'limit.members', entitlements: actor.snapshot.entitlements });
+      if (row.access) {
+        await assertMayResend(actor, q, orgId, row);
+        await setInviter(actor, q, id);
+      }
       await renewToken(q, id, hashOf(token));
       await audited(tenancy, actor, q, { action: 'invitation.resend', resourceType: 'invitation', resourceId: id });
-      return { view: await readPending(q, orgId, id), names: await mailNames(q, orgId, invitedBy) };
+      return { view: await readPending(q, orgId, id, managesShares(actor)), names: await mailNames(q, orgId, invitedBy) };
     });
     return Object.freeze({ ...made.view, ...(await deliver(made.view, made.names, token)) });
   }
 
-  async function revoke(actor, id) {
-    parseInput(uuid, id);
+  async function revoke(actor, givenId) {
+    const id = parseInput(uuid, givenId);
     authorize(actor, 'members.manage');
     const orgId = orgIdOf(actor);
     await runInOrg(tenancy, actor, { write: true }, async (q) => {
@@ -167,7 +193,7 @@ export function createInvitations(deps) {
 
   async function list(actor) {
     authorize(actor, 'members.manage');
-    return runInOrg(tenancy, actor, { write: false }, (q) => listPending(q, orgIdOf(actor)));
+    return runInOrg(tenancy, actor, { write: false }, (q) => listPending(q, orgIdOf(actor), managesShares(actor)));
   }
 
   /** The public page. @param {{ token: string, ip?: string }} input */
@@ -184,14 +210,19 @@ export function createInvitations(deps) {
     ?? (shares ? shares.findLive(q, tokenHash, opts) : null);
 
   /**
-   * Spends the invitation for userId: joins the org, or (a share invitation) only marks it accepted.
-   * ALREADY_MEMBER / TOKEN_INVALID roll it all back.
+   * Spends the invitation for userId: joins the org with the places it gives, or (a share invitation) only
+   * marks it accepted. ALREADY_MEMBER / TOKEN_INVALID / ACCESS_CHANGED roll it all back.
    */
   async function spend(q, tokenHash, check) {
     const inv = await findAny(q, tokenHash, { lock: true });
     if (!inv) throw invitationError('TOKEN_INVALID');
     const userId = await check(inv);
-    await (inv.kind === 'share' ? shares.spend(q, inv, userId) : joinOrg(q, inv, userId));
+    if (inv.kind === 'share') {
+      await shares.spend(q, inv, userId);
+    } else {
+      await joinOrg(q, inv, userId);
+      await giveInvitedAccess(tenancy, q, inv, userId, Date.now());
+    }
     return { inv, userId };
   }
 
@@ -230,6 +261,17 @@ export function createInvitations(deps) {
     });
   }
 
+  /** An invitation whose places can no longer be given: the org's audit log says why, the person only that. */
+  async function refusedAccept(err, { signedIn, principal, ip }) {
+    if (err?.refused) {
+      const { orgId, id, reason } = err.refused;
+      await sys.system('auth', (q) => audit.write({ orgId, action: 'invitation.accept', outcome: 'denied',
+        actorUserId: signedIn ? principal.userId : null, resourceType: 'invitation', resourceId: id, ip: ip ?? null,
+        details: { reason } }, q));
+    }
+    throw err;
+  }
+
   /**
    * @param {{ token: string, principal?: { kind: string, userId?: string, sessionId?: string },
    *   displayName?: string, password?: string, ip?: string, userAgent?: string }} input
@@ -241,9 +283,9 @@ export function createInvitations(deps) {
     if (!isToken(token)) throw invitationError('TOKEN_INVALID');
     const tokenHash = hashOf(token);
     const signedIn = principal?.kind === 'user' && typeof principal.userId === 'string';
-    const done = signedIn
-      ? await acceptSignedIn({ tokenHash, principal })
-      : await acceptNew({ tokenHash, displayName, password, ip, userAgent });
+    const done = await (signedIn
+      ? acceptSignedIn({ tokenHash, principal })
+      : acceptNew({ tokenHash, displayName, password, ip, userAgent })).catch((err) => refusedAccept(err, { signedIn, principal, ip }));
     const isShare = done.inv.kind === 'share';
     if (signedIn && principal.sessionId && !isShare) await sessions.setActiveOrg(principal.sessionId, done.userId, done.inv.org_id);
     const kind = isShare ? 'share_invitation' : 'invitation';

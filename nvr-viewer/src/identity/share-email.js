@@ -17,6 +17,7 @@ import { createGrantSchema, inputResourceRef, validWindow } from '../tenancy/gra
 import { checkFeature } from '../policy/can.js';
 import { readSnapshot } from '../policy/snapshot.js';
 import { tokenLink } from './email/links.js';
+import { assertAccountOn } from './invitation-access.js';
 import { INVITE_DAYS, hashOf, invitationError, newToken } from './invitation-rows.js';
 
 const DAY = 86_400_000;
@@ -119,7 +120,10 @@ export function createShareEmail(deps) {
   async function give(inv, userId) {
     const at = now();
     try {
-      const { snapshot } = await sys.system('auth', (q) => readSnapshot(q, { orgId: inv.org_id, userId: inv.invited_by, now: at }));
+      const { snapshot } = await sys.system('auth', async (q) => {
+        await assertAccountOn(q, inv.invited_by);
+        return readSnapshot(q, { orgId: inv.org_id, userId: inv.invited_by, now: at });
+      });
       const sharer = { principal: { kind: 'user', userId: inv.invited_by, authAt: at, amr: ['pwd'] }, snapshot,
         ctx: { now: at, requestId: `share-invitation:${inv.id}` } };
       return await grants.create(sharer, { ...inv.grant_spec, subject: { type: 'user', id: userId } });

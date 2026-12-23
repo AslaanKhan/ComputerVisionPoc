@@ -64,6 +64,7 @@ export function conditionsText(g, now = Date.now()) {
   if (g.validUntil) out.push(Date.parse(g.validUntil) <= now ? `Ended ${day(g.validUntil)}` : `Until ${day(g.validUntil)}`);
   if (g.schedule) out.push(scheduleText(g.schedule));
   if (g.ipAllow?.length) out.push(g.ipAllow.length === 1 ? `Only from ${g.ipAllow[0]}` : `Only from ${g.ipAllow.length} networks`);
+  else if (g.ipRestricted) out.push('Only from certain networks'); // which ones is for those who manage shares
   if (g.playbackMaxDays) out.push(`Recordings from the last ${g.playbackMaxDays === 1 ? 'day' : `${g.playbackMaxDays} days`}`);
   return out;
 }

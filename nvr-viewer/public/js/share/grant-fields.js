@@ -126,6 +126,33 @@ function backField(grant) {
 }
 
 /**
+ * The limits of a share on their own: when, from where, how far back, and a note. For grantFields and for the
+ * "give access" screen, where each place has its own (access-dialog.js).
+ * @param {{ caps: object, grant?: object|null, timezone?: string, now?: () => number }} opts
+ * @returns {{ nodes: Node[], read: () => ({ error: string } | { value: object }) }}  value: every limit, null when unset
+ */
+export function limitFields({ caps, grant = null, timezone, now = Date.now }) {
+  const when = whenFields({ caps, grant, timezone });
+  const where = whereField({ caps, grant });
+  const back = backField(grant);
+  const note = field({ label: 'Note (optional)', name: 'share-note', autocomplete: 'off', attrs: { maxlength: '300' } });
+  note.input.value = grant?.note ?? '';
+  const read = () => {
+    const times = when.read();
+    const ipAllow = where.read();
+    // An end that has passed is refused only when it was typed: an expired share can still be changed.
+    const untilTyped = times.validUntil !== (grant?.validUntil ?? null);
+    const problem = conditionsProblem({ ...times, windows: times.schedule?.windows ?? null, ipAllow }, untilTyped ? now() : Number.NEGATIVE_INFINITY);
+    if (problem) return { error: problem };
+    return { value: { ...times, ipAllow, playbackMaxDays: back.read(), note: String(note.input.value ?? '').trim() || null } };
+  };
+  return { nodes: [...when.nodes, el('h3', { className: 'share-sub', text: 'Limits' }), ...where.nodes, ...back.nodes, note.node], read };
+}
+
+/** A role that gives nothing by itself (the built-in "Chosen places only") is no use on a share. */
+const shareable = (roles, grant) => roles.filter((r) => !r.permissions || r.permissions.length > 0 || r.id === grant?.role?.id);
+
+/**
  * @param {{ caps: object, roles: object[], members?: object[], groups?: object[], orgs?: object[], canEmail?: boolean,
  *   grant?: object|null, whoFixed?: boolean, timezone?: string, now?: () => number }} opts  `grant` set: editing (no "who");
  *   `whoFixed`: a new share whose subject the caller already knows (a group's page), so no "who" either;
@@ -134,26 +161,17 @@ function backField(grant) {
  */
 export function grantFields({ caps, roles, members = [], groups = [], orgs = [], canEmail = false, grant = null, whoFixed = false, timezone, now = Date.now }) {
   const who = grant || whoFixed ? null : whoField({ members, groups, orgs, canEmail });
-  const role = select('What they can do', [['', 'Choose…'], ...roles.map((r) => [r.id, r.name])], grant?.role?.id ?? '');
-  const when = whenFields({ caps, grant, timezone });
-  const where = whereField({ caps, grant });
-  const back = backField(grant);
-  const note = field({ label: 'Note (optional)', name: 'share-note', autocomplete: 'off', attrs: { maxlength: '300' } });
-  note.input.value = grant?.note ?? '';
-  const nodes = [...(who?.nodes ?? []), role.node, ...when.nodes, el('h3', { className: 'share-sub', text: 'Limits' }), ...where.nodes, ...back.nodes, note.node];
+  const role = select('What they can do', [['', 'Choose…'], ...shareable(roles, grant).map((r) => [r.id, r.name])], grant?.role?.id ?? '');
+  const limits = limitFields({ caps, grant, timezone, now });
+  const nodes = [...(who?.nodes ?? []), role.node, ...limits.nodes];
 
   const read = () => {
     const target = who ? who.read() : {};
     if (target.error) return target;
     if (!role.input.value) return { error: 'Choose what they can do.' };
-    const times = when.read();
-    const ipAllow = where.read();
-    // An end that has passed is refused only when it was typed: an expired share can still be changed.
-    const untilTyped = times.validUntil !== (grant?.validUntil ?? null);
-    const problem = conditionsProblem({ ...times, windows: times.schedule?.windows ?? null, ipAllow }, untilTyped ? now() : Number.NEGATIVE_INFINITY);
-    if (problem) return { error: problem };
-    const value = { roleId: role.input.value, ...times, ipAllow, playbackMaxDays: back.read(), note: String(note.input.value ?? '').trim() || null };
-    return { ...target, value: withoutLocked(value, caps) };
+    const limit = limits.read();
+    if (limit.error) return limit;
+    return { ...target, value: withoutLocked({ roleId: role.input.value, ...limit.value }, caps) };
   };
   return { nodes, read };
 }

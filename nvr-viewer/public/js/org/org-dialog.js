@@ -39,17 +39,17 @@ function show(dialog, resolve, valueOf) {
  * A form in a dialog. `submit` sends it: its answer closes the dialog and is returned; an error's
  * message shows in the dialog, which stays open. Cancel returns null.
  * @param {{ title: string, intro?: string, fields: Node[], submitLabel: string, busyText?: string,
- *   submit: () => Promise<any>, danger?: boolean }} opts
+ *   submit: () => Promise<any>, danger?: boolean, className?: string }} opts
  * @returns {Promise<any|null>}
  */
-export function formDialog({ title, intro, fields, submitLabel, busyText, submit, danger = false }) {
+export function formDialog({ title, intro, fields, submitLabel, busyText, submit, danger = false, className }) {
   return new Promise((resolve) => {
     const message = messageLine();
     const send = el('button', { className: `btn ${danger ? 'btn-danger' : 'btn-primary'}`, text: submitLabel, attrs: { type: 'submit' } });
     let result = null;
     let running = false;
     const dialog = frame({
-      title,
+      title, className,
       body: [intro ? el('p', { className: 'confirm-text', text: intro }) : null, ...fields, message.node],
       actions: (d) => [el('button', { className: 'btn btn-quiet', text: 'Cancel', attrs: { type: 'button' }, on: { click: () => d.close('') } }), send],
       onSubmit: async (d) => {
@@ -126,5 +126,18 @@ export function linkDialog({ title, text, link, linkLabel = 'Link' }) {
     });
     show(dialog, resolve, () => undefined);
     (dialog.querySelector('.org-link button') ?? dialog.querySelector('button[type=submit]'))?.focus();
+  });
+}
+
+/** Something to read, with one Close button. @param {{ title: string, body: Node[], className?: string }} opts @returns {Promise<void>} */
+export function readDialog({ title, body, className }) {
+  return new Promise((resolve) => {
+    const dialog = frame({
+      title, className, body,
+      actions: () => [el('button', { className: 'btn btn-primary', text: 'Close', attrs: { type: 'submit' } })],
+      onSubmit: (d) => d.close('ok'),
+    });
+    show(dialog, resolve, () => undefined);
+    dialog.querySelector('button[type=submit]')?.focus();
   });
 }

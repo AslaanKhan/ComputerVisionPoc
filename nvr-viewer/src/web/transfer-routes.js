@@ -6,12 +6,13 @@
 // GET /api/nvrs/:id/transfer-targets -> {items: [{org: {id, name, slug}, sites: [{id, name}]}], inPlan}: the orgs
 // and sites the same person may move it to (src/repos/recorder-transfer-targets.js), for the transfer dialog.
 import { z } from 'zod';
+import { uuid } from '../tenancy/validate.js';
 import { fail, ok, readParsed } from './http-utils.js';
 import { recorderParam } from './resolvers.js';
 import { actorOf, answering } from './tenancy-route-kit.js';
 import { MFA_SETUP_REQUIRED_TEXT, twoFactorGate } from './two-factor-gate.js';
 
-const bodySchema = z.object({ toOrgId: z.string().uuid(), toSiteId: z.string().uuid() }).strict();
+const bodySchema = z.object({ toOrgId: uuid, toSiteId: uuid }).strict();
 /** The body, checked once per request (readParsed shares it). */
 const parseBody = (body) => bodySchema.safeParse(body);
 

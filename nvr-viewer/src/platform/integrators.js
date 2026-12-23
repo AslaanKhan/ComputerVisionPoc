@@ -18,6 +18,7 @@ import { isFreshAuth } from '../policy/platform.js';
 import { authorize, orgIdOf } from '../tenancy/actor.js';
 import { checkLimit } from '../tenancy/limits.js';
 import { TenancyError, fromDeny, parseInput, rethrowDb } from '../tenancy/errors.js';
+import { uuid } from '../tenancy/validate.js';
 import { deny } from '../policy/decision.js';
 import { NO_AUDIT, ORG_COLUMNS, checkPlatformDeps, orgSlug, readOrg, refuse, toOrg } from './common.js';
 import { requireOrgPlan, requireParent } from './orgs.js';
@@ -38,7 +39,7 @@ const overrideSchema = z.strictObject({ featureKey, on: z.boolean().optional(),
   limit: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER).nullable().optional(),
   reason: z.string().trim().min(3).max(300), expiresAt: z.iso.datetime({ offset: true }).nullable().optional(),
   confirm: z.boolean().optional() });
-const enterSchema = z.strictObject({ orgId: z.uuid(), reason: z.string().trim().min(10).max(500),
+const enterSchema = z.strictObject({ orgId: uuid, reason: z.string().trim().min(10).max(500),
   minutes: z.number().int().min(1).max(LIMITS.enter.maxMinutes).optional(), write: z.boolean().optional() });
 const elevateSchema = z.strictObject({ reason: elevateReason });
 

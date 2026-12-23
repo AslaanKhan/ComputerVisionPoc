@@ -136,3 +136,14 @@ test('refusals: no grants.manage, a role above the sharer\'s own, a plan without
   const elsewhere = await refused(() => shares.share(admin, { ...cameraShare('d@example.com'), resource: { type: 'camera', id: freeOrg.cameras[0] } }));
   assert.equal(elsewhere.code, 'NOT_FOUND');
 });
+
+test('a sharer whose account is turned off gives nothing on accepting', async () => {
+  const made = await shares.share(await adminOf(acme), cameraShare('off.sharer@example.com'));
+  const status = (s) => t.admin.query('update app.users set status = $2 where id = $1', [acme.admin, s]);
+  await status('disabled');
+  try {
+    await invites.accept({ token: tokenIn(made.invitation.link), displayName: 'Off', password: PASSWORD, ip: '198.51.100.74' });
+    const { rows: [u] } = await t.admin.query("select id from app.users where email = 'off.sharer@example.com'");
+    assert.deepEqual(await grantsFor(u.id), []);
+  } finally { await status('active'); }
+});

@@ -12,7 +12,8 @@
 import { z } from 'zod';
 import { getPlatformRole } from '../policy/roles.js';
 import { parseInput } from '../tenancy/errors.js';
-import { UUID, bumpScopes, checkPlatformDeps, platformAudit, refuse, requireHolds, requirePlatform } from './common.js';
+import { uuid } from '../tenancy/validate.js';
+import { bumpScopes, checkPlatformDeps, platformAudit, refuse, requireHolds, requirePlatform } from './common.js';
 
 const PERM = 'platform.staff.manage';
 const SUPER = 'super_admin';
@@ -20,7 +21,7 @@ const SUPER = 'super_admin';
 export const MIN_SUPER_ADMINS = 2;
 
 const roleKey = z.string().refine((k) => Boolean(getPlatformRole(k)), { message: 'Unknown platform role.' });
-const scopeOrgs = z.array(z.strictObject({ orgId: z.uuid(), includeChildren: z.boolean().default(true) }))
+const scopeOrgs = z.array(z.strictObject({ orgId: uuid, includeChildren: z.boolean().default(true) }))
   .max(500).optional();
 const scopeRule = (v, ctx) => {
   if (v.orgScope === 'list' && !(v.orgs?.length > 0)) ctx.addIssue({ code: 'custom', path: ['orgs'], message: 'List at least one org.' });
@@ -97,6 +98,9 @@ async function writeScope(q, userId, orgScope, orgs = []) {
 
 const roleId = async (q, key) => (await q.query(`select id from app.roles where org_id is null and scope = 'platform'
   and key = $1`, [key])).rows[0].id;
+
+/** A user id in lower case, as it is compared below, or null (then NOT_FOUND, once the caller is known to be allowed). */
+const idOf = (given) => uuid.safeParse(given).data ?? null;
 
 function notSelf(actor, userId) {
   if (actor.principal.userId === userId) {
@@ -176,7 +180,8 @@ export function createStaffService(deps) {
     },
 
     /** Role, scope and note. Demoting one of the last two Super Admins is refused. */
-    async update(actor, userId, input) {
+    async update(actor, givenUserId, input) {
+      const userId = idOf(givenUserId);
       const body = parseInput(updateSchema, input);
       requirePlatform(actor, PERM);
       return run(async (q) => {
@@ -199,7 +204,8 @@ export function createStaffService(deps) {
     },
 
     /** Ends someone's staff role: their live support sessions end and they are signed out everywhere. */
-    async revoke(actor, userId, input) {
+    async revoke(actor, givenUserId, input) {
+      const userId = idOf(givenUserId);
       const body = parseInput(revokeSchema, input);
       requirePlatform(actor, PERM);
       return run(async (q) => {
@@ -220,7 +226,7 @@ export function createStaffService(deps) {
 }
 
 async function requireStaff(q, actor, userId) {
-  if (typeof userId !== 'string' || !UUID.test(userId)) throw refuse('NOT_FOUND', 404);
+  if (!userId) throw refuse('NOT_FOUND', 404);
   notSelf(actor, userId);
   await q.query('select user_id from app.platform_staff where user_id = $1 for update', [userId]);
   const staff = await readStaff(q, userId);

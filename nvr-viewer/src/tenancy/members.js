@@ -75,24 +75,23 @@ async function countIfReactivated(actor, q, orgId, userId) {
   await checkLimit(q, { orgId, key: 'limit.members', entitlements: actor.snapshot.entitlements });
 }
 
-async function changeMember(deps, actor, userId, body) {
+/** Changes a member's role or status in the caller's transaction, with every check but members.manage itself. */
+export async function changeMemberIn(deps, actor, q, userId, body) {
   const orgId = orgIdOf(actor);
-  return runInOrg(deps, actor, { write: true }, async (q) => {
-    if (body.status === 'active') await countIfReactivated(actor, q, orgId, userId);
-    const current = await lockMember(q, orgId, userId);
-    await assertOutranks(actor, q, orgId, current);
-    const role = body.roleId ? await readRole(q, orgId, body.roleId) : null;
-    if (body.roleId && !role) throw invalid('roleId', 'That role does not exist here.');
-    if (role) assertCanGive(actor, role.permissions);
-    const losesOwner = current.is_owner && current.status === 'active'
-      && ((role && role.key !== 'owner') || body.status === 'suspended');
-    if (losesOwner) await keepAnOwner(q, orgId, userId);
-    await q.query(`update app.memberships set role_id = coalesce($3, role_id), status = coalesce($4, status)
-      where org_id = $1 and user_id = $2`, [orgId, userId, body.roleId ?? null, body.status ?? null]);
-    await audited(deps, actor, q, { action: 'member.update', resourceType: 'user', resourceId: userId,
-      details: { roleId: body.roleId ?? null, status: body.status ?? null, previousRoleId: current.role_id } });
-    return toView(await readMember(q, orgId, userId));
-  });
+  if (body.status === 'active') await countIfReactivated(actor, q, orgId, userId);
+  const current = await lockMember(q, orgId, userId);
+  await assertOutranks(actor, q, orgId, current);
+  const role = body.roleId ? await readRole(q, orgId, body.roleId) : null;
+  if (body.roleId && !role) throw invalid('roleId', 'That role does not exist here.');
+  if (role) assertCanGive(actor, role.permissions);
+  const losesOwner = current.is_owner && current.status === 'active'
+    && ((role && role.key !== 'owner') || body.status === 'suspended');
+  if (losesOwner) await keepAnOwner(q, orgId, userId);
+  await q.query(`update app.memberships set role_id = coalesce($3, role_id), status = coalesce($4, status)
+    where org_id = $1 and user_id = $2`, [orgId, userId, body.roleId ?? null, body.status ?? null]);
+  await audited(deps, actor, q, { action: 'member.update', resourceType: 'user', resourceId: userId,
+    details: { roleId: body.roleId ?? null, status: body.status ?? null, previousRoleId: current.role_id } });
+  return toView(await readMember(q, orgId, userId));
 }
 
 /** @param {import('./actor.js').Deps} deps */
@@ -109,16 +108,16 @@ export function createMembersService(deps) {
     },
 
     /** @returns {Promise<MemberView>} */
-    async patch(actor, userId, input) {
+    async patch(actor, givenUserId, input) {
       const body = parseInput(patchSchema, input);
-      parseInput(uuid, userId);
+      const userId = parseInput(uuid, givenUserId);
       authorize(actor, 'members.manage');
-      return changeMember(deps, actor, userId, body);
+      return runInOrg(deps, actor, { write: true }, (q) => changeMemberIn(deps, actor, q, userId, body));
     },
 
     /** Removes a member; leaving needs no permission. @returns {Promise<void>} */
-    async remove(actor, userId) {
-      parseInput(uuid, userId);
+    async remove(actor, givenUserId) {
+      const userId = parseInput(uuid, givenUserId);
       const self = userId === userIdOf(actor);
       if (!self) authorize(actor, 'members.manage');
       const orgId = orgIdOf(actor);

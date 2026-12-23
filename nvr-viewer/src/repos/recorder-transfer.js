@@ -30,6 +30,7 @@ import { checkLimit } from '../tenancy/limits.js';
 import { addStorage, removeStorage } from '../tenancy/usage.js';
 import { TenancyError, fromDeny } from '../tenancy/errors.js';
 import { NO_AUDIT } from '../tenancy/actor.js';
+import { uuid } from '../tenancy/validate.js';
 import { secretPlace } from './recorder-row.js';
 import { CHANGE_PLACE, SNAPSHOT_PLACE } from './settings-backups.pg.js';
 import * as SQL from './recorder-transfer-sql.js';
@@ -40,8 +41,8 @@ const SETTINGS = Object.freeze([['changes', CHANGE_PLACE], ['snapshots', SNAPSHO
 
 const inputSchema = z.object({
   recorderId: z.string().regex(/^(?:[a-f0-9]{8}|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/),
-  toOrgId: z.string().uuid(),
-  toSiteId: z.string().uuid(),
+  toOrgId: uuid,
+  toSiteId: uuid,
 });
 
 /**

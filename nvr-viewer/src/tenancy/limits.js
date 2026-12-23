@@ -30,6 +30,20 @@ const COUNTS = Object.freeze({
     and status <> 'pending_deletion'`,
 });
 
+/** What an org's own transaction can count: its customer orgs are not visible to it (see above). */
+const OWN_COUNTS = Object.keys(COUNTS).filter((key) => key !== 'limit.customerOrgs');
+
+/**
+ * How much of each counted limit the org uses now, for showing (no locks, nothing is refused).
+ * @param {import('../db/tx.js').Queryable} q @param {string} orgId
+ * @returns {Promise<Record<string, number>>}
+ */
+export async function countUsed(q, orgId) {
+  const used = {};
+  for (const key of OWN_COUNTS) used[key] = Number((await q.query(COUNTS[key], [orgId])).rows[0].n);
+  return used;
+}
+
 /** The limits checkLimit counts. */
 export const COUNTED_LIMITS = Object.freeze(Object.keys(COUNTS));
 

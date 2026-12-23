@@ -2,7 +2,8 @@
  * Members (#/settings/members, spec §13): who is in the organisation, their role (changed in place,
  * only to roles no higher than one's own), 2FA and last activity; Invite; invitations waiting to be
  * accepted (send again, cancel). Each row's actions sit in one "…" menu, so nothing overflows on a
- * narrow screen. Invitation and reset links are shown to copy whenever the server gives one.
+ * narrow screen. With grants.manage, Invite is the "Invite and give access" screen (share/access-dialog.js),
+ * also reached from a member's menu, next to "See what they see". Invitation and reset links are shown to copy whenever the server gives one.
  */
 import { el } from '../dom.js';
 import { icon } from '../icons.js';
@@ -10,6 +11,9 @@ import { confirmDialog, toggleMenu } from '../ui-kit.js';
 import { field, messageLine } from '../auth/form-kit.js';
 import { checklist } from './checklist.js';
 import { formDialog, linkDialog } from './org-dialog.js';
+import { openAccessDialog } from '../share/access-dialog.js';
+import { openAccessView } from '../share/access-view.js';
+import { accessLine, mayGrant } from '../share/group-access.js';
 import {
   assignableRoles, invitationMessage, lastActiveText, resetLinkMessage, shortDate,
 } from './members-model.js';
@@ -77,9 +81,14 @@ export function createMembersPage(root, { api, caps, meId, now = Date.now, onLef
   function memberItems(m) {
     const self = m.user?.id === meId;
     if (self) return [{ label: 'Leave organisation', icon: 'sign-out', danger: true, onSelect: () => leave(m) }];
-    if (!canManage()) return [];
+    const access = [
+      ...(mayGrant(caps) ? [{ label: 'Give or change access…', icon: 'share-network', onSelect: () => giveAccess({ type: 'user', id: m.user.id }) }] : []),
+      ...(canManage() || caps.can('grants.manage') ? [{ label: 'See what they see', icon: 'eye', onSelect: () => seeAccess(m) }] : []),
+    ];
+    if (!canManage()) return access;
     const suspended = m.status === 'suspended';
     return [
+      ...access, 'separator',
       { label: 'Make a password reset link', icon: 'key', onSelect: () => resetLink(m) },
       { label: suspended ? 'Let back in' : 'Suspend', icon: suspended ? 'check' : 'pause', onSelect: () => act(() => api.updateMember(orgId(), m.user.id, { status: suspended ? 'active' : 'suspended' }), suspended ? `${nameOf(m)} can sign in here again.` : `${nameOf(m)} is suspended.`) },
       'separator',
@@ -125,6 +134,7 @@ export function createMembersPage(root, { api, caps, meId, now = Date.now, onLef
       el('div', { className: 'settings-item-text' }, [
         el('strong', { text: inv.email }),
         el('span', { className: 'muted', text: [inv.role?.name, (inv.groups ?? []).map((g) => g.name).join(', '), inv.expiresAt ? `expires ${shortDate(inv.expiresAt)}` : ''].filter(Boolean).join(' · ') }),
+        ...(inv.access ?? []).map((a) => el('span', { className: 'muted', text: a.here ? accessLine(a, now()) : `${accessLine({ ...a, resource: { type: a.resource.type, name: '' } }, now())} · no longer here, so this invitation can't be accepted` })),
       ]),
       actionsButton(label, [
         { label: 'Send again', icon: 'envelope-simple', onSelect: () => resend(inv) },
@@ -137,7 +147,7 @@ export function createMembersPage(root, { api, caps, meId, now = Date.now, onLef
     const limit = caps.current()?.limits?.['limit.members'];
     const count = limit?.max ? `${data.members.length} of ${limit.max}` : String(data.members.length);
     const invite = el('button', {
-      className: 'btn btn-primary btn-sm', attrs: { type: 'button', 'data-perm': 'members.manage', 'data-cap': 'members.invite' }, on: { click: () => openInvite() },
+      className: 'btn btn-primary btn-sm', attrs: { type: 'button', 'data-perm': 'members.manage', 'data-cap': 'members.invite' }, on: { click: () => (mayGrant(caps) ? giveAccess({ type: 'new' }) : openInvite()) },
     }, [icon('user-plus', { size: 14 }), 'Invite']);
     const blocks = [
       el('section', { className: 'home-block', attrs: { 'aria-labelledby': 'org-members-title' } }, [
@@ -156,6 +166,31 @@ export function createMembersPage(root, { api, caps, meId, now = Date.now, onLef
     root.replaceChildren(el('div', { className: 'page org-page' }, blocks));
   }
 
+  /** The screen for who, where and what; an invitation's link is shown to copy, as after the plain invite. */
+  async function giveAccess(who) {
+    message.clear();
+    try {
+      const done = await openAccessDialog({ api, caps, meId, who });
+      if (!done) return;
+      await load();
+      render();
+      if (done.gave) { message.info(`${done.name}: access saved.`); return; }
+      await linkDialog({ title: 'Invitation made', text: invitationMessage(done.invited), link: done.invited.link, linkLabel: 'Invitation link' });
+    } catch (err) {
+      message.error(err.message);
+    }
+  }
+
+  async function seeAccess(m) {
+    message.clear();
+    try {
+      await openAccessView({ api, orgId: orgId(), member: m });
+    } catch (err) {
+      message.error(err.message);
+    }
+  }
+
+  /** The plain invitation, a role and groups: for someone who may invite but not share. */
   async function openInvite() {
     const email = field({ label: 'Email address', name: 'invite-email', type: 'email', autocomplete: 'off', attrs: { required: '', maxlength: '254' } });
     const roles = giveable();
