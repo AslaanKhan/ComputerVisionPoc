@@ -81,6 +81,15 @@ body[data-auth="guest"] > :not(.guest-view):not(dialog):not(.menu) { display: no
 .access-place > input, .access-place > .icon { flex: none; }
 .access-name { color: var(--text); overflow-wrap: anywhere; }
 .access-hint, .access-copied { font-size: 12px; }
+.access-included { font-size: 12px; }
+.access-place:has(> input:disabled) { cursor: default; }
+.access-place:has(> .access-included:not([hidden])) { flex-basis: 120px; }
+.access-place:has(> .access-included:not([hidden])) .access-name { color: var(--text-2); }
+/* A quiet button on every included place would be noise: it shows for the row in use, and always on touch screens. */
+@media (hover: hover) {
+  .access-give-more { opacity: 0; }
+  .access-row:hover .access-give-more, .access-give-more:focus-visible { opacity: 1; }
+}
 .access-none { margin: 8px; }
 .access-set { display: flex; align-items: center; gap: 6px; min-width: 0; }
 .org-dialog .access-set .access-what { width: 172px; flex: none; }
@@ -98,6 +107,9 @@ body[data-auth="guest"] > :not(.guest-view):not(dialog):not(.menu) { display: no
   .access-set { flex: 1 1 100%; padding-left: 32px; }
   .org-dialog .access-set .access-what { width: auto; flex: 1 1 140px; }
   .access-actions { margin-left: 0; }
+  /* An included row keeps to one line: the name matters more than how many cameras it has. */
+  .access-place:has(> .access-included:not([hidden])) > .access-hint { display: none; }
+  .access-place:has(> .access-included:not([hidden])) > .access-name { min-width: 44px; }
 }
 
 /* "See what they see" (access-view.js). */

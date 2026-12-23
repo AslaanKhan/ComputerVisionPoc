@@ -64,6 +64,7 @@ export class FakeElement {
   setPointerCapture() {}
   closest() { return null; }
   click() { this.dispatch('click'); }
+  focus() {}
 
   /** Every descendant, depth first. */
   descendants() { return this.children.flatMap((c) => [c, ...c.descendants()]); }

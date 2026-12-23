@@ -230,7 +230,7 @@ export async function openAccessDialog({ api, caps, meId, who = { type: NEW }, t
       el('div', { className: 'access-who' }, [f.choose.node, f.email.node, f.copy.node, copied, f.groups?.node]),
       el('div', { className: 'access-where' }, [
         el('div', { className: 'access-where-head' }, [el('h3', { className: 'share-sub', text: 'Where, and what they can do there' }), bulk]),
-        el('p', { className: 'muted share-hint', text: 'What you give on a place also counts for everything inside it.' }), tree.node]),
+        el('p', { className: 'muted share-hint', text: 'What you give on a place also counts for everything inside it, so those places show as included.' }), tree.node]),
       summary.node])],
     submitLabel: sendWords(), busyText: 'Saving…',
     submit: () => send({ api, caps, orgId: org.id, state, data, email: emailNow(), groupIds: groupIds() }),

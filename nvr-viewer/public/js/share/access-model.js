@@ -25,6 +25,8 @@ export const givesSomething = (role) => (role?.permissions ?? []).length > 0;
 
 export const withRow = (rows, row) => new Map([...rows, [placeKey(row.resource), row]]);
 export const withoutRow = (rows, key) => new Map([...rows].filter(([k]) => k !== key));
+/** The ticked place that already gives access to what is inside it: the nearest one above, or null. @param {string[]} above nearest first */
+export const coveredBy = (rows, above) => rows.get(above.find((key) => rows.has(key))) ?? null;
 /** Every row changed the same way, except those of `keep`. */
 export const eachRow = (rows, change, keep = []) => new Map([...rows].map(([k, row]) => [k, keep.includes(k) ? row : { ...row, ...change }]));
 

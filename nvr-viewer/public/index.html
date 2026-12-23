@@ -148,7 +148,9 @@
           <small id="add-scan-hint" class="add-scan-hint">Have the code from the recorder's label or screen? Scan it with this device's camera, or upload a photo, to fill in the recorder's ID.</small>
         </div>
         <div id="add-scan-result" class="add-scan-result" role="status" aria-live="polite" hidden></div>
-        <fieldset class="add-where">
+        <div class="add-cols">
+        <div class="add-main">
+        <fieldset id="add-place" class="add-where">
           <legend id="add-where-legend">Where is the recorder?</legend>
           <div class="add-where-options">
             <label class="add-choice">
@@ -168,8 +170,8 @@
               </span>
             </label>
           </div>
-          <p id="add-desktop-hint" class="add-desktop-hint" hidden><i data-icon="monitor-play"></i><span>Is the recorder on your own network? This website can't reach it there. <a href="#/settings" id="add-desktop-link">Use the desktop app</a>, or set the recorder to connect here as below.</span></p>
         </fieldset>
+        <p id="add-desktop-hint" class="add-desktop-hint" hidden><i data-icon="monitor-play"></i><span>Is the recorder on your own network? This website can't reach it there. <a href="#/settings" id="add-desktop-link">Use the desktop app</a>, or set the recorder to connect here with the steps shown.</span></p>
 
         <fieldset id="add-brand" class="add-where add-brand" data-where="remote" hidden>
           <legend>Which brand?</legend>
@@ -204,7 +206,7 @@
           <div class="field span-2" data-where="remote" hidden>
             <label for="f-reg">Recorder ID</label>
             <input id="f-reg" name="registrationId" autocomplete="off" spellcheck="false" maxlength="64" placeholder="NVR001" aria-describedby="f-reg-help f-reg-error">
-            <small id="f-reg-help">The ID the recorder uses when it connects. You set it on the recorder, see below.</small>
+            <small id="f-reg-help">The ID the recorder uses when it connects. You set it on the recorder too.</small>
             <p id="f-reg-error" class="field-error" hidden></p>
           </div>
           <div class="field span-2" data-isup hidden>
@@ -213,7 +215,7 @@
               <input id="f-isup-key" name="isupKey" autocomplete="off" spellcheck="false" maxlength="32" aria-describedby="f-isup-key-help f-isup-key-error">
               <button type="button" id="add-make-key" class="btn">Make a key</button>
             </div>
-            <small id="f-isup-key-help">Works like a password for the recorder: 8 to 32 characters, no spaces. Type the same key on the recorder, see below.</small>
+            <small id="f-isup-key-help">Works like a password for the recorder: 8 to 32 characters, no spaces. Type the same key on the recorder.</small>
             <p id="f-isup-key-error" class="field-error" hidden></p>
           </div>
           <div class="field" data-login>
@@ -229,6 +231,7 @@
           </div>
         </div>
         <p id="add-lock-note" class="dialog-note"><i data-icon="warning"></i>A wrong password several times in a row can lock this recorder's user for about 30 minutes.</p>
+        </div>
 
         <div id="add-remote-setup" class="add-setup" data-where="remote" hidden>
           <h3 class="add-setup-title">Set this on the recorder</h3>
@@ -236,15 +239,16 @@
             <li>In the recorder's network settings, turn on the option that connects it to a platform or server. <span class="add-setup-hint">CP Plus calls it Auto Connect or platform access.</span></li>
             <li>Server address: <span class="add-setup-value" data-setup="host"></span></li>
             <li>Port: <span id="add-setup-port" class="add-setup-value">checking…</span></li>
-            <li>Device ID: the same Recorder ID you typed above.</li>
+            <li>Device ID: the same Recorder ID you typed.</li>
           </ol>
           <ol class="add-setup-steps" data-brand="hikvision" hidden>
             <li>Go to Network, Advanced, Platform Access. Pick <strong>ISUP</strong>, version 5.0, and tick Enable.</li>
             <li>Server address: <span class="add-setup-value" data-setup="host"></span></li>
             <li>Port: <span id="add-setup-isup-port" class="add-setup-value">checking…</span></li>
-            <li>Device ID: the same Recorder ID you typed above.</li>
-            <li>ISUP key (some models call it encryption key): the same key you typed above.</li>
+            <li>Device ID: the same Recorder ID you typed.</li>
+            <li>ISUP key (some models call it encryption key): the same key you typed.</li>
           </ol>
+        </div>
         </div>
 
         <details id="add-advanced" class="add-advanced" data-where="local">

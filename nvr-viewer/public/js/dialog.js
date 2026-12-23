@@ -21,7 +21,7 @@ const INITIAL = Object.freeze({
   brand: 'cpplus', isupOn: false, hasKey: false, saved: null,
 });
 const KEY_HELP = Object.freeze({
-  add: 'Works like a password for the recorder: 8 to 32 characters, no spaces. Type the same key on the recorder, see below.',
+  add: 'Works like a password for the recorder: 8 to 32 characters, no spaces. Type the same key on the recorder.',
   saved: 'A key is saved. Leave empty to keep it, or type a new one and set the same key on the recorder.',
   shared: "No key is saved for this recorder; it uses the app's shared key, if your installer set one. Type a key to give it its own.",
 });
@@ -40,7 +40,7 @@ function queryUi() {
     setupIsupPort: $('add-setup-isup-port'), brandPick: $('add-brand'), keyHelp: $('f-isup-key-help'),
     makeKey: $('add-make-key'), brandHelp: $('add-brand-help'),
     primary: $('add-primary'), back: $('add-back'), skip: $('add-skip'), check: $('add-check'),
-    localHelp: $('add-local-help'), remoteHelp: $('add-remote-help'), desktopHint: $('add-desktop-hint'), desktopLink: $('add-desktop-link'), near: $('add-near'),
+    localHelp: $('add-local-help'), remoteHelp: $('add-remote-help'), desktopHint: $('add-desktop-hint'), desktopLink: $('add-desktop-link'), near: $('add-near'), place: $('add-place'),
     cancel: $('cancel-btn'), close: $('close-btn'), scan: $('add-scan-btn'), scanResult: $('add-scan-result'),
   });
 }
@@ -88,6 +88,8 @@ export function createNvrDialog({ onSaved }) {
     });
     form.querySelectorAll('[data-where]').forEach((node) => { node.hidden = node.dataset.where !== where; });
     form.querySelectorAll('[data-add-only]').forEach((node) => { node.hidden = isEdit(); }); // e.g. Scan QR code
+    // The recorder's own steps stand beside the form, so the dialog needs two columns.
+    ui.dialog.classList.toggle('is-wide', where === 'remote' && sectionVisible('connect'));
     renderPlaces();
     renderBrand();
     ui.found.hidden = !(state.found && step === 'name' && !isEdit());
@@ -106,6 +108,8 @@ export function createNvrDialog({ onSaved }) {
   function renderPlaces() {
     const offered = { local: info.localRecorders || state.where === 'local', remote: !info.desktop || info.desktop.canAddToServer || state.where === 'remote' };
     form.querySelectorAll('input[name="where"]').forEach((radio) => { radio.closest('.add-choice').hidden = !offered[radio.value]; });
+    // One place on offer is no choice to make.
+    ui.place.hidden = !(offered.local && offered.remote);
     ui.desktopHint.hidden = info.localRecorders || isEdit();
     ui.near.hidden = !info.desktop || isEdit() || state.where !== 'local';
     // The code gives a Recorder ID, which only matters for one that connects to the server.

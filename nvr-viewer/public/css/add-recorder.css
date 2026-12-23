@@ -1,6 +1,7 @@
 /* Add-recorder dialog (owned by the add-recorder work). Loaded after styles.css. */
 
 #nvr-dialog { width: min(560px, calc(100vw - 32px)); max-height: calc(100dvh - 32px); }
+#nvr-dialog.is-wide { width: min(920px, calc(100vw - 32px)); }
 #nvr-dialog .dialog-body { gap: 18px; }
 #nvr-dialog select { font: inherit; color: inherit; }
 
@@ -10,6 +11,8 @@
 
 /* ---------- Steps ---------- */
 .add-step { display: grid; gap: 16px; }
+.add-main { display: grid; gap: 16px; align-content: start; min-width: 0; }
+.is-wide .add-cols { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); gap: 16px 24px; align-items: start; }
 @media (prefers-reduced-motion: no-preference) {
   .add-step-in { animation: add-step-in .22s var(--ease); }
 }
@@ -17,9 +20,10 @@
 
 /* ---------- "Where is the recorder?" ---------- */
 .add-where { margin: 0; padding: 0; border: 0; min-width: 0; }
+.add-where[hidden] { display: none; }
 .add-where legend { padding: 0; margin-bottom: 8px; font-weight: 600; font-size: 12.5px; }
 .add-where-options { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
-.add-desktop-hint { display: flex; gap: 8px; margin: 10px 0 0; color: var(--text-2); font-size: 12.5px; line-height: 1.45; }
+.add-desktop-hint { display: flex; gap: 8px; margin: 0; color: var(--text-2); font-size: 12.5px; line-height: 1.45; }
 .add-desktop-hint[hidden], .add-choice[hidden] { display: none; }
 .add-desktop-hint .icon { flex: none; margin-top: 1px; }
 .add-choice {
@@ -152,6 +156,9 @@
 .add-actions-gap { flex: 1; }
 #add-primary { min-width: 136px; justify-content: center; }
 
+@media (max-width: 760px) {
+  .is-wide .add-cols { grid-template-columns: minmax(0, 1fr); }
+}
 @media (max-width: 560px) {
   .add-where-options { grid-template-columns: 1fr; }
   #nvr-dialog .dialog-actions { flex-wrap: wrap; }

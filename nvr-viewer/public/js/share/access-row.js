@@ -29,6 +29,18 @@ export function firstWhat(resource, env) {
   return role ? { roleId: role.id } : { actions: [] };
 }
 
+/** Can a place inside be given more than `cover`, the row above it, gives? Owner and Admin already do everything. Pure, for tests. */
+export const canGiveMore = (cover, roles) => !RUNS_THE_ORG.has(roles.find((r) => r.id === cover.what.roleId)?.key);
+
+/** What "Give more" starts with: what they already have there, so it is only ever added to. Pure, for tests. */
+export function moreWhat(resource, cover, env) {
+  if (cover.what.actions) {
+    const here = new Set(actionsFor(resource.type).map((a) => a.key));
+    return { actions: cover.what.actions.filter((key) => here.has(key)) };
+  }
+  return rolesFor({ resource, what: {} }, env).some((r) => r.id === cover.what.roleId) ? { roleId: cover.what.roleId } : firstWhat(resource, env);
+}
+
 function whatSelect(row, env, onChange) {
   const options = [...rolesFor(row, env).map((r) => [r.id, r.name]), [CUSTOM, 'Choose actions…']];
   const select = el('select', { className: 'org-select access-what', attrs: { 'aria-label': `What they can do on ${placeWords(row.resource)}` } },
