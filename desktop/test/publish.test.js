@@ -22,7 +22,7 @@ async function setup(t, { link = LINK, connect = () => [200, { ...LINK, before: 
   w.server.routes['POST /api/nvrs'] = add;
   w.server.routes[`DELETE /api/nvrs/${NEW}`] = () => { onServer.delete(NEW); return [200, {}]; };
   await w.gateway.readLocal();
-  const publish = createPublisher({ memory: w.memory, serverUrl: 'https://203.0.113.5/nvr/' });
+  const publish = createPublisher({ memory: w.memory, serverUrl: 'https://203.0.113.5/nvr/', earlierHosts: ['198.51.100.7'] });
   const ask = async (method, more = '', body = {}) => publish({ req: { method }, gateway: w.gateway, body: async () => body }, [L1, 'connection', ...(more ? [more] : [])]);
   const sent = (side, method, path) => w[side].asked.filter((a) => a.method === method && a.path === path);
   return { ...w, ask, sent, onServer, add };
@@ -184,4 +184,9 @@ test('put back from another organisation, or without the right: the recorder is 
   assert.equal((await w.ask('DELETE', '', { recorderOnly: true })).json.data.removed, false);
   assert.equal(restores(), 1);
   assert.equal(w.onServer.size, 1, 'left for someone who may remove it');
+});
+
+test('a recorder set to an earlier address of our server counts as connected to it', async (t) => {
+  const w = await setup(t, { link: { ...LINK, now: { ...LINK.now, enabled: true, address: '198.51.100.7' } } });
+  assert.equal((await w.ask('GET')).json.data.isOurs, true);
 });

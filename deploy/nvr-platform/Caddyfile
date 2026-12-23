@@ -1,7 +1,8 @@
-# Reverse proxy for the NVR platform (see compose.yaml). Values come from /opt/nvr-platform/.env:
-#   SITE      = DOMAIN if set, else PUBLIC_ADDRESS (the bare IP)
-#   TLS_MODE  = "internal" (Caddy's own CA, self-signed for the IP) until a domain exists,
-#               then an e-mail address, which makes Caddy get a Let's Encrypt cert on 80/443.
+# Reverse proxy for the NVR platform (see compose.yaml, compose.domain.yaml). Values come from /opt/nvr-platform/.env:
+#   SITE   = PUBLIC_ADDRESS (the bare IP): Caddy's own certificate. Kept for desktop apps before 1.0.2, which
+#            trust only that certificate, and for links given out before there was a domain.
+#   DOMAIN = the name people open: a Let's Encrypt certificate, fetched and renewed by Caddy (port 80 must stay
+#            open for it). No e-mail address is needed.
 {
 	skip_install_trust
 	default_sni {$SITE}
@@ -10,9 +11,7 @@
 	}
 }
 
-{$SITE} {
-	tls {$TLS_MODE}
-
+(app) {
 	redir / /nvr/ 302
 	redir /nvr /nvr/ 308
 
@@ -48,21 +47,26 @@
 			X-Frame-Options SAMEORIGIN
 			X-Content-Type-Options nosniff
 			Referrer-Policy no-referrer
-			# HSTS: enable once a real domain + Let's Encrypt cert exists (DOMAIN and TLS_EMAIL set in
-			# .env). Browsers ignore it on a bare IP with Caddy's own certificate; with a domain it makes
-			# them refuse plain HTTP and certificate warnings for max-age, so only add it when the
-			# certificate is a real one.
-			# Strict-Transport-Security "max-age=31536000"
-		}
-		# The app has no login of its own and holds recorder credentials: keep a login in front.
-		basic_auth {
-			import /etc/caddy/secrets/basicauth.caddy
 		}
 		# Keeps the browser's Host (the app checks it) and upgrades WebSockets (live video).
-		reverse_proxy nvr-viewer:8787
+		reverse_proxy nvr-viewer:8787 {
+			header_up X-Nvr-Proxy-Secret {file./run/secrets/proxy_secret}
+		}
 	}
 
 	handle {
 		respond 404
 	}
+}
+
+# Browsers send no name for a bare IP: default_sni above answers them with this one's certificate.
+{$SITE} {
+	tls internal
+	import app
+}
+
+{$DOMAIN} {
+	# Browsers then never use plain HTTP for this name. 30 days; can be made longer once it has proved itself.
+	header Strict-Transport-Security "max-age=2592000"
+	import app
 }

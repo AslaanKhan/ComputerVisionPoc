@@ -3,8 +3,8 @@ import { readFileSync } from 'node:fs';
 
 /**
  * @param {string} file
- * @returns {Readonly<{ url: string, name: string, caPem: string|null }>}
- *   caPem: the only root the server's certificate may come from; null uses the public ones
+ * @returns {Readonly<{ url: string, name: string, caPem: string|null, earlierHosts: readonly string[] }>}
+ *   caPem: the only root the server's certificate may come from; null uses the public ones; earlierHosts: addresses it had before
  */
 export function readServerConfig(file) {
   let raw;
@@ -18,5 +18,6 @@ export function readServerConfig(file) {
   const caPem = raw.caPem ? String(raw.caPem) : null;
   if (caPem && !caPem.includes('-----BEGIN CERTIFICATE-----')) throw new Error('caPem in config/server.json is not a certificate.');
   if (caPem?.includes('PRIVATE KEY')) throw new Error('config/server.json must never hold a private key.');
-  return Object.freeze({ url: url.href.endsWith('/') ? url.href : `${url.href}/`, name: String(raw.name || 'The server'), caPem });
+  const earlierHosts = Object.freeze((Array.isArray(raw.earlierHosts) ? raw.earlierHosts : []).map(String));
+  return Object.freeze({ url: url.href.endsWith('/') ? url.href : `${url.href}/`, name: String(raw.name || 'The server'), caPem, earlierHosts });
 }

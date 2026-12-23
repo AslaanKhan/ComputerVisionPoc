@@ -1,0 +1,16 @@
+# People open the platform by a name (DOMAIN in .env); the bare IP (PUBLIC_ADDRESS) is shown
+# nowhere, but keeps answering for recorders and desktop apps set up before there was a name.
+# Turned on by adding it to COMPOSE_FILE after DOMAIN is set and points here. Needs the Caddyfile with both sites.
+# With DOMAIN set, compose.yaml and compose.auth.yaml already allow the name and use it in links.
+name: nvr-platform
+
+services:
+  nvr-viewer:
+    environment:
+      # Passkeys belong to a name; they work when the page is opened by it.
+      NVR_APP_WEBAUTHN_RP_ID: ${DOMAIN:?set DOMAIN in .env}
+
+  caddy:
+    environment:
+      SITE: ${PUBLIC_ADDRESS}
+      DOMAIN: ${DOMAIN}

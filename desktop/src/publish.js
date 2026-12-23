@@ -30,12 +30,13 @@ const TEXT = Object.freeze({
 });
 
 /**
- * @param {{ memory: { get: Function, set: Function }, serverUrl: string }} deps
+ * @param {{ memory: { get: Function, set: Function }, serverUrl: string, earlierHosts?: readonly string[] }} deps
+ *   earlierHosts: other addresses of the same server; a recorder set to one of them is connected to ours
  *   memory "published": { [local id]: { serverId, orgId } }, or { pending, orgId } from just before our server
  *   is asked for an entry until its answer is known (pending: the Recorder ID asked for)
  * @returns {(ctx: object, parts: string[]) => Promise<object|null>}  answers /api/desktop/recorders/<id>/connection
  */
-export function createPublisher({ memory, serverUrl }) {
+export function createPublisher({ memory, serverUrl, earlierHosts = [] }) {
   const address = new URL(serverUrl).hostname;
   const published = () => memory.get('published') ?? {};
   const note = (id, value) => { const { [id]: _old, ...rest } = published(); memory.set('published', value ? { ...rest, [id]: value } : rest); };
@@ -73,7 +74,7 @@ export function createPublisher({ memory, serverUrl }) {
     if (!link.json?.success) return link;
     await settle(gateway, id);
     const { before, ...rest } = link.json.data;
-    const isOurs = rest.now.enabled && rest.now.address === address;
+    const isOurs = rest.now.enabled && [address, ...earlierHosts].includes(rest.now.address);
     return gateway.ok({
       ...rest, before, address, port: open[rest.kind], serverId: serverIdOf(gateway, id), isOurs,
       // The recorder is as it was, but the entry this app made is still on our server.

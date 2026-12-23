@@ -6,6 +6,7 @@
       { "kind": "new", "text": "Updates arrive by themselves: they download in the background and install when you close the app. You choose when in Settings, under Updates." },
       { "kind": "new", "text": "What's new is shown before and after each update, and security fixes are marked." },
       { "kind": "new", "text": "Help and troubleshooting in Settings: the app checks the connection, the clock, the disk and itself, and says what to do." },
+      { "kind": "better", "text": "The app now uses our own web address, nvr.moreyeahs.com." },
       { "kind": "better", "text": "Refresh with F5, Ctrl+R or Ctrl+Shift+R, or with the button in Settings." },
       { "kind": "better", "text": "A wider window for adding a recorder, without scrolling." },
       { "kind": "fixed", "text": "Leaving an organisation, or being removed from one, no longer leaves an empty page: another of your organisations opens." },
