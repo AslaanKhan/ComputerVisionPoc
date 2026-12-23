@@ -5,6 +5,7 @@
  * pages' code (each page is imported the first time it is opened).
  */
 import { el } from '../dom.js';
+import { isBusy, keepFresh } from '../fresh-page.js';
 import { icon } from '../icons.js';
 import { parseRoute } from '../router.js';
 import { createPlatformApi } from './platform-api.js';
@@ -107,6 +108,8 @@ export function startPlatform({ caps, request, doc = document, loadPage = (sub) 
     });
   }
 
+  links.forEach((a) => a.addEventListener('click', () => { if (a.getAttribute('aria-current') && a.getAttribute('href') === location.hash && !isBusy(root, doc)) show(); }));
+  keepFresh({ root, doc, isShown: () => platformPageOf(location.hash) !== null, again: show });
   window.addEventListener('hashchange', show);
   show();
   return Object.freeze({ show });

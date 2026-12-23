@@ -238,6 +238,30 @@ a.btn { text-decoration: none; }
 .settings-pc:empty { display: none; }
 .settings-pc h3, .publish-body h3 { margin: 6px 0 0; font-size: 12.5px; font-weight: 600; }
 .settings-pc .muted { margin: 0; font-size: 12.5px; }
+.pc-blocks { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; }
+.pc-blocks .field { min-width: 0; }
+.pc-blocks select { width: 100%; min-width: 0; }
+.app-notes { display: grid; gap: 14px; }
+.app-notes h4 { display: flex; align-items: baseline; gap: 8px; margin: 0 0 6px; font-size: 13px; }
+.app-notes ul { display: grid; gap: 7px; margin: 0; padding: 0; list-style: none; line-height: 1.45; }
+.app-notes li { display: grid; grid-template-columns: 74px minmax(0, 1fr); gap: 8px; align-items: baseline; }
+.app-note-kind { color: var(--text-2); font-size: 12px; font-weight: 650; }
+.app-note-kind.is-security { color: var(--bad); }
+.app-security { display: flex; align-items: center; gap: 8px; margin: 0 0 10px; color: var(--bad); font-weight: 600; }
+.app-updated {
+  position: fixed; right: 16px; bottom: 16px; z-index: 30; display: flex; align-items: center; gap: 10px; max-width: calc(100vw - 32px);
+  padding: 10px 12px; border: 1px solid var(--line-2); border-radius: var(--radius); background: var(--raised); box-shadow: var(--shadow);
+}
+.app-updated > .icon { color: var(--good); }
+.app-help { display: grid; gap: 8px; }
+.app-help p { margin: 0; line-height: 1.5; }
+.app-help summary { padding: 4px 0; font-weight: 600; cursor: pointer; }
+.app-help details p { padding: 0 0 6px 16px; color: var(--text-2); }
+.app-checks { display: grid; gap: 10px; margin: 0 0 6px; padding: 0; list-style: none; }
+.app-checks li { display: grid; grid-template-columns: 22px minmax(0, 1fr); gap: 8px; }
+.app-checks .is-ok > .icon { color: var(--good); }
+.app-checks .is-wrong > .icon { color: var(--bad); }
+.app-help-link { justify-self: center; }
 .pc-recorder { grid-template-columns: 24px minmax(0, 1fr); }
 .pc-recorder-actions { grid-column: 2; display: flex; flex-wrap: wrap; gap: 6px; }
 .publish-dialog { width: min(560px, calc(100vw - 32px)); }

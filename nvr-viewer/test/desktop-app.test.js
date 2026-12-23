@@ -65,6 +65,17 @@ test('the signature of the installer is passed on as it is', async (t) => {
   assert.equal((await (await ask('/api/desktop-app')).json()).data.signature, signature);
 });
 
+test('what is new is passed on with its own signature, and left out when it is not in order', async (t) => {
+  const notesSignature = `${'B'.repeat(86)}==`;
+  const offer = async (more) => (await (await (await serve(t, { desktopRelease: createDesktopRelease({ dir: await folder(t, { ...RELEASE, ...more }) }) }))('/api/desktop-app')).json()).data;
+  assert.deepEqual([(await offer({ notes: '[]', notesSignature })).notes, (await offer({ notes: '[]', notesSignature })).notesSignature], ['[]', notesSignature]);
+  for (const bad of [{ notes: '[]' }, { notes: [], notesSignature }, { notes: 'x'.repeat(60_001), notesSignature }]) {
+    const got = await offer(bad);
+    assert.equal(got.version, RELEASE.version);
+    assert.equal('notes' in got, false);
+  }
+});
+
 test('a recorder still connected to our server is not removed until it is put back, unless forced', async (t) => {
   const nvr = { id: 'aaaa1111', name: 'Shop', host: '192.168.1.9' };
   const gone = [];

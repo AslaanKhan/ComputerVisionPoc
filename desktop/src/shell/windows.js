@@ -7,11 +7,16 @@ const SAVE_AFTER_MS = 500;
 const PERMISSIONS = new Set(['window-management', 'fullscreen', 'notifications', 'media', 'clipboard-sanitized-write', 'speaker-selection']);
 const ZOOM_STEP = 0.5;
 
+/** The other keys people know from a browser (Ctrl+R is in the menu): F5, Ctrl+F5, Ctrl+Shift+R. */
+export const isRefreshKey = ({ type, key, control, shift, alt, meta }) => type === 'keyDown' && !alt && !meta
+  && (key === 'F5' || (control && shift && String(key).toLowerCase() === 'r'));
+
 /**
  * @param {{ electron: { BrowserWindow: any, Menu: any, screen: any, shell: any }, session: any, origin: string,
- *   memory: { get: Function, set: Function }, icon?: string }} deps
+ *   memory: { get: Function, set: Function }, icon?: string,
+ *   help?: { label: string, accelerator?: string, click: () => void }[] }} deps  help: the entries of the Help menu
  */
-export function createWindows({ electron, session, origin, memory, icon }) {
+export function createWindows({ electron, session, origin, memory, icon, help = [] }) {
   const { BrowserWindow, Menu, screen, shell } = electron;
   const open = new Map(); // BrowserWindow -> { main }
   let closing = false;
@@ -56,6 +61,7 @@ export function createWindows({ electron, session, origin, memory, icon }) {
     webContents.on('did-create-window', (child) => adopt(child, false));
     webContents.on('will-navigate', (event) => { if (!isOurs(event.url)) { event.preventDefault(); openOutside(event.url); } });
     webContents.on('context-menu', (_event, params) => editMenu(win, params));
+    webContents.on('before-input-event', (event, input) => { if (isRefreshKey(input)) { event.preventDefault(); webContents.reloadIgnoringCache(); } });
     webContents.on('will-attach-webview', (event) => event.preventDefault());
     // A page that crashed comes back by itself: a wall of cameras has nobody sitting at it.
     webContents.on('render-process-gone', (_event, { reason }) => { if (reason !== 'clean-exit' && !win.isDestroyed()) setTimeout(() => { if (!win.isDestroyed()) win.reload(); }, 1000); });
@@ -92,17 +98,20 @@ export function createWindows({ electron, session, origin, memory, icon }) {
 
   const focused = () => BrowserWindow.getFocusedWindow();
   const zoom = (step) => { const c = focused()?.webContents; if (c) c.setZoomLevel(step === 0 ? 0 : c.getZoomLevel() + step); };
+  /** The page and its files anew: nothing remembered from before is used. */
+  const refresh = () => focused()?.webContents.reloadIgnoringCache();
   Menu.setApplicationMenu(Menu.buildFromTemplate([
     { label: '&File', submenu: [{ label: 'New window', accelerator: 'Ctrl+Shift+N', click: () => show() }, { type: 'separator' }, { role: 'close' }] },
     { label: '&Edit', submenu: [{ role: 'undo' }, { role: 'redo' }, { type: 'separator' }, { role: 'cut' }, { role: 'copy' }, { role: 'paste' }, { role: 'selectAll' }] },
     {
       label: '&View',
       submenu: [
-        { label: 'Reload', accelerator: 'Ctrl+R', click: () => focused()?.reload() }, { role: 'togglefullscreen' }, { type: 'separator' },
+        { label: 'Refresh', accelerator: 'Ctrl+R', click: refresh }, { role: 'togglefullscreen' }, { type: 'separator' },
         { label: 'Larger', accelerator: 'Ctrl+=', click: () => zoom(ZOOM_STEP) }, { label: 'Smaller', accelerator: 'Ctrl+-', click: () => zoom(-ZOOM_STEP) },
         { label: 'Normal size', accelerator: 'Ctrl+0', click: () => zoom(0) },
       ],
     },
+    ...(help.length ? [{ label: '&Help', submenu: help }] : []),
   ]));
 
   return Object.freeze({

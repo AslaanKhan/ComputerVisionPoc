@@ -1,5 +1,5 @@
 // The desktop app for people signed in here:
-//   GET /api/desktop-app            { version, size, sha256, signature }, or null when this server offers none
+//   GET /api/desktop-app            { version, size, sha256, signature, notes?, notesSignature? }, or null when this server offers none
 //   GET /api/desktop-app/download   the installer
 import { fail, ok } from './http-utils.js';
 import { SIGNED_IN } from './access-constants.js';
@@ -13,7 +13,8 @@ export function desktopRoutes({ release }) {
       method: 'GET', pattern: /^\/api\/desktop-app$/, access: SIGNED_IN,
       handler: async ({ res }) => {
         const got = await current();
-        ok(res, got && { version: got.version, size: got.size, sha256: got.sha256, signature: got.signature });
+        ok(res, got && { version: got.version, size: got.size, sha256: got.sha256, signature: got.signature,
+          ...(got.notes ? { notes: got.notes, notesSignature: got.notesSignature } : {}) });
       },
     },
     {

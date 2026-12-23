@@ -9,6 +9,7 @@ import { readServerConfig } from '../src/server-config.js';
 import { cleanPlaces, pagePath } from '../src/shell/window-places.js';
 import { contentPolicy } from '../src/shell/pages.js';
 import { createDesktopApi } from '../src/desktop-api.js';
+import { isRefreshKey } from '../src/shell/windows.js';
 import { createLogFile } from '../src/log-file.js';
 import { L2, S2, startWorld } from './helpers/world.js';
 
@@ -125,4 +126,10 @@ test('a file that is locked for a moment does not stop the app, and is written a
   rmdirSync(`${file}.new`);
   await new Promise((r) => { setTimeout(r, 80); });
   assert.equal(createStateFile({ file, cipher: cipher() }).get('a'), 1);
+});
+
+test('the refresh keys of a browser work, and nothing near them does', () => {
+  const key = (k, more = {}) => isRefreshKey({ type: 'keyDown', key: k, control: false, shift: false, alt: false, meta: false, ...more });
+  assert.deepEqual([key('F5'), key('F5', { control: true }), key('R', { control: true, shift: true })], [true, true, true]);
+  assert.deepEqual([key('r'), key('R', { shift: true }), key('F5', { alt: true }), isRefreshKey({ type: 'keyUp', key: 'F5' })], [false, false, false, false]);
 });

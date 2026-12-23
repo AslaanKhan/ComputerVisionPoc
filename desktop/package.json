@@ -1,7 +1,7 @@
 {
   "name": "nvr-viewer-desktop",
   "productName": "NVR Viewer",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "private": true,
   "description": "NVR Viewer for Windows: the same screens as the web app, with recorders on this network reached directly.",
   "author": "NVR Viewer",

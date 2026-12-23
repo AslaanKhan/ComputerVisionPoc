@@ -25,6 +25,12 @@ export const desktopApi = Object.freeze({
   openWindow: () => call('POST', 'api/desktop/window', {}),
   checkUpdate: () => call('POST', 'api/desktop/updates/check', {}),
   installUpdate: () => call('POST', 'api/desktop/updates/install', {}),
+  /** What the app finds when it checks itself: { checks, report }. Also before signing in, like the next two. */
+  check: () => call('GET', 'api/desktop/check'),
+  openLogs: () => call('POST', 'api/desktop/logs', {}),
+  restart: () => call('POST', 'api/desktop/restart', {}),
+  whatsNew: () => call('GET', 'api/desktop/whats-new'),
+  whatsNewSeen: () => call('POST', 'api/desktop/whats-new/seen', {}),
   connection: (id) => call('GET', connection(id)),
   connect: (id, input) => call('POST', connection(id), { ...input, confirm: true }),
   connectionProgress: (id) => call('GET', `${connection(id)}/progress`),

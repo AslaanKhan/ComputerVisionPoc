@@ -2,6 +2,7 @@
  * Shows the sign-in pages before the app starts, and moves between them as the address changes
  * (#/sign-in, #/forgot, #/reset?token=…, #/setup?token=…, #/verify-email?token=…, #/invite?token=…).
  */
+import { loadAppInfo } from '../app-info.js';
 import { mountAuthView } from './auth-view.js';
 import { parseAuthRoute, signInHash } from './auth-routes.js';
 import { createSignInFlow } from './sign-in-flow.js';
@@ -33,6 +34,8 @@ const COOKIE_TROUBLE = 'You signed in, but this browser didn\'t keep the sign-in
  */
 export async function startAuthPages({ authApi, session, onSignedIn, onStartApp, doc = document, passkeys }) {
   const view = mountAuthView(doc);
+  // In the desktop app: help where a person without a connection is stuck.
+  loadAppInfo().then(async ({ desktop }) => { if (desktop) view.addBelow((await import('../desktop/help-block.js')).helpLink()); }).catch(() => undefined);
   const offered = passkeys ?? await passkeysOffered(authApi);
   const providers = await ssoProviders(authApi);
   const go = (hash) => { location.hash = hash; };

@@ -9,6 +9,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { build, Platform } from 'electron-builder';
 import { readServerConfig } from '../src/server-config.js';
+import { hasSecurityFix, parseNotes, signNotes, signedNotes } from '../src/release-notes.js';
 import { isSigned, signRelease } from '../src/release-signature.js';
 import { missingIn, problemsIn } from './stage-check.js';
 
@@ -49,7 +50,7 @@ const CONFIG = {
   appId: 'com.nvrviewer.desktop',
   productName: 'NVR Viewer',
   directories: { output: 'dist', buildResources: 'assets' },
-  files: ['src/**/*', 'config/server.json', 'config/update-key.pub', 'package.json'],
+  files: ['src/**/*', 'config/server.json', 'config/update-key.pub', 'config/release-notes.json', 'package.json'],
   // The engine is started from its files, and the web app reads its pages from disk.
   asar: false,
   extraResources: [
@@ -72,7 +73,9 @@ const server = readServerConfig(need(path.join(DESKTOP, 'config', 'server.json')
 need(path.join(DESKTOP, 'vendor', 'ffmpeg', 'ffmpeg.exe'), 'Run "npm run setup".');
 const signingKey = readFileSync(need(SIGNING_KEY, 'Run "npm run update-key" once, and keep a copy of that file somewhere safe.'), 'utf8');
 const publicKey = readFileSync(need(path.join(DESKTOP, 'config', 'update-key.pub'), 'Run "npm run update-key".'), 'utf8');
-say(`NVR Viewer ${version} for ${server.url}`);
+const notes = JSON.stringify(parseNotes(readFileSync(need(path.join(DESKTOP, 'config', 'release-notes.json'), 'It says what is new in each version.'), 'utf8')));
+if (JSON.parse(notes)[0]?.version !== version) throw new Error(`config/release-notes.json does not start with version ${version}: say what is new in it first.`);
+say(`NVR Viewer ${version} for ${server.url}${hasSecurityFix(JSON.parse(notes).slice(0, 1)) ? ' (security fix)' : ''}`);
 stageViewer();
 const problems = problemsIn(STAGE);
 if (problems.length) throw new Error(`Not built. These must not be in an installer:\n${problems.join('\n')}`);
@@ -86,8 +89,8 @@ if (missing.length) throw new Error(`The installer lacks ${missing.length} files
 const file = readdirSync(OUT).find((name) => name.endsWith('.exe'));
 const full = path.join(OUT, file);
 const described = { version, file, size: statSync(full).size, sha256: await sha256Of(full) };
-const release = { ...described, signature: signRelease(described, signingKey) };
-if (!isSigned(release, publicKey)) throw new Error('The signing key does not belong to config/update-key.pub: installed apps would refuse this update.');
+const release = { ...described, signature: signRelease(described, signingKey), notes, notesSignature: signNotes(version, notes, signingKey) };
+if (!isSigned(release, publicKey) || !signedNotes(release, publicKey).length) throw new Error('The signing key does not belong to config/update-key.pub: installed apps would refuse this update.');
 mkdirSync(path.join(OUT, 'release'), { recursive: true });
 cpSync(full, path.join(OUT, 'release', file));
 writeFileSync(path.join(OUT, 'release', 'release.json'), `${JSON.stringify(release, null, 2)}\n`);

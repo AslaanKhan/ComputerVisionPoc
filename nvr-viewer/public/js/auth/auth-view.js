@@ -9,7 +9,7 @@ const APP_NAME = 'NVR Viewer';
 
 /**
  * @returns {{ show: (page: { title: string, intro?: string, body: (Node|null)[], focus?: HTMLElement }) => void,
- *   remove: () => void }}
+ *   addBelow: (node: Node) => void, remove: () => void }}
  */
 export function mountAuthView(doc = document) {
   doc.getElementById('auth-view')?.remove();
@@ -37,6 +37,8 @@ export function mountAuthView(doc = document) {
       doc.title = `${title} · ${APP_NAME}`;
       (focus ?? heading).focus({ preventScroll: true });
     },
+    /** Under what every page shows. @param {Node} node */
+    addBelow(node) { card.append(node); },
     remove() {
       view.remove();
       delete doc.body.dataset.auth;

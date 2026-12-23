@@ -5,6 +5,7 @@
  * exactly as before.
  */
 import { el } from '../dom.js';
+import { isBusy, keepFresh } from '../fresh-page.js';
 import { icon } from '../icons.js';
 import { parseRoute } from '../router.js';
 
@@ -90,6 +91,9 @@ export function startSettingsPages({ caps, makePage, doc = document }) {
     entry.page.enter();
   }
 
+  // The open tab chosen again, or the window come back to: read anew (the address stays the same).
+  links.forEach((a) => a.addEventListener('click', () => { if (a.getAttribute('aria-current') && !isBusy(root, doc)) show(); }));
+  keepFresh({ root, doc, isShown: () => Boolean(settingsPageOf(location.hash)), again: show });
   window.addEventListener('hashchange', show);
   show();
   return Object.freeze({ show, element: tabs });

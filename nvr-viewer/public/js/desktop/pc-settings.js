@@ -1,11 +1,15 @@
-// Settings › "This PC" in the desktop app: starting with Windows, windows for more screens, updates, and
-// the recorders kept only on this PC.
+// Settings › "This PC" in the desktop app: starting with Windows, windows for more screens and the
+// recorders kept only on this PC; below it, Updates and Help.
 import { el } from '../dom.js';
 import { icon } from '../icons.js';
 import { confirmDialog } from '../ui-kit.js';
 import { removeOrAsk } from '../remove-recorder.js';
 import { desktopApi } from './desktop-api.js';
+import { helpBlock } from './help-block.js';
 import { openPublish } from './publish-dialog.js';
+import { updatesBlock } from './updates-block.js';
+
+export { updateText } from './updates-block.js';
 
 /** The part that talks to recorders here starts after the windows: asked again until it runs. */
 const ENGINE_RETRY_MS = 3000;
@@ -13,15 +17,6 @@ const ENGINE_RETRY_MS = 3000;
 const DOWNLOAD_LOOK_MS = 1000;
 
 const button = (text, onClick, { iconName, className = 'btn btn-sm' } = {}) => el('button', { className, attrs: { type: 'button' }, on: { click: onClick } }, [iconName ? icon(iconName, { size: 14 }) : null, text].filter(Boolean));
-
-/** What the update line says. @param {object|null} update @returns {string} */
-export function updateText(update) {
-  if (!update) return '';
-  if (update.stage === 'available') return `Version ${update.version} is ready to install.`;
-  if (update.stage === 'downloading') return `Downloading version ${update.version}… ${update.percent ?? 0}%`;
-  if (update.stage === 'failed') return `The update didn't work: ${update.error}`;
-  return update.checkedAt ? 'This is the newest version.' : '';
-}
 
 /**
  * @param {import('../app-info.js').DesktopInfo} info
@@ -32,7 +27,6 @@ export function pcSettings(info, { onChanged = () => {}, onEdit = () => {}, clie
   const status = el('p', { className: 'muted', attrs: { role: 'status' } });
   const engine = el('p', { className: 'notice error', attrs: { hidden: '' } });
   const recorders = el('div', { className: 'pc-recorders' });
-  const updateLine = el('div', { className: 'settings-row' });
   const toggle = el('input', { className: 'diag-switch-input', attrs: { type: 'checkbox', role: 'switch', id: 'pc-start-switch' }, on: { change: save } });
 
   async function save() {
@@ -60,17 +54,7 @@ export function pcSettings(info, { onChanged = () => {}, onEdit = () => {}, clie
   }
 
   let following = null;
-  function renderUpdate(update) {
-    clearTimeout(following);
-    if (update?.stage === 'downloading') following = setTimeout(load, DOWNLOAD_LOOK_MS);
-    updateLine.hidden = !update;
-    if (!update) return;
-    const run = (action) => async () => { try { renderUpdate(await action()); } catch (err) { status.textContent = err.message; } };
-    updateLine.replaceChildren(
-      update.stage === 'downloading' ? el('span', { className: 'add-spinner', attrs: { 'aria-hidden': 'true' } }) : update.stage === 'available' ? button('Install and restart', run(client.installUpdate), { iconName: 'download-simple', className: 'btn btn-primary btn-sm' }) : button('Check for updates', run(client.checkUpdate), { iconName: 'arrows-clockwise' }),
-      el('span', { className: 'muted', text: updateText(update) }),
-    );
-  }
+  const updates = updatesBlock(info, { client, onLook: () => { clearTimeout(following); following = setTimeout(load, DOWNLOAD_LOOK_MS); } });
 
   let retry = null;
   async function load() {
@@ -80,24 +64,23 @@ export function pcSettings(info, { onChanged = () => {}, onEdit = () => {}, clie
       engine.hidden = s.engine.running;
       engine.textContent = `Recorders on this network can't be reached now: that part of the app is starting or stopped. ${s.engine.reason}`.trim();
       renderRecorders(s.recorders);
-      renderUpdate(s.update);
+      updates.render(s);
       clearTimeout(retry);
       if (!s.engine.running) retry = setTimeout(load, ENGINE_RETRY_MS);
     } catch (err) { status.textContent = err.message; }
   }
   load();
 
-  const node = el('section', { className: 'home-block', attrs: { 'aria-labelledby': 'settings-pc-title' } }, [
+  const node = el('div', { className: 'pc-blocks' }, [el('section', { className: 'home-block', attrs: { 'aria-labelledby': 'settings-pc-title' } }, [
     el('div', { className: 'home-block-head' }, [el('h2', { text: 'This PC', attrs: { id: 'settings-pc-title' } }), el('span', { className: 'muted', text: `Version ${info.version}` })]),
     engine,
     el('div', { className: 'settings-row' }, [
       el('label', { className: 'diag-switch', attrs: { for: 'pc-start-switch' } }, [toggle, el('span', { className: 'diag-switch-track', attrs: { 'aria-hidden': 'true' } }), el('span', { className: 'diag-switch-label', text: 'Start with Windows' })]),
     ]),
     el('div', { className: 'settings-row' }, [button('New window', () => client.openWindow().catch((err) => { status.textContent = err.message; }), { iconName: 'app-window' }), el('p', { className: 'muted', text: 'For another screen. Open windows come back where they were the next time.' })]),
-    updateLine,
     el('h3', { text: 'Recorders on this network' }),
     el('p', { className: 'muted', text: "Kept only on this PC, for whoever signs in on it. Watching them directly isn't noted in the server's activity log." }),
     recorders, status,
-  ]);
+  ]), updates.node, helpBlock({ client })]);
   return { node, refresh: load };
 }
