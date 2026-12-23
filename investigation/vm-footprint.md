@@ -723,7 +723,8 @@ Commit `5310971` (an Owner is offered Owner and Admin when inviting). No migrati
 |---|---|---|
 | `vm-20261223c` (`8a8761b55b9c`) | `e5489ff` | Members' video fix, invite and give access per place, usage counts, small fixes. Migration 0034 (one nullable column on `app.invitations`), schema at 34 |
 | `vm-20261223d` (`ae71e7b752f6`) | `386681c` | Right cameras and recorder status for someone given only live or only recordings. No migration |
-| `vm-20261223e` (`3913e91e8bfe`, = `latest`) | `3b2e412` | Plain words and no dead buttons for the same people. Screen files only |
+| `vm-20261223e` (`3913e91e8bfe`) | `3b2e412` | Plain words and no dead buttons for the same people. Screen files only |
+| `vm-20261223f` (= `latest`) | `39ead66` | Every new organisation gets its encryption key; startup made the missing one of TEST Org (one row in `app.org_keys`). No migration; a dump was taken just before |
 
 - **Backups:** `/root/nvr-backup-20261223T151456Z/` and `/root/nvr-backup-20261223T153206Z/`, dumps `daily/nvr-20261223T151456Z.dump` and `daily/nvr-20261223T153206Z.dump`, `.env.bak-20261223T151456Z`, `Caddyfile.bak-20261223T151456Z`. Build folders removed.
 - **Undo:** in `/opt/nvr-platform`: `sudo docker tag nvr-viewer:vm-20261223b nvr-viewer:latest && sudo docker compose up -d nvr-viewer`. The new column can stay.
