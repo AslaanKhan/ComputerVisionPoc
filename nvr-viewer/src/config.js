@@ -235,6 +235,11 @@ export const CONFIG = Object.freeze({
   lab: readLabSwitch(process.env.NVR_APP_LAB),
   /** Seconds an unwatched sub stream stays running so a returning tile starts at once (NVR_APP_WARM_SECS, 0 = off). */
   warmSecs: readWarmSecs(process.env.NVR_APP_WARM_SECS),
+  /**
+   * go2rtc writes each stream it plays, with the recorder's password, into its config file. The desktop app's
+   * engine turns that off (NVR_APP_STREAMS_ON_DISK=0); on by default, as it always was.
+   */
+  streamsOnDisk: process.env.NVR_APP_STREAMS_ON_DISK !== '0',
   /** Shorter ffmpeg probing for ISUP and CP Plus live video (NVR_APP_FAST_PROBE=1); off by default. */
   fastProbe: readFastProbe(process.env.NVR_APP_FAST_PROBE),
   /** Bookmarks on recordings, with notes. */

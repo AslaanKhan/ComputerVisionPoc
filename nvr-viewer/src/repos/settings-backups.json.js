@@ -10,17 +10,31 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { writeJsonAtomic } from './json-file.js';
+import { NO_SEAL } from '../crypto/json-seal.js';
 import { badNvrId, ID_RE, MAX_CHANGES, MAX_SNAPSHOTS, NVR_RE } from './settings-rules.js';
 
-const writeJson = (file, value) => writeJsonAtomic(file, value, { pretty: false, dirMode: 0o700 });
-
-async function readJson(file, fallback) {
-  try {
-    return JSON.parse(await fs.readFile(file, 'utf8'));
-  } catch (err) {
-    if (err?.code === 'ENOENT') return fallback;
-    throw err;
-  }
+/**
+ * Reads and writes one JSON file; with a key (the desktop app) the whole content is encrypted.
+ * @param {import('../crypto/json-seal.js').JsonSeal} seal
+ */
+function createFiles(seal) {
+  const placeOf = (file) => `backup:${path.basename(file)}`;
+  return Object.freeze({
+    async writeJson(file, value) {
+      const text = JSON.stringify(value);
+      const sealed = seal.seal(text, placeOf(file));
+      await writeJsonAtomic(file, sealed === text ? value : { sealed }, { pretty: false, dirMode: 0o700 });
+    },
+    async readJson(file, fallback) {
+      try {
+        const value = JSON.parse(await fs.readFile(file, 'utf8'));
+        return typeof value?.sealed === 'string' ? JSON.parse(seal.open(value.sealed, placeOf(file))) : value;
+      } catch (err) {
+        if (err?.code === 'ENOENT') return fallback;
+        throw err;
+      }
+    },
+  });
 }
 
 /**
@@ -53,7 +67,7 @@ async function pruneSnapshots(snaps) {
 }
 
 /** Every snapshot's summary, newest first, without the documents. */
-async function snapshotSummaries(snaps) {
+async function snapshotSummaries(snaps, readJson) {
   const names = await snapshotNames(snaps).catch(() => []);
   const all = await Promise.all(names.map((n) => readJson(path.join(snaps, n), null)));
   return all.filter(Boolean).map(({ items, ...rest }) => ({ ...rest, parts: items.length }));
@@ -63,7 +77,7 @@ async function snapshotSummaries(snaps) {
  * Reads a change record and, in the same turn, replaces it with what `next(record)` returns
  * (null: leave it). @returns {Promise<object|null>} the record as it is now
  */
-async function updateChangeIn(file, id, next) {
+async function updateChangeIn(file, id, next, { readJson, writeJson }) {
   const list = await readJson(file, []);
   const at = list.findIndex((r) => r.id === id);
   if (at < 0) return null;
@@ -75,8 +89,11 @@ async function updateChangeIn(file, id, next) {
 
 /**
  * @param {string} dir  e.g. <data>/settings-backups
+ * @param {{ seal?: import('../crypto/json-seal.js').JsonSeal }} [opts]
  */
-export function createSettingsBackupsJson(dir) {
+export function createSettingsBackupsJson(dir, { seal = NO_SEAL } = {}) {
+  const files = createFiles(seal);
+  const { readJson, writeJson } = files;
   const folder = (nvrId) => {
     if (!NVR_RE.test(nvrId)) badNvrId();
     return path.join(dir, nvrId);
@@ -99,7 +116,7 @@ export function createSettingsBackupsJson(dir) {
      * `next(record)` returns (null: leave it). So a decision made on a record read earlier can
      * never overwrite a newer status. @returns {Promise<object|null>} the record as it is now
      */
-    updateChange: (nvrId, id, next) => serial(nvrId, async () => (ID_RE.test(id) ? updateChangeIn(changesFile(nvrId), id, next) : null)),
+    updateChange: (nvrId, id, next) => serial(nvrId, async () => (ID_RE.test(id) ? updateChangeIn(changesFile(nvrId), id, next, files) : null)),
     change: (nvrId, id) => serial(nvrId, async () => (ID_RE.test(id) ? (await readJson(changesFile(nvrId), [])).find((r) => r.id === id) ?? null : null)),
     saveSnapshot: (nvrId, snapshot) => serial(nvrId, async () => {
       await writeJson(path.join(snapsDir(nvrId), `${snapshot.id}.json`), snapshot);
@@ -107,7 +124,7 @@ export function createSettingsBackupsJson(dir) {
     }),
     snapshot: (nvrId, id) => serial(nvrId, async () => (ID_RE.test(id) ? readJson(path.join(snapsDir(nvrId), `${id}.json`), null) : null)),
     /** @returns {Promise<object[]>} newest first, without the documents */
-    snapshots: (nvrId) => serial(nvrId, () => snapshotSummaries(snapsDir(nvrId))),
+    snapshots: (nvrId) => serial(nvrId, () => snapshotSummaries(snapsDir(nvrId), readJson)),
     /** Drops every backup of a removed recorder. */
     forget: (nvrId) => serial(nvrId, () => fs.rm(folder(nvrId), { recursive: true, force: true })),
   });

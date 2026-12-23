@@ -7,6 +7,7 @@
 // JSON ones answer at once, and awaiting that is harmless. bindScope() gives every repository of a set
 // for one scope (in M1, the legacy principal's org).
 import { logger as defaultLogger } from '../logger.js';
+import { NO_SEAL } from '../crypto/json-seal.js';
 import { createRecordersJson } from './recorders.json.js';
 import { createViewsJson } from './views.json.js';
 import { createToursJson } from './tours.json.js';
@@ -78,12 +79,13 @@ export const OPENED_ON_DEMAND = Object.freeze(['liveAlerts']);
 
 /**
  * Builds the JSON repositories (NVR_APP_STORAGE=json, the default) on today's files.
- * @param {{ files: JsonFiles, logger?: typeof defaultLogger }} opts
+ * @param {{ files: JsonFiles, logger?: typeof defaultLogger, seal?: import('../crypto/json-seal.js').JsonSeal }} opts
+ *   seal: encrypts recorder passwords and settings backups in the files (the desktop app); plain without it
  * @returns {Promise<Repositories>}
  */
-export async function createJsonRepositories({ files, logger = defaultLogger }) {
+export async function createJsonRepositories({ files, logger = defaultLogger, seal = NO_SEAL }) {
   const [recorders, views, tours, bookmarks] = await Promise.all([
-    createRecordersJson(files.recorders),
+    createRecordersJson(files.recorders, { seal }),
     createViewsJson(files.views, { logger }),
     createToursJson(files.tours, { logger }),
     createBookmarksJson(files.bookmarks, { logger }),
@@ -92,7 +94,7 @@ export async function createJsonRepositories({ files, logger = defaultLogger }) 
     recorders, views, tours, bookmarks,
     exportNotes: createExportNotesJson({ dir: files.exportNotesDir, logger }),
     evidence: createEvidenceRecordsJson({ dir: files.evidenceDir, logger }),
-    settingsBackups: createSettingsBackupsJson(files.settingsBackupsDir),
+    settingsBackups: createSettingsBackupsJson(files.settingsBackupsDir, { seal }),
   });
 }
 

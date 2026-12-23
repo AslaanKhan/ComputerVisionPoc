@@ -103,13 +103,14 @@ const isLoopback = (address) => /^127\./.test(address) || address === '::1';
  * NVR_APP_PROXY_SECRET_FILE (a Docker secret), else NVR_APP_PROXY_SECRET. Errors never hold it.
  * @param {Record<string, string|undefined>} env
  * @param {(file: string, encoding: 'utf8') => string} [readFile]
- * @returns {Readonly<{ trustProxy: boolean, secret: string }>}
+ * @returns {Readonly<{ trustProxy: boolean, secret: string, strict: boolean }>}
+ *   strict (NVR_APP_PROXY_STRICT=1, the desktop app's engine): this computer itself needs the secret too
  */
 export function readProxySettings(env, readFile = readFileSync) {
-  if (env.NVR_APP_TRUST_PROXY !== '1') return Object.freeze({ trustProxy: false, secret: '' });
+  if (env.NVR_APP_TRUST_PROXY !== '1') return Object.freeze({ trustProxy: false, secret: '', strict: false });
   const secret = readSecret(env, readFile);
   if (!isUsableSecret(secret)) throw new Error(NO_SECRET);
-  return Object.freeze({ trustProxy: true, secret });
+  return Object.freeze({ trustProxy: true, secret, strict: env.NVR_APP_PROXY_STRICT === '1' });
 }
 
 /** The secret from its file, else from the environment; '' when neither is set. */
@@ -124,14 +125,14 @@ function readSecret(env, readFile) {
 }
 
 /**
- * @param {{ trustProxy?: boolean, secret?: string }} [settings]  from readProxySettings
+ * @param {{ trustProxy?: boolean, secret?: string, strict?: boolean }} [settings]  from readProxySettings
  * @returns {Readonly<{ check: (req: import('node:http').IncomingMessage) => Rejection|null,
  *   isTrusted: (req: import('node:http').IncomingMessage) => boolean }>}
  *   check: null when the request may go on; isTrusted: it carried the right secret (its
  *   X-Forwarded-For can be believed, client-ip.js)
  * @throws {Error} when trust is on without a usable secret
  */
-export function createProxyGuard({ trustProxy = false, secret = '' } = {}) {
+export function createProxyGuard({ trustProxy = false, secret = '', strict = false } = {}) {
   if (!trustProxy) return Object.freeze({ check: () => null, isTrusted: () => false });
   if (!isUsableSecret(secret)) throw new Error(NO_SECRET);
   const expected = digest(secret);
@@ -142,7 +143,7 @@ export function createProxyGuard({ trustProxy = false, secret = '' } = {}) {
   };
   const check = (req) => {
     if (isTrusted(req)) return null;
-    const fromHere = req.headers?.[PROXY_SECRET_HEADER] === undefined && isLoopback(plainAddress(req.socket?.remoteAddress));
+    const fromHere = !strict && req.headers?.[PROXY_SECRET_HEADER] === undefined && isLoopback(plainAddress(req.socket?.remoteAddress));
     return fromHere ? null : PROXY_REQUIRED;
   };
   return Object.freeze({ check, isTrusted });

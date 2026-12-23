@@ -6,9 +6,10 @@
 // own per-process token in the URL. Also the limits on how long each may be.
 import { parseClock, compactClock } from '../recordings/clock.js';
 import { PLAYBACK_NAME_RE } from '../recordings/playback-streams.js';
+import { readRtspPort } from '../media/rtsp-port.js';
 
 /** go2rtc's RTSP server, on the loopback only (see media/go2rtc.js). */
-export const GO2RTC_RTSP = 'rtsp://127.0.0.1:8554';
+export const GO2RTC_RTSP = `rtsp://127.0.0.1:${readRtspPort()}`;
 export const DEFAULT_CLIP_MAX_SECS = 600;
 const MIN_CLIP_SECS = 10;
 const MAX_CLIP_SECS = 3600;

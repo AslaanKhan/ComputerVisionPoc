@@ -6,6 +6,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { httpRequest } from '../http/request.js';
 import { logger as defaultLogger } from '../logger.js';
 import { webrtcYaml } from './webrtc-config.js';
+import { readRtspPort } from './rtsp-port.js';
 
 const START_POLL_MS = 250;
 const START_ATTEMPTS = 24;
@@ -84,7 +85,7 @@ export const CPPLUS_INPUT_FAST = '-fflags nobuffer -flags low_delay -f dhav -pro
  *   fastProbe: NVR_APP_FAST_PROBE; webrtc: low-delay live video (off when missing)
  * @returns {string}
  */
-export function buildGo2rtcConfig(listen, { username, password }, { fastProbe = false, webrtc = null } = {}) {
+export function buildGo2rtcConfig(listen, { username, password }, { fastProbe = false, webrtc = null, rtspPort = readRtspPort() } = {}) {
   return [
     'api:',
     `  listen: "${listen}"`,
@@ -92,7 +93,7 @@ export function buildGo2rtcConfig(listen, { username, password }, { fastProbe = 
     `  password: "${password}"`,
     '  local_auth: true',
     'rtsp:',
-    '  listen: "127.0.0.1:8554"',
+    `  listen: "127.0.0.1:${rtspPort}"`,
     ...webrtcYaml(webrtc),
     'ffmpeg:',
     `  isup: "${fastProbe ? ISUP_INPUT_FAST : ISUP_INPUT}"`,
@@ -109,12 +110,14 @@ export function buildGo2rtcConfig(listen, { username, password }, { fastProbe = 
  * Starts (or attaches to) a local go2rtc and registers camera streams with it.
  * @param {{ binPath: string, apiUrl: string, configPath: string, credentials?: Credentials,
  *           request?: typeof httpRequest, spawnFn?: typeof spawn, logger?: typeof defaultLogger, fastProbe?: boolean,
- *           webrtc?: import('./webrtc-config.js').WebrtcSettings|null }} options
+ *           webrtc?: import('./webrtc-config.js').WebrtcSettings|null, streamsOnDisk?: boolean }} options
  *   webrtc: low-delay live video; status() then says `lowLatency: true` while go2rtc runs
+ *   streamsOnDisk: go2rtc writes every stream it is given into its config file, with the recorder's password
+ *   in the address. False makes that file read-only first, so streams live in go2rtc's memory only.
  */
 export function createMediaServer({
   binPath, apiUrl, configPath, credentials = randomCredentials(),
-  request = httpRequest, spawnFn = spawn, logger = defaultLogger, fastProbe = false, webrtc = null,
+  request = httpRequest, spawnFn = spawn, logger = defaultLogger, fastProbe = false, webrtc = null, streamsOnDisk = true,
 }) {
   let child = null;
   let running = false;
@@ -137,6 +140,25 @@ export function createMediaServer({
   const ping = async () => {
     try {
       return (await request({ url: `${apiUrl}/api`, headers, timeoutMs: PING_TIMEOUT_MS })).status === 200;
+    } catch {
+      return false;
+    }
+  };
+
+  /** Writes go2rtc's config; read-only with streamsOnDisk off, so it cannot add passwords to it. */
+  const writeConfig = async () => {
+    await fs.mkdir(path.dirname(configPath), { recursive: true });
+    if (!streamsOnDisk) await fs.rm(configPath, { force: true });
+    await fs.writeFile(configPath, buildGo2rtcConfig(new URL(apiUrl).host, credentials, { fastProbe, webrtc }), { mode: 0o600 });
+    if (!streamsOnDisk) await fs.chmod(configPath, 0o400);
+  };
+
+  /** Whether go2rtc knows a stream (it forgets them all when it restarts). @param {string} name */
+  const hasStream = async (name) => {
+    if (!running) return false;
+    try {
+      const url = `${apiUrl}/api/streams?src=${encodeURIComponent(name)}`;
+      return (await request({ url, headers, timeoutMs: REGISTER_TIMEOUT_MS })).status === 200;
     } catch {
       return false;
     }
@@ -168,8 +190,7 @@ export function createMediaServer({
         reason = 'go2rtc is not installed, so live video is off (snapshots still work). Run "npm run setup".';
         return status();
       }
-      await fs.mkdir(path.dirname(configPath), { recursive: true });
-      await fs.writeFile(configPath, buildGo2rtcConfig(new URL(apiUrl).host, credentials, { fastProbe, webrtc }), { mode: 0o600 });
+      await writeConfig();
       child = spawnFn(binPath, ['-config', configPath], { stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
       child.stdout?.on('data', (d) => logger.info(`[go2rtc] ${redactUrls(String(d).trim())}`));
       child.stderr?.on('data', (d) => logger.warn(`[go2rtc] ${redactUrls(String(d).trim())}`));
@@ -198,23 +219,15 @@ export function createMediaServer({
       const url = `${apiUrl}/api/streams?name=${encodeURIComponent(name)}${srcs}`;
       try {
         const res = await request({ method: 'PUT', url, headers, timeoutMs: REGISTER_TIMEOUT_MS });
-        return res.status < 300;
+        // It adds the stream first and then fails to save it to the read-only file (400).
+        return res.status < 300 || (!streamsOnDisk && res.status === 400 && hasStream(name));
       } catch (err) {
         logger.warn(`Could not register stream ${name}: ${redactUrls(err.message)}`);
         return false;
       }
     },
 
-    /** Whether go2rtc knows a stream (it forgets them all when it restarts). @param {string} name */
-    async hasStream(name) {
-      if (!running) return false;
-      try {
-        const url = `${apiUrl}/api/streams?src=${encodeURIComponent(name)}`;
-        return (await request({ url, headers, timeoutMs: REGISTER_TIMEOUT_MS })).status === 200;
-      } catch {
-        return false;
-      }
-    },
+    hasStream,
 
     /** Forgets a stream (and stops its source). @param {string} name @returns {Promise<boolean>} */
     async removeStream(name) {
@@ -263,6 +276,9 @@ export function createMediaServer({
         return null;
       }
     },
+
+    /** go2rtc's process id while this app runs it, else null. */
+    pid: () => child?.pid ?? null,
 
     stop() {
       child?.kill();

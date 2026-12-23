@@ -28,6 +28,7 @@ import { createDatabase } from './db/tx.js';
 import { createPgDriver, readUrlFile, poolSizeFromEnv } from './db/pool.js';
 import { readStorageConfig, runStartupChecks } from './db/startup-checks.js';
 import { loadMasterKey } from './crypto/master-key.js';
+import { createJsonSeal } from './crypto/json-seal.js';
 import { createOrgKeys } from './crypto/org-keys.js';
 import { syncCatalogue } from './policy/sync.js';
 import { createBootstrap } from './platform/bootstrap.js';
@@ -154,7 +155,12 @@ export async function openBootstrap(env = process.env) {
   return { bootstrap, close: () => database.close() };
 }
 
-async function main() {
+/**
+ * Starts the app with the settings in the environment.
+ * @returns {Promise<{ port: number, mediaPid: number|null, shutdown: () => Promise<void> }>}  port: the one it
+ *   listens on (NVR_APP_PORT=0 takes a free one); mediaPid: go2rtc's process; shutdown ends this process
+ */
+export async function startServer() {
   // The sign-in mode first (spec §2.2): a deploy that would run open on the network stops here.
   const authMode = readAuthMode(process.env);
   authMode.warnings.forEach((w) => logger.warn(w));
@@ -172,7 +178,7 @@ async function main() {
       recorders: CONFIG.storeFile, views: CONFIG.viewsFile, tours: CONFIG.toursFile, bookmarks: CONFIG.bookmarksFile,
       exportNotesDir: CONFIG.exportNotesDir, evidenceDir: CONFIG.evidenceDir, settingsBackupsDir: CONFIG.settingsBackupsDir,
     },
-    logger,
+    logger, seal: createJsonSeal(process.env.NVR_APP_JSON_KEY),
   });
   const { recorders: savedRecorders, views, tours, bookmarks, exportNotes } = repos;
   // Sound from ISUP cameras goes through a relay inside this container (see sound-relay.js).
@@ -227,6 +233,7 @@ async function main() {
     configPath: CONFIG.go2rtcConfigFile,
     fastProbe: CONFIG.fastProbe,
     webrtc: CONFIG.webrtc,
+    streamsOnDisk: CONFIG.streamsOnDisk,
   });
 
   const mediaStatus = await media.start();
@@ -271,8 +278,9 @@ async function main() {
       basePath: CONFIG.basePath, allowedHosts: CONFIG.allowedHosts, inContainer: IN_CONTAINER,
     }),
   });
-  server.listen(CONFIG.port, CONFIG.host, () => {
-    logger.info(`NVR Viewer running at http://${CONFIG.host}:${CONFIG.port}`);
+  const listening = new Promise((resolve, reject) => {
+    server.once('error', reject);
+    server.listen(CONFIG.port, CONFIG.host, () => { server.off('error', reject); resolve(server.address().port); });
   });
 
   let autoConnect = null;
@@ -286,6 +294,8 @@ async function main() {
   }
 
   pg?.stack.start();
+  const port = await listening;
+  logger.info(`NVR Viewer running at http://${CONFIG.host}:${port}`);
 
   const shutdown = async () => {
     setTimeout(() => process.exit(0), HARD_EXIT_MS).unref();
@@ -307,6 +317,7 @@ async function main() {
   };
   process.on('SIGINT', shutdown);
   process.on('SIGTERM', shutdown);
+  return Object.freeze({ port, mediaPid: media.pid(), shutdown });
 }
 
 /**
@@ -331,7 +342,7 @@ async function startPostgres(authMode, fleetStatus) {
 
 // Started only when run as the app (node src/server.js), not when scripts/bootstrap.js imports openBootstrap.
 if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
-  main().catch((err) => {
+  startServer().catch((err) => {
     logger.error(`Failed to start: ${err.stack ?? err}`);
     process.exit(1);
   });

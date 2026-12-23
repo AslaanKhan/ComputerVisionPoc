@@ -4,14 +4,24 @@ import { randomBytes } from 'node:crypto';
 import { createWriteQueue, writeJsonAtomic } from './json-file.js';
 import { connectionOf, keptPin, keptWaiting, withAttempt } from './recorder-rules.js';
 import { createWriteListeners } from './write-listeners.js';
+import { NO_SEAL } from '../crypto/json-seal.js';
 
 /** @typedef {import('./recorder-rules.js').NvrRecord} NvrRecord */
 
-async function load(filePath) {
+/** The record's secrets, encrypted in the file when the app has a key (crypto/json-seal.js). */
+const SECRET_FIELDS = Object.freeze(['password', 'isupKey']);
+
+/** A copy of the record with `change(value, place)` applied to each secret it holds. */
+const withSecrets = (record, change) => ({
+  ...record,
+  ...Object.fromEntries(SECRET_FIELDS.filter((f) => typeof record[f] === 'string').map((f) => [f, change(record[f], `recorder:${record.id}:${f}`)])),
+});
+
+async function load(filePath, seal) {
   try {
     const parsed = JSON.parse(await fs.readFile(filePath, 'utf8'));
     if (!Array.isArray(parsed?.nvrs)) throw new Error('missing "nvrs" array');
-    return Object.freeze(parsed.nvrs.map((n) => Object.freeze({ ...n })));
+    return Object.freeze(parsed.nvrs.map((n) => Object.freeze(withSecrets(n, seal.open))));
   } catch (err) {
     if (err.code === 'ENOENT') return Object.freeze([]);
     throw new Error(`Cannot read saved recorders from ${filePath}: ${err.message}`);
@@ -52,8 +62,9 @@ const certificateForgotten = (old) => {
  * The list in memory and its file, changed only inside the write queue so overlapping changes
  * never overwrite each other.
  * @param {string} filePath @param {readonly NvrRecord[]} initial
+ * @param {import('../crypto/json-seal.js').JsonSeal} seal
  */
-function createSavedList(filePath, initial) {
+function createSavedList(filePath, initial, seal) {
   let nvrs = initial;
   const queue = createWriteQueue();
 
@@ -61,7 +72,7 @@ function createSavedList(filePath, initial) {
   const persist = (update) => queue(async () => {
     const next = update(nvrs);
     if (next === null) return false;
-    await writeJsonAtomic(filePath, { nvrs: next });
+    await writeJsonAtomic(filePath, { nvrs: next.map((n) => withSecrets(n, seal.seal)) });
     nvrs = next;
     return true;
   });
@@ -88,8 +99,10 @@ function createSavedList(filePath, initial) {
 
 /**
  * File-backed list of saved recorders. Credentials are stored in plain JSON on this
- * machine only (file mode 600 where the OS supports it); the API never returns them.
+ * machine only (file mode 600 where the OS supports it); the API never returns them. With a `seal`
+ * (the desktop app) the file holds them encrypted.
  * @param {string} filePath
+ * @param {{ seal?: import('../crypto/json-seal.js').JsonSeal }} [opts]
  * @returns {Promise<{ list: () => readonly NvrRecord[], get: (id: string) => NvrRecord | null,
  *   add: (value: import('../validation.js').NvrInput) => Promise<NvrRecord>,
  *   update: (id: string, value: import('../validation.js').NvrInput) => Promise<NvrRecord|null>,
@@ -104,8 +117,8 @@ function createSavedList(filePath, initial) {
  *   methods; forScope is its request-bound view. Here there is one org, so the scope is ignored.
  *   onWrite listeners are told after every add, edit and removal.
  */
-export async function createRecordersJson(filePath) {
-  const saved = createSavedList(filePath, await load(filePath));
+export async function createRecordersJson(filePath, { seal = NO_SEAL } = {}) {
+  const saved = createSavedList(filePath, await load(filePath, seal), seal);
   const { persist, changeOne } = saved;
   const ofConnection = (connection) => saved.current().filter((n) => connectionOf(n) === connection);
   const listeners = createWriteListeners();
