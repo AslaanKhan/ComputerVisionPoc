@@ -11,7 +11,8 @@
 //     session moves to the org;
 //   - signed out: the address must have no account yet (ACCOUNT_EXISTS: sign in first); a new account
 //     is made (the link proves the address, so it is verified) with the name and password, it joins, and
-//     a session is made there: a 'setup' session (TOTP only) when the org requires 2FA.
+//     a session is made there: a 'setup' session (TOTP only) when the org requires 2FA. A closed account
+//     (close-account.js) counts as none: its row is reopened with the new name and password.
 // The invitation is spent in the same transaction as the membership, so a link joins once.
 //
 // An invitation can also carry places with their own access (invitation-access.js, migration 0034): `access`,
@@ -84,7 +85,7 @@ const newAccountSchema = z.strictObject({
  *   sys: import('../db/tx.js').SystemDb,               // systemFor('src/identity/invitations.js')
  *   outbox: { compose: Function, enqueue: Function },
  *   sessions: { create: Function, setActiveOrg: Function },
- *   throttle: { hit: Function },
+ *   throttle: { hit: Function, recordSuccess: Function },
  *   publicUrl: string,
  *   delivers?: boolean,          // a real mail provider is set up (false with the dev mailer)
  *   hasher?: { hash: (password: string) => Promise<string> },
@@ -229,7 +230,7 @@ export function createInvitations(deps) {
   async function acceptSignedIn({ tokenHash, principal }) {
     return sys.system('auth', async (q) => {
       const { inv, userId } = await spend(q, tokenHash, async (live) => {
-        const { rows: [me] } = await q.query("select email::text as email from app.users where id = $1 and status = 'active'", [principal.userId]);
+        const { rows: [me] } = await q.query("select email::text as email from app.users where id = $1 and status = 'active' for share", [principal.userId]);
         if (!me || me.email.toLowerCase() !== live.email.toLowerCase()) throw invitationError('EMAIL_MISMATCH');
         return principal.userId;
       });
@@ -246,10 +247,12 @@ export function createInvitations(deps) {
     const policy = checkPasswordPolicy(body.password, { email: peek.email });
     if (!policy.ok) throw new TenancyError('VALIDATION', { message: 'Choose a stronger password.', details: { problems: [...policy.problems] } });
     const phc = await hasher.hash(body.password);
-    return sys.system('auth', async (q) => {
+    const done = await sys.system('auth', async (q) => {
       const { inv, userId } = await spend(q, tokenHash, async (live) => {
         const { rows: [user] } = await q.query(`insert into app.users (email, display_name, email_verified_at)
-          values ($1, $2, now()) on conflict (email) do nothing returning id`, [live.email, body.displayName]);
+          values ($1, $2, now()) on conflict (email) do update set display_name = excluded.display_name,
+            email_verified_at = excluded.email_verified_at, status = 'active'
+          where app.users.status = 'deleted' returning id`, [live.email, body.displayName]);
         if (!user) throw invitationError('ACCOUNT_EXISTS');
         await q.query('insert into app.password_credentials (user_id, phc) values ($1, $2)', [user.id, phc]);
         return user.id;
@@ -259,6 +262,8 @@ export function createInvitations(deps) {
       const made = await sessions.create({ userId, amr: ['pwd'], kind, ip, userAgent, activeOrgId }, q);
       return { inv, userId, needsTotp: inv.require_mfa, made };
     });
+    await throttle.recordSuccess({ userId: done.userId }); // a reopened account: no lock left from its old password
+    return done;
   }
 
   /** An invitation whose places can no longer be given: the org's audit log says why, the person only that. */

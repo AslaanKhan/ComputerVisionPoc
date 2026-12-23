@@ -275,5 +275,14 @@ export function createSessions({ sys, now = Date.now, idleMs = IDLE_MS, absolute
     })));
   });
 
-  return Object.freeze({ create, lookup, rotate, markStepUp, setActiveOrg, revoke, endOthers, listForUser });
+  /**
+   * Puts a session whose org is gone (a support session ended, they were removed from it) back in an org of
+   * the person's own, as a new sign-in would. @returns {Promise<string|null>} the org, or null when they have none
+   */
+  async function returnHome(sessionId, userId) {
+    const orgId = await auth((q) => defaultOrg(q, userId));
+    return orgId && await setActiveOrg(sessionId, userId, orgId) ? orgId : null;
+  }
+
+  return Object.freeze({ create, lookup, rotate, markStepUp, setActiveOrg, returnHome, revoke, endOthers, listForUser });
 }

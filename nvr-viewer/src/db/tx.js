@@ -45,6 +45,7 @@ export const SYSTEM_CALLERS = Object.freeze({
   'src/identity/api-keys.js': Object.freeze(['auth']), // finding the key behind a Bearer header (no org yet)
   'src/identity/oidc/oidc.js': Object.freeze(['auth']), // linked Google / Microsoft identities, their sign-in
   'src/identity/passkey-hooks.js': Object.freeze(['auth']), // a passkey as the second step: the pending sign-in
+  'src/identity/close-account.js': Object.freeze(['auth']), // an account that belongs to nothing is closed; its sessions and credentials go
   'src/identity/share-email.js': Object.freeze(['auth']), // share by email: the account by address; the sharer's snapshot on accept
   'src/audit/audit.js': Object.freeze(['auth']), // audit rows of no org (sign-in events): the platform log only
   'src/crypto/org-keys.js': Object.freeze(['crypto']),

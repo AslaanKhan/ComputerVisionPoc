@@ -12,6 +12,7 @@ export const JOB_EVERY_MS = Object.freeze({
   supportExpiry: MIN,
   approvalExpiry: 5 * MIN,
   orgPurge: HOUR,
+  closeUnusedAccounts: HOUR,
 });
 
 /**

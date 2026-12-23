@@ -89,11 +89,25 @@ function sessionRoutes({ sessions, cookies }) {
  * @returns {import('./http-utils.js').Route[]}
  */
 export function meRoutes(deps) {
-  const { account } = deps;
+  const { account, sessions } = deps;
+  /**
+   * The page is opening and the session's org gives nothing any more (left a support session, removed from the
+   * org): back to an org of their own, or the page would be empty until the next sign-in. Only here, when a
+   * page loads: an open page never changes org under the person's hands.
+   */
+  const homeAgain = async (context) => {
+    const { userId, sessionId, support } = context.principal;
+    const orgId = support ? null : await sessions.returnHome(sessionId, userId);
+    if (!orgId) return null;
+    const session = { ...context.session, activeOrgId: orgId };
+    return { orgId, capabilities: await documentFor(deps, { ...context, session, snap: null, versions: null }, orgId) };
+  };
   const getMe = async ({ res, context }) => {
     const doc = await account.me(context.principal.userId, context.session?.activeOrgId ?? null);
     if (!doc) return fail(res, 401, 'Sign in to continue.', { code: 'UNAUTHENTICATED' });
     const capabilities = await documentFor(deps, context, context.snap?.org.id ?? null);
+    const home = capabilities ? null : await homeAgain(context);
+    if (home) return ok(res, { ...await account.me(context.principal.userId, home.orgId), capabilities: home.capabilities });
     return ok(res, { ...doc, capabilities });
   };
   const patchMe = async ({ req, res, context }) => {

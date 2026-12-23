@@ -28,6 +28,7 @@ import { serverOffFeatures } from '../features/server-off.js';
 import { createShareLinks } from '../tenancy/share-links.js';
 import { createGuestCookies, guestSource, shareRoutes } from '../web/share-routes.js';
 import { guestRoutes } from '../web/guest-routes.js';
+import { createAccountCloser } from '../identity/close-account.js';
 import { createJobs, JOB_EVERY_MS } from './jobs.js';
 import { createRecorderTransfer } from '../repos/recorder-transfer.js';
 import { createTransferTargets } from '../repos/recorder-transfer-targets.js';
@@ -152,7 +153,7 @@ function withTransfer(identity, { caps, orgKeys, audit, policy, roots }) {
 }
 
 /** The jobs of §11, §10: throttle and challenge clean-up, support sessions and approvals that ran out. */
-function buildJobs({ core, identity, passkeys, logger, now }) {
+function buildJobs({ core, identity, passkeys, closer, logger, now }) {
   const jobs = [
     { name: 'support-expiry', everyMs: JOB_EVERY_MS.supportExpiry, run: () => core.sessions.expireDue(now()) },
     { name: 'approval-expiry', everyMs: JOB_EVERY_MS.approvalExpiry, run: () => expireApprovals(core.deps('approvals.js'), now()) },
@@ -161,6 +162,7 @@ function buildJobs({ core, identity, passkeys, logger, now }) {
   if (identity) {
     jobs.push({ name: 'throttle-prune', everyMs: JOB_EVERY_MS.throttlePrune, run: () => identity.throttle.prune() });
     jobs.push({ name: 'challenge-prune', everyMs: JOB_EVERY_MS.challengePrune, run: () => passkeys.pruneChallenges() });
+    jobs.push({ name: 'close-unused-accounts', everyMs: JOB_EVERY_MS.closeUnusedAccounts, run: () => closer.closeUnused() });
   }
   return createJobs({ jobs, log: logger });
 }
@@ -187,10 +189,11 @@ export function createPostgresStack(input) {
   const built = authRequired
     ? buildIdentity({ ...input, hasher, now }, { outbox: mail.outbox, audit: identityAudit, policy, tenantAudit: audit })
     : {};
+  const closer = built.identity ? createAccountCloser({ sys: caps['src/identity/close-account.js'], sessions: built.identity.sessions, audit, now, log: logger }) : null;
   const identity = built.identity
-    ? withOrgServices(built, { ...input, audit, outbox: mail.outbox, delivers: mail.delivers, core, publicUrl, now }) : null;
+    ? withOrgServices(built, { ...input, closer, audit, outbox: mail.outbox, delivers: mail.delivers, core, publicUrl, now }) : null;
   const routed = identity ? withTransfer(identity, { caps, orgKeys, audit, policy, roots }) : null;
-  const jobs = buildJobs({ core, identity: routed, passkeys: built.passkeys ?? null, logger, now });
+  const jobs = buildJobs({ core, identity: routed, passkeys: built.passkeys ?? null, closer, logger, now });
   return Object.freeze({
     roots, repos, audit, policy, identity: routed, jobs,
     start() { mail?.worker.start(); jobs.start(); },

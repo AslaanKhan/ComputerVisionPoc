@@ -239,12 +239,12 @@ export function createMembersPage(root, { api, caps, meId, now = Date.now, onLef
   }
 
   async function remove(m) {
-    const yes = await confirmDialog({ title: 'Remove member', text: `${nameOf(m)} will no longer be able to see anything in this organisation.`, confirmLabel: 'Remove', danger: true });
+    const yes = await confirmDialog({ title: 'Remove member', text: `${nameOf(m)} will no longer be able to see anything in this organisation. If it is the only one they belong to, their account is closed too: you can invite the same email address again, and they choose a new password.`, confirmLabel: 'Remove', danger: true });
     if (yes) await act(() => api.removeMember(orgId(), m.user.id), `${nameOf(m)} was removed.`);
   }
 
   async function leave(m) {
-    const yes = await confirmDialog({ title: 'Leave organisation', text: 'You will no longer see anything in this organisation unless someone invites you again.', confirmLabel: 'Leave', danger: true });
+    const yes = await confirmDialog({ title: 'Leave organisation', text: 'You will no longer see anything in this organisation unless someone invites you again. If it is the only one you belong to, your account is closed too and you are signed out.', confirmLabel: 'Leave', danger: true });
     if (!yes) return;
     message.clear();
     try {

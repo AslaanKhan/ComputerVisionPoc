@@ -94,7 +94,10 @@ export async function changeMemberIn(deps, actor, q, userId, body) {
   return toView(await readMember(q, orgId, userId));
 }
 
-/** @param {import('./actor.js').Deps} deps */
+/**
+ * @param {import('./actor.js').Deps & { afterRemoval?: (userId: string) => Promise<void> }} deps
+ *   afterRemoval: closes their account when this was the last thing it belonged to (identity/close-account.js)
+ */
 export function createMembersService(deps) {
   checkDeps(deps);
   return Object.freeze({
@@ -135,6 +138,7 @@ export function createMembersService(deps) {
         await audited(deps, actor, q, { action: self ? 'member.leave' : 'member.remove', resourceType: 'user',
           resourceId: userId, details: { roleId: current.role_id, apiKeysRevoked: keys.rowCount ?? 0 } });
       });
+      await deps.afterRemoval?.(userId);
     },
   });
 }

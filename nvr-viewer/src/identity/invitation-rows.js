@@ -169,7 +169,7 @@ export async function findLive(q, tokenHash, { lock = false } = {}) {
       i.access, i.invited_by, i.expires_at, o.name as org_name, r.name as role_name, r.key as role_key,
       coalesce((o.security->>'require2fa') = 'true', false) as require_mfa,
       (select u.display_name from app.users u where u.id = i.invited_by) as inviter_name,
-      (select u.id from app.users u where u.email = i.email) as account_id
+      (select u.id from app.users u where u.email = i.email and u.status <> 'deleted') as account_id
     from app.invitations i join app.orgs o on o.id = i.org_id join app.roles r on r.id = i.role_id
     where i.token_hash = $1 and i.accepted_at is null and i.revoked_at is null and i.expires_at > now()
       and o.status = 'active' ${lock ? 'for update of i' : ''}`, [tokenHash]);

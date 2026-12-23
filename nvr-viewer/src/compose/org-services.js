@@ -74,12 +74,12 @@ export function createPlatformCore({ caps, audit, outbox, orgKeys, publicUrl }) 
 }
 
 /** The tenancy services and their routes (§6, §7). */
-function tenancyRoutes({ db, caps, audit, platformAudit, offHere }) {
+function tenancyRoutes({ db, caps, audit, platformAudit, offHere, closer }) {
   const deps = { db, audit };
   const sites = createSitesService(deps);
   return [
     ...orgRoutes({ orgs: createTenancyOrgs(deps) }),
-    ...memberRoutes({ members: createMembersService(deps), mfaSummary: createMfaSummary({ sys: caps['src/identity/mfa-summary.js'] }) }),
+    ...memberRoutes({ members: createMembersService({ ...deps, afterRemoval: closer.afterRemoval }), mfaSummary: createMfaSummary({ sys: caps['src/identity/mfa-summary.js'] }) }),
     ...roleRoutes({ roles: createRolesService(deps) }),
     ...siteRoutes({ sites }),
     ...recorderSiteRoutes({ sites }), // PUT /api/nvrs/:id/site: a recorder moved to another site of its org
@@ -131,7 +131,7 @@ export function createOrgServices(input) {
   });
   const apiKeys = createApiKeys({ db, sys: caps['src/identity/api-keys.js'], throttle: identity.throttle, audit, now });
   const routes = [
-    ...tenancyRoutes({ db, caps, audit, platformAudit, offHere: input.offHere }),
+    ...tenancyRoutes({ db, caps, audit, platformAudit, offHere: input.offHere, closer: input.closer }),
     ...platformRoutes({ ...input, platformAudit }),
     ...apiKeyRoutes({ apiKeys }),
     ...invitationRoutes({ invitations, cookies: identity.cookies, now }),
