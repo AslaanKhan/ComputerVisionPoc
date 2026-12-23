@@ -27,6 +27,10 @@ export function createDesktopApi({ info, engineState, login, openWindow, updates
     if (key === 'POST window') { openWindow(); return ok({}); }
     if (key === 'POST updates/check' && updates) return ok(await updates.check());
     if (key === 'POST updates/install' && updates) return ok(await updates.install());
+    if (key === 'POST search') {
+      const engine = gateway.engine();
+      return engine ? engine.call('POST', '/api/local-search', { body: {} }) : fail(503, 'UNAVAILABLE', 'The part of this app that talks to recorders on this network is not running.');
+    }
     if (parts[0] === 'recorders' && publish) return publish(ctx, parts.slice(1));
     return null;
   };

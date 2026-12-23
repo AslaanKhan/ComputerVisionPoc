@@ -23,14 +23,15 @@ function isPrivateIpv4(address) {
   return a === 10 || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168);
 }
 
-/** Usable IPv4 addresses, physical-looking adapters first. */
-function lanAddresses(interfaces) {
+/** This computer's own networks (not of virtual machines), physical-looking adapters first. @returns {{ address: string, cidr: string }[]} */
+export function lanInterfaces(interfaces) {
   const entries = Object.entries(interfaces ?? {}).filter(([name]) => !VIRTUAL_NAME_RE.test(name));
   const ranked = [...entries].sort(([a], [b]) => Number(PHYSICAL_NAME_RE.test(b)) - Number(PHYSICAL_NAME_RE.test(a)));
   return ranked.flatMap(([, list]) => (Array.isArray(list) ? list : []))
     .filter((i) => i && !i.internal && (i.family === 'IPv4' || i.family === 4) && isPrivateIpv4(i.address) && !VIRTUAL_ADDRESS_RE.test(i.address))
-    .map((i) => i.address);
+    .map(({ address, cidr }) => ({ address, cidr }));
 }
+const lanAddresses = (interfaces) => lanInterfaces(interfaces).map((i) => i.address);
 
 /**
  * @param {{ interfaces: ReturnType<typeof import('node:os').networkInterfaces>|null, host: string, port: number,

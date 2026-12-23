@@ -20,6 +20,7 @@ import { readProxySettings } from './web/guard.js';
 import { readAuthMode } from './web/auth-mode.js';
 import { createPreviews } from './previews/index.js';
 import { createSettingsChangeService } from './settings-change/index.js';
+import { createLocalSearch } from './local-search/index.js';
 import { createServerLink } from './server-link/index.js';
 import { createDesktopRelease } from './desktop-release.js';
 import { createAlerts } from './alerts/index.js';
@@ -225,6 +226,7 @@ export async function startServer() {
   if (CONFIG.cpplusWrites) logger.info('CP Plus settings can be changed (NVR_APP_CPPLUS_WRITES=1).');
   // The desktop app's engine: connects a recorder of this network to our server ("Watch from anywhere").
   const serverLink = CONFIG.serverLink && !pg ? createServerLink({ service, file: CONFIG.serverLinksFile, seal, logger }) : null;
+  const localSearch = CONFIG.localSearch && !pg ? createLocalSearch({ store, logger }) : null;
   // Live alerts and two-way talk for ISUP recorders: off unless NVR_APP_ISUP_EVENTS / NVR_APP_ISUP_GATEWAY_WS_URL.
   const alerts = isup.enabled && (CONFIG.isupEvents || CONFIG.isupGatewayWsUrl) ? await createAlerts({
     store, settings: pg ? repos.liveAlerts : null, isup, isIsup: service.isIsup, settingsFile: CONFIG.alertsFile, eventsOn: CONFIG.isupEvents,
@@ -275,7 +277,7 @@ export async function startServer() {
     isupPort: isup.enabled ? CONFIG.isupPort : 0,
     allowedHosts: CONFIG.allowedHosts, basePath: CONFIG.basePath,
     clips, clipMaxSecs: CONFIG.clipMaxSecs, rpcConsole: CONFIG.rpcConsole, cpplusWrites: CONFIG.cpplusWrites, lab: CONFIG.lab, warmSecs: CONFIG.warmSecs, previews, settingsChanges, alerts,
-    localRecorders: CONFIG.localRecorders, serverLink, desktopRelease: createDesktopRelease({ dir: CONFIG.desktopDir, logger }),
+    localRecorders: CONFIG.localRecorders, localSearch, serverLink, desktopRelease: createDesktopRelease({ dir: CONFIG.desktopDir, logger }),
     bookmarks, evidence, exportNotes, tours, proxyTrust, identity: pg?.stack.identity ?? null, legacyOrgId: pg?.legacyOrgId ?? null, audit: pg?.stack.audit ?? null, meter, reachability,
     // For "Show QR" on a page opened at localhost: addresses a phone on this network could open,
     // worked out per request (adapters come and go). Off unless NVR_APP_PHONE_LINKS=1.

@@ -11,6 +11,7 @@ import { bookmarkRoutes } from './bookmark-routes.js';
 import { evidenceRoutes } from './evidence-routes.js';
 import { tourRoutes } from './tour-routes.js';
 import { certificateRoutes } from './certificate-routes.js';
+import { localSearchRoutes } from './local-search-routes.js';
 import { serverLinkRoutes } from './server-link-routes.js';
 import { desktopRoutes } from './desktop-routes.js';
 import { createReachabilityLog } from '../reachability.js';
@@ -37,7 +38,7 @@ export function appRoutes({
   allowLocalRecorders = allowLoopbackRecorders(), clips = null, clipMaxSecs, exportNotes = null,
   evidence = null, bookmarks = null, tours = null, previews = null, live, warmSecs = 0, playbackOwners = undefined, meter = null,
   reachability = createReachabilityLog({ logger }), whoIs = null, blockPrivateTargets = undefined,
-  localRecorders = true, serverLink = null, desktopRelease = null,
+  localRecorders = true, localSearch = null, serverLink = null, desktopRelease = null,
 }) {
   const findNvr = async (res, id) => {
     const nvr = await store.get(id);
@@ -54,6 +55,7 @@ export function appRoutes({
     ...bookmarkRoutes({ store, bookmarks }),
     ...certificateRoutes({ store, service }),
     ...serverLinkRoutes({ store, serverLink }),
+    ...localSearchRoutes({ localSearch }),
     ...desktopRoutes({ release: desktopRelease }),
     ...tourRoutes({ tours, views, store }),
     ...liveRoutes({ store, stats: live.stats, keeper: live.keeper, warmSecs: live.keeper ? warmSecs : 0 }),

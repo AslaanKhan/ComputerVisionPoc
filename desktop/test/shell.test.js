@@ -99,3 +99,15 @@ test('the log starts a new file when it is full', (t) => {
   for (let i = 0; i < 4; i += 1) log.info('x'.repeat(40));
   assert.deepEqual(readdirSync(path.dirname(file)).sort(), ['app.log', 'app.log.1']);
 });
+
+test('searching this network goes to the engine, only for someone signed in', async () => {
+  const asked = [];
+  const api = createDesktopApi({ info: () => ({}), engineState: () => ({ running: true, reason: '' }), login: { get: () => false, set() {} }, openWindow() {} });
+  const fail = (status) => ({ status });
+  const ctx = (signedIn, engine) => ({ req: { method: 'POST' }, url: new URL('http://x/api/desktop/search'), signedIn, gateway: { ok: (d) => ({ status: 200, json: d }), fail, pairing: {}, engine: () => engine } });
+  const engine = { call: async (...a) => { asked.push(a); return { status: 200 }; } };
+  assert.equal((await api(ctx(false, engine))).status, 401);
+  assert.equal((await api(ctx(true, null))).status, 503);
+  assert.equal((await api(ctx(true, engine))).status, 200);
+  assert.deepEqual(asked, [['POST', '/api/local-search', { body: {} }]]);
+});

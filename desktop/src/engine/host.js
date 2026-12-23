@@ -31,7 +31,7 @@ export function engineEnv({ dataDir, viewerDir, ffmpeg, key, secret, mediaPort, 
     GO2RTC_API: `http://127.0.0.1:${mediaPort}`, NVR_APP_GO2RTC_RTSP_PORT: String(rtspPort), NVR_APP_STREAMS_ON_DISK: '0',
     GO2RTC_BIN: path.join(viewerDir, 'bin', 'go2rtc.exe'), NVR_APP_FFMPEG: ffmpeg,
     NVR_APP_TRUST_PROXY: '1', NVR_APP_PROXY_STRICT: '1', NVR_APP_PROXY_SECRET: secret, NVR_APP_JSON_KEY: key,
-    NVR_APP_CPPLUS_VIDEO: '1', NVR_APP_CPPLUS_PLAYBACK: '1', NVR_APP_CPPLUS_WRITES: '1', NVR_APP_SERVER_LINK: '1',
+    NVR_APP_CPPLUS_VIDEO: '1', NVR_APP_CPPLUS_PLAYBACK: '1', NVR_APP_CPPLUS_WRITES: '1', NVR_APP_SERVER_LINK: '1', NVR_APP_LOCAL_SEARCH: '1',
   };
 }
 

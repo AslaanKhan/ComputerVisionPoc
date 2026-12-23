@@ -46,6 +46,25 @@
 .add-brand-help[hidden] { display: none; }
 .add-brand-help.field-error { color: var(--bad); }
 
+/* ---------- "Found on this network" (desktop app) ---------- */
+.add-near { display: grid; gap: 8px; }
+.add-near[hidden] { display: none; }
+.add-near-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; min-height: 30px; font-size: 12.5px; font-weight: 600; }
+.add-near-head:has(.add-spinner) { justify-content: start; font-weight: 400; color: var(--text-2); }
+.add-near-list { margin: 0; padding: 0; list-style: none; display: grid; gap: 6px; max-height: 232px; overflow-y: auto; }
+.add-near-item {
+  width: 100%; display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 10px; align-items: center; padding: 9px 12px;
+  border: 1px solid var(--line-2); border-radius: var(--radius); background: var(--raised); color: inherit; font: inherit; text-align: left; cursor: pointer;
+}
+.add-near-item:hover:not(:disabled) { border-color: var(--text-3); }
+.add-near-item:disabled { opacity: .6; cursor: default; }
+.add-near-item.is-picked { border-color: var(--accent-line); background: var(--accent-soft); }
+.add-near-item .icon { color: var(--text-3); }
+.add-near-item.is-picked .icon { color: var(--accent); }
+.add-near-text { display: grid; gap: 1px; }
+.add-near-text strong { font-weight: 600; }
+.add-near-text small { color: var(--text-2); font-size: 12px; }
+
 /* ---------- Fields ---------- */
 #nvr-dialog .field input::placeholder { color: var(--text-3); opacity: 1; }
 #nvr-dialog .field [aria-invalid="true"] { border-color: var(--bad); }

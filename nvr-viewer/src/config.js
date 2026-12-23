@@ -249,6 +249,8 @@ export const CONFIG = Object.freeze({
   desktopDir: (process.env.NVR_APP_DESKTOP_DIR || '').trim(),
   /** Setting recorders on this network to connect to our server (src/server-link): the desktop app's engine only. */
   serverLink: process.env.NVR_APP_SERVER_LINK === '1',
+  /** Searching this network for recorders (src/local-search): the desktop app's engine only. */
+  localSearch: process.env.NVR_APP_LOCAL_SEARCH === '1',
   serverLinksFile: path.join(dataDir, 'server-links.json'),
   /** Shorter ffmpeg probing for ISUP and CP Plus live video (NVR_APP_FAST_PROBE=1); off by default. */
   fastProbe: readFastProbe(process.env.NVR_APP_FAST_PROBE),
