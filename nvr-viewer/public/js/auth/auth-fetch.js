@@ -8,7 +8,7 @@
  *   capability document is read again when someone's rights change (caps.js).
  * The answer is returned as it is otherwise. With sign-in off neither 401 code is ever sent.
  */
-import { signInHash } from './auth-routes.js';
+import { parseAuthRoute, signInHash } from './auth-routes.js';
 
 /** @typedef {(url: string, init?: RequestInit) => Promise<Response>} FetchLike */
 
@@ -58,9 +58,12 @@ export function createAuthFetch({ fetchImpl = (url, init) => fetch(url, init), o
 }
 
 let leaving = false;
-/** The session ended while the app was open: start again on the sign-in page, coming back here after. */
+/**
+ * The session ended while the app was open: start again on the sign-in page, coming back here after.
+ * Never from a sign-in page itself: it would load again and again, and drop a link's page.
+ */
 export function goToSignIn() {
-  if (leaving) return;
+  if (leaving || parseAuthRoute(location.hash)) return;
   leaving = true;
   history.replaceState(history.state, '', signInHash(location.hash));
   location.reload();

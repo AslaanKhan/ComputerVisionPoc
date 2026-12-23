@@ -303,3 +303,32 @@ test('a refused new password is shown under the field, not as a dead link', asyn
   assert.equal(input('new-password').getAttribute('aria-invalid'), 'true');
   assert.equal(dom.find('.auth-message').textContent, 'That password is too common. Choose another.');
 });
+
+test('no signed-out page ever loads itself again: a refused call there is an answer, not a reason to go to sign-in', async (t) => {
+  const asked = [];
+  const refuse = async (url) => {
+    asked.push(String(url));
+    return new Response(JSON.stringify({ success: false, data: null, error: 'Sign in to continue.', code: 'UNAUTHENTICATED' }), { status: 401, headers: { 'Content-Type': 'application/json' } });
+  };
+  t.mock.method(globalThis, 'fetch', refuse); // the app's own calls (api.js), as the server answers them signed out
+  for (const hash of ['#/sign-in', '#/sign-in?return=%23%2Flive', '#/forgot', `#/reset?token=${TOKENS.reset}`, `#/setup?token=${TOKENS.setup}`, `#/verify-email?token=${TOKENS.verify}`, '#/invite?token=invite_token_0123456789abc']) {
+    const { pages, server } = await open(hash);
+    for (let i = 0; i < 5; i += 1) await settle();
+    assert.equal(dom.location.reloads, 0, `${hash} stays`);
+    assert.ok(server.log.some((c) => String(c.url ?? c.path ?? c).includes('api/status')), 'asked through the sign-in calls');
+    pages.stop();
+  }
+  const { api } = await import('../public/js/api.js');
+  await assert.rejects(api.status());
+  assert.ok(asked.length > 0, 'the app\'s own call really was refused');
+  assert.equal(dom.location.reloads, 0, 'even a call that does go through the app\'s handling');
+});
+
+test('inside the app an ended session still goes to sign-in, once, and comes back here after', async () => {
+  const { goToSignIn } = await import('../public/js/auth/auth-fetch.js?once');
+  dom.location.hash = '#/live';
+  goToSignIn();
+  goToSignIn();
+  assert.equal(dom.location.reloads, 1);
+  assert.equal(dom.location.hash, '#/sign-in?return=%23%2Flive');
+});

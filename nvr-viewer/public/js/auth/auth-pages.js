@@ -34,8 +34,9 @@ const COOKIE_TROUBLE = 'You signed in, but this browser didn\'t keep the sign-in
  */
 export async function startAuthPages({ authApi, session, onSignedIn, onStartApp, doc = document, passkeys }) {
   const view = mountAuthView(doc);
-  // In the desktop app: help where a person without a connection is stuck.
-  loadAppInfo().then(async ({ desktop }) => { if (desktop) view.addBelow((await import('../desktop/help-block.js')).helpLink()); }).catch(() => undefined);
+  // In the desktop app: help where a person without a connection is stuck. In a browser the server refuses
+  // this to someone signed out, which is an answer here (authApi), not a reason to go to sign-in.
+  loadAppInfo(() => authApi.status()).then(async ({ desktop }) => { if (desktop) view.addBelow((await import('../desktop/help-block.js')).helpLink()); }).catch(() => undefined);
   const offered = passkeys ?? await passkeysOffered(authApi);
   const providers = await ssoProviders(authApi);
   const go = (hash) => { location.hash = hash; };

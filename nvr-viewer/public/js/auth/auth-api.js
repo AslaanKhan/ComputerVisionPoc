@@ -16,6 +16,8 @@ export function createAuthApi(request) {
   return Object.freeze({
     // Who is here (401 UNAUTHENTICATED when signed out), and what this server offers.
     me: () => request('GET', 'api/me', undefined, PUBLIC),
+    /** The desktop app answers this signed out as well; a server says 401. */
+    status: () => request('GET', 'api/status', undefined, PUBLIC),
     /** { passkeys: boolean }: whether passkeys work on this server (they need a domain). */
     methods: () => request('GET', 'api/auth/methods', undefined, PUBLIC),
     /** { providers: ['google', …] }: the Google / Microsoft sign-ins set up here (empty when off). */
