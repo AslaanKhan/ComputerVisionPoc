@@ -1,0 +1,20 @@
+{
+  "name": "nvr-viewer-desktop",
+  "productName": "NVR Viewer",
+  "version": "1.0.0",
+  "private": true,
+  "description": "NVR Viewer for Windows: the same screens as the web app, with recorders on this network reached directly.",
+  "author": "NVR Viewer",
+  "type": "module",
+  "main": "src/main.js",
+  "scripts": {
+    "start": "electron .",
+    "test": "node test/run.js",
+    "setup": "node scripts/setup-ffmpeg.js",
+    "dist": "node scripts/dist.js"
+  },
+  "devDependencies": {
+    "electron": "45.8.2",
+    "electron-builder": "26.18.0"
+  }
+}
