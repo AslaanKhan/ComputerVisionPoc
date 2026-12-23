@@ -17,12 +17,13 @@ export const OVERVIEW_MAX_AGE_MS = 30 * 60_000;
 /**
  * A recorder's disks summed up, or why there is nothing to show.
  * @param {{ state: string, data: object|null }|undefined} entry  state.overview[id]
- * @returns {{ kind: 'unknown'|'none'|'hidden'|'disks', usedBytes?: number|null, capacityBytes?: number,
+ * @returns {{ kind: 'unknown'|'none'|'hidden'|'disks', failed?: boolean, usedBytes?: number|null, capacityBytes?: number,
  *   healthy?: boolean, disks?: number }}
  */
 export function storageOf(entry) {
   const disks = entry?.data?.disks;
-  if (!entry?.data || disks === undefined) return { kind: 'unknown' };
+  // failed: asked and refused (this person may not see disks) or not answered, so nothing more is coming.
+  if (!entry?.data || disks === undefined) return { kind: 'unknown', ...(entry?.state === 'error' ? { failed: true } : {}) };
   if (disks === null) return { kind: 'hidden' };
   if (!disks.length) return { kind: 'none' };
   const capacityBytes = disks.reduce((sum, d) => sum + (d.capacityBytes || 0), 0);

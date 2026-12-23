@@ -86,7 +86,7 @@
     <aside class="rail" id="rail" aria-label="Recorders and cameras">
       <div class="rail-head">
         <h2>Recorders &amp; cameras</h2>
-        <button id="add-nvr-btn" class="btn btn-quiet btn-sm" type="button" title="Add a recorder or camera"><i data-icon="plus"></i>Add</button>
+        <button id="add-nvr-btn" data-perm="recorders.manage" class="btn btn-quiet btn-sm" type="button" title="Add a recorder or camera"><i data-icon="plus"></i>Add</button>
       </div>
       <label class="search">
         <i data-icon="magnifying-glass"></i>
@@ -109,7 +109,7 @@
         <div class="empty-body">
           <h2>Connect your first recorder</h2>
           <p>Add the recorder your cameras are connected to. You need its address on your network (for example 192.168.1.64) and a user name and password for the recorder itself.</p>
-          <button id="empty-add-btn" class="btn btn-primary" type="button"><i data-icon="plus"></i>Add recorder</button>
+          <button id="empty-add-btn" data-perm="recorders.manage" class="btn btn-primary" type="button"><i data-icon="plus"></i>Add recorder</button>
           <p class="empty-note">Use a login of the recorder, not the phone-app account. This computer has to reach the recorder: same network, or over a VPN.</p>
         </div>
       </div>

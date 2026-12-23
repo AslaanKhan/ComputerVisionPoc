@@ -84,7 +84,9 @@ function cameraRows(nvr, view, needle) {
     if (status === 'offline' || status === 'auth') return line('Cameras appear here once the recorder answers.');
     return [el('li', { className: 'camera-empty' }, [el('div', { className: 'skeleton-lines' }, [el('span'), el('span')])])];
   }
-  if (!cameras.length) return line('This recorder reported no cameras.');
+  if (!cameras.length) {
+    return line(view.playOnly?.has(nvr.id) ? 'You can watch recordings here, not live video.' : 'This recorder reported no cameras.');
+  }
   const shown = cameras.filter((c) => matches(c, needle));
   return shown.map((c) => cameraRow(nvr, c, view));
 }

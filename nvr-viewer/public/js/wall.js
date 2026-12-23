@@ -64,6 +64,10 @@ export const mayWatch = (camera) => camera?.mayWatch !== false;
 export const watchable = (camerasById) => Object.fromEntries(
   Object.entries(camerasById).map(([id, list]) => [id, list.filter(mayWatch)]));
 
+/** The recorders whose cameras this person may only play recordings of. @returns {Set<string>} */
+export const playOnlyRecorders = (camerasById) => new Set(
+  Object.entries(camerasById).filter(([, list]) => list.length && !list.some(mayWatch)).map(([id]) => id));
+
 /**
  * Every camera of every recorder that may be watched: recorders in list order, then by camera number.
  * @param {{ id: string }[]} nvrs @param {Record<string, { cameraNo: number }[]>} camerasById

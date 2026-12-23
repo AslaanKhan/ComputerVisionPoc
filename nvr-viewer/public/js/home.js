@@ -25,7 +25,7 @@ const button = (label, iconName, onClick, className = 'btn btn-sm', attrs = {}) 
 function storageCell(row) {
   const s = row.storage;
   if (row.isCamera) return el('span', { className: 'muted', text: 'Camera only' });
-  if (s.kind === 'unknown') return el('span', { className: 'muted', text: row.tone === 'online' ? 'Reading…' : '—' });
+  if (s.kind === 'unknown') return el('span', { className: 'muted', text: row.tone === 'online' && !s.failed ? 'Reading…' : '—' });
   if (s.kind === 'hidden') return el('span', { className: 'muted', text: 'Not shared', attrs: { title: 'This recorder user may not read disk status.' } });
   if (s.kind === 'none') return el('span', { className: 'state offline', text: 'No disk: not recording' });
   const ratio = s.usedBytes !== null ? s.usedBytes / s.capacityBytes : null;

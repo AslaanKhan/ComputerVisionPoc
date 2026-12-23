@@ -2,8 +2,8 @@
 // cameras they may watch, Recordings the recorders and cameras they may play.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { allCameraRefs, mayWatch, watchable } from '../public/js/wall.js';
-import { cameraBoard } from '../public/js/home-model.js';
+import { allCameraRefs, mayWatch, playOnlyRecorders, watchable } from '../public/js/wall.js';
+import { cameraBoard, storageOf } from '../public/js/home-model.js';
 import { playableRecorders } from '../public/js/recordings-section.js';
 import { createRecordingsApi } from '../public/js/recordings/rec-api.js';
 import { allows } from '../public/js/caps.js';
@@ -18,6 +18,12 @@ test('a camera given for recordings only is not on the wall, in the Live list or
   assert.deepEqual(allCameraRefs(nvrs, cameras), [{ nvrId: 'aaaaaaaa', cameraNo: 1 }]);
   assert.deepEqual(watchable(cameras).bbbbbbbb, []);
   assert.deepEqual(cameraBoard({ nvrs, cameras, health: {} }).map((r) => r.id), ['aaaaaaaa']);
+});
+
+test('a recorder with recordings only says so, and refused disks are not "Reading…" for ever', () => {
+  assert.deepEqual([...playOnlyRecorders({ ...cameras, cccccccc: [] })], ['bbbbbbbb'], 'a recorder with no cameras is not one');
+  assert.equal(storageOf({ state: 'error', data: null }).failed, true);
+  assert.equal(storageOf({ state: 'loading', data: null }).failed, undefined);
 });
 
 test('a camera list that does not say (an older server) shows every camera', () => {

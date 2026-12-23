@@ -23,7 +23,7 @@ import { createViewStore, viewLabel } from './views.js';
 import { createViewActions } from './view-actions.js';
 import { openPhoneLink } from './qr-share.js';
 import { createWallLinks } from './link-opener.js';
-import { ALL_VIEW_ID, allCameraRefs, isMixed, mayWatch, refKey, sameRef, tileQuality, watchable } from './wall.js';
+import { ALL_VIEW_ID, allCameraRefs, isMixed, mayWatch, playOnlyRecorders, refKey, sameRef, tileQuality, watchable } from './wall.js';
 import {
   shownWall, wallPrefsOf, withExpand, withLayout, withOnly, withPage, withPlaced, withShape, withSwap, withView,
 } from './wall-state.js';
@@ -412,7 +412,7 @@ function render() {
     && state.nvrs.some((n) => !state.cameras[n.id] && !DOWN_STATES.has(healthOf(n.id).status));
   renderTopbar(state);
   renderRecorderTree($('nvr-list'), {
-    loaded: state.nvrsLoaded, nvrs: state.nvrs, camerasById: watchable(state.cameras), healthOf, filter: state.filter,
+    loaded: state.nvrsLoaded, nvrs: state.nvrs, camerasById: watchable(state.cameras), playOnly: playOnlyRecorders(state.cameras), healthOf, filter: state.filter,
     collapsed: new Set(state.collapsed), onWall: new Set(now.tiles.filter(Boolean).map(refKey)),
     focusedKey: refKey(now.tiles[state.wall.selectedSlot] ?? null), isAdmin: state.admin, abilitiesOf,
     onToggle: (id) => setState({ collapsed: state.collapsed.includes(id) ? state.collapsed.filter((c) => c !== id) : [...state.collapsed, id] }),
