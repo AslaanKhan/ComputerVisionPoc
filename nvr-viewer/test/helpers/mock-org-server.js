@@ -21,6 +21,7 @@ import { transferHandlers, transferState } from './mock-org-transfer.js';
 import { permissionCatalogue } from '../../src/web/permission-routes.js';
 import { serverOffFeatures } from '../../src/features/server-off.js';
 import { FEATURES } from '../../src/features/catalogue.js';
+import { ORG_ROLES } from '../../src/policy/roles.js';
 
 // The org permissions as GET /api/permissions gives them to a business org (src/web/permission-routes.js), by
 // the server's own function so the two cannot drift: the AI lab's permission is left out (platform-only, and
@@ -36,8 +37,9 @@ const VIEWER = ['recorders.read', 'live.view', 'live.hd', 'live.lowLatency', 'li
 
 const builtin = (id, key, name, permissions) => ({ id, key, name, builtin: true, permissions, updatedAt: '2026-12-01T00:00:00.000Z' });
 const ROLES = [
-  builtin('r-owner', 'owner', 'Owner', ALL),
-  builtin('r-admin', 'admin', 'Admin', ALL.filter((p) => p !== 'org.owner')),
+  // As the server's built-ins: every permission, those of features the plan leaves out included.
+  builtin('r-owner', 'owner', 'Owner', [...ORG_ROLES.owner.perms]),
+  builtin('r-admin', 'admin', 'Admin', [...ORG_ROLES.admin.perms]),
   builtin('r-viewer', 'viewer', 'Viewer', VIEWER),
 ];
 

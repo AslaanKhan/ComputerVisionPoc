@@ -27,6 +27,17 @@ test('roles offered are never above one\'s own; Owner only by an Owner', () => {
   assert.equal(assignableRoles(ROLES, null).length, 3);
 });
 
+test('permissions that do nothing in this org do not stop a role being given (as the server decides)', () => {
+  // Arrange: the Owner role carries talk.use, which the plan leaves out, and lab.use, which is not offered here.
+  const roles = [{ id: 'r-owner', key: 'owner', name: 'Owner', permissions: ['live.view', 'org.owner', 'talk.use', 'lab.use'] }];
+  const catalogue = [{ key: 'live.view', entitled: true }, { key: 'org.owner', entitled: true }, { key: 'talk.use', entitled: false }];
+
+  // Act and assert
+  assert.deepEqual(assignableRoles(roles, ['live.view', 'org.owner'], catalogue).map((r) => r.id), ['r-owner']);
+  assert.deepEqual(assignableRoles(roles, ['live.view', 'org.owner']), [], 'without the catalogue: every permission counts');
+  assert.deepEqual(assignableRoles(roles, ['live.view'], catalogue), [], 'an entitled permission one lacks still counts');
+});
+
 test('last active in plain words', () => {
   const now = Date.parse('2026-12-22T12:00:00');
   assert.match(lastActiveText('2026-12-22T09:30:00', now), /^Today, /);
@@ -183,6 +194,18 @@ test('invite: sends email and role; without an email service the admin gets the 
     assert.match(dom.texts(result), /couldn't email sam@acme\.test/);
     assert.match(result.querySelector('input').value, /#\/invite\?token=/);
     assert.ok(result.querySelectorAll('button').some((b) => b.children.some((c) => c.textContent === 'Copy')));
+  } finally {
+    dom.restore();
+  }
+});
+
+test('invite: an Owner is offered Owner and Admin, though the plan leaves some of their permissions out', async () => {
+  const { dom } = await mountMembers({ orgPerms: [...PERMISSIONS.filter((p) => p.entitled).map((p) => p.key)] });
+  try {
+    dom.findAll('button').find((b) => b.getAttribute('data-perm') === 'members.manage').click();
+    await settle();
+    const options = dom.find('dialog').querySelector('select').options.map((o) => o.textContent);
+    assert.deepEqual(options, ['Owner', 'Admin', 'Viewer']);
   } finally {
     dom.restore();
   }

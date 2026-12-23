@@ -23,20 +23,22 @@ const nameOf = (m) => m.user?.name || m.user?.email || 'This member';
  */
 export function createMembersPage(root, { api, caps, meId, now = Date.now, onLeft = () => location.reload() }) {
   const message = messageLine();
-  let data = { members: [], invitations: [], roles: [], groups: [] };
+  let data = { members: [], invitations: [], roles: [], groups: [], catalogue: null };
 
   const orgId = () => caps.current()?.org?.id;
   const canManage = () => caps.can('members.manage');
-  const giveable = () => assignableRoles(data.roles, caps.current()?.orgPerms ?? null);
+  const giveable = () => assignableRoles(data.roles, caps.current()?.orgPerms ?? null, data.catalogue);
   const canPickGroups = () => canManage() && caps.can('groups.manage') && caps.feature('members.groups');
 
   async function load() {
     const id = orgId();
-    const [members, roles, invitations, groups] = await Promise.all([
+    const [members, roles, invitations, groups, catalogue] = await Promise.all([
       api.members(id), api.roles(id), canManage() ? api.invitations(id) : Promise.resolve([]),
       canPickGroups() ? api.groups(id).catch(() => []) : Promise.resolve([]),
+      // Which permissions work here; unread, every permission counts (stricter, never wrong).
+      canManage() ? api.permissions().catch(() => null) : Promise.resolve(null),
     ]);
-    data = { members, roles, invitations, groups };
+    data = { members, roles, invitations, groups, catalogue };
   }
 
   async function enter() {

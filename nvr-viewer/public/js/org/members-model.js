@@ -7,14 +7,20 @@ const DAY_MS = 86_400_000;
 /**
  * The roles this person may give: only ones whose every permission they hold on the org, and Owner
  * only by an Owner (§7.3: no escalation, ever). Without a document (nothing read) every role is
- * offered and the server decides.
+ * offered and the server decides. Like the server (src/tenancy/delegation.js assertCanGive), only
+ * permissions that work in this org count: with the catalogue (GET /api/permissions), those it marks
+ * not entitled, or leaves out, are skipped; without it every permission counts.
  * @param {{ id: string, key?: string, permissions: string[] }[]} roles
  * @param {string[]|null} orgPerms  the capability document's orgPerms
+ * @param {{ key: string, entitled: boolean }[]|null} [catalogue]
  */
-export function assignableRoles(roles, orgPerms) {
+export function assignableRoles(roles, orgPerms, catalogue = null) {
   if (!orgPerms) return roles;
   const mine = new Set(orgPerms);
-  return roles.filter((r) => (r.permissions ?? []).every((p) => mine.has(p)) && (r.key !== 'owner' || mine.has('org.owner')));
+  const works = catalogue ? new Set(catalogue.filter((p) => p.entitled).map((p) => p.key)) : null;
+  const counts = (p) => !works || works.has(p);
+  return roles.filter((r) => (r.permissions ?? []).filter(counts).every((p) => mine.has(p))
+    && (r.key !== 'owner' || mine.has('org.owner')));
 }
 
 /**
