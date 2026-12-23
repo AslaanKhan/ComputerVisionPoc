@@ -30,7 +30,7 @@ async function serve(t, deps) {
 
 test('the installer is offered with its version and checksum, and downloads whole', async (t) => {
   const ask = await serve(t, { desktopRelease: createDesktopRelease({ dir: await folder(t) }) });
-  assert.deepEqual((await (await ask('/api/desktop-app')).json()).data, { version: '1.2.3', size: INSTALLER.length, sha256: RELEASE.sha256 });
+  assert.deepEqual((await (await ask('/api/desktop-app')).json()).data, { version: '1.2.3', size: INSTALLER.length, sha256: RELEASE.sha256, signature: null });
   const file = await ask('/api/desktop-app/download');
   assert.match(file.headers.get('content-disposition'), /attachment; filename="NVR-Viewer-Setup-1\.2\.3\.exe"/);
   assert.deepEqual(Buffer.from(await file.arrayBuffer()), INSTALLER);
@@ -40,7 +40,7 @@ test('nothing is offered without a folder, or when the folder is not in order', 
   const none = await serve(t, {});
   assert.equal((await (await none('/api/desktop-app')).json()).data, null);
   assert.equal((await none('/api/desktop-app/download')).status, 404);
-  for (const bad of [{ size: 1 }, { file: '../secret.exe' }, { version: 'new' }, { sha256: 'x' }]) {
+  for (const bad of [{ size: 1 }, { file: '../secret.exe' }, { version: 'new' }, { sha256: 'x' }, { signature: 'x' }]) {
     assert.equal(await createDesktopRelease({ dir: await folder(t, { ...RELEASE, ...bad }) }).current(), null, JSON.stringify(bad));
   }
 });
@@ -57,4 +57,28 @@ test('connecting a recorder to the server is not something our own server does',
   const store = { list: async () => [nvr], get: async () => nvr };
   const ask = await serve(t, { store });
   assert.equal((await ask('/api/nvrs/aaaa1111/server-link')).status, 409);
+});
+
+test('the signature of the installer is passed on as it is', async (t) => {
+  const signature = `${'A'.repeat(86)}==`;
+  const ask = await serve(t, { desktopRelease: createDesktopRelease({ dir: await folder(t, { ...RELEASE, signature }) }) });
+  assert.equal((await (await ask('/api/desktop-app')).json()).data.signature, signature);
+});
+
+test('a recorder still connected to our server is not removed until it is put back, unless forced', async (t) => {
+  const nvr = { id: 'aaaa1111', name: 'Shop', host: '192.168.1.9' };
+  const gone = [];
+  const store = { list: async () => [nvr], get: async () => nvr, remove: async (id) => { gone.push(id); return true; } };
+  const serverLink = { hasKept: async () => true, forget: async (id) => { gone.push(`kept ${id}`); } };
+  const server = createApp({
+    store, serverLink, service: { forget() {} }, media: { status: () => ({ running: false }) },
+    publicDir: path.join(import.meta.dirname, '..', 'public'), logger: { info() {}, warn() {}, error() {} },
+  });
+  await new Promise((r) => { server.listen(0, '127.0.0.1', r); });
+  t.after(() => server.close());
+  const remove = (more = '') => fetch(`http://127.0.0.1:${server.address().port}/api/nvrs/aaaa1111${more}`, { method: 'DELETE' });
+  const refused = await remove();
+  assert.deepEqual([refused.status, (await refused.json()).code, gone], [409, 'STILL_CONNECTED', []]);
+  await remove('?force=1');
+  assert.deepEqual(gone, ['aaaa1111', 'kept aaaa1111']);
 });

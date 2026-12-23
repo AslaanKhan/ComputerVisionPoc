@@ -1,0 +1,14 @@
+NVR Viewer for Windows contains these programs by others.
+
+ffmpeg 9.1, "essentials" build by Gyan Doshi (GNU General Public License, version 3)
+  Run as a separate program. Licence and readme: resources\ffmpeg.
+  Source code: https://github.com/FFmpeg/FFmpeg and https://www.gyan.dev/ffmpeg/builds/
+
+go2rtc 1.11.0 by Alexey Khit (MIT licence): go2rtc-LICENSE.txt, beside this file.
+  https://github.com/AlexxIT/go2rtc
+
+Electron and Chromium: LICENSE.electron.txt and LICENSES.chromium.html in the program's folder.
+
+JavaScript packages: each one's licence is in its folder under resources\viewer\node_modules.
+Icons: Phosphor Icons (MIT licence), https://phosphoricons.com
+QR codes: jsQR (Apache License 2.0) and qrcode-generator (MIT licence), resources\viewer\public\vendor.

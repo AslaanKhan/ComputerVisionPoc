@@ -1,8 +1,9 @@
 // The desktop app: one main process that opens the windows, runs the gateway they talk to, and keeps
 // the engine (recorders on this network) as a second process.
-import { app, BrowserWindow, Menu, dialog, safeStorage, screen, session as sessions, shell, utilityProcess } from 'electron';
+import { app, BrowserWindow, Menu, Notification, dialog, safeStorage, screen, session as sessions, shell, utilityProcess } from 'electron';
+import { spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { createBackend } from './gateway/backend.js';
@@ -14,6 +15,7 @@ import { createEngineHost } from './engine/host.js';
 import { createLeftoverEnder } from './engine/leftover.js';
 import { createLogFile } from './log-file.js';
 import { readServerConfig } from './server-config.js';
+import { INSTALLER_ARGS, createUpdates } from './updates.js';
 import { createPages } from './shell/pages.js';
 import { createWindows } from './shell/windows.js';
 import { createStateFile, readEngineKey } from './state-file.js';
@@ -62,7 +64,16 @@ async function start() {
   let windows = null;
   // While developing, "start with Windows" would start Electron without the app.
   const login = { get: () => app.getLoginItemSettings().openAtLogin, set: (openAtLogin) => { if (app.isPackaged) app.setLoginItemSettings({ openAtLogin }); } };
-  const desktopApi = createDesktopApi({ info, engineState: host.state, login, openWindow: () => windows?.show(), publish: createPublisher({ memory, serverUrl: config.url }) });
+  // Only the installed app can be updated: while developing there is nothing to replace.
+  const updates = app.isPackaged ? createUpdates({
+    server, version: app.getVersion(), publicKey: readFileSync(path.join(APP_DIR, 'config', 'update-key.pub'), 'utf8'), dir: path.join(data, 'updates'), logger, quit: () => app.quit(),
+    onFound: (version) => {
+      const note = new Notification({ title: `NVR Viewer ${version} is ready`, body: 'Open Settings to install it. The app closes for a moment.' });
+      note.on('click', () => windows?.focus());
+      note.show();
+    },
+  }) : null;
+  const desktopApi = createDesktopApi({ info, engineState: host.state, login, updates, openWindow: () => windows?.show(), publish: createPublisher({ memory, serverUrl: config.url }) });
   const gateway = createGateway({
     server, jar, engine: host.backend, waitForEngine: true, memory, info, desktopApi, logger,
     serveFile: createPages({ publicDir: path.join(VIEWER_DIR, 'public'), createStaticHandler }),
@@ -78,6 +89,7 @@ async function start() {
   windows = createWindows({ electron: { BrowserWindow, Menu, screen, shell }, session, origin, memory });
   host.start().then(() => gateway.engineStarted()).catch((err) => logger.error(`Engine: ${err.message}`));
   windows.restore();
+  updates?.start();
   app.on('second-instance', () => windows.focus());
 
   let isEnding = false;
@@ -86,7 +98,13 @@ async function start() {
     if (isEnding) { event.preventDefault(); return; }
     isEnding = true;
     event.preventDefault();
-    Promise.allSettled([gateway.close(), host.stop()]).finally(() => { server.close(); app.exit(0); });
+    updates?.stop();
+    Promise.allSettled([gateway.close(), host.stop()]).finally(() => {
+      server.close();
+      const installer = updates?.afterExit();
+      if (installer) spawn(installer, INSTALLER_ARGS, { detached: true, stdio: 'ignore' }).unref();
+      app.exit(0);
+    });
   });
   app.on('window-all-closed', () => app.quit());
 }
