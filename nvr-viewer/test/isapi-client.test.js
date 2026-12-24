@@ -100,6 +100,38 @@ test('a rejected login is not retried during the cooldown, so the NVR user is no
   assert.equal(nvr.stats.requests - before.requests, 3);
 });
 
+test('a recorder back from a restart is not signed in to for a minute; a short gap changes nothing', async () => {
+  let clock = 0;
+  let isUp = true;
+  const sent = []; // whether each request carried a login
+  const request = async ({ headers }) => {
+    if (!isUp) throw new RequestError('CONNECTION', 'refused');
+    sent.push(Boolean(headers.Authorization));
+    return headers.Authorization ? { status: 200, headers: {}, rawHeaders: [], body: Buffer.from('') } : { status: 401, headers: {}, rawHeaders: ['WWW-Authenticate', 'Digest realm="r", nonce="n", qop="auth"'], body: Buffer.from('') };
+  };
+  const client = clientWith({ request, now: () => clock });
+  const fails = async () => { await assert.rejects(client.get('/x'), { code: 'UNREACHABLE' }); clock += 10_000; };
+  await client.get('/x');
+  isUp = false;
+  await fails();
+  isUp = true;
+  await client.get('/x');
+  assert.equal(client.isStarting(), false, 'a short gap');
+
+  isUp = false;
+  for (let i = 0; i < 6; i += 1) await fails();
+  assert.equal(client.isStarting(), true);
+  isUp = true;
+  sent.length = 0;
+  await assert.rejects(client.get('/x'), /has just started/);
+  clock += 59_000;
+  await assert.rejects(client.get('/x'), /has just started/);
+  assert.deepEqual([sent, client.isStarting()], [[false], true], 'asked once, without the login');
+  clock += 2_000;
+  await client.get('/x');
+  assert.deepEqual([sent.at(-1), client.isStarting()], [true, false]);
+});
+
 test('an unreachable NVR is not hammered during the cooldown', async () => {
   let calls = 0;
   const request = async () => { calls += 1; throw new RequestError('UNREACHABLE', 'down'); };

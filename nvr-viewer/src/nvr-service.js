@@ -302,6 +302,9 @@ export function createNvrService({
       ? cpplusVideo.snapshot(nvr, streamId, opts)
       : withDriver(nvr, (driver, client) => driver.getSnapshot(client, streamId, opts))),
 
+    /** Whether its video must wait: the recorder was away or has just started, and would count each login against us. */
+    isStarting: (nvr) => routeOf(nvr) === 'http' && clientFor(nvr).isStarting?.() === true,
+
     /**
      * RTSP URL (with credentials, for go2rtc only) and the path shown to users (without);
      * null when this app cannot reach the recorder's video (a CP Plus at another site without

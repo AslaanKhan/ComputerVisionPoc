@@ -33,6 +33,14 @@ export const ERROR_MESSAGES = Object.freeze({
  */
 export const DEFAULT_COOLDOWNS_MS = Object.freeze({ AUTH_FAILED: 60_000, UNREACHABLE: 5_000, TIMEOUT: 5_000 });
 
+/**
+ * A recorder that was away this long has probably restarted. While it starts it answers, but refuses logins that
+ * are right, and those count: several lock its user. So it is asked without a login first, then left alone a while.
+ */
+const AWAY_MS = 45_000;
+const STARTING_MS = 60_000;
+const STARTING = 'The recorder has just started. It is given a minute before signing in.';
+
 export class IsapiError extends Error {
   /**
    * @param {IsapiErrorCode} code
@@ -89,6 +97,8 @@ export function createIsapiClient({
   let queue = Promise.resolve();
   let blocked = null; // { until: number, code: IsapiErrorCode }
   let refusals = 0; // logins refused in a row
+  let away = null; // { since, last }: when it first and last failed to answer
+  const wasAway = () => away !== null && away.last - away.since >= AWAY_MS;
 
   const authorization = (method, uri) => {
     nonceCount += 1;
@@ -116,6 +126,11 @@ export function createIsapiClient({
 
     const sentAuth = challenge !== null;
     let res = await attempt(sentAuth ? authorization(method, path) : null);
+    if (!sentAuth && wasAway()) {
+      away = null;
+      blocked = { until: now() + STARTING_MS, code: 'UNREACHABLE', message: STARTING };
+      throw Object.assign(new IsapiError('UNREACHABLE', STARTING), { isStarting: true });
+    }
     if (res.status === 401) {
       const fresh = challengeFrom(res);
       // Retry only when no credentials were sent yet or the nonce expired (stale flag or a new
@@ -131,13 +146,18 @@ export function createIsapiClient({
 
   const guarded = async (method, path, body, signal, contentType) => {
     if (signal?.aborted) throw new IsapiError('CANCELLED');
-    if (blocked && now() < blocked.until) throw new IsapiError(blocked.code);
+    if (blocked && now() < blocked.until) throw new IsapiError(blocked.code, blocked.message);
     try {
       const res = await send(method, path, body, contentType);
       blocked = null;
+      away = null;
       refusals = 0;
       return res;
     } catch (err) {
+      if (err?.isStarting) throw err;
+      const isAway = err instanceof IsapiError && (err.code === 'UNREACHABLE' || err.code === 'TIMEOUT');
+      away = isAway ? { since: away?.since ?? now(), last: now() } : null;
+      if (isAway) challenge = null; // the next question goes without the login
       const isRefused = err instanceof IsapiError && err.code === 'AUTH_FAILED';
       if (isRefused) refusals += 1;
       const base = err instanceof IsapiError ? cooldowns[err.code] : undefined;
@@ -155,6 +175,8 @@ export function createIsapiClient({
 
   return Object.freeze({
     baseUrl,
+    /** Away for a while or just started: nothing else should sign in to it either, such as its video. */
+    isStarting: () => wasAway() || (blocked?.message === STARTING && now() < blocked.until),
     /** @param {string} path @param {{ signal?: AbortSignal }} [opts] */
     get: (path, { signal } = {}) => enqueue(() => guarded('GET', path, undefined, signal)),
     put: (path, xml, { signal } = {}) => enqueue(() => guarded('PUT', path, xml, signal)),

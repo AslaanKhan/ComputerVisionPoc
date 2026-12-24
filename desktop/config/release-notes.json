@@ -4,7 +4,9 @@
     "date": "2026-12-24",
     "items": [
       { "kind": "better", "text": "Search the network now also looks at the other networks on your router by itself, so recorders are found without typing an address." },
-      { "kind": "fixed", "text": "Watch from anywhere: Hikvision recorders that only accept an IP address for the server are now given one." }
+      { "kind": "fixed", "text": "Watch from anywhere works on Hikvision recorders that take a short ISUP key only, such as the DS-7632NI-K2." },
+      { "kind": "new", "text": "When a recorder uses its new settings only after a restart, the app says so and can restart it for you." },
+      { "kind": "fixed", "text": "After a recorder restarts, the app waits a minute before signing in, so the recorder does not lock its user." }
     ]
   },
   {

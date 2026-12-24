@@ -207,7 +207,7 @@ export function createStreamEnsurer({ store, service, media, playback = null }) 
     if (session) return Boolean(playback && (await store.get(session.nvrId)) && (await playback.ensure(name)));
     const parts = STREAM_NAME_PARTS_RE.exec(name)?.groups;
     const nvr = parts ? await store.get(parts.id) : null;
-    if (!nvr) return false;
+    if (!nvr || service.isStarting?.(nvr)) return false;
     if (await media.hasStream(name)) return true;
     return (await registerNvrStream(service, media, nvr, parts.streamId)).live;
   };

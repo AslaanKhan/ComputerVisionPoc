@@ -119,6 +119,8 @@ test('the player proxy re-registers only open play sessions of existing recorder
   assert.equal(await ensure(playbackStreamName('0a1b2c3d', 1, START, 'ccccc2')), false, 'never opened');
   assert.equal(await ensure(playbackStreamName('11111111', 1, START, 'ccccc1')), false, 'unknown recorder');
   assert.equal(await createStreamEnsurer({ store, service: {}, media })(name), false, 'no registry, no playback');
+  const live = (isStarting) => createStreamEnsurer({ store: { get: async () => ({ id: 'aaaa1111' }) }, service: { isStarting: () => isStarting }, media: { hasStream: async () => true } })('nvr_aaaa1111_102');
+  assert.deepEqual([await live(true), await live(false)], [false, true], 'no video from a recorder that is just starting');
 });
 
 test('the gateway playback URL carries device, channel, times and token; playback ability comes from /health', async () => {
