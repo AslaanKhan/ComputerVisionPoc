@@ -780,6 +780,15 @@ Image `nvr-viewer:vm-20261224a` (`9526f8357e55`, = `:latest`) from `git archive 
 - **Backup:** `/root/nvr-backup-20261224T170254Z/` (data, `compose.yaml`, `release-1.0.4.json`), dump `daily/nvr-20261224T170254Z.dump`, `.env.bak-20261224T170254Z`.
 - **Undo:** `cd /opt/nvr-platform && sudo cp -p compose.yaml.bak-20261224T171724Z compose.yaml && sudo docker tag nvr-viewer:vm-20261224c nvr-viewer:latest && sudo docker compose up -d nvr-viewer`. The new column can stay. App: put `release-1.0.4.json` back as `desktop-app/release.json`.
 
+### 15.4l Go to a time, app 1.0.6, and old versions deleted (2026-12-24 17:38 UTC, approved by the user)
+
+- **Website:** image `nvr-viewer:vm-20261224f` (`b6e045524a5f`, = `:latest`) from `git archive 13c5b45:nvr-viewer`. Screen files only, no migration (schema 35), no settings change; only nvr-viewer was recreated. CP Plus back after 8 s.
+- **App 1.0.6** in `/opt/nvr-platform/desktop-app/` (SHA-256 `5bca7dc2...21ab8`).
+- **Deleted (approved):** images `nvr-viewer:vm-20261221` to `vm-20261224b` (15), `isup-gateway:vm-20261221`, installers 1.0.1 to 1.0.3. Disk 11 GB used before, 5.3 GB after (5.6 GB with 1.0.6 added), 23 GB free. Undo steps of the older sections that name those images or installers no longer work; to go back that far, build the commit again.
+- **Kept for going back:** `vm-20261224c`, `d`, `e`, `isup-gateway:vm-20261222`, installers 1.0.4 and 1.0.5.
+- **Backup:** `/root/nvr-backup-20261224T173826Z/` (data without clips, kept and previews; `compose.yaml`; `release-1.0.5.json`), dump `daily/nvr-20261224T173826Z.dump`.
+- **Undo:** `cd /opt/nvr-platform && sudo docker tag nvr-viewer:vm-20261224e nvr-viewer:latest && sudo docker compose up -d nvr-viewer`. App: put `release-1.0.5.json` back as `desktop-app/release.json`.
+
 ### 15.5 Restore a dump, removal
 
 - **Restore a dump** (data loss in Postgres): stop nvr-viewer; `sudo docker compose stop postgres-backup`; restore the chosen `daily/…dump` into a fresh database (the roles exist already on the live cluster): as `postgres` on the socket (`sudo docker exec -i nvr-postgres …`) `dropdb nvr`, `createdb nvr`, then re-run the database part of `init.sql` (`revoke all on database nvr from public; grant connect on database nvr to nvr_owner, nvr_app, nvr_system, nvr_backup; grant create on database nvr to nvr_owner; create extension if not exists citext;`), then pipe the dump in: `sudo cat /var/lib/docker/volumes/nvr-backups/_data/daily/<file> | sudo docker exec -i nvr-postgres pg_restore -U postgres -d nvr --exit-on-error --single-transaction`; `sudo docker compose run --rm nvr-migrate`; start nvr-viewer and postgres-backup. The master key must be the one the dump was made with. There is no point-in-time recovery on this VM (spec §15.4).
