@@ -34,6 +34,7 @@ export const desktopApi = Object.freeze({
   connection: (id) => call('GET', connection(id)),
   connect: (id, input) => call('POST', connection(id), { ...input, confirm: true }),
   connectionProgress: (id) => call('GET', `${connection(id)}/progress`),
+  restartRecorder: (id) => call('POST', `${connection(id)}/restart`, { confirm: true }),
   /** recorderOnly: its entry stays on our server, for someone who may remove it. */
   putBack: (id, { recorderOnly = false } = {}) => call('DELETE', connection(id), { recorderOnly }),
 });

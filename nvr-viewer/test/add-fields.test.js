@@ -86,17 +86,17 @@ test('a CP Plus recorder at another site still needs its login', () => {
   assert.deepEqual(Object.keys(errors), ['username', 'password']);
 });
 
-test('makeIsupKey makes a 16-character key without look-alike characters', () => {
+test('makeIsupKey makes a 12-character key without look-alike characters', () => {
   // Arrange
-  const bytes = () => Uint8Array.from({ length: 16 }, (_, i) => i * 16);
+  const bytes = () => Uint8Array.from({ length: 12 }, (_, i) => i * 16);
 
   // Act
   const key = makeIsupKey(bytes);
   const random = makeIsupKey();
 
   // Assert
-  assert.equal(key.length, 16);
-  assert.match(random, /^[A-HJ-NP-Za-km-z2-9]{16}$/);
+  assert.equal(key.length, 12);
+  assert.match(random, /^[A-HJ-NP-Za-km-z2-9]{12}$/);
   assert.equal(makeIsupKey(bytes), key);
 });
 

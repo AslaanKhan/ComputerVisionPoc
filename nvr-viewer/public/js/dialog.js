@@ -20,7 +20,7 @@ const INITIAL = Object.freeze({
   brand: 'cpplus', isupOn: false, hasKey: false, saved: null,
 });
 const KEY_HELP = Object.freeze({
-  add: 'Works like a password for the recorder: 8 to 32 characters, no spaces. Type the same key on the recorder.',
+  add: 'Works like a password for the recorder: 8 to 32 characters, no spaces. Some recorders take 12 at most. Type the same key on the recorder.',
   saved: 'A key is saved. Leave empty to keep it, or type a new one and set the same key on the recorder.',
   shared: "No key is saved for this recorder; it uses the app's shared key, if your installer set one. Type a key to give it its own.",
 });

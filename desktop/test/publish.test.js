@@ -33,7 +33,7 @@ test('the Recorder ID comes from the serial number, and keys are fit for ISUP', 
   assert.equal(recorderIdFrom('DS-7732NI0820CCWRJ13218363WCVU'), 'J13218363');
   assert.equal(recorderIdFrom('8a0d-11cpazf9e72'), '8A0D11CPAZF9E72');
   assert.equal(recorderIdFrom('?'), '');
-  assert.match(makeKey(), /^[A-Za-z0-9]{16}$/);
+  assert.match(makeKey(), /^[A-Za-z0-9]{12}$/, 'some recorders take 12 characters at most');
   assert.notEqual(makeKey(), makeKey());
 });
 
@@ -57,6 +57,16 @@ test('Hikvision: the server waits for it, the recorder is told, and both use the
   assert.equal(there.password, undefined);
   assert.equal(w.gateway.pairing.serverOf(L1), NEW, 'shown as one at once');
   assert.equal((await w.ask('POST', '', { confirm: true })).status, 409, 'not twice');
+});
+
+test('a restart the recorder needs is passed on, and done only when confirmed', async (t) => {
+  const w = await setup(t, { connect: () => [200, { ...LINK, before: LINK.now, needsRestart: true }] });
+  w.engine.routes[`POST /api/nvrs/${L1}/server-link/restart`] = { restarting: true };
+  assert.equal((await w.ask('POST', '', { confirm: true })).json.data.needsRestart, true);
+  assert.equal(w.sent('engine', 'POST', `/api/nvrs/${L1}/server-link/restart`).length, 0);
+  await w.ask('POST', 'restart', {});
+  await w.ask('POST', 'restart', { confirm: true });
+  assert.deepEqual(w.sent('engine', 'POST', `/api/nvrs/${L1}/server-link/restart`).map((a) => a.body.confirm), [false, true]);
 });
 
 test('when the recorder refuses, the entry on the server goes again', async (t) => {

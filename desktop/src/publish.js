@@ -5,7 +5,8 @@
 import { randomInt } from 'node:crypto';
 
 const KEY_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789';
-const KEY_LENGTH = 16;
+/** Some recorders (DS-7632NI-K2) refuse the whole form when the key is longer than 12. */
+const KEY_LENGTH = 12;
 const HIKVISION_SHORT_SERIAL = /(?:[A-Z]\d{8}|[A-Z]{2}\d{7})(?=\D*$)/;
 const MAX_ID = 24;
 const MIN_ID = 5;
@@ -176,7 +177,7 @@ export function createPublisher({ memory, serverUrl, earlierHosts = [], logger =
       note(id, null);
       gateway.pairing.leave(mine);
     }
-    return gateway.ok({ now: back.json?.data?.now ?? null, removed: Boolean(mine), wasChanged: back.json?.data?.wasChanged === true });
+    return gateway.ok({ now: back.json?.data?.now ?? null, removed: Boolean(mine), wasChanged: back.json?.data?.wasChanged === true, needsRestart: back.json?.data?.needsRestart === true });
   }
 
   return async (ctx, [id, what, more]) => {
@@ -184,6 +185,7 @@ export function createPublisher({ memory, serverUrl, earlierHosts = [], logger =
     if (what !== 'connection' || !gateway.localRecorder(id)) return null;
     if (!gateway.engine()) return gateway.fail(503, 'UNAVAILABLE', 'The part of this app that talks to recorders on this network is not running.');
     if (more === 'progress') return req.method === 'GET' ? progress(gateway, id) : null;
+    if (more === 'restart' && req.method === 'POST') return gateway.engine().call('POST', `/api/nvrs/${id}/server-link/restart`, { body: { confirm: (await ctx.body())?.confirm === true } });
     if (more) return null;
     if (req.method === 'GET') return look(gateway, id);
     if (req.method === 'POST') {

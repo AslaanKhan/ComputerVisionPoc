@@ -101,6 +101,7 @@ test('Hikvision: a model that takes an IP address only gets the one our name poi
   const says = (opt) => `<Ehome><addressingFormatType opt="${opt}"/></Ehome>`;
   assert.deepEqual(await waysOf(says('ipaddress')), [ip]);
   assert.deepEqual(await waysOf(says('ipaddress,hostname')), [to]);
+  assert.deepEqual(await waysOf('<Ehome><addressingFormatType>ipaddress</addressingFormatType><ipAddress>1.2.3.4</ipAddress></Ehome>'), [to, ip], 'as a DS-7632NI-K2 answers: only what is set now');
   assert.deepEqual(await waysOf(null), [to, ip], 'it does not say: the name first');
   assert.deepEqual(await waysOf(says('ipaddress'), async () => { throw new Error('no DNS'); }), [to]);
 });
@@ -119,6 +120,18 @@ test('Hikvision: a form refused with a name is sent once more with the IP addres
   tries = 0;
   await assert.rejects(link.connect(NVR, { ...OURS, address: 'localhost' }), { code: 'TIMEOUT' });
   assert.equal(tries, 1);
+});
+
+test('Hikvision: one that needs a restart says so until it was restarted, also when its settings go back', async (t) => {
+  const { state, service } = hikvision();
+  const settings = service.settingsClient;
+  const slow = { settingsClient: async () => { const s = await settings(); return { ...s, client: { ...s.client, put: async (p, body) => { if (p !== '/ISAPI/System/reboot') await s.client.put(p, body); else state.restarted = (state.restarted ?? 0) + 1; return xmlOf('<ResponseStatus><statusCode>7</statusCode><statusString>Reboot Required</statusString><subStatusCode>rebootRequired</subStatusCode></ResponseStatus>'); } } }; } };
+  const { link } = await setup(t, slow);
+  const done = await link.connect(NVR, OURS);
+  assert.deepEqual([done.before.needsRestart, (await link.read(NVR)).before.needsRestart, state.restarted], [true, true, undefined], 'never restarted by itself');
+  assert.deepEqual(await link.restart(NVR), { restarting: true });
+  assert.deepEqual([state.restarted, (await link.read(NVR)).before.needsRestart], [1, false]);
+  assert.equal((await link.putBack(NVR)).needsRestart, true);
 });
 
 test('Hikvision: the recorder\'s own reason for refusing reaches the person and the log; a missing right keeps its own words', async (t) => {

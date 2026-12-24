@@ -9,6 +9,7 @@ import { removeLeaf, setLeaf } from '../isapi/xml-edit.js';
 import { putXml } from '../drivers/hikvision-cameras.js';
 
 export const ISUP_PATH = '/ISAPI/System/Network/Ehome';
+const RESTART_PATH = '/ISAPI/System/reboot';
 export const HIK_CONNECT_PATH = '/ISAPI/System/Network/EZVIZ';
 const VERSION_5 = 'v5.0';
 const NO_RIGHT = /privilege|permission|right/i;
@@ -82,7 +83,8 @@ async function takesKey(client, xml) {
 /** Whether this model can be given a name instead of an IP address; null when it does not say. */
 async function takesName(client) {
   const caps = await client.get(`${ISUP_PATH}/capabilities`).catch(() => null);
-  const options = caps && /<(?:\w+:)?addressingFormatType\b[^>]*\bopt="([^"]*)"/.exec(bodyText(caps))?.[1];
+  if (!caps) return null;
+  const options = /<(?:\w+:)?addressingFormatType\b[^>]*\bopt="([^"]*)"/.exec(bodyText(caps))?.[1];
   return options ? options.split(',').some((o) => o.trim() === 'hostname') : null;
 }
 
@@ -100,11 +102,11 @@ export function hikvisionLink(client, { findIp = ipv4Of } = {}) {
   };
   const write = async (xml) => {
     try {
-      await putXml(client, ISUP_PATH, xml);
+      return await putXml(client, ISUP_PATH, xml);
     } catch (err) {
       // "Not allowed" is also what recorders answer to settings they don't like: their own word says which.
       if (!err?.reason || NO_RIGHT.test(err.reason)) throw err;
-      throw new IsapiError('REJECTED', `The recorder refused the new settings. It says: ${err.reason}.`);
+      throw Object.assign(new IsapiError('REJECTED', `The recorder refused the new settings. It says: ${err.reason}.`), { answer: err.answer ?? '' });
     }
   };
   return Object.freeze({
@@ -114,6 +116,8 @@ export function hikvisionLink(client, { findIp = ipv4Of } = {}) {
     /** Whether a recorder of this kind can be set up from here, asked before anything is changed. */
     check: async (xml) => { if (!(await takesKey(client, xml))) throw new IsapiError('NOT_SUPPORTED', NOT_KNOWN); },
     withServer,
+    /** Some models use new ISUP settings only after a restart; their answer to the change says so. */
+    restart: () => putXml(client, RESTART_PATH, ''),
     /**
      * The ways to name our server that are worth trying, best first. Some models take an IP address only and
      * refuse the whole form with a name in it; a refused form changes nothing on the recorder.
@@ -125,8 +129,12 @@ export function hikvisionLink(client, { findIp = ipv4Of } = {}) {
       const byIp = ip ? [{ ...to, address: ip }] : [];
       return canName === false && byIp.length ? byIp : [to, ...byIp];
     },
-    /** What was sent, for the log: forms differ between models. Never the key. */
-    forLog: (xml) => (leaf(rootOf(xml), 'key') === undefined ? xml : setLeaf(xml, ['key'], '(hidden)')).replace(/\s+/g, ' ').slice(0, 2000),
+    /** Everything about a refused form, for the log: forms differ between models. Never the key. */
+    async refusalForLog(sent, before, err) {
+      const safe = (xml) => (leaf(rootOf(xml), 'key') === undefined ? xml : setLeaf(xml, ['key'], '(hidden)')).replace(/\s+/g, ' ').slice(0, 2500);
+      const caps = await client.get(`${ISUP_PATH}/capabilities`).then(bodyText, (e) => `none (${e?.code})`);
+      return `Sent: ${safe(sent)} It had: ${safe(before)} It answered: ${err.answer} It allows: ${caps.replace(/\s+/g, ' ').slice(0, 2500)}`;
+    },
     write,
     /** The key is left out: recorders send stars for it, and those must never become the key. So is the unused way to name the server. */
     restore: (xml) => write(removeLeaf(removeLeaf(xml, ['key']), [leaf(rootOf(xml), 'addressingFormatType') === 'hostname' ? 'ipAddress' : 'hostName'])),

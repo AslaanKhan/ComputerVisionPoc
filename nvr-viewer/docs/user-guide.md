@@ -704,7 +704,7 @@ A Hikvision recorder at another site uses a **key** instead of a user name and p
 
 1. In the app: **Add** › **At another site** › **Hikvision, Prama or HiLook**.
 2. Choose a **Recorder ID**, for example `your-recorder-id`.
-3. Type an **ISUP key** (8 to 32 characters, no spaces), or press **Make a key**. Write it down
+3. Type an **ISUP key** (8 to 32 characters, no spaces; some recorders take 12 at most), or press **Make a key**. Write it down
    for the next step. Treat it like a password.
 4. Press **Continue**, give it a name and press **Save recorder**.
 5. On the recorder: **Configuration › Network › Advanced › Platform Access**. Set:

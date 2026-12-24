@@ -16,7 +16,8 @@ const text = (form, name) => String(form.elements[name]?.value ?? '');
 const ISUP_KEY_RE = /^[\x21-\x7e]{8,32}$/;
 const ISUP_DEVICE_ID_RE = /^[A-Za-z0-9_-]{1,64}$/;
 const KEY_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789';
-const MADE_KEY_LENGTH = 16;
+/** Some recorders (DS-7632NI-K2) take 12 characters at most. */
+const MADE_KEY_LENGTH = 12;
 
 /**
  * The brand picked for a recorder at another site: CP Plus dials in over Auto Connect
@@ -37,7 +38,7 @@ const isIsupForm = (form, where) => where === 'remote' && remoteBrand(form) === 
  * @returns {string}
  */
 export function makeIsupKey(randomBytes = () => crypto.getRandomValues(new Uint8Array(MADE_KEY_LENGTH))) {
-  // 256 is not a multiple of the alphabet size; the small bias does not matter for a 16-character key.
+  // 256 is not a multiple of the alphabet size; the small bias does not matter for a key this long.
   return Array.from(randomBytes(), (byte) => KEY_ALPHABET[byte % KEY_ALPHABET.length]).join('');
 }
 

@@ -19,6 +19,7 @@ export const CAMERA_PATHS = Object.freeze({
 
 const SOURCE = 'sourceInputPortDescriptor';
 const IPV4 = /^\d{1,3}(\.\d{1,3}){3}$/;
+const RESTART_STATUS = '7';
 /** ResponseStatus codes that mean the change was taken (1 OK, 7 reboot required). */
 const ACCEPTED_STATUS = new Set(['', '1', '7']);
 
@@ -60,13 +61,14 @@ export function parseProxyChannels(xml) {
 /**
  * Throws when a 200 reply carries a ResponseStatus that refuses the change.
  * @param {{ body?: Buffer|string }} res
+ * @returns {{ needsRestart: boolean }} needsRestart: taken, but used only once the recorder has restarted
  */
 export function checkPutReply(res) {
   let status;
-  try { status = parseXml(res?.body ?? '').ResponseStatus; } catch { return; }
-  if (!status || typeof status !== 'object') return;
+  try { status = parseXml(res?.body ?? '').ResponseStatus; } catch { return { needsRestart: false }; }
+  if (!status || typeof status !== 'object') return { needsRestart: false };
   const code = text(status.statusCode);
-  if (ACCEPTED_STATUS.has(code)) return;
+  if (ACCEPTED_STATUS.has(code)) return { needsRestart: code === RESTART_STATUS || /reboot/i.test(text(status.subStatusCode)) };
   const why = text(status.subStatusCode) || text(status.statusString) || `code ${code}`;
   throw new IsapiError('BAD_RESPONSE', `The recorder rejected the change (${why}).`);
 }
@@ -74,7 +76,7 @@ export function checkPutReply(res) {
 /** PUTs an XML document and checks the recorder's answer. */
 export async function putXml(client, path, xml) {
   if (typeof client.put !== 'function') throw new IsapiError('NOT_FOUND', 'This connection cannot change recorder settings.');
-  checkPutReply(await client.put(path, xml));
+  return checkPutReply(await client.put(path, xml));
 }
 
 /** Every channel's camera settings, with problems flagged. @returns {Promise<object[]>} */

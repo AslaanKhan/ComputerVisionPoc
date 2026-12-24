@@ -78,9 +78,9 @@ export function openPublish(recorder, { onChanged = () => {}, client = desktopAp
     async function connect(seen, login) {
       show([working('Saving the settings from before, then connecting the recorder. Keep this window open.')], []);
       try {
-        await client.connect(recorder.id, login ? { username: login.user.input.value.trim(), password: login.pass.input.value } : {});
+        const done = await client.connect(recorder.id, login ? { username: login.user.input.value.trim(), password: login.pass.input.value } : {});
         onChanged();
-        follow(seen.hikConnect);
+        if (done?.needsRestart) showRestart(seen.hikConnect); else follow(seen.hikConnect);
       } catch (err) {
         onChanged();
         const now = await client.connection(recorder.id).catch(() => null);
@@ -90,8 +90,22 @@ export function openPublish(recorder, { onChanged = () => {}, client = desktopAp
       }
     }
 
+    /** Some recorders use the new settings only after a restart, which is the person's to choose. */
+    function showRestart(hikBefore, message = '') {
+      show([
+        ...(message ? [problem(message)] : []),
+        para('The recorder has its new settings, but it uses them only after a restart.'),
+        para('A restart takes two or three minutes. The recorder does not record and shows no video in that time.'),
+      ], [putBackButton(), closeButton('Later'), button('Restart it now', 'btn-primary', () => restart(() => follow(hikBefore, Date.now(), 'The recorder is restarting. It connects by itself when it is back, usually within three minutes.'), (text) => showRestart(hikBefore, text)))]);
+    }
+    async function restart(next, failed) {
+      show([working('Telling the recorder to restart…')], []);
+      try { await client.restartRecorder(recorder.id); } catch (err) { failed(err.message); return; }
+      next();
+    }
+
     /** Asks how far it is until the recorder is connected, the window closes or it takes too long. */
-    async function follow(hikBefore, startedAt = Date.now()) {
+    async function follow(hikBefore, startedAt = Date.now(), text = 'The recorder has its new settings. Waiting for it to connect; this usually takes a minute or two.') {
       if (!isOpen) return;
       const got = await client.connectionProgress(recorder.id).catch(() => null);
       if (!isOpen) return;
@@ -101,8 +115,8 @@ export function openPublish(recorder, { onChanged = () => {}, client = desktopAp
         show([para("The recorder hasn't connected yet. It may still do so: some take longer, or must be restarted. Check that this network lets the recorder reach the internet.")], [putBackButton(), closeButton(), button('Keep waiting', 'btn-primary', () => follow(hikBefore))]);
         return;
       }
-      show([working('The recorder has its new settings. Waiting for it to connect; this usually takes a minute or two.')], [closeButton()]);
-      setTimeout(() => follow(hikBefore, startedAt), POLL_MS);
+      show([working(text)], [closeButton()]);
+      setTimeout(() => follow(hikBefore, startedAt, text), POLL_MS);
     }
 
     function askCertificate({ serverId, waiting }, hikBefore) {
@@ -131,6 +145,7 @@ export function openPublish(recorder, { onChanged = () => {}, client = desktopAp
     }
 
     function showConnected(seen) {
+      if (seen.before.needsRestart && seen.now.connected !== true) { showRestart(seen.hikConnect); return; }
       const from = seen.before.enabled && seen.before.address ? `It was connected to ${seen.before.address}${seen.before.port ? `:${seen.before.port}` : ''} before.` : 'The connection was off before.';
       show([facts(nowLines(seen).map(({ label, value }) => [label, value])), para(from)], [putBackButton(), closeButton(), ...(seen.serverId ? [button('Check the connection', 'btn-primary', () => follow(seen.hikConnect))] : [])]);
     }
@@ -149,13 +164,23 @@ export function openPublish(recorder, { onChanged = () => {}, client = desktopAp
     async function putBack(options = {}) {
       show([working('Putting the earlier settings back…')], []);
       try {
-        await client.putBack(recorder.id, options);
+        const done = await client.putBack(recorder.id, options);
         onChanged();
-        show([el('p', { className: 'home-ok' }, [icon('check-circle', { size: 16 }), 'The recorder has its earlier settings again']), ...(options.recorderOnly ? [para('It is still listed on our server. Someone who manages recorders there can remove it.')] : [])], [button('Done', 'btn-primary', close)]);
+        showBack(options, done?.needsRestart === true);
       } catch (err) {
         const only = ENTRY_PROBLEMS.has(err.code) ? button('Put back the recorder only', 'btn-quiet', () => putBack({ recorderOnly: true })) : null;
         show([problem(err.message)], [closeButton(), only, button('Try again', 'btn-primary', () => putBack(options))].filter(Boolean));
       }
+    }
+    function showBack(options, needsRestart, message = '') {
+      show([
+        ...(message ? [problem(message)] : []),
+        el('p', { className: 'home-ok' }, [icon('check-circle', { size: 16 }), 'The recorder has its earlier settings again']),
+        ...(options.recorderOnly ? [para('It is still listed on our server. Someone who manages recorders there can remove it.')] : []),
+        ...(needsRestart ? [para('It uses them only after a restart, which takes two or three minutes. It does not record in that time.')] : []),
+      ], needsRestart
+        ? [closeButton('Later'), button('Restart it now', 'btn-primary', () => restart(() => show([para('The recorder is restarting. It is back in two or three minutes.')], [button('Done', 'btn-primary', close)]), (text) => showBack(options, true, text)))]
+        : [button('Done', 'btn-primary', close)]);
     }
 
     dialog.addEventListener('close', () => { isOpen = false; dialog.remove(); resolve(); });

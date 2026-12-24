@@ -101,7 +101,7 @@ A recorder over ISUP has **no user name or password in the app**. It proves who 
 
 1. **+ Add** → **At another site** → brand **Hikvision, Prama or HiLook**.
 2. **Recorder ID**: pick an ID, for example the serial number (letters, numbers, `-` and `_`).
-3. **ISUP key**: type one (8 to 32 characters, no spaces), or press **Make a key**. Keep it
+3. **ISUP key**: type one (8 to 32 characters, no spaces; some recorders take 12 at most), or press **Make a key**. Keep it
    for the next step.
 4. **Continue**, give it a name, **Save recorder**. The dialog lists the settings for the recorder.
 

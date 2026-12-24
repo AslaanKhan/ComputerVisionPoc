@@ -80,15 +80,15 @@ export function createServerLink({ service, file, seal, serialOf = async () => '
     try { return await task(); } finally { busy.delete(nvr.id); }
   }
 
-  /** Sends the first way the recorder takes; only a refused form is followed by the next. @returns the way it took */
+  /** Sends the first way the recorder takes; only a refused form is followed by the next. @returns the way it took, and whether it must restart to use it */
   async function writeOneOf(link, nvr, document, [to, ...rest]) {
     const changed = link.withServer(document, to);
     try {
-      await link.write(changed);
-      return to;
+      const reply = await link.write(changed);
+      return { set: to, needsRestart: reply?.needsRestart === true };
     } catch (err) {
       const isRefused = err?.code === 'REJECTED';
-      logger.warn(`${nvr.name || nvr.id}: did not take the settings to connect to the server (${link.kind}, ${err?.code ?? err?.name}): ${err?.message}${isRefused && link.forLog ? ` Sent: ${link.forLog(changed)} It had: ${link.forLog(document)}` : ''}`);
+      logger.warn(`${nvr.name || nvr.id}: did not take the settings to connect to the server (${link.kind}, ${err?.code ?? err?.name}): ${err?.message}${isRefused && link.refusalForLog ? ` ${await link.refusalForLog(changed, document, err)}` : ''}`);
       if (!isRefused || !rest.length) throw err;
       return writeOneOf(link, nvr, document, rest);
     }
@@ -96,7 +96,7 @@ export function createServerLink({ service, file, seal, serialOf = async () => '
 
   const view = async (link, nvr, document) => {
     const before = await kept.get(nvr.id);
-    return Object.freeze({ kind: link.kind, ...(await link.describe(document)), before: before ? { ...before.shown, at: before.at } : null });
+    return Object.freeze({ kind: link.kind, ...(await link.describe(document)), before: before ? { ...before.shown, at: before.at, needsRestart: before.needsRestart === true } : null });
   };
 
   return Object.freeze({
@@ -118,11 +118,12 @@ export function createServerLink({ service, file, seal, serialOf = async () => '
       link.withServer(document, ways[0]); // a form this app can't fill in is found out before anything is kept
       // A second try must not take our own settings for the ones from before.
       if (!(await kept.get(nvr.id))) await kept.put(nvr.id, { at: now(), kind: link.kind, serial: await serialOf(nvr), document, shown: (await link.describe(document)).now });
-      const set = await writeOneOf(link, nvr, document, ways);
+      const { set, needsRestart } = await writeOneOf(link, nvr, document, ways);
+      if (needsRestart) await kept.put(nvr.id, { ...(await kept.get(nvr.id)), needsRestart });
       const after = await link.read();
       if (!link.isSet(after, set)) throw new IsapiError('NOT_APPLIED', "The recorder took the change but still shows its old settings. Nothing else was done; you can put it back.");
-      logger.info(`${nvr.name || nvr.id}: set to connect to the server (${link.kind}).`);
-      return view(link, nvr, after);
+      logger.info(`${nvr.name || nvr.id}: set to connect to the server (${link.kind})${needsRestart ? ', once it has restarted' : ''}.`);
+      return { ...(await view(link, nvr, after)), needsRestart };
     }),
 
     /** Puts back the settings from before. */
@@ -135,12 +136,23 @@ export function createServerLink({ service, file, seal, serialOf = async () => '
       // Never changed (a user without the right to change settings, say): nothing to write, and it would refuse this too.
       const current = await link.read();
       const isUnchanged = link.isSame(current, before.document);
-      if (!isUnchanged) await link.restore(before.document);
+      const reply = isUnchanged ? null : await link.restore(before.document);
       const after = isUnchanged ? current : await link.read();
       if (!link.isSame(after, before.document)) throw new IsapiError('NOT_APPLIED', 'The recorder did not take its earlier settings back. They are still kept, so you can try again.');
       await kept.drop(nvr.id);
       logger.info(`${nvr.name || nvr.id}: its earlier connection settings are back.`);
-      return { ...(await view(link, nvr, after)), wasChanged: !isUnchanged };
+      return { ...(await view(link, nvr, after)), wasChanged: !isUnchanged, needsRestart: reply?.needsRestart === true };
+    }),
+
+    /** Restarts the recorder, for one that uses new settings only then. It does not record meanwhile. */
+    restart: (nvr) => oneAtATime(nvr, async () => {
+      const link = await open(nvr);
+      if (!link.restart) throw new IsapiError('NOT_SUPPORTED', "This recorder can't be restarted from here. Restart it on its own screen or page.");
+      await link.restart();
+      const before = await kept.get(nvr.id);
+      if (before?.needsRestart) await kept.put(nvr.id, { ...before, needsRestart: false });
+      logger.info(`${nvr.name || nvr.id}: told to restart.`);
+      return Object.freeze({ restarting: true });
     }),
 
     /** Whether earlier settings are kept for it. @param {string} id @returns {Promise<boolean>} */

@@ -110,6 +110,41 @@ test('"Watch from anywhere" changes nothing until agreed, then follows to connec
   await closed;
 });
 
+test('a recorder that needs a restart: asked first, then restarted once and followed; later is fine too', async () => {
+  let restarts = 0;
+  const client = {
+    connection: async () => HIK, connect: async () => ({ needsRestart: true }), putBack: async () => ({ needsRestart: true }),
+    restartRecorder: async () => { restarts += 1; if (restarts === 1) throw new Error('No answer.'); }, connectionProgress: async () => ({ stage: 'connected', serverId: 'cccc0001', waiting: [] }),
+  };
+  const { dialog, closed } = await openWith(client);
+  const box = dialog.querySelector('input');
+  box.checked = true;
+  box.dispatch('input');
+  buttonOf(dialog, 'Connect to our server').click();
+  await settle();
+  assert.match(texts(dialog), /only after a restart.*does not record/s);
+  assert.equal(restarts, 0);
+  buttonOf(dialog, 'Restart it now').click();
+  await settle();
+  assert.match(texts(dialog), /No answer\./);
+  buttonOf(dialog, 'Restart it now').click();
+  await settle();
+  assert.equal(restarts, 2);
+  assert.match(texts(dialog), /Connected to our server/);
+  dialog.close();
+  await closed;
+
+  const waiting = { ...HIK, serverId: 'cccc0001', now: { enabled: true, address: '203.0.113.5', port: 7660, connected: false }, before: { enabled: false, address: '', needsRestart: true } };
+  const again = await openWith({ ...client, connection: async () => waiting });
+  assert.match(texts(again.dialog), /only after a restart/, 'still said when opened again');
+  buttonOf(again.dialog, 'Put it back').click();
+  buttonOf(again.dialog, 'Put it back').click();
+  await settle();
+  assert.match(texts(again.dialog), /earlier settings again.*only after a restart/s);
+  again.dialog.close();
+  await again.closed;
+});
+
 test('CP Plus asks for the login, and a refusal leaves the offer open with the reason', async () => {
   const sent = [];
   const client = { connection: async () => CP, connect: async (id, input) => { sent.push(input); throw new Error('Wrong password.'); } };
