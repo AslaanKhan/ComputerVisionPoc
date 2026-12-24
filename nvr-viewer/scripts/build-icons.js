@@ -30,6 +30,8 @@ const ICONS = [
   // Sites, groups, sharing, guest links, the platform console and support
   'map-pin', 'users-three', 'share-network', 'link-simple', 'globe-simple', 'lock-simple', 'headset', 'toggle-right',
   'calendar-blank', 'chart-bar', 'tree-structure', 'eye-slash', 'prohibit',
+  // Full-screen recordings
+  'arrow-clockwise', 'skip-back', 'skip-forward',
 ];
 
 const assets = path.join(ROOT_DIR, 'node_modules', '@phosphor-icons', 'core', 'assets', 'regular');

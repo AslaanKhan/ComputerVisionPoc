@@ -46,6 +46,19 @@ export function playableFrom(spans, secs) {
   return next ? next.start : null;
 }
 
+/**
+ * Where a skip lands: the moment itself when it was recorded, otherwise over the gap, on in the
+ * direction of the skip. With nothing recorded that way, the moment itself (the recorder says so).
+ * @param {{ start: number, end: number }[]} spans  clock seconds
+ * @param {number} target @param {number} delta  the skip, negative for back
+ */
+export function skipLanding(spans, target, delta) {
+  if (!spans.length || spans.some((s) => target >= s.start && target < s.end)) return target;
+  if (delta > 0) return playableFrom(spans, target) ?? target;
+  const before = spans.filter((s) => s.end <= target).sort((a, b) => b.end - a.end)[0];
+  return before ? Math.max(before.start, before.end + delta) : target;
+}
+
 /** Hour labels under a bar. */
 export const hourScale = () => el('div', { className: 'rec-hours', attrs: { 'aria-hidden': 'true' } },
   Array.from({ length: 9 }, (_, i) => el('span', { text: String(i * 3).padStart(2, '0'), attrs: { style: `left:${(i * 3 / 24) * 100}%` } })));

@@ -18,10 +18,12 @@ const clamp = (n, lo, hi) => Math.min(Math.max(n, lo), hi);
  * picture, and the badge (or zoomBy(…)) changes it. Works for every camera; nothing is sent to it.
  * Also used by the recordings player, whose picture is another element (`media`).
  * @param {HTMLElement} tile  the box the picture fills (it must clip what overflows)
- * @param {{ media?: string }} [opts]  selector of the picture element(s) inside it
- * @returns {{ zoomBy: (factor: number) => void, reset: () => void, scale: () => number }}
+ * @param {{ media?: string, ownDrag?: boolean }} [opts]  selector of the picture element(s) inside it;
+ *   ownDrag: false when the caller moves the zoomed picture itself (panBy), e.g. with its own gestures
+ * @returns {{ zoomBy: (factor: number, at?: { x: number, y: number }) => void, panBy: (dx: number, dy: number) => void,
+ *   refresh: () => void, reset: () => void, scale: () => number }}  refresh: a new picture element takes the zoom
  */
-export function attachPictureZoom(tile, { media = '.tile-video' } = {}) {
+export function attachPictureZoom(tile, { media = '.tile-video', ownDrag = true } = {}) {
   let z = { s: 1, x: 0, y: 0 }; // scale, and the picture's top-left offset in px
   const badge = el('button', {
     className: 'tile-zoom', attrs: { type: 'button', title: 'Back to the whole picture', hidden: '' },
@@ -63,6 +65,12 @@ export function attachPictureZoom(tile, { media = '.tile-video' } = {}) {
 
   function reset() { z = { s: 1, x: 0, y: 0 }; apply(); }
 
+  function panBy(dx, dy) {
+    if (z.s === 1) return;
+    z = bound({ s: z.s, x: z.x + dx, y: z.y + dy });
+    apply();
+  }
+
   tile.addEventListener('wheel', (e) => {
     if (!tile.querySelector(media) || e.ctrlKey) return;
     e.preventDefault();
@@ -70,7 +78,7 @@ export function attachPictureZoom(tile, { media = '.tile-video' } = {}) {
   }, { passive: false });
 
   tile.addEventListener('pointerdown', (e) => {
-    if (z.s === 1 || e.button !== 0 || e.target.closest('button')) return;
+    if (!ownDrag || z.s === 1 || e.button !== 0 || e.target.closest('button')) return;
     const start = { x: e.clientX, y: e.clientY, zx: z.x, zy: z.y };
     tile.setPointerCapture(e.pointerId);
     tile.classList.add('panning');
@@ -88,7 +96,7 @@ export function attachPictureZoom(tile, { media = '.tile-video' } = {}) {
 
   tile.append(badge);
   apply();
-  return { zoomBy, reset, scale: () => z.s };
+  return { zoomBy, panBy, refresh: apply, reset, scale: () => z.s };
 }
 
 /**

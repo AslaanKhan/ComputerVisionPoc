@@ -97,6 +97,8 @@ export function createDayMarks({ getContext, onSeek, onChanged = () => undefined
     strip: marks.element,
     panel,
     load,
+    /** Bookmarks a moment of the camera on screen, without the form. @param {number} secs */
+    addAt: (secs) => addBookmark({ start: formatClock(secs), end: null, note: '' }),
     /** Redraws the bookmarks only (one was added, changed or deleted elsewhere). */
     refreshBookmarks: () => { const ctx = getContext(); if (typeof ctx.cameraNo === 'number' && ctx.dayStart !== null) loadBookmarks(ctx, ticket); },
     clear() { ticket += 1; read = null; marks.clear(); form.close(); },

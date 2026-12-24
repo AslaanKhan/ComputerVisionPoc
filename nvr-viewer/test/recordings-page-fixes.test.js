@@ -140,3 +140,29 @@ test('once the save started here is done, the note says so instead of "Saving…
   assert.equal(note.textContent, 'Saved. Download it below.');
   assert.match(container.querySelector('span.rec-saved-state').textContent, /^450 KB/);
 });
+
+test('a recording the recorder stops partway plays on by itself, but not for ever', async (t) => {
+  t.mock.timers.enable({ apis: ['setInterval', 'Date'], now: Date.parse('2026-12-24T12:00:00Z') });
+  const { container, urls } = await mountPage(t, { nvrs: [{ id: A, name: 'Office' }], link: { nvrId: A, cameraNo: 1, at: `${DAY}T10:15:00` } });
+  await settle();
+  const plays = () => urls.filter((u) => u.startsWith('POST') && u.endsWith('/playback')).length;
+  /** The page's player shows video for `secs`, then nothing more comes. */
+  const playThenStall = async (secs) => {
+    const frame = container.querySelector('iframe');
+    const video = { currentTime: 0, readyState: 4, buffered: { length: 1, start: () => 0, end: () => secs } };
+    frame.contentDocument = { querySelector: () => video };
+    frame.dispatch('load', { target: frame });
+    t.mock.timers.tick(500);
+    video.currentTime = secs;
+    t.mock.timers.tick(500);
+    t.mock.timers.tick(13_000);
+    await settle();
+  };
+  assert.equal(plays(), 1);
+  await playThenStall(60);
+  assert.equal(plays(), 2, 'it goes on from where it stopped');
+  await playThenStall(60);
+  assert.equal(plays(), 3);
+  await playThenStall(0);
+  assert.equal(plays(), 3, 'nothing came at all: it stops and says so');
+});

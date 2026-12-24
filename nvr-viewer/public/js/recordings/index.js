@@ -3,18 +3,24 @@
 // demand. Mounted by the app shell:  mountRecordings(container, { api, nvrs, onClose })
 import { el } from '../dom.js';
 import { createRecordingsApi } from './rec-api.js';
-import { createTimeline, playableFrom } from './timeline.js';
+import { createTimeline, playableFrom, skipLanding } from './timeline.js';
 import { createPlayer } from './player.js';
 import { createOverview } from './overview.js';
 import { attachPictureZoom } from '../tile-tools.js';
 import { createSavedVideos } from './saved-videos.js';
-import { createPreviewSource } from './previews.js';
+import { createPreviewSource, epochToClock } from './previews.js';
 import { createEventsPanel } from './events.js';
 import { createSyncView } from './sync-view.js';
 import { createMonthCalendar } from './month-calendar.js';
 import { buildControls, createTabs, legend } from './controls.js';
 import { speedLabel } from './clip-viewer.js';
 import { createDayMarks } from './day-marks.js';
+import { createEventMarkSource, filterEvents } from './event-marks.js';
+import { bookmarkApi } from './bookmark-api.js';
+import { createDaySource } from './day-source.js';
+import { createFullView } from './full-view.js';
+import { createHeldPicture, pictureBlob, pictureName, saveBlob } from './held-picture.js';
+import { caps } from '../caps.js';
 import { createBookmarksPanel } from './bookmarks.js';
 import { createEvidencePanel } from './evidence.js';
 import { confirmDialog } from '../ui-kit.js';
@@ -47,7 +53,7 @@ const option = (value, label) => el('option', { text: label, attrs: { value: Str
 const cameraLabel = (c) => `${c.name || `Camera ${c.cameraNo}`}${c.online === false ? ' (offline)' : ''}`;
 
 /** The pictures inside the stage that zoom: the live-style player, or a downloaded clip. */
-export const ZOOM_MEDIA = '.rec-frame, .rec-video';
+export const ZOOM_MEDIA = '.rec-frame, .rec-video, .rec-held';
 
 /**
  * @param {HTMLElement} container
@@ -69,10 +75,12 @@ export function mountRecordings(container, { api: appApi = {}, nvrs = [], onClos
   });
   const notice = el('div', { className: 'rec-notice', attrs: { role: 'status', hidden: '' } });
   const status = el('div', { className: 'rec-status', attrs: { role: 'status' } });
-  const stage = el('div', { className: 'rec-stage' }, [status]);
+  // The last picture stays while the recorder is asked for the next moment.
+  const held = createHeldPicture();
+  const stage = el('div', { className: 'rec-stage' }, [held.element, status]);
   // Zoom into the recording like a live tile: scroll, drag, or the buttons; the badge resets it.
-  const zoom = attachPictureZoom(stage, { media: ZOOM_MEDIA });
-  const controls = buildControls(() => togglePlay(), (secs) => player.jump(secs), (factor) => zoom.zoomBy(factor), (rate) => player.setSpeed(rate));
+  const zoom = attachPictureZoom(stage, { media: ZOOM_MEDIA, ownDrag: false });
+  const controls = buildControls(() => togglePlay(), (secs) => player.jump(secs), (factor) => zoom.zoomBy(factor), (rate) => setSpeed(rate));
   const timeline = createTimeline({ onPick: (secs) => pick(secs, timeline.spans()) });
   // Hover pictures on the day bars, when the server keeps them (NVR_APP_PREVIEWS=1).
   let previewSource = createPreviewSource();
@@ -100,15 +108,60 @@ export function mountRecordings(container, { api: appApi = {}, nvrs = [], onClos
     recorderName,
   });
   // The recorder's events and the camera's bookmarks, as marks on the day bar.
+  const eventSource = createEventMarkSource();
   const dayMarks = createDayMarks({
+    events: eventSource,
     getContext: () => ({
       nvrId: state.nvrId, cameraNo: state.cameraNo, date: state.date, dayStart: dayStart(state.date), position: player.position(),
     }),
     onSeek: (secs, kind) => pick(Math.max(dayStart(state.date), secs - (kind === 'event' ? EVENT_LEAD_SECS : 0)), timeline.spans()),
-    onChanged: () => { if (state.view === 'bookmarks') bookmarks.load(); },
+    onChanged: () => {
+      if (state.view === 'bookmarks') bookmarks.load();
+      daySource.refreshBookmarks(state.date);
+    },
+  });
+  // The full-screen player and what its timeline knows of each day (full-view.js).
+  const limit = () => epochToClock(Date.now());
+  let loadedDay = null; // the day the page has read already: { key, segments }
+  const dayKey = (date) => `${state.nvrId}:${state.cameraNo}:${date}`;
+  const daySource = createDaySource({
+    readSegments: async (date) => {
+      if (loadedDay?.key === dayKey(date) && date !== today()) return loadedDay.segments;
+      const start = dayStart(date);
+      const found = await api.search(state.nvrId, [state.cameraNo], formatClock(start), formatClock(start + DAY_SECS - 1));
+      return found.cameras[0]?.segments ?? [];
+    },
+    readEvents: async (date) => filterEvents((await eventSource.load({ nvrId: state.nvrId, cameraNo: state.cameraNo, date })).events, 'all'),
+    readBookmarks: async (date) => {
+      const start = dayStart(date);
+      const found = await bookmarkApi.list({ nvrId: state.nvrId, cameraNo: state.cameraNo, from: formatClock(start), to: formatClock(start + DAY_SECS - 1) });
+      return (found?.bookmarks ?? []).map((b) => ({ start: parseClock(b.start), end: b.end ? parseClock(b.end) : null }));
+    },
+    onChange: () => fullView.redraw(),
+  });
+  const fullView = createFullView({
+    stage, zoom, source: daySource, limit,
+    getContext: () => ({
+      nvrId: state.nvrId, cameraNo: state.cameraNo, cameras: state.cameras, position: player.position(), dayStart: dayStart(state.date),
+      controls: Boolean(state.support?.controls), playable: Boolean(state.support?.playback && typeof state.cameraNo === 'number' && !controls.toggle.disabled),
+    }),
+    togglePlay: () => togglePlay(),
+    skip: (secs) => player.jump(secs),
+    seek: (secs) => { if (dateOf(secs) === state.date) pick(secs, timeline.spans()); else jumpTo(state.cameraNo, secs, 0); },
+    openCamera: (cameraNo, secs) => jumpTo(cameraNo, secs, 0),
+    onSpeed: (rate) => setSpeed(rate),
+    addBookmark: (secs) => dayMarks.addAt(secs),
+    savePicture: async () => {
+      const blob = await pictureBlob(player.video(), held.current());
+      if (blob) saveBlob(blob, pictureName(cameraName(state.cameraNo) || `camera-${state.cameraNo}`, player.position() ?? dayStart(state.date)));
+      return Boolean(blob);
+    },
+    previewOf: (secs) => (previewsOn ? previewSource.forCamera(() => state.nvrId, () => state.cameraNo)(secs) : Promise.resolve(null)),
+    canDownload: () => caps.can('exports.download', { nvrId: state.nvrId, cameraNo: state.cameraNo }),
+    onSaved: () => saved.refresh(),
   });
   const single = el('section', { className: 'rec-single' }, [
-    stage, controls.row, dayMarks.strip, timeline.element, saved.exportRow,
+    fullView.element, controls.row, dayMarks.strip, timeline.element, saved.exportRow,
   ]);
   const many = el('section', { className: 'rec-many', attrs: { hidden: '' } });
   const body = el('div', { className: 'rec-body' }, [single, many]);
@@ -167,21 +220,37 @@ export function mountRecordings(container, { api: appApi = {}, nvrs = [], onClos
     // The recorder stopped a fast playback early (some stretches only play slower): say so.
     onSlower: (from, to) => {
       controls.speed.value = String(to);
+      fullView.setSpeed(to);
       showNotice(`The recorder could not play this part at ${speedLabel(from)}, so it plays on at ${speedLabel(to)}.`);
     },
+    onLeave: (video) => held.take(video),
+    // A skip past the end of a recorded part goes on to the next one, and never past now.
+    landing: (target, delta) => skipLanding(dateOf(target) === state.date ? timeline.spans() : daySource.around(target).spans, Math.min(target, limit()), delta),
     onState: (s, message) => { showState(s, message); if (s === 'ended') carryOn(); },
     onPosition: (secs) => {
       controls.clock.textContent = `${timeOfDay(secs)} · ${longDate(dateOf(secs))}`;
       if (dateOf(secs) === state.date) timeline.setPlayhead(secs);
+      fullView.setPosition(secs);
     },
   });
+
+  /** The speed of recordings the recorder steers, in both places that show it. */
+  function setSpeed(rate) {
+    controls.speed.value = String(rate);
+    fullView.setSpeed(rate);
+    player.setSpeed(rate);
+  }
 
   function showState(s, message) {
     status.textContent = s === 'error' ? message || 'This recording could not be played.' : STATE_TEXT[s] ?? '';
     status.hidden = s === 'playing';
     status.classList.toggle('rec-status-error', s === 'error');
     stage.classList.toggle('rec-stage-playing', s === 'playing');
-    if (s === 'starting') zoom.reset(); // a new picture starts whole
+    // Between two moments the last picture stays (a paused session the recorder steers still shows its own).
+    held.show(s === 'starting' || s === 'slow' || s === 'ended' || (s === 'paused' && !player.isPaused()));
+    stage.classList.toggle('rec-stage-held', held.current() !== null);
+    if (s === 'playing') zoom.refresh(); // the next moment keeps the zoom
+    fullView.setState(s);
     controls.toggle.textContent = s === 'playing' || s === 'starting' || s === 'slow' ? 'Pause' : 'Play';
   }
 
@@ -195,15 +264,17 @@ export function mountRecordings(container, { api: appApi = {}, nvrs = [], onClos
     // The speed is the recorder's to set: only where it plays recordings at any speed (CP Plus).
     controls.speed.hidden = !state.support?.controls;
     controls.speed.disabled = !on;
+    fullView.refresh();
   }
 
   /**
-   * A CP Plus recording plays to the end of its file (as the recorder's own app does): the next
-   * recorded part then starts by itself, as long as playback moved on since the last time.
+   * A recorder may stop sending before the recording ends: a CP Plus plays to the end of its file
+   * (as its own app does), a Hikvision sometimes stops partway. What was recorded next then starts
+   * by itself, as long as playback moved on since the last time.
    */
   let carriedFrom = null;
   function carryOn() {
-    if (!state.support?.controls || state.view !== 'timeline') return;
+    if (state.view !== 'timeline') return;
     const at = player.position();
     const next = at === null ? null : playableFrom(timeline.spans(), at + 1);
     if (next === null || (carriedFrom !== null && next <= carriedFrom + 5)) return;
@@ -306,6 +377,7 @@ export function mountRecordings(container, { api: appApi = {}, nvrs = [], onClos
     const from = formatClock(start);
     const to = formatClock(start + DAY_SECS - 1);
     const all = state.cameraNo === ALL;
+    showCamera(`${state.nvrId}:${state.cameraNo}`);
     single.hidden = all;
     dayTools.hidden = all;
     saved.update();
@@ -319,6 +391,7 @@ export function mountRecordings(container, { api: appApi = {}, nvrs = [], onClos
       if (mine !== state.load) return false;
       const segments = found.cameras[0]?.segments ?? [];
       timeline.setDay(start, segments);
+      loadedDay = { key: dayKey(state.date), segments };
       showState('idle');
       if (!segments.length) status.textContent = `Nothing was recorded on ${longDate(state.date)}.`;
       setPlayable(Boolean(segments.length && state.support.playback));
@@ -328,6 +401,16 @@ export function mountRecordings(container, { api: appApi = {}, nvrs = [], onClos
       return false;
     }
     return mine === state.load;
+  }
+
+  /** Another camera: nothing of the last one stays (its picture, zoom and days). */
+  let shownCamera = '';
+  function showCamera(key) {
+    if (key === shownCamera) return;
+    shownCamera = key;
+    held.clear();
+    zoom.reset();
+    daySource.clear();
   }
 
   function loadOverview(start, from, to, mine) {
@@ -455,6 +538,7 @@ export function mountRecordings(container, { api: appApi = {}, nvrs = [], onClos
       state.overview?.cancel();
       player.stop();
       sync.leave();
+      fullView.destroy();
       saved.destroy();
       destroyed = true;
       timeline.setPreview(null);

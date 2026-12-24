@@ -98,14 +98,17 @@ export const playerUrl = (mediaUrl, stream) =>
  *   close: (stream: string) => Promise<unknown>,
  *   control?: (stream: string, change: { speed?: number, paused?: boolean }) => Promise<unknown>,
  *   status?: ((stream: string) => Promise<{ stoppedEarly?: boolean, stoppedRate?: number|null }>)|null,
- *   onSlower?: (from: number, to: number) => void,
+ *   onSlower?: (from: number, to: number) => void, onLeave?: (video: HTMLVideoElement|null) => void,
+ *   landing?: (target: number, delta: number) => number,
  *   onState: (state: 'idle'|'starting'|'slow'|'playing'|'paused'|'ended'|'error', message?: string) => void,
  *   onPosition: (secs: number) => void, now?: () => number }} deps
  *   status: where the recorder stopped a session it steers; a fast one it stopped early plays on
- *   from the same moment at a slower speed (slowerRate), and onSlower says so
+ *   from the same moment at a slower speed (slowerRate), and onSlower says so;
+ *   onLeave: the session's video, just before it goes; landing: where a jump may land (recorded, not in the future)
  */
 export function createPlayer(stage, {
-  open, close, control = async () => undefined, status = null, onSlower = () => undefined, onState, onPosition, now = Date.now,
+  open, close, control = async () => undefined, status = null, onSlower = () => undefined, onLeave = () => undefined,
+  landing = (target) => target, onState, onPosition, now = Date.now,
 }) {
   // { stream, start, frame, startedAt, firstTime, spans, lastTime, lastMoveAt, playing, paused, controls }
   let session = null;
@@ -121,6 +124,7 @@ export function createPlayer(stage, {
     session = null;
     clearInterval(timer);
     timer = null;
+    if (s?.frame) onLeave(videoOf(s));
     s?.frame?.remove();
     if (s?.stream) close(s.stream).catch(() => undefined);
     onState(state, message);
@@ -276,7 +280,7 @@ export function createPlayer(stage, {
     jump(deltaSecs) {
       if (position === null) return;
       pendingJump += deltaSecs;
-      const target = position + pendingJump;
+      const target = landing(position + pendingJump, pendingJump);
       onPosition(target);
       clearTimeout(jumpTimer);
       jumpTimer = setTimeout(() => play(target), JUMP_GATHER_MS);
@@ -299,6 +303,8 @@ export function createPlayer(stage, {
     position: () => position,
     isActive: () => session !== null,
     isPaused: () => Boolean(session?.paused),
+    /** The video on screen now, or null. @returns {HTMLVideoElement|null} */
+    video: () => (session?.frame ? videoOf(session) : null),
     /** Ends playback and forgets the position (a new camera or day starts afresh). */
     stop() {
       seq += 1;

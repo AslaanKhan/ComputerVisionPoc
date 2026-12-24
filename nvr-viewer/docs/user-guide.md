@@ -227,6 +227,25 @@ recording…" meanwhile.
   faster or slower, save the part you need (see below) and play the saved video. Saved videos
   play at any speed from 1/8× to 8×.
 
+### Full screen
+
+Press the **full screen** button on the corner of the picture (or **F**, or double-click the middle
+of the picture). The controls go away while the recording plays; move the mouse or tap to see them.
+
+| To | On a computer | On a phone |
+|---|---|---|
+| Play or pause | Click the picture, or **Space** | Tap the picture, then the big button |
+| Go back or forward 15 seconds | **←** / **→** (with **Shift**: a minute), or double-click the left or right side | Double-tap the left or right side; more taps add up |
+| Move through time | Drag the timeline | Drag the timeline, or swipe across the picture |
+| Move slowly | Pull up while dragging the timeline | The same |
+| Zoom into the picture | Mouse wheel over it | Pinch |
+| Show more or less time | Mouse wheel over the timeline, or the magnifier buttons | Pinch the timeline |
+
+The buttons above the timeline go to the event before or after, bookmark the moment, save the
+picture, and download a part. For a download, set **From** and **To**, or drag the two orange
+handles, then press **Download**: the file downloads by itself when it is ready. A part can be up to
+30 minutes. A Hikvision sends at normal speed, so 5 minutes of recording take about 5 minutes.
+
 A CP Plus recording plays to the end of one recorded part and then carries on with the next part
 by itself.
 
