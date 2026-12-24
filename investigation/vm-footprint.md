@@ -769,6 +769,17 @@ Image `nvr-viewer:vm-20261224a` (`9526f8357e55`, = `:latest`) from `git archive 
 - **Backup:** `/root/nvr-backup-20261224T123126Z/release-1.0.3.json`.
 - **Undo:** website: `cd /opt/nvr-platform && sudo docker tag nvr-viewer:vm-20261224b nvr-viewer:latest && sudo docker compose up -d nvr-viewer`. App: put that file back as `desktop-app/release.json`; apps already on 1.0.4 stay on it.
 
+### 15.4k The new recordings player, and app 1.0.5 (2026-12-24 17:03 to 17:21 UTC, approved by the user)
+
+- **Website:** image `nvr-viewer:vm-20261224e` (`bd46d740f173`, = `:latest`) from `git archive c74c9a3:nvr-viewer` (branch `feat/recordings-player`); `vm-20261224d` (`1c2f9d8`) ran for 14 minutes before it. Migration 0035 (`app.recorders.camera_angles`), schema at 35. Only nvr-viewer was recreated; the ISUP gateway, Caddy and Postgres kept running.
+- **Settings:** one line added to `compose.yaml`: `NVR_APP_PREVIEWS: "1"` (`compose.yaml.bak-20261224T171724Z` is the one before).
+- **New in the data volume:** `/data/kept` (recordings being watched, 15 minutes, at most 4 GB) and `/data/previews` (timeline pictures, 7 days, at most 2 GB). Leave both out of a backup of the volume (`--exclude=./kept --exclude=./previews`).
+- **Data written:** other angles of the Hikvision `392e0f88`: cameras 4 and 13, 13 and 15, 16 and 18.
+- **App 1.0.5** in `/opt/nvr-platform/desktop-app/` (SHA-256 `c96c92a8...bb69`). Older installers are still there.
+- **Measured on the real recorders:** first picture 2 s (Hikvision) and 0.5 s (CP Plus); 2x, 4x and 8x exact with 1 to 4 minutes loaded ahead, over a line of 20 to 25 Mbit/s. On a line of 1 to 2 Mbit/s only normal speed keeps up. Two conversions to H.264 at once take 3.7 of the 4 cores (since `e` at low priority). Previews: 21 pictures in the first minutes, no lasting growth of the gateway's memory.
+- **Backup:** `/root/nvr-backup-20261224T170254Z/` (data, `compose.yaml`, `release-1.0.4.json`), dump `daily/nvr-20261224T170254Z.dump`, `.env.bak-20261224T170254Z`.
+- **Undo:** `cd /opt/nvr-platform && sudo cp -p compose.yaml.bak-20261224T171724Z compose.yaml && sudo docker tag nvr-viewer:vm-20261224c nvr-viewer:latest && sudo docker compose up -d nvr-viewer`. The new column can stay. App: put `release-1.0.4.json` back as `desktop-app/release.json`.
+
 ### 15.5 Restore a dump, removal
 
 - **Restore a dump** (data loss in Postgres): stop nvr-viewer; `sudo docker compose stop postgres-backup`; restore the chosen `daily/…dump` into a fresh database (the roles exist already on the live cluster): as `postgres` on the socket (`sudo docker exec -i nvr-postgres …`) `dropdb nvr`, `createdb nvr`, then re-run the database part of `init.sql` (`revoke all on database nvr from public; grant connect on database nvr to nvr_owner, nvr_app, nvr_system, nvr_backup; grant create on database nvr to nvr_owner; create extension if not exists citext;`), then pipe the dump in: `sudo cat /var/lib/docker/volumes/nvr-backups/_data/daily/<file> | sudo docker exec -i nvr-postgres pg_restore -U postgres -d nvr --exit-on-error --single-transaction`; `sudo docker compose run --rm nvr-migrate`; start nvr-viewer and postgres-backup. The master key must be the one the dump was made with. There is no point-in-time recovery on this VM (spec §15.4).
