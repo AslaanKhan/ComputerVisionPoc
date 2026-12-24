@@ -96,6 +96,22 @@ export function readPreviewSettings(env, dataDirectory) {
   };
 }
 
+/**
+ * Recordings played from a short-lived copy (src/kept), off with NVR_APP_KEEP_RECORDINGS=0: each is
+ * deleted NVR_APP_KEEP_RECORDINGS_MINS (1-120, default 15) after its last use, and all of them take at
+ * most NVR_APP_KEEP_RECORDINGS_MAX_MB (500-100000, default 4096) in NVR_APP_KEEP_RECORDINGS_DIR
+ * (default <data>/kept).
+ * @param {Record<string, string|undefined>} env @param {string} dataDirectory
+ */
+export function readKeptSettings(env, dataDirectory) {
+  return {
+    enabled: String(env.NVR_APP_KEEP_RECORDINGS ?? '').trim() !== '0',
+    dir: String(env.NVR_APP_KEEP_RECORDINGS_DIR ?? '').trim() || path.join(dataDirectory, 'kept'),
+    keepMs: wholeIn(env.NVR_APP_KEEP_RECORDINGS_MINS, 1, 120, 15) * 60_000,
+    maxBytes: wholeIn(env.NVR_APP_KEEP_RECORDINGS_MAX_MB, 500, 100_000, 4096) * 1024 * 1024,
+  };
+}
+
 const DEFAULT_AUTOCONNECT_PORT = 7000;
 
 /**
@@ -267,4 +283,6 @@ export const CONFIG = Object.freeze({
   webrtc: readWebrtcSettings(process.env),
   /** Timeline preview pictures (NVR_APP_PREVIEWS=1 and its limits); off by default. */
   previews: Object.freeze(readPreviewSettings(process.env, dataDir)),
+  /** Recordings played from a short-lived copy (src/kept); on unless NVR_APP_KEEP_RECORDINGS=0. */
+  kept: Object.freeze(readKeptSettings(process.env, dataDir)),
 });

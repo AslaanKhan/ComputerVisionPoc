@@ -120,8 +120,8 @@ export function createBackend({ base, name, ca = null, jar = null, headers: extr
       const hasBody = !['GET', 'HEAD'].includes(req.method);
       const up = await open(req.method, path, { ...given, ...(hasBody && length !== undefined ? { 'content-length': length } : {}) },
         hasBody ? body ?? req : undefined, gone.signal);
-      // Live events may be quiet for long: only a connection that breaks ends them.
-      if (/^text\/event-stream/.test(up.headers['content-type'] ?? '')) up.socket.setTimeout(0);
+      // Live events may be quiet for long, and a recording waits while its viewer pauses: only a broken connection ends them.
+      if (/^(text\/event-stream|video\/mp4)/.test(up.headers['content-type'] ?? '')) up.socket.setTimeout(0);
       const kept = Object.fromEntries(Object.entries(up.headers).filter(([k]) => !DROPPED_HEADERS.has(k)));
       res.writeHead(up.statusCode, headerChange(kept));
       up.on('error', () => res.destroy());

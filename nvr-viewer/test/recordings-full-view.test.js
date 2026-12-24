@@ -4,7 +4,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { installFakeDom } from './helpers/fake-dom.js';
-import { createGestures, DOUBLE_TAP_MS, CHAIN_MS } from '../public/js/recordings/gestures.js';
+import { createGestures, DOUBLE_TAP_MS, CHAIN_MS, HOLD_MS } from '../public/js/recordings/gestures.js';
 import { datesBetween, eventBeside, offsetText, secsAt, tickStep, ticks, xOf, zoomedSpan, MIN_SPAN, MAX_SPAN } from '../public/js/recordings/strip-model.js';
 import { createDaySource } from '../public/js/recordings/day-source.js';
 import { boxSecs, checkRange, createDownloadPanel } from '../public/js/recordings/download-panel.js';
@@ -16,14 +16,14 @@ const S = parseClock('2026-12-21T10:00:00');
 const flush = async () => { for (let i = 0; i < 8; i += 1) await new Promise((r) => setImmediate(r)); };
 
 /** Gestures on a 1000 px wide picture, with a clock the test moves. */
-function rig({ zoomed = false, full = true } = {}) {
+function rig({ zoomed = false, full = true, playing = true } = {}) {
   const log = [];
   let time = 0;
   let timers = [];
   const note = (name) => (...args) => log.push(args.length ? [name, ...args] : [name]);
   const gestures = createGestures({
     onTap: note('tap'), onSkip: note('skip'), onDouble: note('double'), onScrubStart: note('scrubStart'), onScrub: note('scrub'),
-    onScrubEnd: note('scrubEnd'), onPinch: note('pinch'), onPan: note('pan'), canScrub: () => full, canPan: () => zoomed, canPinch: () => full,
+    onScrubEnd: note('scrubEnd'), onPinch: note('pinch'), onPan: note('pan'), onHold: note('hold'), canHold: () => playing, canScrub: () => full, canPan: () => zoomed, canPinch: () => full,
   }, {
     now: () => time,
     setTimer: (fn, ms) => { const t = { fn, at: time + ms }; timers.push(t); return t; },
@@ -45,6 +45,26 @@ test('one tap acts once it is clear that no second one follows', () => {
   tap(500);
   assert.deepEqual(log, []);
   wait(DOUBLE_TAP_MS);
+  assert.deepEqual(log, [['tap', { touch: true }]]);
+});
+
+test('a press held without moving is a hold until it is let go, and no tap', () => {
+  const { gestures, log, wait, point } = rig();
+  gestures.down(point(500)); wait(HOLD_MS); gestures.move(point(540)); gestures.up({ id: 1 }); wait(1000);
+  assert.deepEqual(log, [['hold', true], ['hold', false]]);
+  // Moved first: a swipe, however long it takes.
+  gestures.down(point(500)); gestures.move(point(560)); wait(HOLD_MS); gestures.up({ id: 1 });
+  assert.ok(!log.slice(2).some(([name]) => name === 'hold'));
+  // A second finger, or the player closing, ends it.
+  gestures.down(point(500)); wait(HOLD_MS); gestures.down(point(700, 100, 2));
+  assert.deepEqual(log.at(-1), ['hold', false]);
+  gestures.reset(); gestures.down(point(500)); wait(HOLD_MS); gestures.reset();
+  assert.deepEqual(log.at(-1), ['hold', false]);
+});
+
+test('a hold does nothing while nothing plays: letting go is a tap', () => {
+  const { gestures, log, wait, point } = rig({ playing: false });
+  gestures.down(point(500)); wait(HOLD_MS); gestures.up({ id: 1 }); wait(DOUBLE_TAP_MS);
   assert.deepEqual(log, [['tap', { touch: true }]]);
 });
 

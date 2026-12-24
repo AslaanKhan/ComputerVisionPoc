@@ -4,7 +4,7 @@
 import { el } from '../dom.js';
 import { createRecordingsApi } from './rec-api.js';
 import { createTimeline, playableFrom, skipLanding } from './timeline.js';
-import { createPlayer } from './player.js';
+import { createRecordingPlayer } from './recording-player.js';
 import { createOverview } from './overview.js';
 import { attachPictureZoom } from '../tile-tools.js';
 import { createSavedVideos } from './saved-videos.js';
@@ -44,6 +44,8 @@ const STATE_TEXT = Object.freeze({
 });
 /** An event is played from a little before it, so its start is seen. */
 const EVENT_LEAD_SECS = 5;
+const HOLD_SPEED = 2;
+const MAX_SPEED = 8;
 const LINK_GONE = Object.freeze({
   recorder: 'The linked recorder is not in this app any more.',
   camera: 'The linked camera is not on this recorder any more.',
@@ -143,10 +145,11 @@ export function mountRecordings(container, { api: appApi = {}, nvrs = [], onClos
     stage, zoom, source: daySource, limit,
     getContext: () => ({
       nvrId: state.nvrId, cameraNo: state.cameraNo, cameras: state.cameras, position: player.position(), dayStart: dayStart(state.date),
-      controls: Boolean(state.support?.controls), playable: Boolean(state.support?.playback && typeof state.cameraNo === 'number' && !controls.toggle.disabled),
+      controls: hasSpeeds(), playable: Boolean(state.support?.playback && typeof state.cameraNo === 'number' && !controls.toggle.disabled),
     }),
     togglePlay: () => togglePlay(),
     skip: (secs) => player.jump(secs),
+    holdFast, toggleSound,
     seek: (secs) => { if (dateOf(secs) === state.date) pick(secs, timeline.spans()); else jumpTo(state.cameraNo, secs, 0); },
     openCamera: (cameraNo, secs) => jumpTo(cameraNo, secs, 0),
     onSpeed: (rate) => setSpeed(rate),
@@ -211,7 +214,19 @@ export function mountRecordings(container, { api: appApi = {}, nvrs = [], onClos
   const root = el('div', { className: 'rec-root' }, [header, recordingsView, events.element, bookmarks.element, sync.element]);
   container.append(root);
 
-  const player = createPlayer(stage, {
+  /** The next recorded moment from there on, as far as this page knows. */
+  const onward = (secs) => (secs > limit() ? null : playableFrom(dateOf(secs) === state.date ? timeline.spans() : daySource.around(secs).spans, secs));
+  let hasSound = false;
+  const showSound = () => fullView.setSound({ has: hasSound, muted: player.isMuted() });
+  function toggleSound() { player.setMuted(!player.isMuted()); showSound(); }
+
+  const player = createRecordingPlayer(stage, {
+    isBuffered: () => Boolean(state.support?.buffered),
+    cameraKey: () => `${state.nvrId}:${state.cameraNo}`,
+    openVideo: (from, signal, isConverted) => api.video(state.nvrId, state.cameraNo, formatClock(Math.floor(from)), signal, isConverted),
+    onward,
+    onSound: (has) => { hasSound = has; showSound(); },
+    onKind: () => setPlayable(!controls.toggle.disabled),
     open: (start) => api.play(state.nvrId, state.cameraNo, formatClock(start)),
     // The recorder is read from the stream name: the picker may already show another one.
     close: (stream) => api.stop(stream.split('_')[1], stream),
@@ -234,7 +249,28 @@ export function mountRecordings(container, { api: appApi = {}, nvrs = [], onClos
     },
   });
 
-  /** The speed of recordings the recorder steers, in both places that show it. */
+  /** Whether recordings play at any speed here: in the page's own player, or steered by the recorder (CP Plus). */
+  const hasSpeeds = () => Boolean(state.support?.playback && (player.usesBuffer() || state.support.controls));
+
+  /**
+   * Faster while the picture or the spacebar is held: 2x, or twice a speed already faster.
+   * @param {boolean} on @returns {number|null} the speed now
+   */
+  let speedBefore = null;
+  function holdFast(on) {
+    if (!on) {
+      if (speedBefore !== null) player.setSpeed(speedBefore);
+      speedBefore = null;
+      return player.speed();
+    }
+    if (!hasSpeeds()) return null;
+    speedBefore = player.speed();
+    const next = Math.min(MAX_SPEED, Math.max(HOLD_SPEED, speedBefore * HOLD_SPEED));
+    player.setSpeed(next);
+    return next;
+  }
+
+  /** The speed, in both places that show it. */
   function setSpeed(rate) {
     controls.speed.value = String(rate);
     fullView.setSpeed(rate);
@@ -261,8 +297,7 @@ export function mountRecordings(container, { api: appApi = {}, nvrs = [], onClos
 
   function setPlayable(on) {
     [controls.toggle, ...controls.jumps].forEach((b) => { b.disabled = !on; });
-    // The speed is the recorder's to set: only where it plays recordings at any speed (CP Plus).
-    controls.speed.hidden = !state.support?.controls;
+    controls.speed.hidden = !hasSpeeds();
     controls.speed.disabled = !on;
     fullView.refresh();
   }

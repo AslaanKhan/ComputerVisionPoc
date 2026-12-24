@@ -65,6 +65,7 @@ export function createPlaybackSessions({
 }) {
   /** name -> session entry */
   const sessions = new Map();
+  let feeds = 0;
 
   const prune = () => {
     for (const [name, entry] of sessions) if (now() - entry.createdAt > SESSION_MAX_AGE_MS) forget(name);
@@ -199,6 +200,12 @@ export function createPlaybackSessions({
     leave = video.joinRecorded(nvr, name, () => startOnRecorder(nvr, entry, name), reader, { lingerMs });
   }
 
+  const newEntry = ({ nvr, cameraNo, start, end, kind, audio }) => ({
+    nvrId: nvr.id, cameraNo, start, end, kind: kind === 'download' ? 'download' : 'play', audio: Boolean(audio),
+    rate: 1, paused: false, live: null, controls: null, playing: null, ended: false, problem: '',
+    lastSecs: null, stop: null, firstSecs: null, retimers: new Set(), createdAt: now(), starts: 0,
+  });
+
   video.attachRecorded(serve);
 
   return Object.freeze({
@@ -212,12 +219,23 @@ export function createPlaybackSessions({
       if (!PLAYBACK_NAME_RE.test(String(name))) throw new TypeError('Not a play stream name.');
       if (!Number.isInteger(cameraNo) || cameraNo < 1 || !(end > start)) throw new TypeError('Invalid recording request.');
       prune();
-      sessions.set(name, {
-        nvrId: nvr.id, cameraNo, start, end, kind: kind === 'download' ? 'download' : 'play', audio: Boolean(audio),
-        rate: 1, paused: false, live: null, controls: null, playing: null, ended: false, problem: '',
-        lastSecs: null, stop: null, firstSecs: null, retimers: new Set(), createdAt: now(), starts: 0,
-      });
+      sessions.set(name, newEntry({ nvr, cameraNo, start, end, kind, audio }));
       return video.recordedSource(nvr.id, name, { download: kind === 'download', audio });
+    },
+
+    /**
+     * A recording's packets as fast as the recorder sends them, for this app itself (src/kept).
+     * @param {object} nvr @param {{ cameraNo: number, start: number, end: number }} span
+     * @param {{ onPacket: (packet: object) => void, onEnd: (err?: Error) => void }} reader
+     *   onEnd: without an error when the recorder sent all it has of that span
+     * @returns {() => void} stops it on the recorder
+     */
+    feed(nvr, { cameraNo, start, end }, { onPacket, onEnd }) {
+      const entry = newEntry({ nvr, cameraNo, start, end, kind: 'download' });
+      const name = `kept-${++feeds}`;
+      return video.joinRecorded(nvr, name, () => startOnRecorder(nvr, entry, name), {
+        onPacket, onEnd: (err) => onEnd(entry.ended ? undefined : err),
+      }, { lingerMs: 0 });
     },
 
     /**

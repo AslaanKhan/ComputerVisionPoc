@@ -19,12 +19,15 @@ import { searchCpplusRecordings } from './cpplus/media-find.js';
 import { cpplusDayHasRecording, queryMonthDays } from './cpplus/record-month.js';
 import { hikvisionDayHasRecording, hikvisionMonthDays } from './drivers/hikvision-calendar.js';
 import { createRecordingCalendar } from './recordings/calendar.js';
+import { createClockBook, downloadOrigin, gatewayOrigin } from './kept/origins.js';
 
 /** HTTP platforms tried in order when the brand is "auto". */
 export const DRIVERS = Object.freeze({ hikvision: hikvisionDriver, dahua: dahuaDriver });
 /** How long a "has the sub stream been recorded" answer is trusted, and how far after start it looks. */
 const SUB_CHECK_KEEP_MS = 10 * 60_000;
 const SUB_CHECK_SECS = 120;
+/** A Hikvision starts a recording at the first keyframe from the moment asked: asked this much earlier, the one before it comes too. */
+const KEYFRAME_LEAD_SECS = 4;
 /** "cpplus" (private protocol over TCP+TLS) is tried by "auto" only when the web checks find nothing. */
 export const VENDORS = Object.freeze(['auto', ...Object.keys(DRIVERS), 'cpplus']);
 const isCpplus = (nvr) => nvr.vendor === 'cpplus';
@@ -81,6 +84,7 @@ export function createNvrService({
   const detected = new Map(); // nvr id -> driver, for recorders saved with brand "auto"
   const isupClients = new Map(); // nvr id -> { version, client }
   const audioStreams = new Map(); // "nvrId:streamId" -> whether the stream carries sound
+  const clockBooks = new Map(); // nvr id -> what its video clock means (kept/origins.js)
   const subRecordings = new Map(); // "nvrId:camera:hour" -> { at, found }: sub-stream recordings seen
 
   /**
@@ -408,6 +412,27 @@ export function createNvrService({
     },
 
     /**
+     * Where the kept recordings (src/kept) take a camera's recording from, for the recorders that send
+     * it faster than it plays: a CP Plus over the private protocol and a Hikvision through the gateway.
+     * @param {object} nvr @param {number} cameraNo
+     * @returns {Promise<{ key: string, format: 'mpeg'|'dhav', hasSound: boolean, leadSecs: number,
+     *   origin: () => import('./kept/parts.js').Origin }|null>}
+     */
+    keptSource: async (nvr, cameraNo) => {
+      const route = routeOf(nvr);
+      const common = { key: `${nvr.id}:${nvr.updatedAt ?? ''}:${cameraNo}`, hasSound: audioStreams.get(`${nvr.id}:${cameraNo}01`) === true };
+      if (route === 'cpplus' && privatePlayback(nvr)) {
+        const download = (part, reader) => cpplusPlayback.feed(nvr, { cameraNo, ...part }, reader);
+        return { ...common, format: 'dhav', leadSecs: 0, origin: () => downloadOrigin({ download }) };
+      }
+      if (route !== 'isup' || !(await isup.playbackReady())) return null;
+      const clocks = clockBooks.get(nvr.id) ?? createClockBook();
+      clockBooks.set(nvr.id, clocks);
+      const urlFor = (from, to) => isup.playbackUrl(nvr.registrationId, cameraNo, from, to);
+      return { ...common, format: 'mpeg', leadSecs: KEYFRAME_LEAD_SECS, origin: () => gatewayOrigin({ urlFor, clocks }) };
+    },
+
+    /**
      * Whether a camera's sub-stream recording can be played from `start`: a Hikvision reached
      * directly that kept the sub stream then (one search, remembered for 10 minutes per hour of
      * the day). Over ISUP the gateway plays the main stream, so never there.
@@ -481,7 +506,7 @@ export function createNvrService({
 
     /** Drops the cached client/session for a removed recorder. */
     forget: (id) => {
-      clients.delete(id); detected.delete(id); isupClients.delete(id); cpplus.release(id); cpplusPlayback?.closeRecorder(id); calendar.forget(id);
+      clients.delete(id); detected.delete(id); isupClients.delete(id); cpplus.release(id); cpplusPlayback?.closeRecorder(id); calendar.forget(id); clockBooks.delete(id);
       for (const key of [...audioStreams.keys()]) if (key.startsWith(`${id}:`)) audioStreams.delete(key);
     },
 

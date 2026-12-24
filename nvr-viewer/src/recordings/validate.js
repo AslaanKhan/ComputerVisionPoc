@@ -42,6 +42,21 @@ export function validateSearchQuery(params) {
 }
 
 /**
+ * GET /recordings/video?camera=&from=[&as=h264]: one camera's recording from a moment on (src/kept);
+ * as=h264: converted, for a browser that cannot play the camera's own video.
+ * @param {URLSearchParams} params
+ * @returns {{ value?: { cameraNo: number, from: number, to: number, isConverted: boolean }, error?: string }}
+ */
+export function validateVideoQuery(params) {
+  const raw = String(params.get('camera') ?? '').trim();
+  const cameraNo = /^\d{1,3}$/.test(raw) ? Number(raw) : NaN;
+  if (!isCameraNo(cameraNo)) return { error: `Choose one camera (1 to ${MAX_CAMERA_NO}).` };
+  const from = parseClock(params.get('from'));
+  if (from === null) return { error: 'from must be a time like 2026-12-21T10:15:00.' };
+  return { value: Object.freeze({ cameraNo, from, to: from + PLAYBACK_WINDOW_SECS, isConverted: params.get('as') === 'h264' }) };
+}
+
+/**
  * POST /playback body: { camera, start[, quality] }. The session plays PLAYBACK_WINDOW_SECS from
  * start. quality "sub" asks for the sub stream's recording where the recorder kept one.
  * @param {unknown} body

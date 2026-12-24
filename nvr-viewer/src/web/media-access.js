@@ -10,7 +10,7 @@
 // live.lowLatency off on the camera (step 6): the lease marks the socket, and the media proxy then reads
 // what the player sends and closes with 4403 on a WebRTC message (media-proxy.js, ws-frames.js).
 import { allows, ownerKeyOf, refOf } from './list-filter.js';
-import { limitOf } from '../tenancy/limits.js';
+import { createStreamSeats } from './stream-seats.js';
 import { MEDIA_PUBLIC_PATH } from '../media/go2rtc.js';
 import { TALK_PATH_RE } from '../alerts/talk-proxy.js';
 import { runInScope } from './request-scope.js';
@@ -88,10 +88,10 @@ function closerOf(socket) {
 /**
  * @param {{ contexts: { forRequest: (req: object) => Promise<object> },
  *   owners: ReturnType<typeof import('./list-filter.js').createSessionOwners>,
+ *   seats?: ReturnType<typeof createStreamSeats>,
  *   audit?: { write: (entry: object) => Promise<void> }|null, logger?: { error: (m: string) => void }, now?: () => number }} deps
  */
-export function createMediaAccess({ contexts, owners, audit = null, logger = null, now = Date.now }) {
-  const open = new Map(); // org id -> open media sockets
+export function createMediaAccess({ contexts, owners, seats = createStreamSeats(), audit = null, logger = null, now = Date.now }) {
   /** The request's context now, or null when it cannot be had (forRequest may answer at once or later). */
   const fresh = (req) => Promise.resolve().then(() => contexts.forRequest(req)).catch(() => null);
 
@@ -113,10 +113,6 @@ export function createMediaAccess({ contexts, owners, audit = null, logger = nul
   }
 
   const orgOf = (context) => context.snap?.org.id ?? null;
-  const overLimit = (context) => {
-    const limit = limitOf(context.snap?.entitlements, 'limit.concurrentStreams');
-    return limit !== null && (open.get(orgOf(context)) ?? 0) >= limit;
-  };
 
   function auditTalk(context, target, action, details = {}) {
     if (!audit) return;
@@ -137,14 +133,9 @@ export function createMediaAccess({ contexts, owners, audit = null, logger = nul
    * that frees its place and is not audited as started.
    */
   function reserveFor(req, context, target) {
-    const org = orgOf(context);
-    open.set(org, (open.get(org) ?? 0) + 1);
     let freed = false;
-    const free = () => {
-      if (freed) return;
-      freed = true;
-      open.set(org, Math.max(0, (open.get(org) ?? 1) - 1));
-    };
+    const giveBack = seats.take(context);
+    const free = () => { freed = true; giveBack(); };
     return (socket) => {
       // Before the proxy runs: it reads this when it links (offerGuard), even before 101.
       if (target.kind !== 'talk' && !allows(context, 'live.lowLatency', target.recorderId, target.cameraNo)) noWebrtc.add(socket);
@@ -202,7 +193,7 @@ export function createMediaAccess({ contexts, owners, audit = null, logger = nul
       if (context.principal?.kind === 'legacy') return PASS;
       const no = refusal(context, target);
       if (no) return { ok: false, status: no.status };
-      if (overLimit(context)) return { ok: false, status: '429 Too Many Requests' };
+      if (seats.isFull(context)) return { ok: false, status: '429 Too Many Requests' };
       const hold = reserveFor(req, context, target);
       return { ok: true, hold, lease: (socket) => hold(socket)(), org: orgOf(context) };
     },

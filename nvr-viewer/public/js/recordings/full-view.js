@@ -24,6 +24,8 @@ const SKIP_SHOWN_MS = 800;
 const EVENT_LEAD_SECS = 5;
 const PREVIEW_DELAY_MS = 120;
 const ZOOM_KEY_STEP = 1.25;
+/** The spacebar held this long is a hold, not play or pause. */
+const KEY_HOLD_MS = 350;
 const EDITABLE = 'input, textarea, select, [contenteditable]';
 const BUSY = new Set(['starting', 'slow', 'searching']);
 
@@ -32,11 +34,12 @@ const BUSY = new Set(['starting', 'slow', 'searching']);
  *   source: ReturnType<typeof import('./day-source.js').createDaySource>, limit: () => number,
  *   getContext: () => { nvrId: string, cameraNo: number|string|null, cameras: { cameraNo: number, name?: string }[],
  *     position: number|null, dayStart: number|null, controls: boolean, playable: boolean },
- *   togglePlay: () => void, skip: (secs: number) => void, seek: (secs: number) => void,
+ *   togglePlay: () => void, holdFast: (on: boolean) => number|null, skip: (secs: number) => void, seek: (secs: number) => void,
  *   openCamera: (cameraNo: number, secs: number) => void, onSpeed: (rate: number) => void,
  *   addBookmark: (secs: number) => Promise<unknown>, savePicture: () => Promise<boolean>,
  *   previewOf: (secs: number) => Promise<{ url: string, at: number }|null>,
- *   canDownload: () => boolean, onSaved: () => void }} deps
+ *   canDownload: () => boolean, onSaved: () => void, toggleSound: () => void }} deps
+ *   holdFast: plays faster while held (the speed, or null where it cannot)
  */
 export function createFullView(deps) {
   const { stage, zoom, source, limit, getContext } = deps;
@@ -49,6 +52,8 @@ export function createFullView(deps) {
   let slideFrom = 0;
   let previewTimer = null;
   let previewSeq = 0;
+  let spaceTimer = null; // the spacebar is down, and may become a hold
+  let isHeld = false;
 
   const button = (className, name, label, onClick, attrs = {}) => el('button', {
     className: `rec-full-btn ${className}`, attrs: { type: 'button', title: label, 'aria-label': label, ...attrs },
@@ -69,6 +74,8 @@ export function createFullView(deps) {
   const speed = el('select', { className: 'rec-full-select', attrs: { 'aria-label': 'Playback speed' }, on: { change: () => { deps.onSpeed(Number(speed.value)); wake(); } } },
     SPEEDS.map((s) => el('option', { text: speedLabel(s), attrs: { value: String(s) } })));
   speed.value = '1';
+  const sound = button('', 'speaker-high', 'Sound off', () => deps.toggleSound());
+  sound.hidden = true;
   const bubbleImage = el('img', { attrs: { alt: '' } });
   bubbleImage.hidden = true;
   const bubbleTime = el('strong');
@@ -78,6 +85,8 @@ export function createFullView(deps) {
   bubble.hidden = true;
   const splash = el('div', { className: 'rec-full-splash', attrs: { 'aria-hidden': 'true' } });
   splash.hidden = true;
+  const fast = el('div', { className: 'rec-full-fast', attrs: { role: 'status' } });
+  fast.hidden = true;
   const toast = el('div', { className: 'rec-full-toast', attrs: { role: 'status' } });
   toast.hidden = true;
 
@@ -101,16 +110,16 @@ export function createFullView(deps) {
   const middle = el('div', { className: 'rec-full-middle' }, [back, play, ahead]);
   const tools = el('div', { className: 'rec-full-tools' }, [
     button('', 'skip-back', 'Event before', () => toEvent(-1)), button('', 'skip-forward', 'Next event', () => toEvent(1)),
-    button('', 'magnifying-glass-minus', 'Show more time', () => strip.zoomBy(1 / 2)), button('', 'magnifying-glass-plus', 'Show less time', () => strip.zoomBy(2)),
-    el('span', { className: 'rec-full-gap' }), speed,
+    button('rec-full-wide', 'magnifying-glass-minus', 'Show more time', () => strip.zoomBy(1 / 2)), button('rec-full-wide', 'magnifying-glass-plus', 'Show less time', () => strip.zoomBy(2)),
+    el('span', { className: 'rec-full-gap' }), speed, sound,
     button('', 'bookmark-simple', 'Bookmark this moment', () => bookmark(), { 'data-perm': 'bookmarks.write', 'data-cap': 'recordings.bookmarks' }),
     button('', 'camera', 'Save this picture', () => picture()),
     button('', 'download-simple', 'Download part of this recording', () => (panel.isOpen() ? panel.close() : panel.open(position())), { 'data-perm': 'exports.create', 'data-cap': 'recordings.export' }),
-    button('', 'corners-in', 'Leave full screen (F)', () => screen.exit()),
+    button('rec-full-wide', 'corners-in', 'Leave full screen (F)', () => screen.exit()),
   ]);
   const bottom = el('div', { className: 'rec-full-bottom' }, [panel.element, tools, strip.element]);
   const ui = el('div', { className: 'rec-full-ui' }, [top, middle, bottom]);
-  const element = el('div', { className: 'rec-player' }, [stage, openButton, splash, bubble, toast, ui]);
+  const element = el('div', { className: 'rec-player' }, [stage, openButton, splash, bubble, fast, toast, ui]);
 
   const screen = createFullscreen(element, {
     filledClass: 'rec-player-full',
@@ -258,6 +267,16 @@ export function createFullView(deps) {
     deps.savePicture().then((ok) => say(ok ? 'Picture saved.' : 'There is no picture to save yet.'), () => say('The picture could not be saved.'));
   }
 
+  /** Faster while the picture or the spacebar is held; back to the speed before when it is let go. */
+  function hold(on) {
+    if (on === isHeld) return;
+    const rate = deps.holdFast(on);
+    isHeld = on && rate !== null;
+    fast.hidden = !isHeld;
+    if (isHeld) { fast.textContent = `${speedLabel(rate)} while you hold`; rest(); } else if (rate !== null) wake();
+  }
+  const canHold = () => isPlaying() && getContext().controls;
+
   const slideTo = (share) => Math.min(limit(), Math.round(slideFrom + share * SWIPE_SECS));
   const gestures = attachGestures(stage, {
     onTap: ({ touch }) => {
@@ -265,6 +284,8 @@ export function createFullView(deps) {
       if (element.classList.contains('rec-player-awake') && !mustStay()) rest(); else wake();
     },
     onSkip: (side) => skip(side * SKIP_SECS),
+    onHold: hold,
+    canHold,
     onDouble: () => { if (getContext().playable) screen.toggle(); },
     onScrubStart: () => { slideFrom = getContext().position ?? 0; },
     onScrub: (share) => { const secs = slideTo(share); showSlide(secs); strip.preview(secs); },
@@ -287,12 +308,11 @@ export function createFullView(deps) {
 
   /** What a key does here. @returns {boolean} whether it was taken */
   function onKey(e) {
-    const inControl = Boolean(e.target.closest?.('button'));
     const secs = e.shiftKey ? BIG_SKIP_SECS : SKIP_SECS;
     const actions = {
       ArrowLeft: () => skip(-secs), ArrowRight: () => skip(secs), f: () => screen.toggle(),
       '+': () => zoom.zoomBy(ZOOM_KEY_STEP), '=': () => zoom.zoomBy(ZOOM_KEY_STEP), '-': () => zoom.zoomBy(1 / ZOOM_KEY_STEP),
-      k: () => deps.togglePlay(), ' ': inControl ? null : () => deps.togglePlay(),
+      k: () => deps.togglePlay(),
       Escape: screen.isOn() ? () => (panel.isOpen() ? panel.close() : screen.exit()) : null,
     };
     const act = actions[e.key.length === 1 ? e.key.toLowerCase() : e.key];
@@ -301,15 +321,44 @@ export function createFullView(deps) {
     wake();
     return true;
   }
+  /** The spacebar: let go soon it plays or pauses, held it plays faster. On another button it is that button's. */
+  function onSpaceDown(e) {
+    const button = e.target.closest?.('button');
+    if (button && button !== play) return false;
+    if (!e.repeat && spaceTimer === null) {
+      spaceTimer = setTimeout(() => { if (canHold()) hold(true); }, KEY_HOLD_MS);
+      if (screen.isOn()) wake();
+    }
+    return true;
+  }
+  function onKeyUp(e) {
+    if (e.key !== ' ' || spaceTimer === null) return;
+    clearTimeout(spaceTimer);
+    spaceTimer = null;
+    e.preventDefault();
+    e.stopPropagation();
+    if (isHeld) { hold(false); return; }
+    deps.togglePlay();
+    wake();
+  }
+  /** Another window, or the page hidden: the key's or the finger's end is never seen. */
+  const letGo = () => { clearTimeout(spaceTimer); spaceTimer = null; gestures.reset(); hold(false); };
+
+  const isShown = () => Boolean(element.getClientRects?.().length);
   const onKeyDown = (e) => {
     if (e.ctrlKey || e.metaKey || e.altKey || e.defaultPrevented || !getContext().playable) return;
     if (e.target.closest?.(EDITABLE) && e.key !== 'Escape') return;
-    if (!screen.isOn() && !element.contains(e.target)) return;
+    // On the page itself the spacebar is the player's too, once something was played.
+    const isPageSpace = e.key === ' ' && e.target === document.body && getContext().position !== null && isShown();
+    if (!screen.isOn() && !element.contains(e.target) && !isPageSpace) return;
+    if (e.key === ' ') { if (onSpaceDown(e)) { e.preventDefault(); e.stopPropagation(); } return; }
     if (!onKey(e)) return;
     e.preventDefault();
     e.stopPropagation(); // the wall's own shortcuts use some of these keys
   };
   document.addEventListener('keydown', onKeyDown, true);
+  document.addEventListener('keyup', onKeyUp, true);
+  window.addEventListener('blur', letGo);
   drawPlay();
 
   return Object.freeze({
@@ -320,6 +369,7 @@ export function createFullView(deps) {
     /** @param {string} next  the player's state */
     setState(next) {
       state = next;
+      if (isHeld && next !== 'playing' && !isBusy()) hold(false);
       drawPlay();
       wake();
     },
@@ -331,9 +381,20 @@ export function createFullView(deps) {
     },
     /** @param {number} rate */
     setSpeed(rate) { speed.value = String(rate); },
+    /** The sound button: shown where the recording has sound. @param {{ has: boolean, muted: boolean }} now */
+    setSound({ has, muted }) {
+      const label = muted ? 'Sound on' : 'Sound off';
+      sound.hidden = !has;
+      sound.replaceChildren(icon(muted ? 'speaker-slash' : 'speaker-high', { size: 24 }));
+      sound.setAttribute('aria-label', label);
+      sound.setAttribute('title', label);
+    },
     say,
     destroy() {
       document.removeEventListener('keydown', onKeyDown, true);
+      document.removeEventListener('keyup', onKeyUp, true);
+      window.removeEventListener('blur', letGo);
+      clearTimeout(spaceTimer);
       [hideTimer, toastTimer, skipTimer, previewTimer].forEach(clearTimeout);
       gestures.reset();
       panel.destroy();

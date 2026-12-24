@@ -1,7 +1,8 @@
 // Calls the recordings routes (src/web/recording-routes.js). Paths are relative, so they
 // resolve under the page's <base href> like the rest of the app.
 
-import { request } from '../api.js';
+import { envelopeError, request } from '../api.js';
+import { parseClock } from './clock.js';
 
 const base = (id) => `api/nvrs/${encodeURIComponent(id)}`;
 
@@ -51,6 +52,18 @@ export function createRecordingsApi(appApi = {}) {
      *   stoppedEarly: boolean, stoppedAt: string|null, stoppedRate: number|null }>}
      */
     playStatus: (id, stream) => call('GET', `${base(id)}/playback/${encodeURIComponent(stream)}`),
+    /**
+     * A camera's recording as one MP4 that keeps coming, for the page's own player.
+     * @param {string} id @param {number} cameraNo @param {string} from @param {AbortSignal} signal
+     * @param {boolean} [isConverted]  as H.264, where this browser cannot play the camera's own video
+     * @returns {Promise<{ start: number, body: ReadableStream<Uint8Array> }>} start: its first picture's clock second
+     */
+    video: async (id, cameraNo, from, signal, isConverted = false) => {
+      const res = await fetch(`${base(id)}/recordings/video?${new URLSearchParams({ camera: String(cameraNo), from, ...(isConverted ? { as: 'h264' } : {}) })}`, { signal });
+      if (!res.ok || !res.body) throw envelopeError(res, await res.json().catch(() => null));
+      const [clock, part] = String(res.headers.get('X-Video-Start') ?? '').split('.');
+      return { start: (parseClock(clock) ?? parseClock(from)) + Number(`0.${part || 0}`), body: res.body };
+    },
     /** Ends a play session; also works while the page is closing. */
     stop: (id, stream) => call('DELETE', `${base(id)}/playback/${encodeURIComponent(stream)}`, undefined, { keepalive: true }),
     /** Whether the server keeps timeline preview pictures: { enabled, everySecs, … }. */

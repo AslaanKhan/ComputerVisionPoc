@@ -42,7 +42,7 @@ const toSegment = ({ start, end, type }) => ({ start: formatClock(start), end: f
  *   sendIsapiError: (res: object, err: unknown) => void }} deps
  * @returns {import('./http-utils.js').Route[]}
  */
-export function recordingRoutes({ findNvr, service, media, playback, sendIsapiError, owners = createSessionOwners() }) {
+export function recordingRoutes({ findNvr, service, media, playback, sendIsapiError, owners = createSessionOwners(), kept = null }) {
   const SESSION_OR_MANAGE = sessionOrManage(owners);
 
   /**
@@ -204,7 +204,9 @@ export function recordingRoutes({ findNvr, service, media, playback, sendIsapiEr
     const nvr = await findNvr(res, params.id);
     if (!nvr) return undefined;
     const answer = await service.recordingSupport(nvr);
-    return ok(res, { ...answer, message: answer.search ? (answer.playback ? '' : NO_PLAYBACK) : NOT_AVAILABLE });
+    // buffered: the page's own player can play it (kept-video-routes.js), at any speed.
+    const buffered = Boolean(kept && answer.playback && await service.keptSource?.(nvr, 1));
+    return ok(res, { ...answer, buffered, message: answer.search ? (answer.playback ? '' : NO_PLAYBACK) : NOT_AVAILABLE });
   }
 
   return [

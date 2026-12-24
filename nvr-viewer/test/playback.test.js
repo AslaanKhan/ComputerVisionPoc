@@ -223,7 +223,7 @@ function describeRoutes() {
     assert.equal(none.status, 409);
     assert.equal(none.body.error, "Recordings for this recorder aren't available yet.");
     const support = await call('GET', `/api/nvrs/${nvrId}/recordings/support`);
-    assert.deepEqual(support.body.data, { search: false, playback: false, message: "Recordings for this recorder aren't available yet." });
+    assert.deepEqual(support.body.data, { search: false, playback: false, buffered: false, message: "Recordings for this recorder aren't available yet." });
     service.support = { search: true, playback: true };
   });
 

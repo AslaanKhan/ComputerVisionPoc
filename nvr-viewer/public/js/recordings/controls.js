@@ -7,10 +7,10 @@ import { SPEEDS, speedLabel } from './clip-viewer.js';
 const JUMPS = Object.freeze([[-300, '−5 min'], [-30, '−30 s'], [30, '+30 s'], [300, '+5 min']]);
 export const ZOOM_STEP = 1.25;
 
-/** The speed picker of recordings the recorder plays at any speed (CP Plus); hidden otherwise. */
+/** The speed picker, where recordings play at any speed; hidden otherwise. */
 function buildSpeed(onSpeed) {
   const select = el('select', {
-    className: 'rec-select rec-speed', attrs: { 'aria-label': 'Playback speed', title: 'Playback speed (the recorder sends at this speed)', hidden: '' },
+    className: 'rec-select rec-speed', attrs: { 'aria-label': 'Playback speed', title: 'Playback speed (or hold the picture, or the spacebar, for 2×)', hidden: '' },
     on: { change: (e) => onSpeed(Number(e.target.value)) },
   }, SPEEDS.map((s) => el('option', { text: speedLabel(s), attrs: { value: String(s) } })));
   select.value = '1';

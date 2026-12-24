@@ -165,6 +165,9 @@ export function createIsupGateway({ url = '', token = '', request = httpRequest,
       const query = new URLSearchParams({ start, end, token }).toString();
       return `ffmpeg:${base}/playback/${encodeURIComponent(deviceId)}/${Number(channel)}?${query}#input=isuppb#video=copy`;
     },
+    /** The same recording as plain MPEG-PS, as fast as the recorder sends it (src/kept). Holds the token: never logged. */
+    playbackUrl: (deviceId, channel, start, end) => (
+      `${base}/playback/${encodeURIComponent(deviceId)}/${Number(channel)}?${new URLSearchParams({ start, end, token })}`),
     /** Whether live video can carry a camera's sound (the sound relay is running). */
     soundReady: Boolean(relay),
     setKeys,

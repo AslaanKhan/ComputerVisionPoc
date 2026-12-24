@@ -16,6 +16,7 @@ import { createCameraTally } from '../camera-tally.js';
 import { fail, ok, readJson } from './http-utils.js';
 import { createPtzControl } from '../ptz-control.js';
 import { recordingRoutes } from './recording-routes.js';
+import { keptVideoRoutes } from './kept-video-routes.js';
 import { eventRoutes } from './event-routes.js';
 import { healthRoutes } from './health-routes.js';
 import { rpcRoute } from './rpc-route.js';
@@ -335,7 +336,7 @@ export function buildRoutes({
   reachability = createReachabilityLog(), cameraTally = createCameraTally(), ptz = createPtzControl({ service }),
   playback = createPlaybackStreams({ media }), rpcConsole = false, lab = false, phoneLinks = () => [], localRecorders = true,
   lifecycle = createRecorderLifecycle(), allowLocalRecorders = allowLoopbackRecorders(), playbackOwners = undefined,
-  blockPrivateTargets = blockPrivateRecorders(), lookupHost = undefined,
+  blockPrivateTargets = blockPrivateRecorders(), lookupHost = undefined, kept = null, streamSeats = undefined, logger = null,
 }) {
   /** The recorder address rules for this request: private networks are refused for all but the platform org. */
   const recorderOpts = (context) => ({
@@ -453,6 +454,7 @@ export function buildRoutes({
         cameraTally.forget(params.id);
         ptz.forget(params.id);
         await playback.closeRecorder(params.id);
+        await kept?.forgetRecorder(params.id);
         return ok(res, toPublic(updated));
       },
     },
@@ -472,6 +474,7 @@ export function buildRoutes({
         cameraTally.forget(params.id);
         ptz.forget(params.id);
         await playback.closeRecorder(params.id);
+        await kept?.forgetRecorder(params.id);
         return ok(res, { id: params.id });
       },
     },
@@ -574,7 +577,8 @@ export function buildRoutes({
       },
     },
     ...ptzRoutes(findNvr, ptz),
-    ...recordingRoutes({ findNvr, service, media, playback, sendIsapiError, owners: playbackOwners }),
+    ...recordingRoutes({ findNvr, service, media, playback, sendIsapiError, owners: playbackOwners, kept }),
+    ...keptVideoRoutes({ findNvr, service, kept, seats: streamSeats, logger, sendIsapiError }),
     ...eventRoutes({ findNvr, service, sendIsapiError }),
     ...healthRoutes({ findNvr, service, sendIsapiError }),
     {

@@ -19,6 +19,7 @@ import { phoneLinks } from './web/phone-links.js';
 import { readProxySettings } from './web/guard.js';
 import { readAuthMode } from './web/auth-mode.js';
 import { createPreviews } from './previews/index.js';
+import { createKeptRecordings } from './kept/index.js';
 import { createSettingsChangeService } from './settings-change/index.js';
 import { createLocalSearch } from './local-search/index.js';
 import { nearbyNetworks } from './local-search/nearby.js';
@@ -276,11 +277,14 @@ export async function startServer() {
     previews.scheduler.start();
     logger.info(`Timeline pictures: one per camera every ${CONFIG.previews.everySecs} s, kept ${CONFIG.previews.keepDays} days.`);
   }
+  // Recordings played from a short-lived copy, at any speed (src/kept), unless NVR_APP_KEEP_RECORDINGS=0.
+  const kept = await createKeptRecordings({ settings: CONFIG.kept, ffmpegBin: CONFIG.ffmpegBin, logger });
+  if (kept) logger.info(`Recordings being watched are kept for ${CONFIG.kept.keepMs / 60_000} minutes (at most ${Math.round(CONFIG.kept.maxBytes / 1048576)} MB).`);
   const server = createApp({
     store, service, media, views, autoConnectPort: CONFIG.autoConnectPort, publicDir: CONFIG.publicDir,
     isupPort: isup.enabled ? CONFIG.isupPort : 0,
     allowedHosts: CONFIG.allowedHosts, basePath: CONFIG.basePath,
-    clips, clipMaxSecs: CONFIG.clipMaxSecs, rpcConsole: CONFIG.rpcConsole, cpplusWrites: CONFIG.cpplusWrites, lab: CONFIG.lab, warmSecs: CONFIG.warmSecs, previews, settingsChanges, alerts,
+    clips, clipMaxSecs: CONFIG.clipMaxSecs, rpcConsole: CONFIG.rpcConsole, cpplusWrites: CONFIG.cpplusWrites, lab: CONFIG.lab, warmSecs: CONFIG.warmSecs, previews, kept, settingsChanges, alerts,
     localRecorders: CONFIG.localRecorders, localSearch, serverLink, desktopRelease: createDesktopRelease({ dir: CONFIG.desktopDir, logger }),
     bookmarks, evidence, exportNotes, tours, proxyTrust, identity: pg?.stack.identity ?? null, legacyOrgId: pg?.legacyOrgId ?? null, audit: pg?.stack.audit ?? null, meter, reachability,
     // For "Show QR" on a page opened at localhost: addresses a phone on this network could open,
@@ -315,6 +319,7 @@ export async function startServer() {
     keySync.stop();
     alerts?.stop();
     previews?.scheduler.stop();
+    await kept?.stop().catch(() => {});
     soundRelay?.stop();
     // Videos being saved are finished first (they read from go2rtc), so their files are kept.
     await clips.stopAll({ limitMs: CLIPS_SHUTDOWN_MS }).catch(() => {});

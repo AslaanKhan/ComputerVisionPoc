@@ -1,11 +1,13 @@
 // Touch and mouse on the picture of a recording: tap, double tap on a side (more taps add up),
-// swipe through time, pinch and drag a zoomed picture. createGestures is pure (points in, actions
+// press and hold, swipe through time, pinch and drag a zoomed picture. createGestures is pure (points in, actions
 // out), so it can be tested in Node; attachGestures feeds it a real element's pointer events.
 
 /** A finger or the mouse may wobble this much and still be a tap. */
 const SLOP_PX = 10;
 /** Two taps within this are a double tap; one tap acts after it. */
 export const DOUBLE_TAP_MS = 260;
+/** A press this long without moving is a hold. */
+export const HOLD_MS = 450;
 /** After a double tap, each further tap on that side within this adds another skip. */
 export const CHAIN_MS = 700;
 /** The left and right parts of the picture that skip; the middle is neither. */
@@ -16,7 +18,7 @@ const SIDE_SHARE = 0.38;
  * @typedef {{ onTap: (p: { touch: boolean }) => void, onSkip: (side: 1|-1) => void, onDouble: () => void,
  *   onScrubStart: () => void, onScrub: (share: number) => void, onScrubEnd: (cancelled: boolean) => void,
  *   onPinch: (factor: number, at: { x: number, y: number }) => void, onPan: (dx: number, dy: number) => void,
- *   canScrub: () => boolean, canPan: () => boolean, canPinch: () => boolean }} Handlers
+ *   onHold: (on: boolean) => void, canHold: () => boolean, canScrub: () => boolean, canPan: () => boolean, canPinch: () => boolean }} Handlers
  *   onScrub: how far the finger has moved, as a share of the picture's width (-1 to 1)
  */
 
@@ -29,11 +31,27 @@ const sideOf = ({ x, width }) => (x < width * SIDE_SHARE ? -1 : x > width * (1 -
 export function createGestures(on, { now = Date.now, setTimer = (f, ms) => setTimeout(f, ms), clearTimer = (t) => clearTimeout(t) } = {}) {
   /** id -> { start: Point, last: Point } */
   const points = new Map();
-  let mode = 'idle'; // idle | press | scrub | pan | pinch | ignore
+  let mode = 'idle'; // idle | press | hold | scrub | pan | pinch | ignore
+  let holdTimer = null;
   let tap = null; // the first tap of a possible double tap: { side, timer }
   let chain = { side: 0, until: 0 };
 
   const forgetTap = () => { if (tap) clearTimer(tap.timer); tap = null; };
+
+  /** The press becomes a hold unless something else happens first. */
+  function awaitHold() {
+    clearTimer(holdTimer);
+    holdTimer = setTimer(() => {
+      if (mode !== 'press' || !on.canHold()) return;
+      forgetTap();
+      mode = 'hold';
+      on.onHold(true);
+    }, HOLD_MS);
+  }
+  function endHold() {
+    clearTimer(holdTimer);
+    if (mode === 'hold') on.onHold(false);
+  }
 
   function pinchOf() {
     const [a, b] = [...points.values()].map((p) => p.last);
@@ -72,7 +90,8 @@ export function createGestures(on, { now = Date.now, setTimer = (f, ms) => setTi
     /** @param {Point} point */
     down(point) {
       points.set(point.id, { start: point, last: point });
-      if (points.size === 1) { mode = 'press'; return; }
+      if (points.size === 1) { mode = 'press'; awaitHold(); return; }
+      endHold();
       if (mode === 'scrub') on.onScrubEnd(true);
       forgetTap();
       mode = points.size === 2 && on.canPinch() ? 'pinch' : 'ignore';
@@ -99,6 +118,7 @@ export function createGestures(on, { now = Date.now, setTimer = (f, ms) => setTi
       const known = points.get(id);
       if (!known) return;
       points.delete(id);
+      endHold();
       if (mode === 'press' && !cancelled) tapped(known.last);
       if (mode === 'scrub') on.onScrubEnd(cancelled);
       mode = points.size ? 'ignore' : 'idle'; // a finger left over from a pinch does nothing more
@@ -106,6 +126,7 @@ export function createGestures(on, { now = Date.now, setTimer = (f, ms) => setTi
     /** Forgets everything under way (the player closed). */
     reset() {
       forgetTap();
+      endHold();
       if (mode === 'scrub') on.onScrubEnd(true);
       points.clear();
       mode = 'idle';
@@ -132,5 +153,7 @@ export function attachGestures(node, on) {
   node.addEventListener('pointermove', (e) => gestures.move(pointOf(e)));
   node.addEventListener('pointerup', (e) => gestures.up(pointOf(e)));
   node.addEventListener('pointercancel', (e) => gestures.up(pointOf(e), true));
+  // A long press on a phone would open the browser's own menu over the picture.
+  node.addEventListener('contextmenu', (e) => { if (e.pointerType !== 'mouse') e.preventDefault(); });
   return Object.freeze({ reset: gestures.reset });
 }

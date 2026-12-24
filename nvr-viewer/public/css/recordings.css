@@ -340,7 +340,7 @@
 
 /* The player: the picture with its full-screen button (full-view.js). */
 .rec-player { position: relative; min-width: 0; }
-.rec-player .rec-stage { cursor: pointer; touch-action: pan-y; user-select: none; -webkit-user-select: none; -webkit-tap-highlight-color: transparent; }
+.rec-player .rec-stage { cursor: pointer; touch-action: pan-y; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; -webkit-tap-highlight-color: transparent; }
 .rec-player .rec-stage.zoomed { cursor: grab; }
 .rec-held { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; transform-origin: 0 0; pointer-events: none; }
 .rec-stage-held .rec-status { place-items: end center; text-shadow: 0 1px 3px #000; }
@@ -450,3 +450,11 @@
   .rec-player-full .rec-full-ui { transition: none; }
   .rec-player-busy .rec-full-play::after { animation-duration: 3s; }
 }
+/* Faster while the picture or the spacebar is held. */
+.rec-full-fast {
+  position: absolute; left: 50%; top: 14px; z-index: 5; transform: translateX(-50%); padding: 6px 14px; border-radius: 999px;
+  background: rgb(20 20 22 / .78); color: #fff; font-size: 14px; font-weight: 650; font-variant-numeric: tabular-nums; pointer-events: none;
+}
+.rec-player-full .rec-full-fast { top: max(18px, env(safe-area-inset-top)); }
+/* A phone held upright: two fingers zoom the timeline and the arrow at the top leaves, so their buttons make room. */
+@media (max-width: 520px) { .rec-full-wide { display: none; } }
