@@ -761,6 +761,14 @@ Image `nvr-viewer:vm-20261224a` (`9526f8357e55`, = `:latest`) from `git archive 
 - **Backup:** `/root/nvr-backup-20261224T112246Z/release-1.0.2.json`. The 1.0.1 and 1.0.2 installers are still there. /tmp files removed.
 - **Undo:** put that file back as `desktop-app/release.json` (root, 644). Apps already on 1.0.3 stay on it.
 
+### 15.4j Website update and app 1.0.4 (2026-12-24 12:31 UTC, approved by the user)
+
+- **Website:** image `nvr-viewer:vm-20261224c` (`4681f130e37d`, = `:latest`) from `git archive af569c8:nvr-viewer`. No migration, no settings change; only nvr-viewer was recreated. CP Plus back after 10 s without a new approval; the ISUP gateway was not touched.
+- **App 1.0.4** in `/opt/nvr-platform/desktop-app/` (SHA-256 `699602b3...4d2ea`). 1.0.1 to 1.0.3 installers are still there. /tmp files and the build folder removed.
+- **Recorders now:** both were connected with "Watch from anywhere" from the app, by the domain name: Hikvision J13218363 = `392e0f88` "Moreyeahs" with its own key (it needed a 12 character key and a restart), CP Plus `LNRT6XNE7YJK3STQ` = `4d4f47fc`. The old entries `69ad3db5` and `8bf6a946` were removed by the user.
+- **Backup:** `/root/nvr-backup-20261224T123126Z/release-1.0.3.json`.
+- **Undo:** website: `cd /opt/nvr-platform && sudo docker tag nvr-viewer:vm-20261224b nvr-viewer:latest && sudo docker compose up -d nvr-viewer`. App: put that file back as `desktop-app/release.json`; apps already on 1.0.4 stay on it.
+
 ### 15.5 Restore a dump, removal
 
 - **Restore a dump** (data loss in Postgres): stop nvr-viewer; `sudo docker compose stop postgres-backup`; restore the chosen `daily/…dump` into a fresh database (the roles exist already on the live cluster): as `postgres` on the socket (`sudo docker exec -i nvr-postgres …`) `dropdb nvr`, `createdb nvr`, then re-run the database part of `init.sql` (`revoke all on database nvr from public; grant connect on database nvr to nvr_owner, nvr_app, nvr_system, nvr_backup; grant create on database nvr to nvr_owner; create extension if not exists citext;`), then pipe the dump in: `sudo cat /var/lib/docker/volumes/nvr-backups/_data/daily/<file> | sudo docker exec -i nvr-postgres pg_restore -U postgres -d nvr --exit-on-error --single-transaction`; `sudo docker compose run --rm nvr-migrate`; start nvr-viewer and postgres-backup. The master key must be the one the dump was made with. There is no point-in-time recovery on this VM (spec §15.4).
