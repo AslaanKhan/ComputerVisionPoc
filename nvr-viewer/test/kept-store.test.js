@@ -72,7 +72,7 @@ test('the recorder is only asked a little ahead of the viewer, and on as it play
   let size = 0;
   for await (const c of chunks) { size += c.length; if (size > oneMinute * 8) break; }
   assert.ok(asked.at(-1).end > early);
-  await wait(60);
+  for (let i = 0; i < 100 && store.usage().running > 0; i += 1) await wait(30);
   assert.equal(store.usage().running, 0, 'nobody watches: the recorder is let go');
 });
 
