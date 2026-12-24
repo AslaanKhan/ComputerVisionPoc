@@ -11,6 +11,8 @@ import { NO_SEAL } from '../crypto/json-seal.js';
 import { createRecordersJson } from './recorders.json.js';
 import { createViewsJson } from './views.json.js';
 import { createToursJson } from './tours.json.js';
+import { createCameraAnglesJson } from './camera-angles.json.js';
+import { createCameraAnglesPg } from './camera-angles.pg.js';
 import { createBookmarksJson } from './bookmarks.json.js';
 import { createExportNotesJson } from './export-notes.json.js';
 import { createEvidenceRecordsJson } from './evidence.json.js';
@@ -50,6 +52,7 @@ export const REPOSITORY_METHODS = Object.freeze({
   evidence: Object.freeze(['loadAll', 'save', 'remove']),
   settingsBackups: Object.freeze(['changes', 'saveChange', 'updateChange', 'change', 'saveSnapshot', 'snapshot', 'snapshots', 'forget']),
   liveAlerts: Object.freeze(['get', 'set', 'remove', 'enabled']),
+  cameraAngles: Object.freeze(['get', 'set', 'remove']),
 });
 
 /**
@@ -69,12 +72,12 @@ export const OPENED_ON_DEMAND = Object.freeze(['liveAlerts']);
  * @typedef {Awaited<ReturnType<typeof createLiveAlertsJson>>} LiveAlertRepository
  * @typedef {{ recorders: RecorderRepository, views: ViewRepository, tours: TourRepository,
  *   bookmarks: BookmarkRepository, exportNotes: ExportNoteRepository, evidence: EvidenceRepository,
- *   settingsBackups: SettingsBackupRepository }} Repositories
+ *   settingsBackups: SettingsBackupRepository, cameraAngles: Awaited<ReturnType<typeof createCameraAnglesJson>> }} Repositories
  */
 
 /**
  * @typedef {{ recorders: string, views: string, tours: string, bookmarks: string, exportNotesDir: string,
- *   evidenceDir: string, settingsBackupsDir: string }} JsonFiles
+ *   evidenceDir: string, settingsBackupsDir: string, cameraAngles: string }} JsonFiles
  */
 
 /**
@@ -84,14 +87,15 @@ export const OPENED_ON_DEMAND = Object.freeze(['liveAlerts']);
  * @returns {Promise<Repositories>}
  */
 export async function createJsonRepositories({ files, logger = defaultLogger, seal = NO_SEAL }) {
-  const [recorders, views, tours, bookmarks] = await Promise.all([
+  const [recorders, views, tours, bookmarks, cameraAngles] = await Promise.all([
     createRecordersJson(files.recorders, { seal }),
     createViewsJson(files.views, { logger }),
     createToursJson(files.tours, { logger }),
     createBookmarksJson(files.bookmarks, { logger }),
+    createCameraAnglesJson(files.cameraAngles, { logger }),
   ]);
   return Object.freeze({
-    recorders, views, tours, bookmarks,
+    recorders, views, tours, bookmarks, cameraAngles,
     exportNotes: createExportNotesJson({ dir: files.exportNotesDir, logger }),
     evidence: createEvidenceRecordsJson({ dir: files.evidenceDir, logger }),
     settingsBackups: createSettingsBackupsJson(files.settingsBackupsDir, { seal }),
@@ -121,6 +125,7 @@ export function createPgRepositories({ db, system, liveAlertsSystem = null, came
     evidence: createEvidencePg({ db }),
     settingsBackups: createSettingsBackupsPg({ db, orgKeys }),
     liveAlerts: createLiveAlertsPg({ db, system: liveAlertsSystem }),
+    cameraAngles: createCameraAnglesPg({ db }),
   });
 }
 

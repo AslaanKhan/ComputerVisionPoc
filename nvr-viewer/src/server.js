@@ -183,6 +183,7 @@ export async function startServer() {
     files: {
       recorders: CONFIG.storeFile, views: CONFIG.viewsFile, tours: CONFIG.toursFile, bookmarks: CONFIG.bookmarksFile,
       exportNotesDir: CONFIG.exportNotesDir, evidenceDir: CONFIG.evidenceDir, settingsBackupsDir: CONFIG.settingsBackupsDir,
+      cameraAngles: CONFIG.cameraAnglesFile,
     },
     logger, seal,
   });
@@ -284,7 +285,7 @@ export async function startServer() {
     store, service, media, views, autoConnectPort: CONFIG.autoConnectPort, publicDir: CONFIG.publicDir,
     isupPort: isup.enabled ? CONFIG.isupPort : 0,
     allowedHosts: CONFIG.allowedHosts, basePath: CONFIG.basePath,
-    clips, clipMaxSecs: CONFIG.clipMaxSecs, rpcConsole: CONFIG.rpcConsole, cpplusWrites: CONFIG.cpplusWrites, lab: CONFIG.lab, warmSecs: CONFIG.warmSecs, previews, kept, settingsChanges, alerts,
+    clips, clipMaxSecs: CONFIG.clipMaxSecs, rpcConsole: CONFIG.rpcConsole, cpplusWrites: CONFIG.cpplusWrites, lab: CONFIG.lab, warmSecs: CONFIG.warmSecs, previews, kept, cameraAngles: repos.cameraAngles, settingsChanges, alerts,
     localRecorders: CONFIG.localRecorders, localSearch, serverLink, desktopRelease: createDesktopRelease({ dir: CONFIG.desktopDir, logger }),
     bookmarks, evidence, exportNotes, tours, proxyTrust, identity: pg?.stack.identity ?? null, legacyOrgId: pg?.legacyOrgId ?? null, audit: pg?.stack.audit ?? null, meter, reachability,
     // For "Show QR" on a page opened at localhost: addresses a phone on this network could open,

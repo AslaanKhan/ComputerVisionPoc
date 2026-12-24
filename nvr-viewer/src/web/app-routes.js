@@ -7,6 +7,7 @@ import { liveRoutes } from './live-routes.js';
 import { previewRoutes } from './preview-routes.js';
 import { settingsChangeRoutes } from './settings-change-routes.js';
 import { alertRoutes } from './alert-routes.js';
+import { angleRoutes } from './angle-routes.js';
 import { bookmarkRoutes } from './bookmark-routes.js';
 import { evidenceRoutes } from './evidence-routes.js';
 import { tourRoutes } from './tour-routes.js';
@@ -38,7 +39,7 @@ export function appRoutes({
   allowLocalRecorders = allowLoopbackRecorders(), clips = null, clipMaxSecs, exportNotes = null,
   evidence = null, bookmarks = null, tours = null, previews = null, live, warmSecs = 0, playbackOwners = undefined, meter = null,
   reachability = createReachabilityLog({ logger }), whoIs = null, blockPrivateTargets = undefined,
-  localRecorders = true, localSearch = null, serverLink = null, desktopRelease = null, kept = null, streamSeats = undefined,
+  localRecorders = true, localSearch = null, serverLink = null, desktopRelease = null, kept = null, streamSeats = undefined, cameraAngles = null,
 }) {
   const findNvr = async (res, id) => {
     const nvr = await store.get(id);
@@ -48,12 +49,13 @@ export function appRoutes({
   return [
     ...buildRoutes({
       store, service, media, views, autoConnectPort, isupPort, reachability, playback, rpcConsole, lab, phoneLinks, localRecorders,
-      lifecycle: createRecorderLifecycle({ settingsChanges, alerts, serverLink }), allowLocalRecorders, playbackOwners, blockPrivateTargets,
+      lifecycle: createRecorderLifecycle({ settingsChanges, alerts, serverLink, cameraAngles }), allowLocalRecorders, playbackOwners, blockPrivateTargets,
       kept, streamSeats, logger,
     }),
     ...clipRoutes({ store, service, clips, ensureStream, playback, clipMaxSecs, notes: exportNotes, meter }),
     ...evidenceRoutes({ store, packs: evidence, whoIs }),
     ...bookmarkRoutes({ store, bookmarks }),
+    ...angleRoutes({ findNvr, angles: cameraAngles }),
     ...certificateRoutes({ store, service }),
     ...serverLinkRoutes({ store, serverLink }),
     ...localSearchRoutes({ localSearch }),

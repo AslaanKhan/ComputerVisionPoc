@@ -66,6 +66,9 @@ export function createRecordingsApi(appApi = {}) {
     },
     /** Ends a play session; also works while the page is closing. */
     stop: (id, stream) => call('DELETE', `${base(id)}/playback/${encodeURIComponent(stream)}`, undefined, { keepalive: true }),
+    /** Which cameras see the same place: { pairs: [[4, 13], …] }. */
+    angles: (id) => call('GET', `${base(id)}/angles`),
+    saveAngles: (id, pairs) => call('PUT', `${base(id)}/angles`, { pairs }),
     /** Whether the server keeps timeline preview pictures: { enabled, everySecs, … }. */
     previews: () => call('GET', 'api/previews'),
     /** @returns {Promise<{ id: string, name: string }[]>} */

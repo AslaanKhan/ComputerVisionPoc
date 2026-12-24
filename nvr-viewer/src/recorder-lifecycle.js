@@ -22,9 +22,10 @@ export const identityChanged = (old, next) => IDENTITY_KEYS.some((k) => String(o
 /**
  * @param {{ settingsChanges?: { forget: (id: string) => Promise<unknown> }|null,
  *   alerts?: { hasChanges: (id: string) => boolean|Promise<boolean>, forget: (id: string) => Promise<unknown> }|null,
- *   serverLink?: { hasKept: (id: string) => Promise<boolean>, forget: (id: string) => Promise<unknown> }|null }} deps
+ *   serverLink?: { hasKept: (id: string) => Promise<boolean>, forget: (id: string) => Promise<unknown> }|null,
+ *   cameraAngles?: { remove: (id: string) => Promise<unknown> }|null }} deps
  */
-export function createRecorderLifecycle({ settingsChanges = null, alerts = null, serverLink = null } = {}) {
+export function createRecorderLifecycle({ settingsChanges = null, alerts = null, serverLink = null, cameraAngles = null } = {}) {
   return Object.freeze({
     /** Why the recorder's identity may not change or the entry be removed now ('' when it may). @returns {Promise<string>} */
     blockReason: async (nvrId) => ((await alerts?.hasChanges?.(nvrId)) ? ALERTS_CHANGED_TEXT : ''),
@@ -40,6 +41,7 @@ export function createRecorderLifecycle({ settingsChanges = null, alerts = null,
       await settingsChanges?.forget(nvrId);
       await alerts?.forget(nvrId);
       await serverLink?.forget(nvrId);
+      await cameraAngles?.remove(nvrId);
     },
   });
 }

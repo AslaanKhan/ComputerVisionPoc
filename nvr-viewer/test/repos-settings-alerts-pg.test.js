@@ -7,6 +7,8 @@ import { createLiveAlertsPg } from '../src/repos/live-alerts.pg.js';
 import { createRecordersPg } from '../src/repos/recorders.pg.js';
 import { settingsBackupsContract } from './contracts/settings-backups.contract.js';
 import { liveAlertsContract } from './contracts/live-alerts.contract.js';
+import { cameraAnglesContract } from './contracts/camera-angles.contract.js';
+import { createCameraAnglesPg } from '../src/repos/camera-angles.pg.js';
 import { contractFactory, openRepoWorld, UNLIMITED } from './helpers/pg-repos.js';
 
 /** The recorders the contract suites point at. */
@@ -20,6 +22,10 @@ settingsBackupsContract('Postgres', contractFactory(
 ));
 liveAlertsContract('Postgres', contractFactory(
   (w, a) => createLiveAlertsPg({ db: w.t.db }).forScope(w.scopeOf(a.org)),
+  seed('ab12cd34', 'ef56ab78'),
+));
+cameraAnglesContract('Postgres', contractFactory(
+  (w, a) => createCameraAnglesPg({ db: w.t.db }).forScope(w.scopeOf(a.org)),
   seed('ab12cd34', 'ef56ab78'),
 ));
 
@@ -37,6 +43,7 @@ async function withTwoOrgs(fn) {
     const repos = (org) => ({
       backups: createSettingsBackupsPg({ db: w.t.db, orgKeys: w.orgKeys }).forScope(w.scopeOf(org)),
       alerts: createLiveAlertsPg({ db: w.t.db }).forScope(w.scopeOf(org)),
+      angles: createCameraAnglesPg({ db: w.t.db }).forScope(w.scopeOf(org)),
     });
     const theirs = repos(b.org);
     await theirs.backups.saveChange('bbbb0001', change);
@@ -95,6 +102,17 @@ test('a live-alert write keeps the recorder\'s updatedAt', () => withTwoOrgs(asy
   const again = await createRecordersPg({ db: w.t.db, system: w.t.systemFor('src/repos/recorders.pg.js'), orgKeys: w.orgKeys })
     .forScope(w.scopeOf(a.org)).get(added.id);
   assert.equal(again.updatedAt, added.updatedAt);
+}));
+
+test('org A never reads or changes org B\'s other angles, and a write keeps the recorder\'s updated_at', () => withTwoOrgs(async ({ w, mine, theirs }) => {
+  const updatedAt = async () => (await w.t.admin.query("select updated_at from app.recorders where public_id = 'bbbb0001'")).rows[0].updated_at;
+  const before = await updatedAt();
+  await theirs.angles.set('bbbb0001', [[1, 2]]);
+  assert.deepEqual(await updatedAt(), before);
+  assert.deepEqual([...await mine.angles.get('bbbb0001')], []);
+  await assert.rejects(mine.angles.set('bbbb0001', [[3, 4]]), /does not exist/);
+  await mine.angles.remove('bbbb0001');
+  assert.deepEqual((await theirs.angles.get('bbbb0001')).map((p) => [...p]), [[1, 2]]);
 }));
 
 test('live alerts count as on when enabled is truthy, as the JSON file reads them', () => withTwoOrgs(async ({ w, a }) => {

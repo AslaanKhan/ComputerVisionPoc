@@ -15,6 +15,8 @@ import { exportNotesContract } from './contracts/export-notes.contract.js';
 import { evidenceContract } from './contracts/evidence.contract.js';
 import { settingsBackupsContract } from './contracts/settings-backups.contract.js';
 import { liveAlertsContract } from './contracts/live-alerts.contract.js';
+import { cameraAnglesContract } from './contracts/camera-angles.contract.js';
+import { createCameraAnglesJson } from '../src/repos/camera-angles.json.js';
 
 const silent = { info() {}, warn() {}, error() {} };
 
@@ -40,3 +42,4 @@ exportNotesContract('JSON', jsonFactory((dir) => createExportNotesJson({ dir: pa
 evidenceContract('JSON', jsonFactory((dir) => createEvidenceRecordsJson({ dir, logger: silent })));
 settingsBackupsContract('JSON', jsonFactory((dir) => createSettingsBackupsJson(dir)));
 liveAlertsContract('JSON', jsonFactory((dir) => createLiveAlertsJson(path.join(dir, 'live-alerts.json'))));
+cameraAnglesContract('JSON', jsonFactory((dir) => createCameraAnglesJson(path.join(dir, 'camera-angles.json'), { logger: silent })));

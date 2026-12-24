@@ -19,6 +19,7 @@ import { createEventMarkSource, filterEvents } from './event-marks.js';
 import { bookmarkApi } from './bookmark-api.js';
 import { createDaySource } from './day-source.js';
 import { createFullView } from './full-view.js';
+import { createAngles } from './angles.js';
 import { createHeldPicture, pictureBlob, pictureName, saveBlob } from './held-picture.js';
 import { caps } from '../caps.js';
 import { createBookmarksPanel } from './bookmarks.js';
@@ -163,8 +164,26 @@ export function mountRecordings(container, { api: appApi = {}, nvrs = [], onClos
     canDownload: () => caps.can('exports.download', { nvrId: state.nvrId, cameraNo: state.cameraNo }),
     onSaved: () => saved.refresh(),
   });
+  // The cameras that see the same place from another side, under the recording (angles.js).
+  const angles = createAngles({
+    api, formatClock, canEdit: (nvrId) => caps.can('recorders.manage', { nvrId }),
+    openCamera: (cameraNo) => {
+      const at = player.position();
+      if (at !== null) { jumpTo(cameraNo, at, 0); return; }
+      state.cameraNo = cameraNo;
+      cameraSelect.value = String(cameraNo);
+      loadDay();
+      refreshCalendar();
+    },
+  });
+  let isPlaying = false;
+  function followAngles() {
+    const position = player.position();
+    if (position === null || document.hidden || fullView.isOn() || state.view !== 'timeline') { angles.rest(); return; }
+    angles.follow({ position, isPlaying, rate: player.speed() });
+  }
   const single = el('section', { className: 'rec-single' }, [
-    fullView.element, controls.row, dayMarks.strip, timeline.element, saved.exportRow,
+    fullView.element, controls.row, dayMarks.strip, timeline.element, angles.element, saved.exportRow,
   ]);
   const many = el('section', { className: 'rec-many', attrs: { hidden: '' } });
   const body = el('div', { className: 'rec-body' }, [single, many]);
@@ -174,7 +193,7 @@ export function mountRecordings(container, { api: appApi = {}, nvrs = [], onClos
     onPick: (date) => pickDate(date),
   });
   // Beside the video, so the picture, the day bar and what goes with them fit one screen.
-  const dayTools = el('div', { className: 'rec-day-tools' }, [dayMarks.panel, legend()]);
+  const dayTools = el('div', { className: 'rec-day-tools' }, [dayMarks.panel, angles.editButton, legend()]);
   const main = el('div', { className: 'rec-main' }, [body, el('aside', { className: 'rec-side', attrs: { 'aria-label': 'Calendar and marks' } }, [calendar.element, dayTools])]);
   // Events: the recorder's own log for the chosen day and camera.
   const events = createEventsPanel({
@@ -246,6 +265,7 @@ export function mountRecordings(container, { api: appApi = {}, nvrs = [], onClos
       controls.clock.textContent = `${timeOfDay(secs)} · ${longDate(dateOf(secs))}`;
       if (dateOf(secs) === state.date) timeline.setPlayhead(secs);
       fullView.setPosition(secs);
+      followAngles();
     },
   });
 
@@ -287,6 +307,9 @@ export function mountRecordings(container, { api: appApi = {}, nvrs = [], onClos
     stage.classList.toggle('rec-stage-held', held.current() !== null);
     if (s === 'playing') zoom.refresh(); // the next moment keeps the zoom
     fullView.setState(s);
+    isPlaying = s === 'playing';
+    if (s === 'paused') followAngles();
+    else if (s === 'ended' || s === 'error' || s === 'idle') angles.rest();
     controls.toggle.textContent = s === 'playing' || s === 'starting' || s === 'slow' ? 'Pause' : 'Play';
   }
 
@@ -341,7 +364,7 @@ export function mountRecordings(container, { api: appApi = {}, nvrs = [], onClos
     bookmarks.element.hidden = view !== 'bookmarks';
     sync.element.hidden = view !== 'sync';
     tabs.select(view);
-    if (view !== 'timeline') player.stop();
+    if (view !== 'timeline') { player.stop(); angles.rest(); }
     if (was === 'sync' && view !== 'sync') sync.leave();
     if (view === 'events') events.load();
     if (view === 'bookmarks') bookmarks.load();
@@ -413,6 +436,7 @@ export function mountRecordings(container, { api: appApi = {}, nvrs = [], onClos
     const to = formatClock(start + DAY_SECS - 1);
     const all = state.cameraNo === ALL;
     showCamera(`${state.nvrId}:${state.cameraNo}`);
+    angles.setCamera({ nvrId: state.nvrId, cameraNo: state.cameraNo, cameras: state.cameras, buffered: Boolean(state.support.buffered && state.support.playback) });
     single.hidden = all;
     dayTools.hidden = all;
     saved.update();
@@ -479,6 +503,7 @@ export function mountRecordings(container, { api: appApi = {}, nvrs = [], onClos
     state.load += 1;
     const stale = () => mine !== state.recorderLoad;
     player.stop();
+    angles.forget();
     showNotice('');
     state.support = null;
     cameraSelect.replaceChildren();
@@ -554,7 +579,7 @@ export function mountRecordings(container, { api: appApi = {}, nvrs = [], onClos
     loadDay();
     refreshEvents();
   });
-  const onPageHide = () => { player.stop(); sync.leave(); };
+  const onPageHide = () => { player.stop(); angles.rest(); sync.leave(); };
   window.addEventListener('pagehide', onPageHide);
 
   showState('idle');
@@ -572,6 +597,7 @@ export function mountRecordings(container, { api: appApi = {}, nvrs = [], onClos
       dayMarks.clear();
       state.overview?.cancel();
       player.stop();
+      angles.rest();
       sync.leave();
       fullView.destroy();
       saved.destroy();
