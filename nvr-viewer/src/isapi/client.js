@@ -54,6 +54,9 @@ function mapRequestError(err) {
   throw err;
 }
 
+/** The recorder's own word for a refusal ("badXmlContent"), or ''. */
+const reasonOf = (res) => /<(?:\w+:)?subStatusCode>\s*([\w .-]{1,60}?)\s*</.exec(res.body ? res.body.toString('utf8') : '')?.[1] ?? '';
+
 function checkStatus(res) {
   if (res.status >= 200 && res.status < 300) return res;
   const location = String(res.headers?.location ?? '');
@@ -61,9 +64,9 @@ function checkStatus(res) {
     throw new IsapiError('HTTP_ERROR', 'This recorder only answers over HTTPS. Tick "Use HTTPS" and set the web port to 443.', res.status);
   }
   if (res.status === 401) throw new IsapiError('AUTH_FAILED', undefined, 401);
-  if (res.status === 403) throw new IsapiError('FORBIDDEN', undefined, 403);
+  if (res.status === 403) throw Object.assign(new IsapiError('FORBIDDEN', undefined, 403), { reason: reasonOf(res) });
   if (res.status === 404) throw new IsapiError('NOT_FOUND', undefined, 404);
-  throw new IsapiError('HTTP_ERROR', `The recorder returned an unexpected error (code ${res.status}). Try again in a moment.`, res.status);
+  throw Object.assign(new IsapiError('HTTP_ERROR', `The recorder returned an unexpected error (code ${res.status}). Try again in a moment.`, res.status), { reason: reasonOf(res) });
 }
 
 /**

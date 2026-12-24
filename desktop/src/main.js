@@ -122,7 +122,7 @@ async function start() {
     app.relaunch();
     quitSoon();
   };
-  const desktopApi = createDesktopApi({ info, engineState: host.state, login, updates, whatsNew, troubleshooter, openLogs, restart, openWindow: () => windows?.show(), publish: createPublisher({ memory, serverUrl: config.url, earlierHosts: config.earlierHosts }) });
+  const desktopApi = createDesktopApi({ info, engineState: host.state, login, updates, whatsNew, troubleshooter, openLogs, restart, openWindow: () => windows?.show(), publish: createPublisher({ memory, serverUrl: config.url, earlierHosts: config.earlierHosts, logger }) });
   const gateway = createGateway({
     server, jar, engine: host.backend, waitForEngine: true, memory, info, desktopApi, logger,
     serveFile: createPages({ publicDir: path.join(VIEWER_DIR, 'public'), createStaticHandler }),

@@ -22,10 +22,11 @@ async function setup(t, { link = LINK, connect = () => [200, { ...LINK, before: 
   w.server.routes['POST /api/nvrs'] = add;
   w.server.routes[`DELETE /api/nvrs/${NEW}`] = () => { onServer.delete(NEW); return [200, {}]; };
   await w.gateway.readLocal();
-  const publish = createPublisher({ memory: w.memory, serverUrl: 'https://203.0.113.5/nvr/', earlierHosts: ['198.51.100.7'] });
+  const warned = [];
+  const publish = createPublisher({ memory: w.memory, serverUrl: 'https://203.0.113.5/nvr/', earlierHosts: ['198.51.100.7'], logger: { warn: (m) => warned.push(m) } });
   const ask = async (method, more = '', body = {}) => publish({ req: { method }, gateway: w.gateway, body: async () => body }, [L1, 'connection', ...(more ? [more] : [])]);
   const sent = (side, method, path) => w[side].asked.filter((a) => a.method === method && a.path === path);
-  return { ...w, ask, sent, onServer, add };
+  return { ...w, ask, sent, onServer, add, warned };
 }
 
 test('the Recorder ID comes from the serial number, and keys are fit for ISUP', () => {
@@ -64,6 +65,7 @@ test('when the recorder refuses, the entry on the server goes again', async (t) 
   assert.match(got.json.error, /Not allowed\. Everything is as it was before\./);
   assert.equal(w.sent('server', 'DELETE', `/api/nvrs/${NEW}`).length, 1);
   assert.deepEqual(w.memory.get('published'), {});
+  assert.match(w.warned.join(), /Shed: FORBIDDEN: Not allowed\./, 'the reason is in the log');
 });
 
 test('CP Plus: the login is tried here once before our server gets it', async (t) => {

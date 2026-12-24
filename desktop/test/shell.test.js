@@ -105,12 +105,12 @@ test('searching this network goes to the engine, only for someone signed in', as
   const asked = [];
   const api = createDesktopApi({ info: () => ({}), engineState: () => ({ running: true, reason: '' }), login: { get: () => false, set() {} }, openWindow() {} });
   const fail = (status) => ({ status });
-  const ctx = (signedIn, engine) => ({ req: { method: 'POST' }, url: new URL('http://x/api/desktop/search'), signedIn, gateway: { ok: (d) => ({ status: 200, json: d }), fail, pairing: {}, engine: () => engine } });
+  const ctx = (signedIn, engine) => ({ req: { method: 'POST' }, url: new URL('http://x/api/desktop/search'), signedIn, body: async () => ({ ranges: ['192.168.3.x'] }), gateway: { ok: (d) => ({ status: 200, json: d }), fail, pairing: {}, engine: () => engine } });
   const engine = { call: async (...a) => { asked.push(a); return { status: 200 }; } };
   assert.equal((await api(ctx(false, engine))).status, 401);
   assert.equal((await api(ctx(true, null))).status, 503);
   assert.equal((await api(ctx(true, engine))).status, 200);
-  assert.deepEqual(asked, [['POST', '/api/local-search', { body: {} }]]);
+  assert.deepEqual(asked, [['POST', '/api/local-search', { body: { ranges: ['192.168.3.x'] } }]]);
 });
 
 test('a file that is locked for a moment does not stop the app, and is written a little later', async (t) => {

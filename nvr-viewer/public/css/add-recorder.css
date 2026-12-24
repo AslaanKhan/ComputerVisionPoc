@@ -50,24 +50,37 @@
 .add-brand-help[hidden] { display: none; }
 .add-brand-help.field-error { color: var(--bad); }
 
-/* ---------- "Found on this network" (desktop app) ---------- */
-.add-near { display: grid; gap: 8px; }
+/* ---------- Finding recorders (desktop app) ---------- */
+.add-near { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; }
 .add-near[hidden] { display: none; }
-.add-near-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; min-height: 30px; font-size: 12.5px; font-weight: 600; }
-.add-near-head:has(.add-spinner) { justify-content: start; font-weight: 400; color: var(--text-2); }
-.add-near-list { margin: 0; padding: 0; list-style: none; display: grid; gap: 6px; max-height: 232px; overflow-y: auto; }
-.add-near-item {
-  width: 100%; display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 10px; align-items: center; padding: 9px 12px;
-  border: 1px solid var(--line-2); border-radius: var(--radius); background: var(--raised); color: inherit; font: inherit; text-align: left; cursor: pointer;
+.add-near small { flex: 1 1 220px; color: var(--text-2); font-size: 12px; line-height: 1.45; }
+dialog.find-dialog { width: min(620px, calc(100vw - 32px)); max-height: calc(100dvh - 32px); }
+.find-dialog h3 { margin: 4px 0 0; font-size: 12.5px; font-weight: 600; }
+.find-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; min-height: 30px; }
+.find-scroll { display: grid; align-content: start; gap: 8px; max-height: min(46dvh, 440px); overflow-y: auto; }
+.find-list { margin: 0; padding: 0; list-style: none; display: grid; gap: 6px; }
+.find-item {
+  display: grid; grid-template-columns: auto auto minmax(0, 1fr); gap: 10px; align-items: center; padding: 8px 12px;
+  border: 1px solid var(--line-2); border-radius: var(--radius); background: var(--raised);
 }
-.add-near-item:hover:not(:disabled) { border-color: var(--text-3); }
-.add-near-item:disabled { opacity: .6; cursor: default; }
-.add-near-item.is-picked { border-color: var(--accent-line); background: var(--accent-soft); }
-.add-near-item .icon { color: var(--text-3); }
-.add-near-item.is-picked .icon { color: var(--accent); }
-.add-near-text { display: grid; gap: 1px; }
-.add-near-text strong { font-weight: 600; }
-.add-near-text small { color: var(--text-2); font-size: 12px; }
+li.find-item { grid-template-columns: 20px minmax(0, 1fr); }
+label.find-item { cursor: pointer; }
+label.find-item:hover { border-color: var(--text-3); }
+label.find-item:has(input:checked) { border-color: var(--accent-line); background: var(--accent-soft); }
+label.find-item.is-off { opacity: .6; cursor: default; border-color: var(--line-2); }
+.find-item input { margin: 0; accent-color: var(--accent); }
+.find-item .icon { color: var(--text-3); }
+.find-item.is-ok .icon { color: var(--good); }
+.find-item.is-wrong .icon { color: var(--bad); }
+.find-text { display: grid; gap: 1px; min-width: 0; }
+.find-text strong { font-weight: 600; overflow-wrap: anywhere; }
+.find-text small { color: var(--text-2); font-size: 12px; }
+.find-range { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 6px 10px; align-items: end; }
+.find-range small { grid-column: 1 / -1; color: var(--text-2); font-size: 12px; line-height: 1.45; }
+.find-logins { display: grid; gap: 12px; max-height: min(46dvh, 440px); overflow-y: auto; }
+.find-logins[hidden], .find-dialog .form-grid[hidden] { display: none; }
+.find-logins fieldset { margin: 0; padding: 0; border: 0; min-width: 0; }
+.find-logins legend { padding: 0; margin-bottom: 6px; font-weight: 600; font-size: 12.5px; }
 
 /* ---------- Fields ---------- */
 #nvr-dialog .field input::placeholder { color: var(--text-3); opacity: 1; }

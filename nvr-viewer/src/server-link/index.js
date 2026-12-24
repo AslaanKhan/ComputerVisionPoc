@@ -103,7 +103,10 @@ export function createServerLink({ service, file, seal, serialOf = async () => '
       const changed = link.withServer(document, to);
       // A second try must not take our own settings for the ones from before.
       if (!(await kept.get(nvr.id))) await kept.put(nvr.id, { at: now(), kind: link.kind, serial: await serialOf(nvr), document, shown: (await link.describe(document)).now });
-      await link.write(changed);
+      await link.write(changed).catch((err) => {
+        logger.warn(`${nvr.name || nvr.id}: did not take the settings to connect to the server (${link.kind}, ${err?.code ?? err?.name}): ${err?.message}`);
+        throw err;
+      });
       const after = await link.read();
       if (!link.isSet(after, to)) throw new IsapiError('NOT_APPLIED', "The recorder took the change but still shows its old settings. Nothing else was done; you can put it back.");
       logger.info(`${nvr.name || nvr.id}: set to connect to the server (${link.kind}).`);

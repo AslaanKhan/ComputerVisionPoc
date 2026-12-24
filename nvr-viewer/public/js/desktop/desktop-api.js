@@ -20,8 +20,8 @@ export const desktopApi = Object.freeze({
   release: () => call('GET', 'api/desktop-app'),
   state: () => call('GET', 'api/desktop/state'),
   saveSettings: (settings) => call('PUT', 'api/desktop/settings', settings),
-  /** Recorders and cameras on this PC's network: { devices, networks }. Signs in to none of them. */
-  search: () => call('POST', 'api/desktop/search', {}),
+  /** Recorders and cameras on this PC's network, and on others named like 192.168.3.x: { devices, networks }. Signs in to none. */
+  search: (ranges = []) => call('POST', 'api/desktop/search', { ranges }),
   openWindow: () => call('POST', 'api/desktop/window', {}),
   checkUpdate: () => call('POST', 'api/desktop/updates/check', {}),
   installUpdate: () => call('POST', 'api/desktop/updates/install', {}),

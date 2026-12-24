@@ -67,6 +67,7 @@ test('Hikvision: connects to our server with ISUP 5.0, keeps the rest, and puts 
   const doc = ehomeOf(state.ehome);
   assert.equal(String(doc.ipAddress), OURS.address);
   assert.equal(doc.addressingFormatType, 'ipaddress');
+  assert.equal(doc.hostName, undefined, 'one way to name the server, never both');
   assert.equal(doc.protocolVersion, 'v5.0');
   assert.equal(doc.key, OURS.key);
   assert.equal(String(doc.videoGatewayPort), '8000');
@@ -80,6 +81,28 @@ test('Hikvision: connects to our server with ISUP 5.0, keeps the rest, and puts 
   assert.equal(back.before, null);
   assert.doesNotMatch(state.ehome, /\*\*\*/);
   await assert.rejects(link.putBack(NVR), { code: 'NOT_FOUND' });
+});
+
+test('Hikvision: a recorder connected by IP address takes our domain name, with the IP gone, and gets its IP back', async (t) => {
+  const byIp = EHOME.replace('<addressingFormatType>hostname</addressingFormatType><hostName>old.example.test</hostName>', '<addressingFormatType>ipaddress</addressingFormatType><ipAddress>203.0.113.9</ipAddress>');
+  const { state, service } = hikvision({ ehome: byIp });
+  const { link } = await setup(t, service);
+  await link.connect(NVR, { ...OURS, address: 'nvr.example.test' });
+  const doc = ehomeOf(state.ehome);
+  assert.deepEqual([doc.addressingFormatType, doc.hostName, doc.ipAddress], ['hostname', 'nvr.example.test', undefined]);
+  assert.equal((await link.putBack(NVR)).now.address, '203.0.113.9');
+});
+
+test('Hikvision: the recorder\'s own reason for refusing reaches the person and the log; a missing right keeps its own words', async (t) => {
+  const refuseWith = (reason) => { const got = hikvision(); const settings = got.service.settingsClient; return { settingsClient: async () => { const s = await settings(); return { ...s, client: { ...s.client, put: async () => { throw Object.assign(new IsapiError('FORBIDDEN'), { reason }); } } }; } }; };
+  const warned = [];
+  const dir = await mkdtemp(path.join(tmpdir(), 'nvr-link-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const make = (reason, n) => createServerLink({ service: refuseWith(reason), file: path.join(dir, `${n}.json`), seal: createJsonSeal(randomBytes(32).toString('base64')), logger: { info() {}, warn: (m) => warned.push(m) } });
+  await assert.rejects(make('badXmlContent', 1).connect(NVR, OURS), { code: 'REJECTED', message: /It says: badXmlContent/ });
+  assert.match(warned[0], /Shop.*isup.*badXmlContent/);
+  assert.ok(!warned.join().includes(OURS.key), 'never the key');
+  await assert.rejects(make('lowPrivilege', 2).connect(NVR, OURS), { code: 'FORBIDDEN' });
 });
 
 test('Hikvision: a model without a key setting, or with other names, is not touched', async (t) => {
@@ -158,4 +181,14 @@ test('kept settings that no longer open are put aside, and the rest goes on', as
   assert.equal((await other.read(NVR)).before, null);
   await other.forget(NVR.id);
   assert.ok((await readdir(dir)).some((name) => name.includes('unreadable')));
+});
+
+test('Hikvision: earlier settings that name the server both ways go back with only the one in use', async (t) => {
+  const both = EHOME.replace('<hostName>', '<ipAddress>0.0.0.0</ipAddress><hostName>');
+  const { state, service } = hikvision({ ehome: both });
+  const { link } = await setup(t, service);
+  await link.connect(NVR, OURS);
+  await link.putBack(NVR);
+  const doc = ehomeOf(state.puts.at(-1));
+  assert.deepEqual([doc.hostName, doc.ipAddress, doc.key], ['old.example.test', undefined, undefined]);
 });

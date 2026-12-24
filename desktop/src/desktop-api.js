@@ -45,7 +45,7 @@ export function createDesktopApi({ info, engineState, login, openWindow, updates
     if (key === 'POST whats-new/seen' && whatsNew) { whatsNew.markSeen(); return ok({}); }
     if (key === 'POST search') {
       const engine = gateway.engine();
-      return engine ? engine.call('POST', '/api/local-search', { body: {} }) : fail(503, 'UNAVAILABLE', 'The part of this app that talks to recorders on this network is not running.');
+      return engine ? engine.call('POST', '/api/local-search', { body: { ranges: (await ctx.body())?.ranges ?? [] } }) : fail(503, 'UNAVAILABLE', 'The part of this app that talks to recorders on this network is not running.');
     }
     if (parts[0] === 'recorders' && publish) return publish(ctx, parts.slice(1));
     return null;

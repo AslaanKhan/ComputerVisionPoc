@@ -10,7 +10,6 @@ import { updateNvr } from './add-api.js';
 import { renderFound, renderResult, renderSetup } from './add-render.js';
 import { wireQrScan } from './qr-scan-apply.js';
 import { appInfoFrom, loadAppInfo } from './app-info.js';
-import { createFoundList, formValuesOf } from './desktop/found-list.js';
 
 const AUTO_CLOSE_MS = 1800;
 // brand: which recorder "at another site" (CP Plus logs in; Hikvision uses an ISUP key), or
@@ -40,7 +39,7 @@ function queryUi() {
     setupIsupPort: $('add-setup-isup-port'), brandPick: $('add-brand'), keyHelp: $('f-isup-key-help'),
     makeKey: $('add-make-key'), brandHelp: $('add-brand-help'),
     primary: $('add-primary'), back: $('add-back'), skip: $('add-skip'), check: $('add-check'),
-    localHelp: $('add-local-help'), remoteHelp: $('add-remote-help'), desktopHint: $('add-desktop-hint'), desktopLink: $('add-desktop-link'), near: $('add-near'), place: $('add-place'),
+    localHelp: $('add-local-help'), remoteHelp: $('add-remote-help'), desktopHint: $('add-desktop-hint'), desktopLink: $('add-desktop-link'), near: $('add-near'), find: $('add-find'), place: $('add-place'),
     cancel: $('cancel-btn'), close: $('close-btn'), scan: $('add-scan-btn'), scanResult: $('add-scan-result'),
   });
 }
@@ -69,7 +68,6 @@ export function createNvrDialog({ onSaved }) {
   let info = appInfoFrom(null);
   let run = 0; // bumps on open/close so late answers from an old attempt are ignored
   let closeTimer = null;
-  const near = createFoundList(ui.near, { onPick: useFound });
 
   const isEdit = () => state.mode === 'edit';
   const isIsupMode = () => state.where === 'remote' && state.brand === 'hikvision';
@@ -119,21 +117,10 @@ export function createNvrDialog({ onSaved }) {
     ui.remoteHelp.textContent = 'It connects to our server, for everyone allowed';
   }
 
-  /** Fills in everything but the login; picking another address by hand starts from the usual values again. */
-  function useFound(device) {
-    fillFound(formValuesOf(device));
-    clearFieldErrors(form);
-    hideResult();
-    setState({ found: null });
-    form.elements[form.elements.username.value ? 'password' : 'username'].focus();
-  }
-  function fillFound({ host, vendor, httpPort, useHttps, sdkPort }) {
-    const { elements } = form;
-    if (host !== undefined) elements.host.value = host;
-    applyVendor(vendor);
-    elements.httpPort.value = httpPort || elements.httpPort.defaultValue;
-    elements.sdkPort.value = sdkPort || elements.sdkPort.defaultValue;
-    elements.useHttps.checked = useHttps;
+  /** The desktop app's search window; once something was added there, this one is done too. */
+  async function findOnNetwork() {
+    const { openFind } = await import('./desktop/find-dialog.js');
+    if (await openFind({ onSaved })) close();
   }
 
   /** Learns once where this page runs; a new recorder then starts at a place that is offered. */
@@ -141,7 +128,6 @@ export function createNvrDialog({ onSaved }) {
     const token = run;
     info = await loadAppInfo();
     if (token !== run) return;
-    if (info.desktop && !isEdit()) near.start();
     if (!isEdit() && state.where === 'local' && !info.localRecorders) {
       form.elements.where.value = 'remote';
       setState({ where: 'remote' });
@@ -352,13 +338,14 @@ export function createNvrDialog({ onSaved }) {
 
   form.addEventListener('submit', (e) => { e.preventDefault(); primaryAction(); });
   wireQrScan({ form, button: ui.scan, box: ui.scanResult });
+  ui.find.addEventListener('click', () => { if (!state.busy) findOnNetwork(); });
   ui.skip.addEventListener('click', () => { if (!state.busy) goToName(); });
   ui.check.addEventListener('click', () => { if (!state.busy) checkConnection(); });
   ui.back.addEventListener('click', () => { hideResult(); setState({ step: 'connect' }); focusStep(); });
   ui.cancel.addEventListener('click', close);
   ui.close.addEventListener('click', close);
   ui.desktopLink.addEventListener('click', close);
-  ui.dialog.addEventListener('close', () => { clearTimeout(closeTimer); run += 1; near.stop(); });
+  ui.dialog.addEventListener('close', () => { clearTimeout(closeTimer); run += 1; });
   ui.advanced.addEventListener('toggle', () => render(state.step));
   [ui.connect, ui.name, ui.done].forEach((section) => section.addEventListener('animationend', (e) => {
     if (e.target === section) section.classList.remove('add-step-in');
@@ -388,7 +375,6 @@ export function createNvrDialog({ onSaved }) {
   form.addEventListener('input', (e) => {
     if (e.target.name === 'where' || e.target.name === 'remoteBrand') return;
     clearFieldError(e.target);
-    if (e.target.name === 'host' && near.unpick()) fillFound({ vendor: 'auto', httpPort: '', useHttps: false, sdkPort: '' });
     if (state.found && ui.connect.contains(e.target)) setState({ found: null });
   });
 

@@ -1,5 +1,16 @@
 [
   {
+    "version": "1.0.3",
+    "date": "2026-12-24",
+    "items": [
+      { "kind": "new", "text": "Search the network with a button, tick one or several recorders and cameras, and add them together with one login or one each." },
+      { "kind": "new", "text": "The search can also look at another network you name, such as 192.168.3.x, where offices often keep their recorders." },
+      { "kind": "better", "text": "Recorders are listed apart from single cameras, and more Hikvision recorders are recognised." },
+      { "kind": "fixed", "text": "Watch from anywhere: a Hikvision recorder that was connected by IP address can now be connected to our server." },
+      { "kind": "better", "text": "When a recorder refuses a change, the app says the reason the recorder gave." }
+    ]
+  },
+  {
     "version": "1.0.2",
     "date": "2026-12-24",
     "items": [

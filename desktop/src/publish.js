@@ -30,13 +30,13 @@ const TEXT = Object.freeze({
 });
 
 /**
- * @param {{ memory: { get: Function, set: Function }, serverUrl: string, earlierHosts?: readonly string[] }} deps
+ * @param {{ memory: { get: Function, set: Function }, serverUrl: string, earlierHosts?: readonly string[], logger?: { warn: Function } }} deps
  *   earlierHosts: other addresses of the same server; a recorder set to one of them is connected to ours
  *   memory "published": { [local id]: { serverId, orgId } }, or { pending, orgId } from just before our server
  *   is asked for an entry until its answer is known (pending: the Recorder ID asked for)
  * @returns {(ctx: object, parts: string[]) => Promise<object|null>}  answers /api/desktop/recorders/<id>/connection
  */
-export function createPublisher({ memory, serverUrl, earlierHosts = [] }) {
+export function createPublisher({ memory, serverUrl, earlierHosts = [], logger = { warn() {} } }) {
   const address = new URL(serverUrl).hostname;
   const published = () => memory.get('published') ?? {};
   const note = (id, value) => { const { [id]: _old, ...rest } = published(); memory.set('published', value ? { ...rest, [id]: value } : rest); };
@@ -186,7 +186,17 @@ export function createPublisher({ memory, serverUrl, earlierHosts = [] }) {
     if (more === 'progress') return req.method === 'GET' ? progress(gateway, id) : null;
     if (more) return null;
     if (req.method === 'GET') return look(gateway, id);
-    if (req.method === 'POST') return connect(gateway, id, await ctx.body());
+    if (req.method === 'POST') {
+      const failed = (code, why) => logger.warn(`Watch from anywhere, ${gateway.localRecorder(id)?.name ?? id}: ${code}: ${why}`);
+      try {
+        const done = await connect(gateway, id, await ctx.body());
+        if (!done.json?.success) failed(done.json?.code ?? done.status, done.json?.error ?? 'no answer');
+        return done;
+      } catch (err) {
+        failed(err?.code ?? err?.name, err?.message);
+        throw err;
+      }
+    }
     return req.method === 'DELETE' ? putBack(gateway, id, { recorderOnly: (await ctx.body())?.recorderOnly === true }) : null;
   };
 }

@@ -16,7 +16,7 @@ const VIRTUAL_ADDRESS_RE = /^192\.168\.56\./;
 const PHYSICAL_NAME_RE = /^(wi-?fi|wlan|wl|ethernet|eth|en)/i;
 
 /** 10/8, 172.16/12, 192.168/16: the ranges a home or office network uses. */
-function isPrivateIpv4(address) {
+export function isPrivateIpv4(address) {
   const parts = String(address).split('.').map(Number);
   if (parts.length !== 4 || parts.some((n) => !Number.isInteger(n) || n < 0 || n > 255)) return false;
   const [a, b] = parts;

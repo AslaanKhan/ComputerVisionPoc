@@ -10,6 +10,7 @@ import { putXml } from '../drivers/hikvision-cameras.js';
 export const ISUP_PATH = '/ISAPI/System/Network/Ehome';
 export const HIK_CONNECT_PATH = '/ISAPI/System/Network/EZVIZ';
 const VERSION_5 = 'v5.0';
+const NO_RIGHT = /privilege|permission|right/i;
 const NOT_KNOWN = "This recorder's ISUP settings can't be changed from here. Set them on the recorder's own page instead.";
 
 const bodyText = (res) => (Buffer.isBuffer(res?.body) ? res.body.toString('utf8') : String(res?.body ?? ''));
@@ -64,7 +65,9 @@ function withServer(xml, { address, port, deviceId, key }) {
     ['protocolVersion', VERSION_5, leaf(root, 'registerStatus') === undefined ? 'deviceID' : 'registerStatus'],
     ['key', key, 'protocolVersion'],
   ];
-  return steps.reduce((doc, [name, value, after]) => setLeaf(doc, [name], value, after ? { after } : {}), xml);
+  // The other way to name the server goes, as for a camera's or a time server's address: recorders refuse both together.
+  const one = removeLeaf(xml, [isAddress ? 'hostName' : 'ipAddress']);
+  return steps.reduce((doc, [name, value, after]) => setLeaf(doc, [name], value, after ? { after } : {}), one);
 }
 
 /** This model takes ISUP 5.0 with a key, as its own capabilities (or its document) say. */
@@ -85,7 +88,15 @@ export function hikvisionLink(client) {
       throw err;
     }
   };
-  const write = async (xml) => { await putXml(client, ISUP_PATH, xml); };
+  const write = async (xml) => {
+    try {
+      await putXml(client, ISUP_PATH, xml);
+    } catch (err) {
+      // "Not allowed" is also what recorders answer to settings they don't like: their own word says which.
+      if (!err?.reason || NO_RIGHT.test(err.reason)) throw err;
+      throw new IsapiError('REJECTED', `The recorder refused the new settings. It says: ${err.reason}.`);
+    }
+  };
   return Object.freeze({
     kind: 'isup',
     read,
@@ -94,8 +105,8 @@ export function hikvisionLink(client) {
     check: async (xml) => { if (!(await takesKey(client, xml))) throw new IsapiError('NOT_SUPPORTED', NOT_KNOWN); },
     withServer,
     write,
-    /** The key is left out: recorders send stars for it, and those must never become the key. */
-    restore: (xml) => write(removeLeaf(xml, ['key'])),
+    /** The key is left out: recorders send stars for it, and those must never become the key. So is the unused way to name the server. */
+    restore: (xml) => write(removeLeaf(removeLeaf(xml, ['key']), [leaf(rootOf(xml), 'addressingFormatType') === 'hostname' ? 'ipAddress' : 'hostName'])),
     isSet: (xml, to) => { const l = linkOf(xml); return l.enabled && l.address === to.address && l.port === to.port && l.deviceId === to.deviceId; },
     /** The settings from before: what the recorder reported about itself then is left out. */
     isSame: (a, b) => { const [x, y] = [linkOf(a), linkOf(b)]; return x.enabled === y.enabled && x.address === y.address && x.port === y.port && x.deviceId === y.deviceId; },

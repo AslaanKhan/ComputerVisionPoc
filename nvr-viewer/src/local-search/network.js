@@ -1,10 +1,13 @@
 // Which addresses a search looks at, and the small network questions it asks. Nothing here signs in.
 import dgram from 'node:dgram';
-import { lanInterfaces } from '../web/phone-links.js';
+import { isPrivateIpv4, lanInterfaces } from '../web/phone-links.js';
 
 const GROUP = '239.255.255.250';
 const ASK_AGAIN_MS = 700;
 const HOST_BITS_MAX = 8;
+/** Other networks a person may name at once. */
+export const MAX_RANGES = 4;
+const RANGE_RE = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})(?:\.(?:x|\*|\d{1,3})(?:\/24)?)?$/i;
 
 const toNumber = (ip) => ip.split('.').reduce((n, part) => n * 256 + Number(part), 0);
 const toText = (n) => [24, 16, 8, 0].map((shift) => Math.floor(n / 2 ** shift) % 256).join('.');
@@ -22,6 +25,24 @@ export function networksOf(interfaces) {
     const hosts = Array.from({ length: Math.max(0, size - 2) }, (_, i) => toText(base + 1 + i));
     return Object.freeze({ address, from: hosts[0] ?? address, to: hosts.at(-1) ?? address, hosts: hosts.filter((h) => h !== address) });
   });
+}
+
+/**
+ * Networks a person named, such as "192.168.3.x": in an office the recorders are often on one of their own,
+ * which this PC reaches but is not on. Only private addresses. `address` is null: this PC is not on it.
+ * @param {unknown} ranges  "192.168.3.x", "192.168.3.0/24", "192.168.3" or any address in it
+ * @returns {{ ranges: object[], bad: string[] }}
+ */
+export function namedNetworks(ranges) {
+  const named = [...new Set((Array.isArray(ranges) ? ranges : []).map((r) => String(r).trim()).filter(Boolean))];
+  const read = named.map((text) => {
+    const m = RANGE_RE.exec(text);
+    const start = m && `${Number(m[1])}.${Number(m[2])}.${Number(m[3])}`;
+    if (!m || !isPrivateIpv4(`${start}.0`)) return { bad: text.slice(0, 40) };
+    const hosts = Array.from({ length: 254 }, (_, i) => `${start}.${i + 1}`);
+    return Object.freeze({ address: null, from: hosts[0], to: hosts.at(-1), hosts });
+  });
+  return { ranges: [...new Map(read.filter((r) => !r.bad).map((r) => [r.from, r])).values()], bad: read.filter((r) => r.bad).map((r) => r.bad) };
 }
 
 /**
