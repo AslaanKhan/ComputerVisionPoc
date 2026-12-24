@@ -2,9 +2,9 @@
 // sha256(token), and every lookup is by that hash (the hash is the key, so no constant-time compare is
 // needed). Every read and write goes through db.system('auth'): nvr_app cannot see token hashes.
 //
-// A session is live while: not revoked; before its idle expiry (7 days, or the shortest
-// `security.sessionIdleHours` of the user's orgs; pushed forward at most once a minute) and its absolute
-// expiry (30 days, 12 hours for platform staff); its security_version equals the user's (a password or
+// A session is live while: not revoked; before its idle expiry (30 days, 7 for platform
+// staff, or the shortest `security.sessionIdleHours` of the user's orgs; pushed forward at most once a
+// minute) and its absolute expiry (90 days, 30 for platform staff); its security_version equals the user's (a password or
 // 2FA change, or "sign out everywhere", bumps the user's and ends every other session); and the user is
 // active.
 //
@@ -14,12 +14,13 @@ import { createHash, randomBytes } from 'node:crypto';
 import { isIP } from 'node:net';
 import { isWellFormedToken } from './cookies.js';
 
-export const IDLE_MS = 7 * 86400e3;
-export const ABSOLUTE_MS = 30 * 86400e3;
-export const STAFF_ABSOLUTE_MS = 12 * 3600e3;
+export const IDLE_MS = 30 * 86400e3;
+export const ABSOLUTE_MS = 90 * 86400e3;
+export const STAFF_IDLE_MS = 7 * 86400e3;
+export const STAFF_ABSOLUTE_MS = 30 * 86400e3;
 /** last_seen_at and the idle expiry are written at most this often. */
 export const TOUCH_EVERY_MS = 60e3;
-const MAX_IDLE_HOURS = 24 * 7;
+const MAX_IDLE_HOURS = 24 * 30;
 const MAX_USER_AGENT = 300;
 const KINDS = new Set(['user', 'setup']);
 const AMR = new Set(['pwd', 'otp', 'webauthn', 'oidc', 'link', 'recovery']);
@@ -73,7 +74,7 @@ const cleanIp = (ip) => (typeof ip === 'string' && isIP(ip) ? ip : null);
 const cleanAgent = (ua) => (typeof ua === 'string' && ua ? ua.slice(0, MAX_USER_AGENT) : null);
 
 /**
- * The idle window for a user: the default, or the shortest `security.sessionIdleHours` (1–168) among the
+ * The idle window for a user: the default, or the shortest `security.sessionIdleHours` (1–720) among the
  * orgs where they are an active member.
  * @param {Queryable} q @param {string} userId @param {number} defaultMs
  */
@@ -99,12 +100,15 @@ async function defaultOrg(q, userId) {
 
 /**
  * @param {{ sys: import('../db/tx.js').SystemDb, now?: () => number, idleMs?: number, absoluteMs?: number,
- *   staffAbsoluteMs?: number }} deps  sys: the capability of 'src/identity/sessions.js'
+ *   staffIdleMs?: number, staffAbsoluteMs?: number }} deps  sys: the capability of 'src/identity/sessions.js'
  */
-export function createSessions({ sys, now = Date.now, idleMs = IDLE_MS, absoluteMs = ABSOLUTE_MS, staffAbsoluteMs = STAFF_ABSOLUTE_MS }) {
+export function createSessions({
+  sys, now = Date.now, idleMs = IDLE_MS, absoluteMs = ABSOLUTE_MS, staffIdleMs = STAFF_IDLE_MS, staffAbsoluteMs = STAFF_ABSOLUTE_MS,
+}) {
   if (!sys || typeof sys.system !== 'function') throw new TypeError('sessions need the system capability');
   /** @template T @param {(q: Queryable) => Promise<T>} fn @returns {Promise<T>} */
   const auth = (fn) => sys.system('auth', fn);
+  const usualIdle = (isStaff) => (isStaff ? Math.min(idleMs, staffIdleMs) : idleMs);
 
   const readById = async (q, id) => toSession((await q.query(`select ${COLUMNS} from app.sessions s
     join app.users u on u.id = s.user_id where s.id = $1`, [id])).rows[0]);
@@ -117,7 +121,7 @@ export function createSessions({ sys, now = Date.now, idleMs = IDLE_MS, absolute
       where id = $1 and status = 'active'`, [userId])).rows[0];
     if (!user) throw new TypeError('no active user to make a session for');
     if (activeOrgId === undefined) activeOrgId = await defaultOrg(q, userId);
-    const idle = at + await idleMsFor(q, userId, idleMs);
+    const idle = at + await idleMsFor(q, userId, usualIdle(user.is_platform_staff));
     const absolute = at + (user.is_platform_staff ? Math.min(absoluteMs, staffAbsoluteMs) : absoluteMs);
     const token = newToken();
     const { rows } = await q.query(`insert into app.sessions (token_hash, kind, user_id, active_org_id, amr, auth_at,
@@ -150,7 +154,7 @@ export function createSessions({ sys, now = Date.now, idleMs = IDLE_MS, absolute
       const at = now();
       if (!row || !isLive(row, at)) return null;
       if (at - ms(row.last_seen_at) < TOUCH_EVERY_MS) return toSession(row);
-      const idle = Math.min(at + await idleMsFor(q, row.user_id, idleMs), ms(row.absolute_expires_at));
+      const idle = Math.min(at + await idleMsFor(q, row.user_id, usualIdle(row.is_platform_staff)), ms(row.absolute_expires_at));
       await q.query('update app.sessions set last_seen_at = $2, idle_expires_at = $3 where id = $1',
         [row.id, new Date(at), new Date(idle)]);
       return toSession({ ...row, last_seen_at: new Date(at), idle_expires_at: new Date(idle) });

@@ -2114,9 +2114,9 @@ verifyAuthenticationResponse({ response, expectedChallenge, expectedOrigin, expe
   `/nvr` still receives it. The database stores `sha256(token)`. Lookups are by hash; a constant-time compare is
   not needed because the hash is the key.
 - **Lifetimes:**
-  - idle 7 days (`last_seen_at` is written at most once a minute);
-  - absolute 30 days;
-  - a 12-hour absolute for staff sessions;
+  - idle 30 days, 7 for staff (`last_seen_at` is written at most once a minute);
+  - absolute 90 days (changed from 7/30 on 2026-12-24);
+  - a 30-day absolute for staff sessions (was 12 hours until 2026-12-24);
   - guests as in §9.8;
   - an org may shorten its idle time (`security.sessionIdleHours`);
   - the session id rotates at sign-in and at privilege changes: 2FA completion, entering or leaving support mode

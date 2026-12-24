@@ -211,7 +211,7 @@ describe('sign-in, sessions and TOTP', () => {
     assert.equal(await liveSession(sid(t)), true);
   });
 
-  test('expiry: idle after 7 days, absolute after 30 even when used, and a password change ends other sessions', async () => {
+  test('expiry: idle after 30 days, absolute after 90 even when used, and a password change ends other sessions', async () => {
     clock += PAST_THROTTLES;
     await w.addUser('exp@example.com');
     const idle = w.client();
@@ -219,13 +219,13 @@ describe('sign-in, sessions and TOTP', () => {
     const busy = w.client();
     await signIn(busy, 'exp@example.com');
     const start = clock;
-    for (let day = 6; day < 30; day += 6) {
+    for (let day = 25; day < 90; day += 20) {
       clock = start + day * DAY;
       assert.equal((await busy.call('GET', '/api/probe/signed-in')).status, 200, `day ${day}`);
     }
-    assert.equal((await idle.call('GET', '/api/probe/signed-in')).body.code, 'UNAUTHENTICATED', 'idle past 7 days');
-    clock = start + 30 * DAY + 1;
-    assert.equal((await busy.call('GET', '/api/probe/signed-in')).body.code, 'UNAUTHENTICATED', 'absolute 30 days');
+    assert.equal((await idle.call('GET', '/api/probe/signed-in')).body.code, 'UNAUTHENTICATED', 'idle past 30 days');
+    clock = start + 90 * DAY + 1;
+    assert.equal((await busy.call('GET', '/api/probe/signed-in')).body.code, 'UNAUTHENTICATED', 'absolute 90 days');
 
     const a = w.client();
     const b = w.client();

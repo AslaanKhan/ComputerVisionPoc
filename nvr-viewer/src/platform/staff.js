@@ -168,7 +168,7 @@ export function createStaffService(deps) {
             granted_by = excluded.granted_by, granted_at = now(), revoked_at = null, note = excluded.note`,
         [user.id, await roleId(q, body.roleKey), body.orgScope, actor.principal.userId, body.note ?? null]);
         await writeScope(q, user.id, body.orgScope, body.orgs);
-        // Staff sessions last 12 hours at most: end the longer ones so the next sign-in gets the staff rules.
+        // Staff sessions are shorter than other people's: end the longer ones so the next sign-in gets the staff rules.
         await q.query(`update app.users set is_platform_staff = true, security_version = security_version + 1
           where id = $1`, [user.id]);
         await bumpScopes(q, [{ orgScope: body.orgScope, orgs: body.orgs }]);

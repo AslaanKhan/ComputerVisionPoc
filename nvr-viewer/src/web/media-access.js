@@ -23,7 +23,7 @@ const SIGNED_IN = new Set(['user', 'guest', 'apiKey']);
 export const RECHECK_MS = 30_000;
 /**
  * setTimeout's longest wait (about 24.8 days): a longer one fires at once. Access that ends later than that
- * (a session lasts 30 days) needs no timer: the recheck closes the socket within RECHECK_MS of the end.
+ * (a session can last 90 days) needs no timer: the recheck closes the socket within RECHECK_MS of the end.
  */
 const MAX_TIMER_MS = 2 ** 31 - 1;
 /** How long a close frame may take to go out before the connection is dropped anyway. */

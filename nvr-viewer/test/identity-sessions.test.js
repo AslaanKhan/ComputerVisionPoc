@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { openTestDb } from './helpers/test-db.js';
 import { seedUser, seedOrg, seedMembership, ownerRole, seedCatalogue } from './helpers/db-seed.js';
 import {
-  createSessions, hashToken, newToken, IDLE_MS, ABSOLUTE_MS, STAFF_ABSOLUTE_MS, TOUCH_EVERY_MS,
+  createSessions, hashToken, newToken, IDLE_MS, ABSOLUTE_MS, STAFF_IDLE_MS, STAFF_ABSOLUTE_MS, TOUCH_EVERY_MS,
 } from '../src/identity/sessions.js';
 import {
   cookieSettings, createCookieJar, parseCookies, readCookieSettings, setCookies, MFA_COOKIE_SECONDS,
@@ -67,7 +67,7 @@ test('idle expiry: unused for the idle window ends it; use within it pushes it f
   assert.ok(session.id);
 });
 
-test('absolute expiry ends a session however busy it is; staff sessions last 12 hours', async () => {
+test('absolute expiry ends a session however busy it is', async () => {
   clock = T0;
   const { token } = await fresh();
   for (let at = T0; at < T0 + ABSOLUTE_MS; at += IDLE_MS / 2) {
@@ -80,8 +80,23 @@ test('absolute expiry ends a session however busy it is; staff sessions last 12 
   clock = T0;
   const s = await fresh(staff);
   assert.equal(s.session.absoluteExpiresAt, T0 + STAFF_ABSOLUTE_MS);
+  for (let at = T0; at < T0 + STAFF_ABSOLUTE_MS; at += STAFF_IDLE_MS / 2) {
+    clock = at;
+    assert.ok(await sessions.lookup(s.token), `staff alive at day ${(at - T0) / 86400e3}`);
+  }
   clock = T0 + STAFF_ABSOLUTE_MS;
   assert.equal(await sessions.lookup(s.token), null);
+});
+
+test('people stay signed in for 30 days without use and 90 in all; platform staff 7 and 30', async () => {
+  assert.deepEqual([IDLE_MS, ABSOLUTE_MS, STAFF_IDLE_MS, STAFF_ABSOLUTE_MS].map((v) => v / 86400e3), [30, 90, 7, 30]);
+  clock = T0;
+  const s = await fresh(staff);
+  assert.equal(s.session.idleExpiresAt, T0 + STAFF_IDLE_MS);
+  clock = T0 + STAFF_IDLE_MS - 1000;
+  assert.equal((await sessions.lookup(s.token)).idleExpiresAt, clock + STAFF_IDLE_MS, 'use pushes it on by the staff limit');
+  clock += STAFF_IDLE_MS;
+  assert.equal(await sessions.lookup(s.token), null, 'a week without use');
 });
 
 test('an org may shorten the idle time (security.sessionIdleHours)', async () => {
@@ -94,6 +109,10 @@ test('an org may shorten the idle time (security.sessionIdleHours)', async () =>
   assert.equal(session.idleExpiresAt, T0 + 2 * 3600e3);
   clock = T0 + 2 * 3600e3;
   assert.equal(await sessions.lookup(token), null);
+
+  clock = T0;
+  await t.admin.query(`update app.orgs set security = '{"sessionIdleHours": 480}' where id = $1`, [org]);
+  assert.equal((await fresh(carl)).session.idleExpiresAt, T0 + 20 * 86400e3, 'longer than a week counts too');
 });
 
 test('rotate gives a new token for the same session; the old one stops working', async () => {
