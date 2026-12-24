@@ -63,7 +63,8 @@ The next person who opens the app must then type the password again.
 ## 2. Live view
 
 The app has these sections in the bar on the left: **Home**, **Live**, **Recordings**,
-**Settings** and **Status & help**. Click **Live** to watch your cameras.
+**Settings** and **Status & help**. Click **Live** to watch your cameras. On a phone the bar is at
+the bottom with **Home**, **Live** and **Recordings**; everything else is under **More**.
 
 ### The camera list
 
@@ -218,14 +219,19 @@ recording…" meanwhile.
 
 ### Playback speed
 
-- **CP Plus:** a speed list appears next to the buttons: **1/8×**, **1/4×**, **1/2×**, **1×**,
-  **2×**, **4×** and **8×**. The recorder sends the video at that speed. In some stretches
-  of a recording the recorder stops a fast playback after a second or so (seen at 8× on one
-  CP Plus recorder, where 1× and 2× play fine). The app then plays on from the same moment at
-  2× (or 1×) and says so above the picture; choose a faster speed again later if you like.
-- **Hikvision:** recordings play at normal speed while they come from the recorder. To watch
-  faster or slower, save the part you need (see below) and play the saved video. Saved videos
-  play at any speed from 1/8× to 8×.
+The speed list next to the buttons goes from **1/8×** to **8×**, and playback can change speed at
+any moment. This works for recorders that are connected through the server, Hikvision and CP Plus.
+
+**Hold to go faster:** press and hold the picture (or hold **Space**) to play at **2×**; let go and
+the speed is as before. Held at 2× or 4×, it plays twice as fast as that.
+
+What you watched stays on the server for about 15 minutes, so going back over it is instant and does
+not ask the recorder again. After that the copy is deleted.
+
+- A Hikvision recorder added in the desktop app **on your own network** still plays at normal speed.
+  Save the part you need (see below) to watch it faster.
+- Some browsers, such as Microsoft Edge on some computers, cannot play a camera's H.265 video. The
+  server then converts it, with a somewhat smaller picture. It does this for two people at a time.
 
 ### Full screen
 
@@ -236,6 +242,7 @@ of the picture). The controls go away while the recording plays; move the mouse 
 |---|---|---|
 | Play or pause | Click the picture, or **Space** | Tap the picture, then the big button |
 | Go back or forward 15 seconds | **←** / **→** (with **Shift**: a minute), or double-click the left or right side | Double-tap the left or right side; more taps add up |
+| Play at 2× for a moment | Hold the picture, or hold **Space** | Hold the picture |
 | Move through time | Drag the timeline | Drag the timeline, or swipe across the picture |
 | Move slowly | Pull up while dragging the timeline | The same |
 | Zoom into the picture | Mouse wheel over it | Pinch |
@@ -246,8 +253,17 @@ picture, and download a part. For a download, set **From** and **To**, or drag t
 handles, then press **Download**: the file downloads by itself when it is ready. A part can be up to
 30 minutes. A Hikvision sends at normal speed, so 5 minutes of recording take about 5 minutes.
 
-A CP Plus recording plays to the end of one recorded part and then carries on with the next part
-by itself.
+A recording plays on by itself from one recorded part to the next.
+
+### Other angles
+
+When other cameras see the same place, **Other angles** under the day bar shows up to two of them
+playing the same moment, small and without sound; more are offered by name. Click one to go over to
+it at that moment. **Hide** puts the small pictures away until you press **Show**.
+
+The section appears only for cameras that have other angles. People who manage the recorder set them:
+choose one camera, press **Choose other angles** beside the day bar, tick the cameras that see the
+same place, and press **Save**.
 
 ### Marks on the day bar (events and bookmarks)
 
@@ -560,7 +576,8 @@ Plus calls it Auto Connect).
 | Search recordings and day bar | Yes | Yes \*\* |
 | Calendar of days with recordings | Yes | Yes \*\* |
 | Play recordings | Yes | Yes \*\* \*\*\* |
-| Playback speed while playing | Normal speed only (save a part to watch it at 1/8× to 8×) | 1/8× to 8× |
+| Playback speed while playing | 1/8× to 8× (normal speed only when added in the desktop app on your own network) | 1/8× to 8× |
+| Other angles under a recording | Yes | Yes |
 | Save part of a recording as MP4 | Yes | Yes \*\* \*\*\* |
 | Several cameras together | Yes | Yes \*\* \*\*\* |
 | Events list, click an event to play it | Yes | Yes \*\* \*\*\* (events that name a camera) |

@@ -157,6 +157,10 @@ with the same settings.
 | `NVR_APP_PREVIEWS_DAYS` | `7` | Days the pictures are kept (1 to 90) |
 | `NVR_APP_PREVIEWS_MAX_MB` | `2048` | Most disk space the pictures may use; the oldest go first (50 to 100000) |
 | `NVR_APP_PREVIEWS_DIR` | `<data>/previews` | Where the pictures are kept |
+| `NVR_APP_KEEP_RECORDINGS` | on | `0` stops keeping watched recordings for a short while (speeds and instant skips then need a CP Plus, played by the recorder) |
+| `NVR_APP_KEEP_RECORDINGS_MINS` | `15` | Minutes a watched recording is kept after its last use (1 to 120) |
+| `NVR_APP_KEEP_RECORDINGS_MAX_MB` | `4096` | Most disk space they may use (500 to 100000) |
+| `NVR_APP_KEEP_RECORDINGS_DIR` | `<data>/kept` | Where they are kept |
 | `GO2RTC_BIN` | `./bin/go2rtc(.exe)` | go2rtc binary |
 | `GO2RTC_API` | `http://127.0.0.1:1984` | go2rtc API address |
 | `GO2RTC_VERSION` | latest | Release tag for `npm run setup` (the Docker image pins v1.11.0) |

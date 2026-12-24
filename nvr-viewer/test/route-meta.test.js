@@ -78,6 +78,7 @@ const FILTER_PROOF = Object.freeze({
   'GET ^\\/api\\/nvrs\\/(?<id>[a-f0-9]{8})\\/ptz$': ['web-partial-rights.test.js', 'PTZ answers only for the cameras the user may move'],
   'GET ^\\/api\\/nvrs\\/(?<id>[a-f0-9]{8})\\/recordings$': ['web-partial-rights.test.js', 'a recordings search asks only for allowed cameras'],
   'GET ^\\/api\\/nvrs\\/(?<id>[a-f0-9]{8})\\/events$': ['web-partial-rights.test.js', 'events list only the allowed camera'],
+  'GET ^\\/api\\/nvrs\\/(?<id>[a-f0-9]{8})\\/angles$': ['camera-angles.test.js', 'a viewer is told only of pairs whose two cameras they may play'],
   'GET ^\\/api\\/bookmarks$': ['web-partial-rights.test.js', 'bookmarks and evidence packs are filtered by camera'],
   'GET ^\\/api\\/evidence$': ['web-partial-rights.test.js', 'bookmarks and evidence packs are filtered by camera'],
   'GET ^\\/api\\/alerts\\/stream$': ['web-partial-rights.test.js', 'the alert stream sends each listener only the alerts it may see'],

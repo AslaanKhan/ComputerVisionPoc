@@ -1,5 +1,18 @@
 [
   {
+    "version": "1.0.5",
+    "date": "2026-12-24",
+    "items": [
+      { "kind": "new", "text": "Recordings open in a full-screen player: click to play or pause, double-click the sides to skip, slide to move through time, and scroll the timeline." },
+      { "kind": "new", "text": "Play recordings at any speed from 1/8× to 8×, also on Hikvision recorders connected through the server. Hold the picture or the spacebar to play at 2×." },
+      { "kind": "new", "text": "Download part of a recording from the player with From and To." },
+      { "kind": "new", "text": "Other angles: cameras that see the same place play the same moment under the recording." },
+      { "kind": "better", "text": "Skipping in a recording you are watching is instant." },
+      { "kind": "better", "text": "You stay signed in for 30 days without use. Sign in once more to get the longer time." },
+      { "kind": "better", "text": "On a small window or phone the bottom bar shows Home, Live and Recordings; the rest is under More." }
+    ]
+  },
+  {
     "version": "1.0.4",
     "date": "2026-12-24",
     "items": [
