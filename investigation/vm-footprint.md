@@ -755,6 +755,12 @@ Image `nvr-viewer:vm-20261224a` (`9526f8357e55`, = `:latest`) from `git archive 
 - **Undo:** in `/opt/nvr-platform`: `sudo cp -p .env.bak-20261223T194058Z .env && sudo cp -p Caddyfile.bak-20261223T194058Z Caddyfile && sudo docker tag nvr-viewer:vm-20261223g nvr-viewer:latest && sudo docker compose up -d nvr-viewer caddy`. App: put `release-1.0.1.json` back as `desktop-app/release.json`. Apps already on 1.0.2 need the domain, so undo the site only if none is.
 - **Fix, 20:10 UTC the same day:** image `nvr-viewer:vm-20261224b` (`d5203612a358`, = `:latest`) from commit `02b0c8b`. With `vm-20261224a` every signed-out page reloaded without end in a browser (it asked `/api/status`, which needs a session); **do not go back to `vm-20261224a`**, use `vm-20261223g`. Only nvr-viewer was recreated. Checked in a real browser on the domain: each signed-out page loads once.
 
+### 15.4i App 1.0.3 (2026-12-24 11:22 UTC, approved by the user)
+
+- **Changed:** only `/opt/nvr-platform/desktop-app/`: `NVR-Viewer-Setup-1.0.3.exe` added (SHA-256 `e46ee92c...73b2c`, commit `9df4827`) and `release.json` replaced. No container was restarted; the website keeps image `vm-20261224b`.
+- **Backup:** `/root/nvr-backup-20261224T112246Z/release-1.0.2.json`. The 1.0.1 and 1.0.2 installers are still there. /tmp files removed.
+- **Undo:** put that file back as `desktop-app/release.json` (root, 644). Apps already on 1.0.3 stay on it.
+
 ### 15.5 Restore a dump, removal
 
 - **Restore a dump** (data loss in Postgres): stop nvr-viewer; `sudo docker compose stop postgres-backup`; restore the chosen `daily/…dump` into a fresh database (the roles exist already on the live cluster): as `postgres` on the socket (`sudo docker exec -i nvr-postgres …`) `dropdb nvr`, `createdb nvr`, then re-run the database part of `init.sql` (`revoke all on database nvr from public; grant connect on database nvr to nvr_owner, nvr_app, nvr_system, nvr_backup; grant create on database nvr to nvr_owner; create extension if not exists citext;`), then pipe the dump in: `sudo cat /var/lib/docker/volumes/nvr-backups/_data/daily/<file> | sudo docker exec -i nvr-postgres pg_restore -U postgres -d nvr --exit-on-error --single-transaction`; `sudo docker compose run --rm nvr-migrate`; start nvr-viewer and postgres-backup. The master key must be the one the dump was made with. There is no point-in-time recovery on this VM (spec §15.4).
