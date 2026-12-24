@@ -1,7 +1,8 @@
-// "Other angles" under a recording: the cameras that see the same place from another side, playing the
-// same moment, small and without sound. A click goes over to one. Shown only where the recorder has such
-// cameras (chosen here by the people who manage it), and never in full screen.
+// "Other angles" under a recording: the cameras that see the same place from another side. Each plays the
+// same moment, small and without sound, once someone presses its Play; "Open" goes over to it. Shown only
+// where the recorder has such cameras (chosen here by the people who manage it), and never in full screen.
 import { el } from '../dom.js';
+import { icon } from '../icons.js';
 import { createRecordingPlayer } from './recording-player.js';
 
 /** This many play at once; more are offered by name. */
@@ -32,41 +33,71 @@ const noPlayer = (_stage, { onState }) => Object.freeze({
 });
 
 /**
- * One small picture that follows the big one.
- * @param {{ cameraNo: number, name: string, openVideo: Function, onOpen: () => void, now: () => number, makePlayer: typeof createRecordingPlayer }} deps
+ * One small picture. Still until it is asked to play; then it follows the big one until it is stopped.
+ * @param {{ cameraNo: number, name: string, openVideo: Function, onOpen: () => void, now: () => number, main: () => Main|null,
+ *   makePlayer: typeof createRecordingPlayer }} deps  main: where the big picture is, null while it shows nothing
+ * @typedef {{ position: number, isPlaying: boolean, rate: number }} Main
  */
-function createTile({ cameraNo, name, openVideo, onOpen, now, makePlayer }) {
-  const said = el('span', { className: 'rec-angle-said', attrs: { role: 'status' } });
-  const stage = el('span', { className: 'rec-angle-stage' }, [said]);
-  const element = el('button', { className: 'rec-angle', attrs: { type: 'button', title: `Go over to ${name}` }, on: { click: onOpen } }, [stage, el('span', { className: 'rec-angle-name', text: name })]);
+function createTile({ cameraNo, name, openVideo, onOpen, now, main, makePlayer }) {
+  let isOn = false;
   let failedAt = null;
   let setAt = 0;
   let wanted = null;
+  const said = el('span', { className: 'rec-angle-said', attrs: { role: 'status' } });
+  const sign = el('span', { className: 'rec-angle-sign' }, [icon('play', { size: 28 })]);
+  const stage = el('button', { className: 'rec-angle-stage', attrs: { type: 'button' }, on: { click: () => toggle() } }, [said, sign]);
+  const toggleButton = el('button', { className: 'rec-btn', attrs: { type: 'button' }, on: { click: () => toggle() } });
+  const element = el('div', { className: 'rec-angle' }, [stage, el('div', { className: 'rec-angle-foot' }, [
+    el('span', { className: 'rec-angle-name', text: name }), toggleButton,
+    el('button', { className: 'rec-btn', text: 'Open', attrs: { type: 'button', title: `Go over to ${name}` }, on: { click: onOpen } }),
+  ])]);
   const player = makePlayer(stage, {
     openVideo, isBuffered: () => true, cameraKey: () => String(cameraNo), onKind: () => undefined, onSound: () => undefined,
     onward: (secs) => secs, onPosition: () => undefined,
     onState: (state, message) => {
       if (state === 'error' || state === 'ended') failedAt = wanted;
-      said.textContent = state === 'error' ? message : state === 'ended' ? 'Nothing recorded here then.' : state === 'playing' || state === 'paused' ? '' : 'Loading…';
+      said.textContent = state === 'error' ? message : state === 'ended' ? 'Nothing recorded here then.' : state === 'playing' || state === 'paused' || state === 'idle' ? '' : 'Loading…';
+      if (state === 'playing' && !main()?.isPlaying) player.pause(); // beside a paused picture: only the moment itself
     },
   }, { makeDirect: noPlayer });
   player.setMuted(true);
+
+  function draw() {
+    const label = `${isOn ? 'Stop' : 'Play'} ${name}`;
+    toggleButton.textContent = isOn ? 'Stop' : 'Play';
+    [toggleButton, stage].forEach((b) => b.setAttribute('aria-label', label));
+    stage.setAttribute('title', label);
+    sign.hidden = isOn;
+  }
+
+  /** Lets go of the video; it is asked for again when the big picture is followed on. */
+  function rest() { player.stop(); failedAt = null; setAt = 0; said.textContent = ''; }
+
+  /** @param {Main} at */
+  function follow({ position, isPlaying, rate }) {
+    if (!isOn) return;
+    wanted = position;
+    if (player.speed() !== rate) player.setSpeed(rate);
+    if (failedAt !== null && Math.abs(position - failedAt) < NOTHING_SECS) return;
+    const isOff = !player.isActive() || Math.abs((player.position() ?? -Infinity) - position) > DRIFT_SECS * Math.max(1, rate);
+    if (isOff && now() - setAt > SETTLE_MS && (isPlaying || !player.isActive())) { failedAt = null; setAt = now(); player.play(position); return; }
+    if (!player.isActive()) return;
+    if (isPlaying && player.isPaused()) player.resume();
+    if (!isPlaying && !player.isPaused()) player.pause();
+  }
+
+  function toggle() {
+    isOn = !isOn;
+    draw();
+    rest();
+    if (!isOn) return;
+    if (main()) follow(main()); else said.textContent = 'Plays along once the recording above plays.';
+  }
+  draw();
   return {
-    element,
-    /** @param {{ position: number, isPlaying: boolean, rate: number }} main */
-    follow({ position, isPlaying, rate }) {
-      wanted = position;
-      if (player.speed() !== rate) player.setSpeed(rate);
-      if (failedAt !== null && Math.abs(position - failedAt) < NOTHING_SECS) return;
-      const isOff = !player.isActive() || Math.abs((player.position() ?? -Infinity) - position) > DRIFT_SECS * Math.max(1, rate);
-      if (isOff && now() - setAt > SETTLE_MS && isPlaying) { failedAt = null; setAt = now(); player.play(position); return; }
-      if (!player.isActive()) return;
-      if (isPlaying && player.isPaused()) player.resume();
-      if (!isPlaying && !player.isPaused()) player.pause();
-    },
+    element, follow, rest,
     /** The big picture went to another moment: no waiting before following it. */
     jumped() { setAt = 0; },
-    stop() { player.stop(); failedAt = null; setAt = 0; said.textContent = ''; },
   };
 }
 
@@ -95,7 +126,7 @@ export function createAngles({ api, formatClock, openCamera, canEdit, now = Date
   ]);
   const element = el('section', { className: 'rec-angles', attrs: { 'aria-label': 'Other angles', hidden: '' } }, [shown, form]);
 
-  const stopTiles = () => tiles.forEach((t) => t.stop());
+  const stopTiles = () => tiles.forEach((t) => t.rest());
   /** What goes with the camera on screen and is on this recorder. */
   const current = () => anglesOf(pairs, ctx.cameraNo).filter((n) => ctx.cameras.some((c) => c.cameraNo === n));
 
@@ -104,7 +135,7 @@ export function createAngles({ api, formatClock, openCamera, canEdit, now = Date
     const related = current();
     const playing = ctx.buffered ? related.slice(0, MAX_PLAYING) : [];
     tiles = isHidden ? [] : playing.map((cameraNo) => createTile({
-      cameraNo, name: nameOf(cameraNo), now, makePlayer, onOpen: () => openCamera(cameraNo),
+      cameraNo, name: nameOf(cameraNo), now, main: () => last, makePlayer, onOpen: () => openCamera(cameraNo),
       openVideo: ((nvrId) => (from, signal, isConverted) => (isConverted ? noConversion() : api.video(nvrId, cameraNo, formatClock(Math.floor(from)), signal)))(ctx.nvrId),
     }));
     row.replaceChildren(...tiles.map((t) => t.element));
@@ -179,7 +210,7 @@ export function createAngles({ api, formatClock, openCamera, canEdit, now = Date
       tiles.forEach((t) => t.follow(main));
     },
     /** The small ones rest (full screen, another view, nothing playing). */
-    rest: stopTiles,
+    rest() { last = null; stopTiles(); },
     /** Another recorder's list is read afresh. */
     forget() { pairsOf = ''; },
   });

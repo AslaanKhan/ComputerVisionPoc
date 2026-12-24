@@ -166,3 +166,25 @@ test('a recording the recorder stops partway plays on by itself, but not for eve
   await playThenStall(0);
   assert.equal(plays(), 3, 'nothing came at all: it stops and says so');
 });
+
+test('"Go to" plays from the time typed, says when that starts later, and refuses an empty box', async (t) => {
+  const { container } = await mountPage(t, {
+    nvrs: [{ id: A, name: 'Office' }], link: { nvrId: A, cameraNo: 1, at: `${DAY}T08:00:00` },
+    answers: (url) => (url.includes('/recordings?')
+      ? { cameras: [{ cameraNo: 1, segments: [['00:00:00', '10:00:00'], ['12:00:00', '13:00:00']].map(([a, b]) => ({ start: `${DAY}T${a}`, end: `${DAY}T${b}`, type: 'continuous' })) }] } : undefined),
+  });
+  await settle();
+  const clock = container.querySelector('div.rec-clock');
+  const notice = container.querySelector('div.rec-notice');
+  const goTo = async (time) => { container.querySelector('input.rec-goto-time').value = time; container.querySelector('form.rec-goto').dispatch('submit'); await settle(); };
+  await goTo('09:30');
+  assert.match(clock.textContent, /^09:30:00 /);
+  assert.equal(notice.hidden, true);
+  await goTo('11:00');
+  assert.match(clock.textContent, /^12:00:00 /);
+  assert.equal(notice.textContent, 'Nothing was recorded at 11:00:00. Playing from 12:00:00.');
+  await goTo('');
+  assert.equal(notice.textContent, 'Enter a time to go to.');
+  await goTo('14:00');
+  assert.match(container.querySelector('div.rec-status').textContent, /Nothing was recorded after 14:00:00/);
+});

@@ -17,8 +17,8 @@ function buildSpeed(onSpeed) {
   return select;
 }
 
-/** The controls row: play/pause, jumps, speed, zoom and the clock. */
-export function buildControls(onToggle, onJump, onZoom, onSpeed) {
+/** The controls row: play/pause, jumps, speed, zoom, a time to go to and the clock. */
+export function buildControls(onToggle, onJump, onZoom, onSpeed, onGoTo) {
   const toggle = el('button', { className: 'rec-btn rec-btn-main', text: 'Play', attrs: { type: 'button' }, on: { click: onToggle } });
   const jumps = JUMPS.map(([secs, label]) => el('button', {
     className: 'rec-btn', text: label, attrs: { type: 'button', title: `Jump ${label}` }, on: { click: () => onJump(secs) },
@@ -31,8 +31,13 @@ export function buildControls(onToggle, onJump, onZoom, onSpeed) {
   ]);
   const clock = el('div', { className: 'rec-clock', attrs: { 'aria-live': 'off' } });
   const speed = buildSpeed(onSpeed);
-  const row = el('div', { className: 'rec-controls' }, [jumps[0], jumps[1], toggle, jumps[2], jumps[3], speed, zoom, clock]);
-  return { row, toggle, jumps, clock, speed };
+  const time = el('input', { className: 'rec-goto-time', attrs: { type: 'time', 'aria-label': 'Go to this time of the day' } });
+  const go = el('button', { className: 'rec-btn', text: 'Go', attrs: { type: 'submit' } });
+  const goTo = el('form', { className: 'rec-goto', attrs: { novalidate: '' }, on: { submit: (e) => { e.preventDefault(); onGoTo(time.value); } } }, [
+    el('label', { className: 'rec-goto-label' }, [el('span', { text: 'Go to' }), time]), go,
+  ]);
+  const row = el('div', { className: 'rec-controls' }, [jumps[0], jumps[1], toggle, jumps[2], jumps[3], speed, zoom, goTo, clock]);
+  return { row, toggle, jumps, clock, speed, goTo: [time, go] };
 }
 
 /** The legend under the day bar. */

@@ -26,7 +26,7 @@ import { createBookmarksPanel } from './bookmarks.js';
 import { createEvidencePanel } from './evidence.js';
 import { confirmDialog } from '../ui-kit.js';
 import {
-  DAY_SECS, dateOf, dayStart, formatClock, longDate, parseClock, timeOfDay, today,
+  DAY_SECS, dateOf, dayStart, formatClock, longDate, parseClock, timeOfDay, timeOn, today,
 } from './clock.js';
 
 const ALL = 'all';
@@ -45,6 +45,8 @@ const STATE_TEXT = Object.freeze({
 });
 /** An event is played from a little before it, so its start is seen. */
 const EVENT_LEAD_SECS = 5;
+/** Playing this much later than the time asked for is said. */
+const LATER_SECS = 60;
 const HOLD_SPEED = 2;
 const MAX_SPEED = 8;
 const LINK_GONE = Object.freeze({
@@ -83,7 +85,7 @@ export function mountRecordings(container, { api: appApi = {}, nvrs = [], onClos
   const stage = el('div', { className: 'rec-stage' }, [held.element, status]);
   // Zoom into the recording like a live tile: scroll, drag, or the buttons; the badge resets it.
   const zoom = attachPictureZoom(stage, { media: ZOOM_MEDIA, ownDrag: false });
-  const controls = buildControls(() => togglePlay(), (secs) => player.jump(secs), (factor) => zoom.zoomBy(factor), (rate) => setSpeed(rate));
+  const controls = buildControls(() => togglePlay(), (secs) => player.jump(secs), (factor) => zoom.zoomBy(factor), (rate) => setSpeed(rate), (time) => goToTime(time));
   const timeline = createTimeline({ onPick: (secs) => pick(secs, timeline.spans()) });
   // Hover pictures on the day bars, when the server keeps them (NVR_APP_PREVIEWS=1).
   let previewSource = createPreviewSource();
@@ -150,8 +152,9 @@ export function mountRecordings(container, { api: appApi = {}, nvrs = [], onClos
     }),
     togglePlay: () => togglePlay(),
     skip: (secs) => player.jump(secs),
-    holdFast, toggleSound,
+    holdFast, toggleSound, onScreen: () => followAngles(),
     seek: (secs) => { if (dateOf(secs) === state.date) pick(secs, timeline.spans()); else jumpTo(state.cameraNo, secs, 0); },
+    goTo: (secs) => goTo(secs, (text) => fullView.say(text)),
     openCamera: (cameraNo, secs) => jumpTo(cameraNo, secs, 0),
     onSpeed: (rate) => setSpeed(rate),
     addBookmark: (secs) => dayMarks.addAt(secs),
@@ -319,7 +322,7 @@ export function mountRecordings(container, { api: appApi = {}, nvrs = [], onClos
   }
 
   function setPlayable(on) {
-    [controls.toggle, ...controls.jumps].forEach((b) => { b.disabled = !on; });
+    [controls.toggle, ...controls.jumps, ...controls.goTo].forEach((b) => { b.disabled = !on; });
     controls.speed.hidden = !hasSpeeds();
     controls.speed.disabled = !on;
     fullView.refresh();
@@ -347,12 +350,34 @@ export function mountRecordings(container, { api: appApi = {}, nvrs = [], onClos
     if (first) pick(first.start, timeline.spans());
   }
 
+  /** Plays from a moment, or the next one recorded. @returns {number|null} where it plays from */
   function pick(secs, spans) {
-    if (!state.support?.playback) { showNotice(state.support?.message || NOT_AVAILABLE); return; }
+    if (!state.support?.playback) { showNotice(state.support?.message || NOT_AVAILABLE); return null; }
     const from = playableFrom(spans, secs);
-    if (from === null) { showState('error', `Nothing was recorded after ${timeOfDay(secs)} on this day.`); return; }
+    if (from === null) { showState('error', `Nothing was recorded after ${timeOfDay(secs)} on this day.`); return null; }
     carriedFrom = null;
     player.play(from);
+    return from;
+  }
+
+  /**
+   * Goes to a time someone asked for, and says when the recording only starts later.
+   * @param {number} secs @param {(text: string) => void} say
+   */
+  async function goTo(secs, say) {
+    say('');
+    if (secs > limit()) { say('That time has not been recorded yet.'); return; }
+    // Today goes on being recorded: past what the page knows of it, it is read again.
+    const isKnown = dateOf(secs) === state.date && (state.date !== today() || playableFrom(timeline.spans(), secs) !== null);
+    const from = isKnown ? pick(secs, timeline.spans()) : await jumpTo(state.cameraNo, secs, 0);
+    if (from !== null && from - secs >= LATER_SECS) say(`Nothing was recorded at ${timeOfDay(secs)}. Playing from ${timeOfDay(from)}.`);
+  }
+
+  /** The time typed beside the controls, on the chosen day. @param {string} time "HH:MM" */
+  function goToTime(time) {
+    const secs = timeOn(state.date, time);
+    if (secs === null) { showNotice('Enter a time to go to.'); return; }
+    goTo(secs, showNotice);
   }
 
   /** Shows the timeline, the events list, bookmarks or several cameras. @param {'timeline'|'events'|'bookmarks'|'sync'} view */
@@ -371,7 +396,7 @@ export function mountRecordings(container, { api: appApi = {}, nvrs = [], onClos
     if (view === 'sync') sync.enter();
   }
 
-  /** From an event or a bookmark: the timeline of its camera and day, playing from (just before) it. */
+  /** From an event or a bookmark: the timeline of its camera and day, playing from (just before) it. @returns {Promise<number|null>} where it plays from */
   function jumpTo(cameraNo, secs, lead = EVENT_LEAD_SECS) {
     showView('timeline');
     state.cameraNo = cameraNo;
@@ -380,7 +405,7 @@ export function mountRecordings(container, { api: appApi = {}, nvrs = [], onClos
     dateInput.value = state.date;
     refreshCalendar();
     const from = Math.max(dayStart(state.date), secs - lead);
-    loadDay().then((current) => { if (current) pick(from, timeline.spans()); });
+    return loadDay().then((current) => (current ? pick(from, timeline.spans()) : null));
   }
 
   /** What the page shows changed (recorder, camera or day): the events list follows. */

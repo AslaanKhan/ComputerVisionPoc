@@ -38,6 +38,15 @@ export function dayStart(date) {
   return parseClock(`${date}T00:00:00`);
 }
 
+/**
+ * A time of a day as clock seconds, or null.
+ * @param {string} date "YYYY-MM-DD" @param {string} time "HH:MM" or "HH:MM:SS" @returns {number|null}
+ */
+export function timeOn(date, time) {
+  const text = String(time ?? '');
+  return dayStart(date) === null ? null : parseClock(`${date}T${text.length === 5 ? `${text}:00` : text}`);
+}
+
 /** Today's date on this computer's clock, "YYYY-MM-DD" (the recorder's day, in practice). */
 export function today(now = new Date()) {
   return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;

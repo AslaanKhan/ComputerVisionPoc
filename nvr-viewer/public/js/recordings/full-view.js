@@ -8,6 +8,7 @@ import { SPEEDS, speedLabel } from './clip-viewer.js';
 import { dateOf, longDate, timeOfDay } from './clock.js';
 import { attachGestures } from './gestures.js';
 import { createDownloadPanel } from './download-panel.js';
+import { createGoTo } from './go-to.js';
 import { createFullscreen } from './fullscreen.js';
 import { createStrip } from './strip.js';
 import { datesBetween, eventBeside, offsetText } from './strip-model.js';
@@ -17,6 +18,8 @@ const BIG_SKIP_SECS = 60;
 /** A swipe across the whole picture moves this far. */
 const SWIPE_SECS = 300;
 const HIDE_AFTER_MS = 3000;
+/** A list being chosen from is given longer. */
+const HIDE_AFTER_LIST_MS = 15_000;
 const TOAST_MS = 4000;
 /** Quick skips are shown as one sum for this long. */
 const SKIP_SHOWN_MS = 800;
@@ -34,12 +37,12 @@ const BUSY = new Set(['starting', 'slow', 'searching']);
  *   source: ReturnType<typeof import('./day-source.js').createDaySource>, limit: () => number,
  *   getContext: () => { nvrId: string, cameraNo: number|string|null, cameras: { cameraNo: number, name?: string }[],
  *     position: number|null, dayStart: number|null, controls: boolean, playable: boolean },
- *   togglePlay: () => void, holdFast: (on: boolean) => number|null, skip: (secs: number) => void, seek: (secs: number) => void,
+ *   togglePlay: () => void, holdFast: (on: boolean) => number|null, skip: (secs: number) => void, seek: (secs: number) => void, goTo: (secs: number) => void,
  *   openCamera: (cameraNo: number, secs: number) => void, onSpeed: (rate: number) => void,
  *   addBookmark: (secs: number) => Promise<unknown>, savePicture: () => Promise<boolean>,
  *   previewOf: (secs: number) => Promise<{ url: string, at: number }|null>,
- *   canDownload: () => boolean, onSaved: () => void, toggleSound: () => void }} deps
- *   holdFast: plays faster while held (the speed, or null where it cannot)
+ *   canDownload: () => boolean, onSaved: () => void, toggleSound: () => void, onScreen: () => void }} deps
+ *   holdFast: plays faster while held (the speed, or null where it cannot); onScreen: full screen came or went
  */
 export function createFullView(deps) {
   const { stage, zoom, source, limit, getContext } = deps;
@@ -65,13 +68,17 @@ export function createFullView(deps) {
 
   // ---- the parts ----
   const openButton = el('button', { className: 'rec-full-open', attrs: { type: 'button', title: 'Full screen (F)', 'aria-label': 'Full screen' }, on: { click: () => screen.enter() } }, [icon('corners-out', { size: 20 })]);
-  const camera = el('select', { className: 'rec-full-select', attrs: { 'aria-label': 'Camera' }, on: { change: () => deps.openCamera(Number(camera.value), position()) } });
-  const clock = el('div', { className: 'rec-full-clock' });
+  const camera = el('select', { className: 'rec-full-select', attrs: { 'aria-label': 'Camera' }, on: { change: () => { camera.blur(); deps.openCamera(Number(camera.value), position()); wake(); } } });
+  const clockTime = el('strong');
+  const clockDay = el('span');
+  const clock = el('button', {
+    className: 'rec-full-clock', attrs: { type: 'button', title: 'Go to a time (G)', 'aria-label': 'Go to a time' }, on: { click: () => toggleGoTo() },
+  }, [icon('clock', { size: 20 }), el('span', { className: 'rec-full-clock-text' }, [clockTime, clockDay])]);
   const play = button('rec-full-play', 'play', 'Play', () => deps.togglePlay());
   const back = button('rec-full-skip', 'arrow-counter-clockwise', `Back ${SKIP_SECS} seconds`, () => skip(-SKIP_SECS));
   const ahead = button('rec-full-skip', 'arrow-clockwise', `Forward ${SKIP_SECS} seconds`, () => skip(SKIP_SECS));
   [back, ahead].forEach((b) => b.append(el('span', { className: 'rec-full-secs', text: String(SKIP_SECS) })));
-  const speed = el('select', { className: 'rec-full-select', attrs: { 'aria-label': 'Playback speed' }, on: { change: () => { deps.onSpeed(Number(speed.value)); wake(); } } },
+  const speed = el('select', { className: 'rec-full-select', attrs: { 'aria-label': 'Playback speed' }, on: { change: () => { speed.blur(); deps.onSpeed(Number(speed.value)); wake(); } } },
     SPEEDS.map((s) => el('option', { text: speedLabel(s), attrs: { value: String(s) } })));
   speed.value = '1';
   const sound = button('', 'speaker-high', 'Sound off', () => deps.toggleSound());
@@ -104,6 +111,12 @@ export function createFullView(deps) {
     onRange: (range) => { strip.setRange(range); if (range) strip.showAtLeast((range.to - range.from) * 2); wake(); },
   });
 
+  // Any moment of any day, without scrolling to it.
+  const goTo = createGoTo({
+    source, limit, previewOf: deps.previewOf, onGo: (secs) => deps.goTo(secs), onChange: () => wake(),
+    onToggle: (isOpen) => { element.classList.toggle('rec-player-goto', isOpen); wake(); },
+  });
+
   const top = el('div', { className: 'rec-full-top' }, [
     button('', 'caret-left', 'Leave full screen', () => screen.exit()), camera, clock,
   ]);
@@ -114,10 +127,10 @@ export function createFullView(deps) {
     el('span', { className: 'rec-full-gap' }), speed, sound,
     button('', 'bookmark-simple', 'Bookmark this moment', () => bookmark(), { 'data-perm': 'bookmarks.write', 'data-cap': 'recordings.bookmarks' }),
     button('', 'camera', 'Save this picture', () => picture()),
-    button('', 'download-simple', 'Download part of this recording', () => (panel.isOpen() ? panel.close() : panel.open(position())), { 'data-perm': 'exports.create', 'data-cap': 'recordings.export' }),
+    button('', 'download-simple', 'Download part of this recording', () => { goTo.close(); if (panel.isOpen()) panel.close(); else panel.open(position()); }, { 'data-perm': 'exports.create', 'data-cap': 'recordings.export' }),
     button('rec-full-wide', 'corners-in', 'Leave full screen (F)', () => screen.exit()),
   ]);
-  const bottom = el('div', { className: 'rec-full-bottom' }, [panel.element, tools, strip.element]);
+  const bottom = el('div', { className: 'rec-full-bottom' }, [goTo.element, panel.element, tools, strip.element]);
   const ui = el('div', { className: 'rec-full-ui' }, [top, middle, bottom]);
   const element = el('div', { className: 'rec-player' }, [stage, openButton, splash, bubble, fast, toast, ui]);
 
@@ -125,19 +138,23 @@ export function createFullView(deps) {
     filledClass: 'rec-player-full',
     onChange: (on) => {
       gestures.reset();
-      if (on) { refresh(); wake(); play.focus({ preventScroll: true }); } else { panel.close(); zoom.reset(); openButton.focus({ preventScroll: true }); }
+      if (on) { refresh(); wake(); play.focus({ preventScroll: true }); } else { panel.close(); goTo.close(); zoom.reset(); openButton.focus({ preventScroll: true }); }
+      deps.onScreen();
     },
   });
 
   // ---- showing and hiding ----
-  /** The controls stay while something needs them: not playing, a panel open, a slide under way. */
-  const mustStay = () => !isPlaying() || panel.isOpen() || sliding !== null || Boolean(ui.querySelector('select:focus'));
+  /** Something is being done with the controls: a panel open, a slide under way. */
+  const inUse = () => panel.isOpen() || goTo.isOpen() || sliding !== null;
+  /** They go by themselves over a picture, playing or paused; not while it loads, ended or failed. */
+  const mustStay = () => inUse() || !(isPlaying() || state === 'paused');
   function rest() { element.classList.remove('rec-player-awake'); }
   function wake() {
     element.classList.add('rec-player-awake');
     clearTimeout(hideTimer);
-    hideTimer = setTimeout(() => { if (!mustStay()) rest(); }, HIDE_AFTER_MS);
+    hideTimer = setTimeout(() => { if (!mustStay()) rest(); }, ui.querySelector('select:focus') ? HIDE_AFTER_LIST_MS : HIDE_AFTER_MS);
   }
+  ui.addEventListener('focusin', () => { if (screen.isOn()) wake(); });
 
   function say(text) {
     clearTimeout(toastTimer);
@@ -147,7 +164,8 @@ export function createFullView(deps) {
   }
 
   function drawClock(secs) {
-    clock.textContent = `${timeOfDay(secs)} · ${longDate(dateOf(secs))}`;
+    clockTime.textContent = timeOfDay(secs);
+    clockDay.textContent = longDate(dateOf(secs));
   }
 
   function drawPlay() {
@@ -174,6 +192,13 @@ export function createFullView(deps) {
   }
 
   // ---- doing ----
+  function toggleGoTo() {
+    if (goTo.isOpen()) { goTo.close(); return; }
+    if (typeof getContext().cameraNo !== 'number') return;
+    panel.close();
+    goTo.open(position());
+  }
+
   function skip(secs) {
     if (!getContext().playable || getContext().position === null) return;
     skipped = Math.sign(skipped) === Math.sign(secs) ? skipped + secs : secs;
@@ -281,7 +306,7 @@ export function createFullView(deps) {
   const gestures = attachGestures(stage, {
     onTap: ({ touch }) => {
       if (!screen.isOn() || !touch) { if (getContext().playable) deps.togglePlay(); wake(); return; }
-      if (element.classList.contains('rec-player-awake') && !mustStay()) rest(); else wake();
+      if (element.classList.contains('rec-player-awake') && !inUse()) rest(); else wake();
     },
     onSkip: (side) => skip(side * SKIP_SECS),
     onHold: hold,
@@ -312,8 +337,8 @@ export function createFullView(deps) {
     const actions = {
       ArrowLeft: () => skip(-secs), ArrowRight: () => skip(secs), f: () => screen.toggle(),
       '+': () => zoom.zoomBy(ZOOM_KEY_STEP), '=': () => zoom.zoomBy(ZOOM_KEY_STEP), '-': () => zoom.zoomBy(1 / ZOOM_KEY_STEP),
-      k: () => deps.togglePlay(),
-      Escape: screen.isOn() ? () => (panel.isOpen() ? panel.close() : screen.exit()) : null,
+      k: () => deps.togglePlay(), g: screen.isOn() ? () => toggleGoTo() : null,
+      Escape: screen.isOn() ? () => { if (goTo.isOpen()) goTo.close(); else if (panel.isOpen()) panel.close(); else screen.exit(); } : null,
     };
     const act = actions[e.key.length === 1 ? e.key.toLowerCase() : e.key];
     if (!act) return false;
@@ -365,10 +390,11 @@ export function createFullView(deps) {
     element,
     refresh,
     isOn: () => screen.isOn(),
-    redraw: () => { if (screen.isOn()) strip.redraw(); },
+    redraw: () => { if (screen.isOn()) { strip.redraw(); goTo.redraw(); } },
     /** @param {string} next  the player's state */
     setState(next) {
       state = next;
+      element.classList.toggle('rec-player-paused', next === 'paused');
       if (isHeld && next !== 'playing' && !isBusy()) hold(false);
       drawPlay();
       wake();

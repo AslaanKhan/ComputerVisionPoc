@@ -1,5 +1,14 @@
 [
   {
+    "version": "1.0.6",
+    "date": "2026-12-24",
+    "items": [
+      { "kind": "new", "text": "Go to a time: type it beside the player, or tap the clock in full screen and pick any moment of any day." },
+      { "kind": "better", "text": "In full screen the controls go away while paused too, so you can see the whole picture. A tap shows or hides them." },
+      { "kind": "better", "text": "Other angles stay still until you press Play on one, and stop when you press Stop." }
+    ]
+  },
+  {
     "version": "1.0.5",
     "date": "2026-12-24",
     "items": [

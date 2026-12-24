@@ -93,9 +93,11 @@ function panel(t, { pairs = [[1, 2], [1, 3], [1, 4]], buffered = true, canEdit =
   const cameras = [1, 2, 3, 4, 5].map((cameraNo) => ({ cameraNo, name: `Cam ${cameraNo}` }));
   return { world, angles, show: async (cameraNo = 1) => { await angles.setCamera({ nvrId: NVR.id, cameraNo, cameras, buffered }); } };
 }
+/** Presses the tiles' own Play. */
+const pressPlay = (angles, ...which) => which.forEach((i) => angles.element.querySelectorAll('.rec-angle')[i].querySelector('button').dispatch('click'));
 const plays = (p) => p.calls.filter(([c]) => c === 'play').map(([, s]) => s);
 
-test('hidden without other angles; at most two play and the rest are offered by name', async (t) => {
+test('hidden without other angles; two can play and the rest are offered by name', async (t) => {
   const { world, angles, show } = panel(t);
   await show(5);
   assert.equal(angles.element.hidden, true);
@@ -104,7 +106,7 @@ test('hidden without other angles; at most two play and the rest are offered by 
   assert.equal(world.players.length, 2);
   assert.ok(world.players.every((p) => p.muted));
   assert.deepEqual(angles.element.querySelector('.rec-angles-more').children.map((b) => b.textContent), ['Cam 4']);
-  angles.element.querySelector('.rec-angle').dispatch('click');
+  angles.element.querySelectorAll('button').find((b) => b.textContent === 'Open').dispatch('click');
   assert.deepEqual(world.opened, [2]);
   await show('all');
   assert.equal(angles.element.hidden, true);
@@ -119,10 +121,38 @@ test('a recorder without kept recordings gets names only', async (t) => {
   assert.equal(angles.editButton.hidden, true);
 });
 
+test('nothing is asked for until Play is pressed, and Stop lets go again', async (t) => {
+  const { world, angles, show } = panel(t);
+  await show(1);
+  const [first, second] = world.players;
+  angles.follow({ position: 1000, isPlaying: true, rate: 1 });
+  assert.deepEqual([plays(first), plays(second)], [[], []]);
+  pressPlay(angles, 0);
+  assert.deepEqual([plays(first), plays(second)], [[1000], []], 'at once, and only the one pressed');
+  pressPlay(angles, 0);
+  assert.equal(first.active, false);
+  world.now += 10_000;
+  angles.follow({ position: 1010, isPlaying: true, rate: 1 });
+  assert.deepEqual(plays(first), [1000], 'it stays stopped');
+});
+
+test('pressed beside a paused picture it shows that moment; before anything plays it waits', async (t) => {
+  const { world, angles, show } = panel(t);
+  await show(1);
+  const [first] = world.players;
+  pressPlay(angles, 0);
+  assert.match(angles.element.querySelector('.rec-angle-said').textContent, /once the recording above plays/);
+  angles.follow({ position: 1000, isPlaying: false, rate: 1 });
+  assert.deepEqual(plays(first), [1000]);
+  first.deps.onState('playing');
+  assert.equal(first.paused, true);
+});
+
 test('the small ones follow the big one: its moment, speed, pause and jumps, but not every small drift', async (t) => {
   const { world, angles, show } = panel(t);
   await show(1);
   const [p] = world.players;
+  pressPlay(angles, 0);
   const main = (position, more = {}) => angles.follow({ position, isPlaying: true, rate: 1, ...more });
   main(1000);
   assert.deepEqual(plays(p), [1000]);
@@ -145,6 +175,7 @@ test('where one has nothing it says so and is asked again only a good way on', a
   const { world, angles, show } = panel(t);
   await show(1);
   const [p] = world.players;
+  pressPlay(angles, 0);
   angles.follow({ position: 1000, isPlaying: true, rate: 1 });
   p.active = false;
   p.deps.onState('ended');

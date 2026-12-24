@@ -212,7 +212,9 @@ The calendar works for one camera at a time. With **All cameras** chosen it says
    - **Play** / **Pause**;
    - **−5 min**, **−30 s**, **+30 s**, **+5 min** to jump back or forward;
    - **−** and **+** to zoom into the picture (or scroll on it).
-3. The clock next to the buttons shows the time of the picture you see.
+3. To start from an exact time, type it in **Go to** and press **Go** (or Enter). If nothing was
+   recorded just then, it plays from the next recording and says so.
+4. The clock next to the buttons shows the time of the picture you see.
 
 It can take a few seconds before the picture starts. The page says "Asking the recorder for the
 recording…" meanwhile.
@@ -236,13 +238,15 @@ not ask the recorder again. After that the copy is deleted.
 ### Full screen
 
 Press the **full screen** button on the corner of the picture (or **F**, or double-click the middle
-of the picture). The controls go away while the recording plays; move the mouse or tap to see them.
+of the picture). The controls go away by themselves after 3 seconds, also while it is paused, so the
+whole picture can be seen. Move the mouse to bring them back; on a phone, a tap shows or hides them.
 
 | To | On a computer | On a phone |
 |---|---|---|
 | Play or pause | Click the picture, or **Space** | Tap the picture, then the big button |
 | Go back or forward 15 seconds | **←** / **→** (with **Shift**: a minute), or double-click the left or right side | Double-tap the left or right side; more taps add up |
 | Play at 2× for a moment | Hold the picture, or hold **Space** | Hold the picture |
+| Go to any day and time | Click the clock at the top (or **G**), then type the time or click the day bar | Tap the clock at the top, then pick the time or tap the day bar |
 | Move through time | Drag the timeline | Drag the timeline, or swipe across the picture |
 | Move slowly | Pull up while dragging the timeline | The same |
 | Zoom into the picture | Mouse wheel over it | Pinch |
@@ -257,9 +261,10 @@ A recording plays on by itself from one recorded part to the next.
 
 ### Other angles
 
-When other cameras see the same place, **Other angles** under the day bar shows up to two of them
-playing the same moment, small and without sound; more are offered by name. Click one to go over to
-it at that moment. **Hide** puts the small pictures away until you press **Show**.
+When other cameras see the same place, **Other angles** under the day bar offers them. They stay
+still until you press **Play** on one: it then plays the same moment as the recording above, small
+and without sound, until you press **Stop**. **Open** goes over to that camera at that moment.
+**Hide** puts the section away until you press **Show**.
 
 The section appears only for cameras that have other angles. People who manage the recorder set them:
 choose one camera, press **Choose other angles** beside the day bar, tick the cameras that see the

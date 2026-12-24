@@ -94,6 +94,13 @@
 .rec-status-error { color: var(--bad, #f07167); }
 
 .rec-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+/* A time to play from, on the chosen day. */
+.rec-goto, .rec-goto-label { display: flex; align-items: center; gap: 6px; }
+.rec-goto { margin-left: 8px; }
+.rec-goto-label { color: var(--text-2, #4d5055); }
+.rec-goto-time { min-height: 32px; padding: 4px 8px; border: 1px solid var(--line-2, #c4c6c0); border-radius: var(--radius, 6px); background: var(--raised, #fff); color: var(--text, #1d1e20); font: inherit; }
+.rec-goto-time:focus-visible { outline: 2px solid var(--accent, #c2410c); outline-offset: 2px; }
+.rec-goto-time:disabled { opacity: .45; }
 .rec-clock { margin-left: auto; font: 600 15px var(--font-mono, ui-monospace, monospace); font-variant-numeric: tabular-nums; }
 
 .rec-timeline { display: flex; flex-direction: column; gap: 4px; }
@@ -147,6 +154,7 @@
   .rec-root { padding: 10px; }
   .rec-row { grid-template-columns: 1fr; gap: 2px; }
   .rec-clock { width: 100%; margin-left: 0; }
+  .rec-goto { margin-left: 0; }
 }
 
 /* ---------- Save part of a recording, and the saved videos (saved-videos.js, clip-viewer.js) ---------- */
@@ -376,17 +384,25 @@
 .rec-player-full .rec-status { place-items: center; padding-top: 170px; font-size: 14px; text-shadow: 0 1px 3px #000; }
 .rec-player-full:not(.rec-player-awake) { cursor: none; }
 .rec-player-full:not(.rec-player-awake) .rec-stage { cursor: none; }
+/* Paused, the whole picture is there to look at: the big Play button says enough. */
+.rec-player-full.rec-player-paused .rec-status { display: none; }
+.rec-player-full:not(.rec-player-awake) .tile-zoom { opacity: 0; pointer-events: none; }
 .rec-player-full .rec-full-ui {
   position: absolute; inset: 0; z-index: 3; display: flex; flex-direction: column; justify-content: space-between;
   pointer-events: none; opacity: 0; visibility: hidden; transition: opacity .2s, visibility 0s .2s;
 }
-.rec-player-awake .rec-full-ui, .rec-player-full .rec-full-ui:has(:focus-visible) { opacity: 1; visibility: visible; transition: opacity .15s; }
+.rec-player-awake .rec-full-ui { opacity: 1; visibility: visible; transition: opacity .15s; }
 .rec-full-top, .rec-full-bottom {
   padding: 10px max(14px, env(safe-area-inset-right)) 10px max(14px, env(safe-area-inset-left));
 }
 .rec-player-awake .rec-full-top > *, .rec-player-awake .rec-full-middle > *, .rec-player-awake .rec-full-bottom { pointer-events: auto; }
 .rec-full-top { display: flex; align-items: center; gap: 10px; padding-top: max(10px, env(safe-area-inset-top)); padding-bottom: 34px; background: linear-gradient(rgb(0 0 0 / .72), transparent); }
-.rec-full-clock { margin-left: auto; font-size: 16px; font-weight: 600; font-variant-numeric: tabular-nums; text-shadow: 0 1px 3px #000; }
+.rec-full-clock {
+  display: flex; align-items: center; gap: 8px; min-height: 44px; margin-left: auto; padding: 4px 14px;
+  border: 1px solid rgb(255 255 255 / .28); border-radius: 22px; background: rgb(20 20 22 / .6); color: inherit; font: inherit; cursor: pointer;
+}
+.rec-full-clock:hover { background: rgb(60 60 64 / .8); }
+.rec-full-clock-text { display: flex; gap: 8px; font-size: 15px; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .rec-full-middle { position: absolute; top: 50%; left: 50%; display: flex; align-items: center; gap: 28px; transform: translate(-50%, -50%); }
 .rec-full-bottom { display: flex; flex-direction: column; gap: 6px; padding-top: 34px; padding-bottom: max(10px, env(safe-area-inset-bottom)); background: linear-gradient(transparent, rgb(0 0 0 / .82) 34px); }
 .rec-full-tools { display: flex; align-items: center; gap: 4px; }
@@ -424,6 +440,19 @@
 .rec-full-download { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 8px 14px; font-size: 13px; }
 .rec-full-download label { display: flex; align-items: center; gap: 6px; }
 .rec-full-time { min-height: 36px; padding: 4px 8px; border: 1px solid rgb(255 255 255 / .28); border-radius: 8px; background: rgb(20 20 22 / .8); color: inherit; color-scheme: dark; font: inherit; }
+/* Go to a time (go-to.js): the day bar in this always dark player's own colours. */
+.rec-full-goto {
+  --line: rgb(255 255 255 / .14); --rec-bar-bg: rgb(255 255 255 / .08); --rec-recorded: var(--strip-recorded); --rec-motion: var(--strip-motion);
+  --rec-event: var(--strip-event); --rec-alarm: var(--strip-alarm); --text: #f1f0ed; --surface: #17181a; --text-3: #c3c5c8;
+  display: flex; flex-direction: column; gap: 6px; padding-bottom: 6px; font-size: 13px;
+}
+.rec-full-goto[hidden] { display: none; }
+.rec-full-goto-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 6px; }
+.rec-full-goto .rec-full-length:empty { display: none; }
+.rec-full-goto .rec-bar { height: 44px; }
+.rec-full-goto .rec-playhead { background: #fff; }
+.rec-player-goto .rec-full-middle { visibility: hidden; }
+.rec-full-btn:disabled { opacity: .35; cursor: default; }
 .rec-full-length { min-width: 48px; text-align: center; font-variant-numeric: tabular-nums; }
 .rec-full-go, .rec-full-text { min-height: 40px; padding: 4px 16px; border: 0; border-radius: 8px; font: inherit; font-weight: 600; cursor: pointer; }
 .rec-full-go { background: #f1f0ed; color: #17181a; }
@@ -433,7 +462,8 @@
   .rec-full-tools { gap: 0; justify-content: space-between; }
   .rec-full-gap { display: none; }
   .rec-full-tools .rec-full-btn { width: 40px; }
-  .rec-full-clock { font-size: 13px; }
+  .rec-full-clock-text { flex-direction: column; gap: 0; font-size: 13px; line-height: 1.2; text-align: left; }
+  .rec-full-clock-text span { font-size: 11px; }
   .rec-full-select { max-width: 38vw; }
   .rec-full-download label { flex: 1 1 100%; justify-content: center; }
   .rec-full-bubble { bottom: 210px; }
@@ -467,20 +497,23 @@
 .rec-angles-head h3 { margin: 0; font-size: 14px; font-weight: 600; }
 .rec-angles-row { display: grid; grid-template-columns: repeat(2, minmax(0, 320px)); gap: 10px; }
 .rec-angles-more { display: flex; flex-wrap: wrap; gap: 8px; }
-.rec-angle {
-  display: flex; flex-direction: column; gap: 4px; min-width: 0; padding: 0;
-  border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer;
-}
+.rec-angle { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
 .rec-angle-stage {
   position: relative; display: grid; place-items: center; width: 100%; aspect-ratio: 16 / 9; overflow: hidden;
-  border: 1px solid var(--line, #d9dad5); border-radius: var(--radius, 6px); background: #101113;
+  padding: 0; border: 1px solid var(--line, #d9dad5); border-radius: var(--radius, 6px); background: #101113; color: #e8e8e4; font: inherit; cursor: pointer;
 }
+.rec-angle-sign { position: relative; z-index: 1; display: grid; place-items: center; width: 52px; height: 52px; border-radius: 50%; background: rgb(255 255 255 / .12); }
+.rec-angle-sign[hidden], .rec-angle-said:empty { display: none; }
+.rec-angle-foot { display: flex; align-items: center; gap: 6px; }
 .rec-angle-stage video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; pointer-events: none; }
 .rec-angle-said { position: relative; z-index: 1; padding: 6px 10px; color: #e8e8e4; font-size: 12px; text-align: center; text-shadow: 0 0 3px #000; }
-.rec-angle-name { overflow: hidden; color: var(--text-2, #4d5055); font-size: 13px; text-overflow: ellipsis; white-space: nowrap; }
-.rec-angle:hover .rec-angle-stage { border-color: var(--accent, #c2410c); }
-.rec-angle:focus-visible { outline: 2px solid var(--accent, #c2410c); outline-offset: 2px; border-radius: var(--radius, 6px); }
+.rec-angle-name { flex: 1; min-width: 0; overflow: hidden; color: var(--text-2, #4d5055); font-size: 13px; text-overflow: ellipsis; white-space: nowrap; }
+.rec-angle-stage:hover { border-color: var(--accent, #c2410c); }
+.rec-angle-stage:focus-visible { outline: 2px solid var(--accent, #c2410c); outline-offset: 2px; }
 .rec-angles-form { display: flex; flex-direction: column; gap: 10px; }
 .rec-angles-set { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 6px 12px; margin: 0; padding: 10px; border: 1px solid var(--line, #d9dad5); border-radius: var(--radius, 6px); }
 .rec-angles-set legend { padding: 0 4px; font-weight: 600; }
 .rec-angles-box { display: flex; align-items: center; gap: 8px; min-width: 0; min-height: 28px; cursor: pointer; }
+/* An iPhone zooms the page into a box with smaller text than this. */
+@media (pointer: coarse) { .rec-full-time, .rec-goto-time { font-size: 16px; } }
+@media (max-width: 420px) { .rec-angle-foot { flex-wrap: wrap; } .rec-angle-name { flex: 1 1 100%; } .rec-angle-foot .rec-btn { flex: 1; padding: 4px 6px; } }
