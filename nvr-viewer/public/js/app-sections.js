@@ -5,6 +5,7 @@
  */
 import { api } from './api.js';
 import { createShell } from './shell.js';
+import { startNavMore } from './nav-more.js';
 import { createHome } from './home.js';
 import { caps } from './caps.js';
 import { createRecordingsSection, playableRecorders } from './recordings-section.js';
@@ -90,6 +91,7 @@ export function createSections(deps) {
     },
   });
   shell.onChange(syncLabFeed);
+  startNavMore();
 
   /**
    * Where the server has the AI lab on, loads the hub and asks the lab server whether it is there.

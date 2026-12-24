@@ -45,6 +45,10 @@ body {
 .app-nav-link[aria-current="page"] { background: var(--accent-soft); color: var(--accent); }
 .app-nav-link[aria-current="page"] .icon { color: var(--accent); }
 .app-nav-link:focus-visible { outline-offset: -2px; }
+/* The sheet's entries are simply the end of the rail here; small screens turn it into a sheet (below). */
+.app-nav-sheet { display: contents; }
+.nav-more-btn { display: none; }
+.nav-scrim { position: fixed; inset: 0; z-index: 34; background: rgb(0 0 0 / .42); }
 
 /* ---------- Top bar per section ---------- */
 .section-title { font-size: 14px; font-weight: 650; letter-spacing: -.01em; white-space: nowrap; padding-left: 8px; }
@@ -304,19 +308,53 @@ body.wall-mode .sections { grid-column: 1; grid-row: 1; }
   .sections { grid-column: 1; grid-row: 2; }
   .app-nav {
     grid-column: 1; grid-row: 3; flex-direction: row; gap: 0; padding: 4px 4px calc(4px + env(safe-area-inset-bottom));
-    overflow-x: auto; border-right: 0; border-top: 1px solid var(--line);
+    border-right: 0; border-top: 1px solid var(--line);
   }
   .app-nav .brand-mark { display: none; }
-  /* Every entry fits a 360 px phone: each as wide as its word, the room left shared out. */
-  .app-nav-list { display: flex; flex: 1 0 auto; gap: 0; }
-  .app-nav-list li { flex: 1 0 auto; min-width: 34px; }
-  .app-nav-end { margin-top: 0; }
-  .app-nav-link { padding: 6px 1px; font-size: 10px; letter-spacing: -.01em; }
-  .app-nav-more { display: none; }
+  /* Home, Live, Recordings and More, each the same width and at least 48 px tall for a thumb. */
+  .app-nav > .app-nav-list { display: flex; flex: 3 1 0; gap: 0; }
+  .app-nav > .app-nav-list > li { flex: 1 1 0; min-width: 0; }
+  .app-nav > .nav-more-btn { flex: 1 1 0; }
+  .app-nav > .app-nav-list .app-nav-link, .app-nav > .nav-more-btn { align-content: center; min-height: 48px; padding: 5px 2px; }
+  .app-nav-sheet { left: 8px; right: 8px; bottom: calc(100% + 8px); }
   .home-status-line.state { font-size: 17px; }
   .home-counts dd { font-size: 17px; }
   body.wall-mode { grid-template-rows: minmax(0, 1fr); }
 }
+/* Phones, upright or sideways (the same query as nav-more.js): the lesser entries open in a sheet from "More". */
+@media (max-width: 720px), (max-height: 480px) {
+  .app-nav { position: relative; z-index: 35; overflow: visible; }
+  .nav-more-btn { display: grid; }
+  .app-nav > .org-switch, .app-nav > .app-nav-list > #nav-lab { display: none; }
+  .app-nav-sheet {
+    position: absolute; display: none; gap: 6px; max-height: calc(100dvh - 90px); padding: 8px; overflow-y: auto;
+    border: 1px solid var(--line-2); border-radius: 12px; background: var(--raised); box-shadow: 0 12px 36px rgb(0 0 0 / .28);
+  }
+  .app-nav.more-open .app-nav-sheet { display: grid; animation: nav-sheet-in .16s var(--ease); }
+  .app-nav-sheet .app-nav-end { margin: 0; }
+  .app-nav-sheet .app-nav-link {
+    grid-template-columns: 24px minmax(0, 1fr); align-items: center; justify-items: start; gap: 12px;
+    min-height: 48px; padding: 8px 12px; font-size: 14px; text-align: left;
+  }
+  .app-nav-sheet .app-nav-link > :first-child { justify-self: center; }
+  .app-nav-sheet .org-switch {
+    grid-template-columns: 26px minmax(0, 1fr) auto; align-items: center; justify-items: start; gap: 12px;
+    min-height: 52px; padding: 8px 12px; text-align: left;
+  }
+  .app-nav-sheet .org-switch-name { font-size: 14px; }
+  .app-nav-sheet .org-switch-plan { font-size: 12px; }
+  /* The page being shown is in the sheet: "More" stands for it in the bar. */
+  body:is([data-section="settings"], [data-section="platform"], [data-section="account"], [data-section="lab"]) .nav-more-btn { color: var(--accent); background: var(--accent-soft); }
+  .nav-more-btn[aria-expanded="true"] { color: var(--text); background: var(--sunken); }
+}
+@media (min-width: 721px) and (max-height: 480px) {
+  /* Sideways: the rail stays at the left with its three pages and More. */
+  .app-nav { gap: 4px; padding-block: 6px; }
+  .app-nav > .nav-more-btn { margin-top: auto; }
+  .app-nav-sheet { left: calc(100% + 8px); bottom: 8px; width: 280px; max-height: calc(100dvh - 16px); }
+}
+@keyframes nav-sheet-in { from { opacity: 0; transform: translateY(8px); } }
 @media (prefers-reduced-motion: reduce) {
   .app-nav-link { transition: none; }
+  .app-nav.more-open .app-nav-sheet { animation: none; }
 }

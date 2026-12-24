@@ -57,12 +57,7 @@ body[data-support] { height: calc(100% - var(--support-h)); margin-top: var(--su
 }
 .org-switch-plan { font-size: 10px; color: var(--text-3); line-height: 1.1; }
 .org-switch-plan:empty { display: none; }
-@media (max-width: 720px) {
-  /* The rail is a bar along the bottom: the switcher is one more entry in it, with no plan line. */
-  .org-switch { flex: 0 0 52px; width: 52px; margin-right: 2px; padding: 4px 2px; }
-  .org-switch-name { font-size: 10px; }
-  .org-switch-plan { display: none; }
-}
+/* On phones it sits in the "More" sheet: shell.css. */
 
 /* ---------- Settings tabs ---------- */
 .org-tabs {

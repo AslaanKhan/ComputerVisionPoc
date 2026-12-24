@@ -37,11 +37,15 @@
       <li data-perm="live.view" data-cap="live.view"><a class="app-nav-link" href="#/live" data-nav="live"><i data-icon="video-camera" data-size="20"></i><span>Live</span></a></li>
       <li data-perm="playback.view" data-cap="recordings.playback"><a class="app-nav-link" href="#/recordings" data-nav="recordings"><i data-icon="film-strip" data-size="20"></i><span>Recordings</span></a></li>
     </ul>
-    <ul class="app-nav-list app-nav-end">
-      <li><a class="app-nav-link" href="#/settings" data-nav="settings"><i data-icon="gear-six" data-size="20"></i><span>Settings</span></a></li>
-      <li><button id="diagnostics-btn" class="app-nav-link" type="button" title="How the recorders are doing, recent problems and help" aria-haspopup="dialog"><i data-icon="lifebuoy" data-size="20"></i><span>Status<span class="app-nav-more"> &amp; help</span></span></button></li>
-    </ul>
+    <div id="nav-sheet" class="app-nav-sheet">
+      <ul class="app-nav-list app-nav-end">
+        <li><a class="app-nav-link" href="#/settings" data-nav="settings"><i data-icon="gear-six" data-size="20"></i><span>Settings</span></a></li>
+        <li><button id="diagnostics-btn" class="app-nav-link" type="button" title="How the recorders are doing, recent problems and help" aria-haspopup="dialog"><i data-icon="lifebuoy" data-size="20"></i><span>Status<span class="app-nav-more"> &amp; help</span></span></button></li>
+      </ul>
+    </div>
+    <button id="nav-more-btn" class="app-nav-link nav-more-btn" type="button" aria-controls="nav-sheet" aria-expanded="false"><i data-icon="dots-three" data-size="20"></i><span>More</span></button>
   </nav>
+  <div id="nav-scrim" class="nav-scrim" hidden></div>
   <header class="topbar">
     <button id="rail-btn" class="icon-btn live-only" type="button" title="Show or hide the camera list" aria-label="Show or hide the camera list" aria-controls="rail" aria-pressed="true"><i data-icon="sidebar-simple"></i></button>
     <h1 id="section-title" class="section-title" tabindex="-1">Home</h1>
