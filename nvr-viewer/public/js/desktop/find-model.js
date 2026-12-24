@@ -25,7 +25,10 @@ export const groupDevices = (devices) => Object.freeze({
 });
 
 /** @param {{ from: string, to: string }[]} networks */
-export const rangeText = (networks) => networks.map(({ from, to }) => `${from} to ${to}`).join(', ');
+export const rangeText = (networks) => networks.map(({ from, to }) => {
+  const start = from.slice(0, -1);
+  return from.endsWith('.1') && to === `${start}254` ? `${start}x` : `${from} to ${to}`;
+}).join(', ');
 
 /** Networks typed by hand, separated by commas or spaces. @param {string} text @returns {string[]} */
 export const rangesFrom = (text) => String(text ?? '').split(/[\s,;]+/).filter(Boolean);

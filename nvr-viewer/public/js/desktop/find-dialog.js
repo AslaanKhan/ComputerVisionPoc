@@ -62,7 +62,7 @@ export function openFind({ onSaved = () => {}, client = desktopApi, recorders = 
       input.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); go(); } });
       return el('div', { className: 'find-range' }, [
         node, button('Search again', '', go),
-        el('small', { text: 'In an office, recorders are often on a network of their own. Type how its addresses begin, for example 192.168.3.x.' }),
+        el('small', { text: 'Only needed when a recorder is missing: the networks on your own router are searched already. Type how its addresses begin, for example 192.168.3.x.' }),
       ]);
     }
 
@@ -71,7 +71,7 @@ export function openFind({ onSaved = () => {}, client = desktopApi, recorders = 
       const ranges = rangesFrom(remembered());
       found = null;
       picked = new Set();
-      show([working(`Looking for recorders and cameras on this network${ranges.length ? ` and on ${ranges.join(', ')}` : ''}. This can take half a minute.`)], [closeButton()]);
+      show([working(`Looking for recorders and cameras on this network and the others on your router${ranges.length ? `, and on ${ranges.join(', ')}` : ''}. This can take half a minute.`)], [closeButton()]);
       try {
         const got = await client.search(ranges);
         if (mine !== run) return;

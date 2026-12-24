@@ -100,7 +100,7 @@ test('Hikvision: the recorder\'s own reason for refusing reaches the person and 
   t.after(() => rm(dir, { recursive: true, force: true }));
   const make = (reason, n) => createServerLink({ service: refuseWith(reason), file: path.join(dir, `${n}.json`), seal: createJsonSeal(randomBytes(32).toString('base64')), logger: { info() {}, warn: (m) => warned.push(m) } });
   await assert.rejects(make('badXmlContent', 1).connect(NVR, OURS), { code: 'REJECTED', message: /It says: badXmlContent/ });
-  assert.match(warned[0], /Shop.*isup.*badXmlContent/);
+  assert.match(warned[0], /Shop.*isup.*badXmlContent.*Sent: .*<protocolVersion>v5\.0<.*<key>\(hidden\)<.*It had: .*v4\.0/);
   assert.ok(!warned.join().includes(OURS.key), 'never the key');
   await assert.rejects(make('lowPrivilege', 2).connect(NVR, OURS), { code: 'FORBIDDEN' });
 });

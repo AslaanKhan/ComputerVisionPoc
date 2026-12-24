@@ -19,6 +19,8 @@ const RTSP_PORT = 554;
 const LOOK_PORTS = Object.freeze([DEFAULT_SDK_PORT, DAHUA_PORT, HIKVISION_SDK_PORT, RTSP_PORT]);
 const LOOK_MS = 1200;
 const AT_ONCE = 200;
+/** Over all networks together. */
+const ALL_AT_ONCE = 800;
 const CLOSER_MS = 2500;
 const PAGE_MS = 3000;
 const CLOSER_AT_ONCE = 16;
@@ -60,9 +62,9 @@ export async function readPage({ host, port, useHttps }, request = httpRequest) 
 
 /**
  * @param {{ store: { list: () => Promise<object[]> }, interfaces?: () => object, ask?: typeof askEveryone,
- *   probe?: typeof probePort, page?: typeof readPage, logger?: { info: Function } }} deps
+ *   probe?: typeof probePort, page?: typeof readPage, nearby?: (interfaces: object) => Promise<string[]>, logger?: { info: Function } }} deps
  */
-export function createLocalSearch({ store, interfaces = os.networkInterfaces, ask = askEveryone, probe = probePort, page = readPage, logger = { info() {} }, searchMs = SEARCH_MS }) {
+export function createLocalSearch({ store, interfaces = os.networkInterfaces, ask = askEveryone, probe = probePort, page = readPage, nearby = async () => [], logger = { info() {} }, searchMs = SEARCH_MS }) {
   let running = null;
 
   /** One device: the ports that matter, looked at calmly, and its web page. Null when it is something else. */
@@ -83,32 +85,35 @@ export function createLocalSearch({ store, interfaces = os.networkInterfaces, as
   }
 
   /** Puts what it finds in `found` as it goes. */
-  async function searchOne(network, found) {
+  async function searchOne(network, found, atOnce) {
     const candidates = new Set();
     // A question to everyone stays on this PC's own network, so on another one only the looking is left.
     const askHere = (opts) => (network.address ? ask({ address: network.address, waitMs: ANSWER_MS, ...opts }) : new Map());
     const [hikvision, onvif] = await Promise.all([
       askHere({ port: HIKVISION_PORT, question: hikvisionQuestion, read: readHikvisionAnswer }),
       askHere({ port: ONVIF_PORT, question: onvifQuestion, read: readOnvifAnswer }),
-      inTurns(network.hosts.flatMap((host) => LOOK_PORTS.map((port) => [host, port])), AT_ONCE, async ([host, port]) => { if (await probe(host, port, LOOK_MS)) candidates.add(host); }),
+      inTurns(network.hosts.flatMap((host) => LOOK_PORTS.map((port) => [host, port])), atOnce, async ([host, port]) => { if (await probe(host, port, LOOK_MS)) candidates.add(host); }),
     ]);
     const said = new Map([...onvif, ...hikvision]);
     await inTurns(new Set([...said.keys(), ...candidates]), CLOSER_AT_ONCE, async (host) => { const device = await closer(host, said.get(host)); if (device) found.push(device); });
   }
 
   async function search(named) {
-    const own = networksOf(interfaces());
-    const networks = [...own, ...named.filter((n) => !own.some((o) => o.from === n.from && o.to === n.to))];
-    const found = networks.map(() => []);
+    const adapters = interfaces();
+    const own = networksOf(adapters);
     let timer;
     const late = new Promise((resolve) => { timer = setTimeout(resolve, searchMs, true); });
-    const isPartial = await Promise.race([Promise.all(networks.map((n, i) => searchOne(n, found[i]))).then(() => false), late]).finally(() => clearTimeout(timer));
+    const all = [...own, ...named, ...namedNetworks(await nearby(adapters)).ranges];
+    const networks = all.filter((n, i) => all.findIndex((o) => o.from === n.from && o.to === n.to) === i); // the first one wins: this PC's own
+    const found = networks.map(() => []);
+    const atOnce = Math.min(AT_ONCE, Math.ceil(ALL_AT_ONCE / Math.max(1, networks.length)));
+    const isPartial = await Promise.race([Promise.all(networks.map((n, i) => searchOne(n, found[i], atOnce))).then(() => false), late]).finally(() => clearTimeout(timer));
     // This PC's own networks last, so they win: only there does a device say its model and whether it is set up.
     const byAddress = new Map(found.toReversed().flat().map((d) => [d.address, d]));
     const saved = new Map((await store.list()).filter((n) => n.host).map((n) => [n.host, n.name]));
     const devices = [...byAddress.values()].map((d) => ({ ...d, savedAs: saved.get(d.address) ?? null }))
       .sort((a, b) => a.address.localeCompare(b.address, 'en', { numeric: true }));
-    logger.info(`Search of this network: ${devices.length} found.`);
+    logger.info(`Search of ${networks.length} network(s), ${networks.map((n) => n.from).join(', ') || 'none'}: ${devices.length} found.`);
     return Object.freeze({ devices, networks: networks.map(({ from, to }) => ({ from, to })), isPartial });
   }
 

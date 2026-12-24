@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import { createLocalSearch, readPage } from '../src/local-search/index.js';
 import { readHikvisionAnswer, readOnvifAnswer } from '../src/local-search/answers.js';
 import { namedNetworks, networksOf } from '../src/local-search/network.js';
+import { MAX_NEARBY, nearbyNetworks } from '../src/local-search/nearby.js';
 import { FakeElement, installFakeDom } from './helpers/fake-dom.js';
 
 const wifi = (cidr = '192.168.7.35/24') => ({ 'Wi-Fi': [{ family: 'IPv4', internal: false, address: cidr.split('/')[0], cidr }] });
@@ -151,7 +152,7 @@ test('nothing found, or a failed search: it says where it looked and offers anot
   globalThis.localStorage = { getItem: (k) => kept.get(k) ?? null, setItem: (k, v) => kept.set(k, v) };
   t.after(() => { delete globalThis.localStorage; });
   const w = await openWindow({ search: (ranges) => { if (ranges.length > 1) throw new Error('No.'); return { devices: ranges.length ? [device()] : [], networks: [{ from: '192.168.4.1', to: '192.168.4.254' }] }; } });
-  assert.match(w.says(), /No recorder or camera answered\. Searched 192\.168\.4\.1 to 192\.168\.4\.254/);
+  assert.match(w.says(), /No recorder or camera answered\. Searched 192\.168\.4\.x\./);
   w.all('input')[0].value = '192.168.3.x';
   await w.press('Search again');
   assert.deepEqual(w.calls.search.at(-1), ['192.168.3.x']);
@@ -182,6 +183,27 @@ test('other networks a person names: private ones only, and at most four', async
   assert.ok(asked.every((a) => a === '192.168.4.75'));
   await assert.rejects(search.run({ ranges: ['8.8.8.x'] }), { code: 'VALIDATION' });
   await assert.rejects(search.run({ ranges: [1, 2, 3, 4, 5].map((n) => `10.0.${n}.x`) }), { code: 'VALIDATION' });
+});
+
+test('the other networks on the router are found and searched by themselves, not this PC\'s or its virtual machines\'', async () => {
+  const adapters = { ...wifi('192.168.4.75/24'), 'VMware Network Adapter VMnet8': [{ family: 'IPv4', internal: false, address: '192.168.233.1', cidr: '192.168.233.1/24' }] };
+  const asked = [];
+  const ping = async (prefixes) => { asked.push(prefixes); return ['192.168.1.1', '192.168.3.1', '192.168.3.254', '192.168.4.1', '192.168.233.1']; };
+  assert.deepEqual(await nearbyNetworks(adapters, { ping }), ['192.168.3.x', '192.168.1.x'], 'nearest first');
+  await nearbyNetworks(wifi('10.1.2.3/16'), { ping });
+  assert.deepEqual(asked, [['192.168'], ['10.1', '192.168']]);
+  assert.equal((await nearbyNetworks(adapters, { ping: async () => Array.from({ length: 40 }, (_, i) => `192.168.${i + 10}.1`) })).length, MAX_NEARBY);
+  assert.deepEqual(await nearbyNetworks({}, { ping: async () => assert.fail('not on a network') }), []);
+  const warned = [];
+  assert.deepEqual(await nearbyNetworks(adapters, { ping: async () => { throw new Error('blocked'); }, logger: { warn: (m) => warned.push(m) } }), []);
+  assert.match(warned[0], /blocked/);
+
+  const search = createLocalSearch({
+    store: { list: async () => [] }, interfaces: () => adapters, nearby: (a) => nearbyNetworks(a, { ping }), ask: async () => new Map(),
+    probe: async (host, port) => host === '192.168.3.2' && [80, 554].includes(port), page: async ({ port, useHttps }) => ({ brand: 'hikvision', kind: null, tag: '', httpPort: port, useHttps }),
+  });
+  const got = await search.run({ ranges: ['192.168.3.x'] });
+  assert.deepEqual([got.networks.map((n) => n.from), got.devices.map((d) => d.address)], [['192.168.4.1', '192.168.3.1', '192.168.1.1'], ['192.168.3.2']]);
 });
 
 test('a Hikvision recorder that names no brand is known by its page; its cameras say they are cameras', async () => {

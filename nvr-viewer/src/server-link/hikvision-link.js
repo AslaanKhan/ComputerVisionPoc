@@ -104,6 +104,8 @@ export function hikvisionLink(client) {
     /** Whether a recorder of this kind can be set up from here, asked before anything is changed. */
     check: async (xml) => { if (!(await takesKey(client, xml))) throw new IsapiError('NOT_SUPPORTED', NOT_KNOWN); },
     withServer,
+    /** What was sent, for the log: forms differ between models. Never the key. */
+    forLog: (xml) => (leaf(rootOf(xml), 'key') === undefined ? xml : setLeaf(xml, ['key'], '(hidden)')).replace(/\s+/g, ' ').slice(0, 2000),
     write,
     /** The key is left out: recorders send stars for it, and those must never become the key. So is the unused way to name the server. */
     restore: (xml) => write(removeLeaf(removeLeaf(xml, ['key']), [leaf(rootOf(xml), 'addressingFormatType') === 'hostname' ? 'ipAddress' : 'hostName'])),

@@ -104,7 +104,7 @@ export function createServerLink({ service, file, seal, serialOf = async () => '
       // A second try must not take our own settings for the ones from before.
       if (!(await kept.get(nvr.id))) await kept.put(nvr.id, { at: now(), kind: link.kind, serial: await serialOf(nvr), document, shown: (await link.describe(document)).now });
       await link.write(changed).catch((err) => {
-        logger.warn(`${nvr.name || nvr.id}: did not take the settings to connect to the server (${link.kind}, ${err?.code ?? err?.name}): ${err?.message}`);
+        logger.warn(`${nvr.name || nvr.id}: did not take the settings to connect to the server (${link.kind}, ${err?.code ?? err?.name}): ${err?.message}${err?.code === 'REJECTED' && link.forLog ? ` Sent: ${link.forLog(changed)} It had: ${link.forLog(document)}` : ''}`);
         throw err;
       });
       const after = await link.read();

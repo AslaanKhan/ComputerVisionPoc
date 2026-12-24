@@ -21,6 +21,7 @@ import { readAuthMode } from './web/auth-mode.js';
 import { createPreviews } from './previews/index.js';
 import { createSettingsChangeService } from './settings-change/index.js';
 import { createLocalSearch } from './local-search/index.js';
+import { nearbyNetworks } from './local-search/nearby.js';
 import { createServerLink } from './server-link/index.js';
 import { createDesktopRelease } from './desktop-release.js';
 import { createAlerts } from './alerts/index.js';
@@ -228,7 +229,7 @@ export async function startServer() {
   const serverLink = CONFIG.serverLink && !pg ? createServerLink({
     service, file: CONFIG.serverLinksFile, seal, logger, serialOf: async (nvr) => String((await service.getOverview(nvr))?.device?.serialNumber ?? '').trim(),
   }) : null;
-  const localSearch = CONFIG.localSearch && !pg ? createLocalSearch({ store, logger }) : null;
+  const localSearch = CONFIG.localSearch && !pg ? createLocalSearch({ store, logger, nearby: (adapters) => nearbyNetworks(adapters, { logger }) }) : null;
   // Live alerts and two-way talk for ISUP recorders: off unless NVR_APP_ISUP_EVENTS / NVR_APP_ISUP_GATEWAY_WS_URL.
   const alerts = isup.enabled && (CONFIG.isupEvents || CONFIG.isupGatewayWsUrl) ? await createAlerts({
     store, settings: pg ? repos.liveAlerts : null, isup, isIsup: service.isIsup, settingsFile: CONFIG.alertsFile, eventsOn: CONFIG.isupEvents,
