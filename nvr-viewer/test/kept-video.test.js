@@ -9,7 +9,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createKeptRecordings } from '../src/kept/index.js';
-import { remuxArgs } from '../src/kept/remux.js';
+import { remux, remuxArgs } from '../src/kept/remux.js';
 import { keptVideoRoutes } from '../src/web/kept-video-routes.js';
 import { createStreamSeats } from '../src/web/stream-seats.js';
 import { validateVideoQuery } from '../src/recordings/validate.js';
@@ -181,4 +181,13 @@ test('the query names one camera and a moment', () => {
   assert.deepEqual(parse('camera=3&from=2026-12-21T10:00:00').value, { cameraNo: 3, from: T0, to: T0 + 3 * 3600, isConverted: false });
   assert.equal(parse('camera=3&from=2026-12-21T10:00:00&as=h264').value.isConverted, true);
   for (const bad of ['', 'camera=0&from=2026-12-21T10:00:00', 'camera=1,2&from=2026-12-21T10:00:00', 'camera=1&from=yesterday']) assert.ok(parse(bad).error, bad);
+});
+
+test('converting steps back for everything else; repackaging does not, and a refusal is no harm', { skip }, async () => {
+  const lowered = [];
+  const run = (isConverted, setPriority) => remux({ ffmpegBin: FFMPEG, format: 'mpeg', hasSound: false, isConverted, chunks: (async function* none() { /* nothing recorded */ })(), setPriority });
+  const videos = [run(true, (pid) => lowered.push(pid)), run(false, (pid) => lowered.push(pid)), run(true, () => { throw new Error('EPERM'); })];
+  videos.forEach((v) => v.output.resume());
+  await Promise.all(videos.map((v) => v.done));
+  assert.equal(lowered.length, 1);
 });

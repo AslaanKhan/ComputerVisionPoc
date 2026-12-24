@@ -2,6 +2,7 @@
 // still arriving. The pictures are copied as they are, or converted to H.264 for a browser that cannot play
 // the camera's H.265 (that costs the server work: smaller pictures, two threads); sound becomes AAC.
 import { spawn as nodeSpawn } from 'node:child_process';
+import { constants, setPriority as osSetPriority } from 'node:os';
 import { Readable, pipeline } from 'node:stream';
 
 /** Hikvision's 40-byte file header: how ffmpeg knows its sound is G.711 (see isup/sound-relay.js). */
@@ -24,13 +25,20 @@ export const remuxArgs = ({ format, hasSound, isConverted = false }) => [
   '-movflags', '+frag_keyframe+empty_moov+default_base_moof', '-frag_duration', String(FRAGMENT_US), '-f', 'mp4', 'pipe:1',
 ];
 
+/** Converting takes whatever the processor has: live video and everyone else go first. */
+function stepBack(pid, setPriority) {
+  try { setPriority(pid, constants.priority.PRIORITY_BELOW_NORMAL); } catch { /* already over, or not allowed here: it converts all the same */ }
+}
+
 /**
- * @param {{ ffmpegBin: string, format: 'mpeg'|'dhav', hasSound: boolean, isConverted?: boolean, chunks: AsyncIterable<Buffer>, spawnFn?: typeof nodeSpawn }} opts
+ * @param {{ ffmpegBin: string, format: 'mpeg'|'dhav', hasSound: boolean, isConverted?: boolean, chunks: AsyncIterable<Buffer>, spawnFn?: typeof nodeSpawn,
+ *   setPriority?: typeof osSetPriority }} opts
  * @returns {{ output: import('node:stream').Readable, done: Promise<string>, stop: () => void }}
  *   done: resolves when it is over, with what went wrong ('' when nothing did)
  */
-export function remux({ ffmpegBin, format, hasSound, isConverted = false, chunks, spawnFn = nodeSpawn }) {
+export function remux({ ffmpegBin, format, hasSound, isConverted = false, chunks, spawnFn = nodeSpawn, setPriority = osSetPriority }) {
   const child = spawnFn(ffmpegBin, remuxArgs({ format, hasSound, isConverted }), { stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true });
+  if (isConverted && child.pid) stepBack(child.pid, setPriority);
   let tail = '';
   let isStopped = false;
   child.stderr.on('data', (d) => { tail = (tail + String(d)).slice(-TAIL_CHARS); });
