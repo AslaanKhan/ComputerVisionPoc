@@ -1,5 +1,13 @@
 [
   {
+    "version": "1.0.4",
+    "date": "2026-12-24",
+    "items": [
+      { "kind": "better", "text": "Search the network now also looks at the other networks on your router by itself, so recorders are found without typing an address." },
+      { "kind": "fixed", "text": "Watch from anywhere: Hikvision recorders that only accept an IP address for the server are now given one." }
+    ]
+  },
+  {
     "version": "1.0.3",
     "date": "2026-12-24",
     "items": [

@@ -5,6 +5,7 @@ import { mkdtemp, readFile, readdir, rm } from 'node:fs/promises';
 import { randomBytes } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import { hikvisionLink } from '../src/server-link/hikvision-link.js';
 import { createServerLink } from '../src/server-link/index.js';
 import { createJsonSeal } from '../src/crypto/json-seal.js';
 import { IsapiError } from '../src/isapi/client.js';
@@ -91,6 +92,33 @@ test('Hikvision: a recorder connected by IP address takes our domain name, with 
   const doc = ehomeOf(state.ehome);
   assert.deepEqual([doc.addressingFormatType, doc.hostName, doc.ipAddress], ['hostname', 'nvr.example.test', undefined]);
   assert.equal((await link.putBack(NVR)).now.address, '203.0.113.9');
+});
+
+test('Hikvision: a model that takes an IP address only gets the one our name points to', async () => {
+  const to = { ...OURS, address: 'nvr.example.test' };
+  const ip = { ...OURS, address: '203.0.113.5' };
+  const waysOf = (caps, findIp = async () => ip.address) => hikvisionLink({ get: async () => { if (!caps) throw new IsapiError('NOT_FOUND'); return xmlOf(caps); } }, { findIp }).waysTo(to);
+  const says = (opt) => `<Ehome><addressingFormatType opt="${opt}"/></Ehome>`;
+  assert.deepEqual(await waysOf(says('ipaddress')), [ip]);
+  assert.deepEqual(await waysOf(says('ipaddress,hostname')), [to]);
+  assert.deepEqual(await waysOf(null), [to, ip], 'it does not say: the name first');
+  assert.deepEqual(await waysOf(says('ipaddress'), async () => { throw new Error('no DNS'); }), [to]);
+});
+
+test('Hikvision: a form refused with a name is sent once more with the IP address; other failures are not', async (t) => {
+  const { state, service } = hikvision();
+  const settings = service.settingsClient;
+  let code = 'HTTP_ERROR';
+  let tries = 0;
+  const picky = { settingsClient: async () => { const s = await settings(); return { ...s, client: { ...s.client, put: async (p, body) => { tries += 1; if (/hostname/.test(body)) throw Object.assign(new IsapiError(code), code === 'HTTP_ERROR' ? { reason: 'badXmlContent' } : {}); return s.client.put(p, body); } } }; } };
+  const { link } = await setup(t, picky);
+  const done = await link.connect(NVR, { ...OURS, address: 'localhost' });
+  assert.deepEqual([done.now.address, done.now.deviceId, tries], ['127.0.0.1', OURS.deviceId, 2]);
+  assert.equal(ehomeOf(state.ehome).hostName, undefined);
+  code = 'TIMEOUT';
+  tries = 0;
+  await assert.rejects(link.connect(NVR, { ...OURS, address: 'localhost' }), { code: 'TIMEOUT' });
+  assert.equal(tries, 1);
 });
 
 test('Hikvision: the recorder\'s own reason for refusing reaches the person and the log; a missing right keeps its own words', async (t) => {

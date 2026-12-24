@@ -80,6 +80,20 @@ export function createServerLink({ service, file, seal, serialOf = async () => '
     try { return await task(); } finally { busy.delete(nvr.id); }
   }
 
+  /** Sends the first way the recorder takes; only a refused form is followed by the next. @returns the way it took */
+  async function writeOneOf(link, nvr, document, [to, ...rest]) {
+    const changed = link.withServer(document, to);
+    try {
+      await link.write(changed);
+      return to;
+    } catch (err) {
+      const isRefused = err?.code === 'REJECTED';
+      logger.warn(`${nvr.name || nvr.id}: did not take the settings to connect to the server (${link.kind}, ${err?.code ?? err?.name}): ${err?.message}${isRefused && link.forLog ? ` Sent: ${link.forLog(changed)} It had: ${link.forLog(document)}` : ''}`);
+      if (!isRefused || !rest.length) throw err;
+      return writeOneOf(link, nvr, document, rest);
+    }
+  }
+
   const view = async (link, nvr, document) => {
     const before = await kept.get(nvr.id);
     return Object.freeze({ kind: link.kind, ...(await link.describe(document)), before: before ? { ...before.shown, at: before.at } : null });
@@ -100,15 +114,13 @@ export function createServerLink({ service, file, seal, serialOf = async () => '
       const to = checkedTarget(body, link.kind);
       const document = await link.read();
       await link.check(document);
-      const changed = link.withServer(document, to);
+      const ways = await (link.waysTo?.(to) ?? [to]);
+      link.withServer(document, ways[0]); // a form this app can't fill in is found out before anything is kept
       // A second try must not take our own settings for the ones from before.
       if (!(await kept.get(nvr.id))) await kept.put(nvr.id, { at: now(), kind: link.kind, serial: await serialOf(nvr), document, shown: (await link.describe(document)).now });
-      await link.write(changed).catch((err) => {
-        logger.warn(`${nvr.name || nvr.id}: did not take the settings to connect to the server (${link.kind}, ${err?.code ?? err?.name}): ${err?.message}${err?.code === 'REJECTED' && link.forLog ? ` Sent: ${link.forLog(changed)} It had: ${link.forLog(document)}` : ''}`);
-        throw err;
-      });
+      const set = await writeOneOf(link, nvr, document, ways);
       const after = await link.read();
-      if (!link.isSet(after, to)) throw new IsapiError('NOT_APPLIED', "The recorder took the change but still shows its old settings. Nothing else was done; you can put it back.");
+      if (!link.isSet(after, set)) throw new IsapiError('NOT_APPLIED', "The recorder took the change but still shows its old settings. Nothing else was done; you can put it back.");
       logger.info(`${nvr.name || nvr.id}: set to connect to the server (${link.kind}).`);
       return view(link, nvr, after);
     }),

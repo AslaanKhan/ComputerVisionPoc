@@ -1,6 +1,7 @@
 // A Hikvision recorder's own connection to a platform (ISUP, on its pages "Platform Access"), read and
 // changed over ISAPI. Only the parts this app knows are changed; everything else goes back as the
 // recorder sent it. A model whose document has other names is not touched: the person is shown the steps.
+import { lookup } from 'node:dns/promises';
 import { isIP } from 'node:net';
 import { IsapiError } from '../isapi/client.js';
 import { parseXml, text } from '../isapi/parsers.js';
@@ -78,8 +79,17 @@ async function takesKey(client, xml) {
   return caps ? named(bodyText(caps)) : false;
 }
 
-/** @param {{ get: Function, put: Function }} client */
-export function hikvisionLink(client) {
+/** Whether this model can be given a name instead of an IP address; null when it does not say. */
+async function takesName(client) {
+  const caps = await client.get(`${ISUP_PATH}/capabilities`).catch(() => null);
+  const options = caps && /<(?:\w+:)?addressingFormatType\b[^>]*\bopt="([^"]*)"/.exec(bodyText(caps))?.[1];
+  return options ? options.split(',').some((o) => o.trim() === 'hostname') : null;
+}
+
+const ipv4Of = async (name) => (await lookup(name, { family: 4 })).address;
+
+/** @param {{ get: Function, put: Function }} client @param {{ findIp?: (name: string) => Promise<string> }} [deps] */
+export function hikvisionLink(client, { findIp = ipv4Of } = {}) {
   const read = async () => {
     try {
       return bodyText(await client.get(ISUP_PATH));
@@ -104,6 +114,17 @@ export function hikvisionLink(client) {
     /** Whether a recorder of this kind can be set up from here, asked before anything is changed. */
     check: async (xml) => { if (!(await takesKey(client, xml))) throw new IsapiError('NOT_SUPPORTED', NOT_KNOWN); },
     withServer,
+    /**
+     * The ways to name our server that are worth trying, best first. Some models take an IP address only and
+     * refuse the whole form with a name in it; a refused form changes nothing on the recorder.
+     */
+    async waysTo(to) {
+      if (isIP(to.address)) return [to];
+      const canName = await takesName(client);
+      const ip = canName === true ? null : await findIp(to.address).catch(() => null);
+      const byIp = ip ? [{ ...to, address: ip }] : [];
+      return canName === false && byIp.length ? byIp : [to, ...byIp];
+    },
     /** What was sent, for the log: forms differ between models. Never the key. */
     forLog: (xml) => (leaf(rootOf(xml), 'key') === undefined ? xml : setLeaf(xml, ['key'], '(hidden)')).replace(/\s+/g, ' ').slice(0, 2000),
     write,
