@@ -14,7 +14,7 @@ const PTZ_REPEAT_MS = 450;
 const clamp = (n, lo, hi) => Math.min(Math.max(n, lo), hi);
 
 /**
- * Zoom into the picture: the wheel zooms towards the pointer, dragging moves around a zoomed
+ * Zoom into the picture: the wheel or two fingers zoom towards where they are, dragging moves around a zoomed
  * picture, and the badge (or zoomBy(…)) changes it. Works for every camera; nothing is sent to it.
  * Also used by the recordings player, whose picture is another element (`media`).
  * @param {HTMLElement} tile  the box the picture fills (it must clip what overflows)
@@ -77,22 +77,37 @@ export function attachPictureZoom(tile, { media = '.tile-video', ownDrag = true 
     zoomBy(e.deltaY < 0 ? ZOOM_STEP : 1 / ZOOM_STEP, { x: e.clientX, y: e.clientY });
   }, { passive: false });
 
+  /** Fingers (or the mouse) held on the picture, by pointer: where each is now. */
+  const held = new Map();
+  /** The middle of what is held, and how far apart two fingers are (0 for one). */
+  const gripOf = () => {
+    const [a, b = a] = [...held.values()];
+    return { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2, gap: Math.hypot(a.x - b.x, a.y - b.y) };
+  };
+
   tile.addEventListener('pointerdown', (e) => {
-    if (!ownDrag || z.s === 1 || e.button !== 0 || e.target.closest('button')) return;
-    const start = { x: e.clientX, y: e.clientY, zx: z.x, zy: z.y };
-    tile.setPointerCapture(e.pointerId);
+    if (!ownDrag || e.button !== 0 || e.target.closest('button')) return;
+    if (z.s === 1 && e.pointerType !== 'touch') return; // a whole picture is not dragged; a finger may start a pinch
+    if (e.isPrimary) held.clear(); // a first finger: whatever was left from before is long gone
+    held.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (z.s === 1 && held.size < 2) return;
+    held.forEach((_at, id) => { try { tile.setPointerCapture(id); } catch { /* that finger has just left */ } });
     tile.classList.add('panning');
-    const move = (ev) => { z = bound({ s: z.s, x: start.zx + ev.clientX - start.x, y: start.zy + ev.clientY - start.y }); apply(); };
-    const up = () => {
-      tile.classList.remove('panning');
-      tile.removeEventListener('pointermove', move);
-      tile.removeEventListener('pointerup', up);
-      tile.removeEventListener('pointercancel', up);
-    };
-    tile.addEventListener('pointermove', move);
-    tile.addEventListener('pointerup', up);
-    tile.addEventListener('pointercancel', up);
   });
+  tile.addEventListener('pointermove', (e) => {
+    if (!held.has(e.pointerId)) return;
+    const before = gripOf();
+    held.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    const after = gripOf();
+    if (before.gap && after.gap) zoomBy(after.gap / before.gap, after);
+    panBy(after.x - before.x, after.y - before.y);
+  });
+  const letGo = (e) => {
+    if (!held.delete(e.pointerId) || held.size) return;
+    tile.classList.remove('panning');
+  };
+  tile.addEventListener('pointerup', letGo);
+  tile.addEventListener('pointercancel', letGo);
 
   tile.append(badge);
   apply();

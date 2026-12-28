@@ -1,5 +1,13 @@
 [
   {
+    "version": "1.0.7",
+    "date": "2026-12-28",
+    "items": [
+      { "kind": "better", "text": "On a phone, one live camera fills the whole screen, upright or sideways. Tap for the buttons, pinch to zoom." },
+      { "kind": "fixed", "text": "Adding a Super Admin no longer asks for a passkey. Two-step sign-in with an authenticator app is enough." }
+    ]
+  },
+  {
     "version": "1.0.6",
     "date": "2026-12-24",
     "items": [

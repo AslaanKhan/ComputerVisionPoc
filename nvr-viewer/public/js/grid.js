@@ -393,7 +393,7 @@ export function createGrid(container, {
         keydown: (e) => { if (e.key === 'Enter' && e.target === tile) onSelect(slot); },
       },
     });
-    wireDragAndDrop(tile, slot, Boolean(camera));
+    wireDragAndDrop(tile, slot, Boolean(camera) && !view.isSingle); // alone, there is no other place to drag it to
     if (!camera) return emptyTile(tile, slot, view);
     const where = view.showRecorder ? ` on ${view.nvrName}` : '';
     if (view.status === 'down') {

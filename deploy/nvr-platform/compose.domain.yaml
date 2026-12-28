@@ -5,10 +5,11 @@
 name: nvr-platform
 
 services:
-  nvr-viewer:
-    environment:
-      # Passkeys belong to a name; they work when the page is opened by it.
-      NVR_APP_WEBAUTHN_RP_ID: ${DOMAIN:?set DOMAIN in .env}
+  # Passkeys are off: nobody uses them yet, and while they are on a new Super Admin must have one first.
+  # An authenticator app does the second step. To turn them on (nothing else is needed; they belong to a name):
+  # nvr-viewer:
+  #   environment:
+  #     NVR_APP_WEBAUTHN_RP_ID: ${DOMAIN:?set DOMAIN in .env}
 
   caddy:
     environment:

@@ -106,3 +106,40 @@ body.popout-page:not(.popout-awake) { cursor: none; }
 
 /* Small tiles drop a state's icon and its line of text; "Bring back" keeps its icon and words. */
 .tile-state.popped .btn span, .tile-state.popped .btn .icon { display: revert; }
+
+/* ---------- One camera on a phone (phone-view.js): the picture fills the screen, upright or sideways ---------- */
+.phone-back { display: none; }
+.phone-view, .phone-view body { overflow: hidden; background: #000; }
+.phone-view .wall-exit { display: none; }
+.phone-view body.wall-mode .wall-area { padding: 0; background: #000; }
+.phone-view .wall { display: block; overflow: hidden; }
+.phone-view .grid { display: block; width: 100%; height: 100%; }
+.phone-view .grid > .tile {
+  width: 100%; height: 100%; aspect-ratio: auto; border-radius: 0; background: #000; box-shadow: none; cursor: default;
+  touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; -webkit-tap-highlight-color: transparent;
+}
+.phone-view .tile.selected { outline: 0; }
+.phone-view .phone-back {
+  position: absolute; z-index: 5; top: max(8px, env(safe-area-inset-top)); left: max(8px, env(safe-area-inset-left));
+  display: grid; place-items: center; width: 44px; height: 44px; padding: 0; border: 0; border-radius: 50%;
+  background: rgb(20 20 22 / .6); color: #f1f0ed; cursor: pointer;
+}
+.phone-back:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
+.phone-view .tile-top {
+  min-height: 60px; padding: max(8px, env(safe-area-inset-top)) max(12px, env(safe-area-inset-right)) 24px calc(max(8px, env(safe-area-inset-left)) + 54px);
+}
+.phone-view .tile-popout { display: none; } /* a phone has no second window or screen */
+.phone-view .tile .tile-bottom, .phone-view .tile.zoomed .tile-bottom {
+  justify-content: center; opacity: 1;
+  padding: 30px max(12px, env(safe-area-inset-right)) max(12px, env(safe-area-inset-bottom)) max(12px, env(safe-area-inset-left));
+}
+.phone-view .tile-name { font-size: 15px; }
+.phone-view :is(.tile-action, .tile-info) { min-width: 44px; height: 44px; justify-content: center; }
+.phone-view .tile-zoom { top: 68px; bottom: auto; left: max(12px, env(safe-area-inset-left)); height: 32px; }
+/* Out of the way until a tap. A clip being recorded keeps its Stop button. */
+.phone-view :is(.tile-top, .tile-bottom, .tile-zoom, .phone-back) { transition: opacity .2s var(--ease), visibility 0s; }
+.phone-view:not(.phone-awake) :is(.tile-top, .tile-zoom, .phone-back),
+.phone-view:not(.phone-awake) .tile:not(:has(.tile-record.clip-recording)) .tile-bottom { opacity: 0; visibility: hidden; transition: opacity .2s var(--ease), visibility 0s .2s; }
+@media (prefers-reduced-motion: reduce) {
+  .phone-view :is(.tile-top, .tile-bottom, .tile-zoom, .phone-back), .phone-view:not(.phone-awake) :is(.tile-top, .tile-bottom, .tile-zoom, .phone-back) { transition: none; }
+}

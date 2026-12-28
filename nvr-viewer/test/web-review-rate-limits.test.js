@@ -2,7 +2,7 @@
 // (spec §9.3). The camera list (it asks the recorder and registers every stream with the video server each
 // time): 10 at once per person and recorder, then one every 3 s. Over the limit: 429 RATE_LIMITED with
 // Retry-After, and the recorder is not asked.
-import { test } from 'node:test';
+import { test, mock } from 'node:test';
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
 import { Readable } from 'node:stream';
@@ -54,7 +54,10 @@ async function call(routes, method, path, userId, body) {
   return res;
 }
 
-test('PTZ: 20 a second per user, then 429 RATE_LIMITED with Retry-After, and the camera is not asked', async () => {
+test('PTZ: 20 a second per user, then 429 RATE_LIMITED with Retry-After, and the camera is not asked', async (t) => {
+  // The clock stands still: on a busy computer 21 calls take over 50 ms, which gives one move back.
+  mock.timers.enable({ apis: ['Date'], now: Date.now() });
+  t.after(() => mock.timers.reset());
   assert.deepEqual({ ...PTZ_RATE }, { perSecond: 20, burst: 20 });
   let moves = 0;
   const ptz = { move: async () => { moves += 1; return true; }, capabilities: async () => [] };

@@ -121,6 +121,9 @@ At the top there are two buttons:
 
 - **Double-click** a tile, or press **Enlarge** on it, to show that camera alone in high
   quality. Press **Back to grid** to return.
+- On a **phone**, the enlarged camera fills the screen like a video player, upright or sideways. A tap
+  shows or hides the buttons, two fingers zoom in, and the arrow at the top left (or the phone's own
+  back) returns to all cameras.
 - Press **Full screen** at the top right (or the **F** key) to show only the video. Press
   **Esc**, or **Exit full screen**, to see the menus again.
 

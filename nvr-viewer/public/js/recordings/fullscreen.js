@@ -10,6 +10,7 @@ const elementNow = () => document.fullscreenElement ?? document.webkitFullscreen
  */
 export function createFullscreen(node, { filledClass, onChange }) {
   let on = false;
+  let isOurs = false; // the browser's full screen was entered here (the page may already have been in it)
 
   function set(next) {
     if (next === on) return;
@@ -23,16 +24,18 @@ export function createFullscreen(node, { filledClass, onChange }) {
     // The page layout first, so the player is whole even if the browser refuses full screen.
     set(true);
     const request = requestOf(node);
-    if (!request) return;
+    if (!request || elementNow() === node) return;
     try {
       await request.call(node, { navigationUI: 'hide' });
+      isOurs = true;
       if (!on) { exitNative(); return; }
       await globalThis.screen?.orientation?.lock?.('landscape');
     } catch { /* refused, or this device does not turn: the player fills the page */ }
   }
 
   function exitNative() {
-    if (elementNow() !== node) return;
+    if (!isOurs || elementNow() !== node) return;
+    isOurs = false;
     try { Promise.resolve((document.exitFullscreen ?? document.webkitExitFullscreen)?.call(document)).catch(() => undefined); } catch { /* already out */ }
   }
 
@@ -42,7 +45,11 @@ export function createFullscreen(node, { filledClass, onChange }) {
   }
 
   // Leaving with Esc or the phone's back gesture.
-  const onNative = () => { if (on && !elementNow()) set(false); };
+  const onNative = () => {
+    if (elementNow()) return;
+    isOurs = false;
+    set(false);
+  };
   document.addEventListener('fullscreenchange', onNative);
   document.addEventListener('webkitfullscreenchange', onNative);
 

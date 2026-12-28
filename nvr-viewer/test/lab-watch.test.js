@@ -360,6 +360,7 @@ test('the recorder writes files and starts each new file on a fresh connection',
       await settle();
       assert.ok(all[0].closed, 'the old connection is closed once the new file has its keyframe');
       assert.notEqual(recorder.status()[0].file, first);
+      for (let i = 0; i < 200 && findings.recordings.list()[0]?.endedAt == null; i += 1) await settle(); // the disk may be busy
       const rows = findings.recordings.list();
       assert.equal(rows.length, 2);
       assert.ok(rows[0].endedAt !== null && rows[0].bytes > 0);

@@ -5,9 +5,9 @@
 // TOTP behind the flag). Nobody changes their own staff record. A Super Admin covers every org.
 //
 // "At least 2 Super Admins, each with a passkey" (§11.6): health() reports it for the console. Demoting or
-// removing a Super Admin that would leave fewer than two is refused. Passkeys cannot run until there is a
-// domain, so while deps.passkeysAvailable is false (config) a Super Admin without one is a warning, and
-// TOTP is checked in its place; once it is true, making someone a Super Admin needs their passkey.
+// removing a Super Admin that would leave fewer than two is refused. Passkeys are off unless
+// the server is told its name for them (NVR_APP_WEBAUTHN_RP_ID): while deps.passkeysAvailable is false,
+// TOTP is checked in their place; once it is true, making someone a Super Admin needs their passkey.
 
 import { z } from 'zod';
 import { getPlatformRole } from '../policy/roles.js';
@@ -124,7 +124,7 @@ export function createStaffService(deps) {
   const checkFactor = (target, key) => {
     if (!target.hasTotp && !target.hasPasskey) {
       throw refuse('SECOND_FACTOR_REQUIRED', 409, undefined,
-        'This person must turn on two-step sign-in (an authenticator app or a passkey) before they can be staff.');
+        `This person must first turn on two-step sign-in (an authenticator app${passkeysAvailable ? ' or a passkey' : ''}) on their Account page. Then add them again.`);
     }
     if (key === SUPER && passkeysAvailable && !target.hasPasskey) {
       throw refuse('PASSKEY_REQUIRED', 409, undefined, 'A Super Admin needs a passkey first.');

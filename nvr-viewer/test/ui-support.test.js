@@ -40,6 +40,7 @@ test('support words', () => {
   assert.equal(scopeText({ orgScope: 'all' }), 'Every org');
   assert.equal(scopeText({ orgScope: 'list', orgs: [{ name: 'SecureCo', includeChildren: true }] }), 'SecureCo and its customers');
   assert.match(healthWords({ warnings: [{ code: 'TOO_FEW_SUPER_ADMINS', have: 1 }] })[0].text, /There is 1 Super Admin/);
+  assert.deepEqual(healthWords({ warnings: [{ code: 'PASSKEYS_UNAVAILABLE', withPasskey: 0 }] }), [], 'passkeys being off is nothing to act on');
   assert.equal(modeText({ mode: 'impersonate', targetName: 'Priya' }), 'View as Priya');
   assert.match(statusText({ endedAt: '2026-12-21T09:20:00Z', endedReason: 'expired', expiresAt: '2026-12-21T09:30:00Z' }), /^Time ran out/);
 });

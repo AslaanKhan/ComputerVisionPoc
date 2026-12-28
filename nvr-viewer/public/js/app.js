@@ -37,6 +37,7 @@ import { choiceLabel, mainSlot } from './shapes.js';
 import { cameraAbilities } from './abilities.js';
 import { pauseSummary, togglePaused, withAllPaused } from './paused.js';
 import { wireFullScreen } from './wall-mode.js';
+import { createPhoneView } from './phone-view.js';
 import { installShortcuts } from './shortcuts.js';
 import { createSections } from './app-sections.js';
 import { cameraWriteReason } from './write-gate.js';
@@ -132,6 +133,11 @@ const tours = createTours({
   fullScreen: { isOn: () => state.wallMode, toggle: (on) => fullScreen.toggle(on) },
   goLive: () => sections.go('live'),
 });
+
+/** Leaves the enlarged camera, back to the wall as it was. */
+const backToGrid = () => { if (state.wall.enlarged) setWall(withExpand(state.wall, allRefs(), 0)); };
+/** One camera on a phone fills the screen, like a video player. */
+const phoneView = createPhoneView({ host: $('wall'), onLeave: backToGrid, onTurn: () => render() });
 
 /** Pops a tile's camera out into its own window; its tile here waits, without video, until it comes back. */
 function popOutTile(slot) {
@@ -417,7 +423,8 @@ function render() {
     paused: pauseSummary(state.paused, playableRefs()),
   });
   document.body.classList.toggle('rail-closed', !state.railOpen);
-  document.body.classList.toggle('wall-mode', state.wallMode);
+  phoneView.sync(Boolean(state.wall.enlarged) && sections.isLive());
+  document.body.classList.toggle('wall-mode', state.wallMode || phoneView.isOn());
   $('rail-btn').setAttribute('aria-pressed', String(state.railOpen));
   $('empty').hidden = !state.nvrsLoaded || hasNvrs;
   $('wall-area').classList.toggle('no-recorders', state.nvrsLoaded && !hasNvrs);
@@ -438,7 +445,7 @@ function wireToolbar() {
   document.querySelectorAll('[data-quality]').forEach((b) => b.addEventListener('click', () => setWall({ ...state.wall, quality: b.dataset.quality })));
   $('page-prev').addEventListener('click', () => setWall(withPage(state.wall, allRefs(), -1)));
   $('page-next').addEventListener('click', () => setWall(withPage(state.wall, allRefs(), 1)));
-  $('back-btn').addEventListener('click', () => setWall(withExpand(state.wall, allRefs(), 0)));
+  $('back-btn').addEventListener('click', backToGrid);
   $('pause-all-btn').addEventListener('click', () => setState({ paused: withAllPaused(state.paused, allRefs()) }));
   $('play-all-btn').addEventListener('click', () => setState({ paused: Object.freeze([]) }));
   $('view-btn').addEventListener('click', (e) => viewActions.menu(e.currentTarget));
@@ -459,7 +466,7 @@ function wireControls() {
   $('rail-btn').addEventListener('click', () => setState({ railOpen: !state.railOpen }));
   // Phone: a tap on the video while the list covers it only closes the list.
   $('wall-area').addEventListener('click', (e) => {
-    if (!isPhoneLayout() || !state.railOpen) return;
+    if (!isPhoneLayout() || !state.railOpen || phoneView.isOn()) return;
     e.preventDefault();
     e.stopPropagation();
     setState({ railOpen: false });
@@ -526,7 +533,10 @@ const sections = createSections({
   onRecorderDetails: (id) => { const nvr = nvrById(id); if (nvr) openRecorderDetails(nvr); },
   onCamera: pickCamera,
   onView: (id) => setWall(withView(state.wall, id, state.views.views)),
-  onLeaveLive: () => { if (state.wallMode) fullScreen.toggle(false); },
+  onLeaveLive: () => {
+    if (phoneView.isOn()) backToGrid(); // its menus are hidden: the next section needs them
+    if (state.wallMode) fullScreen.toggle(false);
+  },
   onLink: (link) => linkOpener.open(link),
 });
 

@@ -20,13 +20,12 @@ export const PLATFORM_ROLES = Object.freeze([
 ]);
 const SUPER = 'super_admin';
 
-/** The health warnings in plain words (PASSKEYS_UNAVAILABLE is a note, not a problem). */
+/** The health warnings in plain words. Passkeys being off (PASSKEYS_UNAVAILABLE) is a setting, not something to act on. */
 export function healthWords(health) {
-  return (health?.warnings ?? []).map((w) => {
+  return (health?.warnings ?? []).filter((w) => w.code !== 'PASSKEYS_UNAVAILABLE').map((w) => {
     if (w.code === 'TOO_FEW_SUPER_ADMINS') return { warn: true, text: `There ${w.have === 1 ? 'is' : 'are'} ${w.have} Super ${w.have === 1 ? 'Admin' : 'Admins'}. Add another: emergency access and staff changes need two.` };
     if (w.code === 'SUPER_ADMIN_WITHOUT_PASSKEY') return { warn: true, text: 'A Super Admin has no passkey yet.' };
     if (w.code === 'SUPER_ADMIN_WITHOUT_TOTP') return { warn: true, text: 'A Super Admin has no two-step sign-in yet.' };
-    if (w.code === 'PASSKEYS_UNAVAILABLE') return { warn: false, text: 'Passkeys need the domain; until then, two-step codes stand in for them.' };
     return { warn: true, text: w.code };
   });
 }
@@ -137,7 +136,7 @@ export function createStaffPage(root, { api }) {
     try { form = await staffForm(s); } catch (err) { message.error(`Couldn't list the organisations, so nothing was changed. ${err.message}`); return; }
     const answer = await formDialog({
       title: s ? `Change ${s.displayName || s.email}` : 'Add platform staff',
-      intro: s ? 'Their rights change at once.' : 'They must already have an account. You\'ll be asked to confirm it\'s you.',
+      intro: s ? 'Their rights change at once.' : 'They must already have an account with two-step sign-in turned on (their Account page). You\'ll be asked to confirm it\'s you.',
       fields: form.nodes, submitLabel: s ? 'Save' : 'Add', busyText: 'Saving…',
       submit: () => {
         const { email, ...rest } = form.read();
