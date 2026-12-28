@@ -789,6 +789,14 @@ Image `nvr-viewer:vm-20261224a` (`9526f8357e55`, = `:latest`) from `git archive 
 - **Backup:** `/root/nvr-backup-20261224T173826Z/` (data without clips, kept and previews; `compose.yaml`; `release-1.0.5.json`), dump `daily/nvr-20261224T173826Z.dump`.
 - **Undo:** `cd /opt/nvr-platform && sudo docker tag nvr-viewer:vm-20261224e nvr-viewer:latest && sudo docker compose up -d nvr-viewer`. App: put `release-1.0.5.json` back as `desktop-app/release.json`.
 
+### 15.4m One live camera fills a phone, passkeys off (2026-12-28 11:43 UTC, approved by the user)
+
+- **Website:** image `nvr-viewer:vm-20261228a` (`5c0fa5207fdd`, = `:latest`) from `git archive e560471:nvr-viewer`. No migration (schema 35); only nvr-viewer was recreated, healthy after 7 s.
+- **Settings:** `NVR_APP_WEBAUTHN_RP_ID` is commented out in `compose.domain.yaml`, so passkeys are off (`/api/auth/methods` says `passkeys: false`). One Super Admin had made a passkey 6 minutes before; it stays in the database, unused, and that person has a password and an authenticator app. Two Super Admins, both with an authenticator app.
+- **App:** 1.0.6 stays the published one; 1.0.7 is prepared, not built.
+- **Backup:** `/root/nvr-backup-20261228T*/` (`data.tgz` without clips, kept and previews; `nvr.dump`; `compose.domain.yaml`).
+- **Undo:** `cd /opt/nvr-platform && sudo docker tag nvr-viewer:vm-20261224f nvr-viewer:latest && sudo docker compose up -d nvr-viewer`; for passkeys, put `compose.domain.yaml` from the backup back first.
+
 ### 15.5 Restore a dump, removal
 
 - **Restore a dump** (data loss in Postgres): stop nvr-viewer; `sudo docker compose stop postgres-backup`; restore the chosen `daily/…dump` into a fresh database (the roles exist already on the live cluster): as `postgres` on the socket (`sudo docker exec -i nvr-postgres …`) `dropdb nvr`, `createdb nvr`, then re-run the database part of `init.sql` (`revoke all on database nvr from public; grant connect on database nvr to nvr_owner, nvr_app, nvr_system, nvr_backup; grant create on database nvr to nvr_owner; create extension if not exists citext;`), then pipe the dump in: `sudo cat /var/lib/docker/volumes/nvr-backups/_data/daily/<file> | sudo docker exec -i nvr-postgres pg_restore -U postgres -d nvr --exit-on-error --single-transaction`; `sudo docker compose run --rm nvr-migrate`; start nvr-viewer and postgres-backup. The master key must be the one the dump was made with. There is no point-in-time recovery on this VM (spec §15.4).
